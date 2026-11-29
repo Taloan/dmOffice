@@ -68,6 +68,15 @@ export function AiAdmin() {
             <li>{t('Tagebuch: Datum, Stimmung, Titel und der bisherige Text, dazu nur, was der Benutzer ankreuzt (Bewegung, Termine des Tages, Ort, Wetter, Schlagzeilen).')}</li>
             {/* [/feature:journal] */}
             <li>{t('Rezeptsuche: nur der Suchbegriff.')}</li>
+            <li>{t('Rezept-Scan: die Bilder der Seiten und der darauf erkannte Text.')}</li>
+            <li>{t('Fotos, Vorschlag der KI: eine verkleinerte Kopie des Fotos, die Aufnahmedaten und Helligkeitswerte.')}</li>
+            <li>{t('DMS: Dateiname, Absender, Betreff und Text des Dokuments sowie die Liste der Korrespondenten, Dokumenttypen und Tags.')}</li>
+            {/* [feature:dmsaicheck] */}
+            <li>{t('DMS-Prüfung: Titel, Dateiname, Datum, Zuordnungen und Text der geprüften Dokumente.')}</li>
+            {/* [/feature:dmsaicheck] */}
+            {/* [feature:mailaireply] */}
+            <li>{t('Antwort mit KI: Absender, Betreff und Text der Mail, der Name des Mailkontos und die eigene Anweisung.')}</li>
+            {/* [/feature:mailaireply] */}
           </ul>
         </MessageBarBody>
       </MessageBar>

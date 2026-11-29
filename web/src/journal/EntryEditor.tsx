@@ -14,7 +14,8 @@ import { useApp } from '../App'
 import { sendToChat } from '../chat/SendToChat'
 import { Item, KindIcon, Thumb, hasThumb, ownSource } from '../files/common'
 import { t } from '../i18n'
-import { DayEvent, dayOf, Entry, EntryInput, fileUrl, Found, inTresor, isAudio, isImage, isVideo, journalApi, Media, MOODS, Place, Ref, thumbUrl, uploadMedia } from './api'
+import { DayEvent, dayOf, Entry, EntryInput, fileUrl, Found, inTresor, isAudio, isImage, isVideo, journalApi, Media, MOODS, Place, Ref, uploadMedia } from './api'
+import { JournalThumb } from './JournalThumb'
 import { undoAllOn } from '../shell/undo'
 import { SuggestDialog, SuggestPick } from './SuggestDialog'
 import { MediaLightbox } from './MediaLightbox'
@@ -44,6 +45,8 @@ const useStyles = makeStyles({
   moodOn: { opacity: 1, backgroundColor: tokens.colorBrandBackground2 },
   media: { display: 'flex', flexWrap: 'wrap', gap: '8px' },
   tile: { position: 'relative', width: '96px', height: '96px', borderRadius: tokens.borderRadiusMedium, overflow: 'hidden', backgroundColor: tokens.colorNeutralBackground3, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  // Sprachaufnahme: breit genug, dass sich der Player bedienen lässt; rechts Platz für den Knopf zum Entfernen
+  tileAudio: { width: '340px', maxWidth: '100%', padding: '0 32px 0 8px', boxSizing: 'border-box' },
   tileImg: { width: '100%', height: '100%', objectFit: 'cover', cursor: 'zoom-in' },
   tileX: { position: 'absolute', top: '2px', right: '2px', minWidth: '24px', height: '24px', padding: 0, backgroundColor: tokens.colorNeutralBackground1 },
   tileName: { fontSize: '11px', padding: '4px', textAlign: 'center', wordBreak: 'break-all' },
@@ -203,7 +206,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
         setRecording(null)
         const type = rec.mimeType || 'audio/webm'
         const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'
-        uploadFiles([new File([new Blob(chunks, { type })], `Sprachaufnahme ${new Date().toLocaleString().replace(/[/:]/g, '-')}.${ext}`, { type })])
+        uploadFiles([new File([new Blob(chunks, { type })], `${t('Sprachaufnahme')} ${new Date().toLocaleString().replace(/[/:]/g, '-')}.${ext}`, { type })])
       }
       rec.start()
       setRecording(rec)
@@ -339,10 +342,10 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
                 <Field label={t('Fotos, Videos und Sprachaufnahmen')} className={s.full}>
                   <div className={s.media}>
                     {media.map(m => (
-                      <div key={m.path} className={s.tile} title={m.path.split('/').pop()}>
+                      <div key={m.path} className={mergeClasses(s.tile, !sealed && isAudio(m) && s.tileAudio)} title={m.path.split('/').pop()}>
                         {sealed ? <span className={s.tileName}><LockClosed20Regular /> {m.path.split('/').pop()}</span>
-                          : isImage(m) || isVideo(m) ? <img src={thumbUrl(target, m, 256)} alt="" className={s.tileImg} loading="lazy" onClick={() => setBig(pics.indexOf(m))} />
-                          : isAudio(m) ? <audio src={fileUrl(target, m)} controls style={{ width: 92 }} />
+                          : isImage(m) || isVideo(m) ? <JournalThumb journal={target} m={m} size={256} className={s.tileImg} onClick={() => setBig(pics.indexOf(m))} />
+                          : isAudio(m) ? <audio src={fileUrl(target, m)} controls style={{ width: '100%' }} />
                             : <a className={s.tileName} href={fileUrl(target, m, true)}>{m.path.split('/').pop()}</a>}
                         {!readOnly && <Button size="small" className={s.tileX} icon={<Dismiss16Regular />} aria-label={t('Entfernen')} onClick={() => setMedia(list => list.filter(x => x.path !== m.path))} />}
                       </div>

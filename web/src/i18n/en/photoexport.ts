@@ -56,4 +56,8 @@ export const photoexport: Record<string, string> = {
   "Bitte Fotos auswählen.": "Please select photos.",
   "Dafür reicht der freie Speicherplatz voraussichtlich nicht.": "The free storage space is probably not enough.",
   "Es läuft schon ein Export. Bitte warten, bis er fertig ist.": "An export is already running. Please wait until it has finished.",
+  // Aktivität: Ergebnis eines Laufs, der mit deutscher Oberfläche gestartet wurde
+  "activity|{n} von {m} exportiert": "{n} of {m} exported",
+  "activity|Abgebrochen: {n} von {m} exportiert": "Cancelled: {n} of {m} exported",
+  "activity|{n} kleiner als gewünscht (nicht vergrößert)": "{n} smaller than requested (not enlarged)",
 }

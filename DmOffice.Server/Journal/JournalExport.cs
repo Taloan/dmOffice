@@ -16,7 +16,7 @@ namespace DmOffice.Journal;
 /// <summary>
 /// Tagebuch exportieren: ZIP mit je Eintrag einer Markdown-Datei (yyyy/MM/yyyy-MM-dd.md, bei mehreren
 /// Einträgen am Tag mit Uhrzeit) samt Kopf (Datum, Uhrzeit, Titel, Ort, Wetter, Stimmung, Schlagwörter), den Fotos und Videos
-/// im Original daneben (yyyy/MM/media/…) und einer tagebuch.json mit allem - die liest der Import wieder ein, auch in ein
+/// in der Tagebuch-Größe daneben (yyyy/MM/media/…) und einer tagebuch.json mit allem - die liest der Import wieder ein, auch in ein
 /// anderes dmOffice. Gestreamt wie der ZIP-Download der Dateiablage.
 /// </summary>
 public static class JournalExport
@@ -107,7 +107,7 @@ public static class JournalExport
         await buffered.FlushAsync();
     }
 
-    /// <summary>Ein Eintrag als Markdown mit Kopf (YAML wie bei Obsidian und anderen Markdown-Programmen).</summary>
+    /// <summary>Ein Eintrag als Markdown mit Kopf (YAML wie bei gängigen Markdown-Programmen).</summary>
     public static string Markdown(JournalEntry e, DateTime local, List<MediaOut> media, string folder)
     {
         static string Q(string s) => JsonSerializer.Serialize(s, Json);

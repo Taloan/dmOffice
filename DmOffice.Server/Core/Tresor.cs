@@ -117,7 +117,7 @@ public static class Tresor
     private static readonly ConcurrentDictionary<string, object> Gates = new();
     private static object Gate(string userId) => Gates.GetOrAdd(userId, _ => new object());
 
-    public static bool Exists(string userId) => File.Exists(MetaPath(userId));
+    public static bool Exists(string userId) => Paths != null && File.Exists(MetaPath(userId));
 
     /// <summary>System-Tresor über Nextcloud und WebDAV bereitgestellt? (je WebDAV-Eintrag gefragt - aus dem Zwischenspeicher)</summary>
     public static bool DavEnabled(string userId)

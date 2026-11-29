@@ -36,11 +36,11 @@ export function SchedulePicker({ preview, value, at, onAt, onChange }: { preview
       </RadioGroup>
       {v.kind === 'every' ? (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <Field label={t('Alle')}><Input type="number" min={1} max={999} value={String(v.count)} style={{ width: 80 }}
+          <Field label={t('every|Alle')}><Input type="number" min={1} max={999} value={String(v.count)} style={{ width: 80 }}
             onChange={(_, d) => setV({ ...v, count: Math.max(1, Math.min(999, Math.round(Number(d.value)) || 1)) })} onBlur={() => onChange(v)} /></Field>
           <Field label={t('Einheit')}>
             <Select value={v.unit} onChange={(_, d) => set({ unit: d.value as Unit })}>
-              <option value="h">{t('Stunden')}</option><option value="d">{t('Tage')}</option><option value="w">{t('Wochen')}</option>
+              <option value="h">{t('Stunden')}</option><option value="d">{t('unit|Tage')}</option><option value="w">{t('Wochen')}</option>
             </Select>
           </Field>
           {v.unit === 'w' && <Field label={t('Wochentag')}>

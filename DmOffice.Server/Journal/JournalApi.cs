@@ -407,7 +407,7 @@ public static class JournalApi
         });
 
         // Wetter und Ortsname zu Ort und Tag - nur eingeschaltet (Ort und Datum gehen an Open-Meteo bzw. OpenStreetMap)
-        api.MapGet("/lookup", async (double lat, double lon, DateTime? date, HttpContext http, IHttpClientFactory factory, CancellationToken ct) =>
+        api.MapGet("/lookup", async (double lat, double lon, DateTime? date, string? lang, HttpContext http, IHttpClientFactory factory, CancellationToken ct) =>
         {
             var space = http.Space();
             if (!JournalLookup.Enabled(space.Db)) return Results.BadRequest(new { error = "Wetter und Ortsnamen sind ausgeschaltet – einschalten im Tagebuch unter „…“ → „Einstellungen“." });
@@ -416,8 +416,10 @@ public static class JournalApi
             var day = DateOnly.FromDateTime(local);
             var client = factory.CreateClient();
             client.Timeout = TimeSpan.FromSeconds(15);
-            var weather = WeatherLookup.Weather(client, lat, lon, day, ct, local.Hour);
-            var place = JournalLookup.PlaceName(client, lat, lon, ct);
+            // Wetter und Ortsname in der Sprache der Oberfläche
+            var en = lang == "en";
+            var weather = WeatherLookup.Weather(client, lat, lon, day, ct, local.Hour, en);
+            var place = JournalLookup.PlaceName(client, lat, lon, ct, en ? "en" : "de");
             return Results.Ok(new { weather = await weather, place = await place });
         });
 
@@ -525,6 +527,29 @@ public static class JournalApi
             if (download == true && s.ShowOnly) throw new UnauthorizedAccessException("Nur gezeigt – herunterladen ist nicht erlaubt.");
             var (mime, dl) = FilesApi.Shown(http, string.IsNullOrEmpty(f.Mime) ? JournalMediaStore.MimeOf(f.Name) : f.Mime, f.Name, download != true);
             return Results.File(FileStore.OpenRead(s.Space.Db, path), mime, dl, enableRangeProcessing: true);
+        });
+
+        // Standbild eines Videos aus dem Browser (der Server hat keinen Video-Decoder) - sonst bliebe die Kachel ohne Vorschaubild.
+        // Nur, wer schreiben darf; das Bild wird neu kodiert, nie ungeprüft gespeichert.
+        api.MapPut("/thumb", async (long journal, string path, HttpRequest request, HttpContext http) =>
+        {
+            if (http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = 8L * 1024 * 1024;
+            var s = Resolve(http, journal).Writable();
+            path = FileStore.Normalize(path);
+            if (!s.Own && (FileStore.IsVaultOrSync(s.Space.Db, path) || !s.Entries().Any(e => e.Media.Any(m => m.Path == path)))) throw new KeyNotFoundException("Nicht gefunden.");
+            using var ms = new MemoryStream();
+            await request.Body.CopyToAsync(ms, http.RequestAborted);
+            if (ms.Length > 8L * 1024 * 1024) return Results.BadRequest(new { error = "Das Bild ist zu groß." });
+            if (s.InTresor is { } tdb)
+            {
+                var tm = TresorJournals.Media(tdb, path) ?? throw new KeyNotFoundException("Diese Datei gibt es nicht mehr.");
+                if (Thumbs.KindOf(tm.Path, tm.Mime) != Thumbs.Kind.Video) throw new ArgumentException("Nur für Videos.");
+                return TresorJournals.AcceptThumb(tdb, tm, ms.ToArray()) ? Results.Ok() : Results.BadRequest(new { error = "Kein Bild." });
+            }
+            var f = FileStore.Get(s.Space.Db, path) ?? throw new KeyNotFoundException("Diese Datei gibt es nicht mehr.");
+            if (f.IsDir || Thumbs.KindOf(f.Name, f.Mime) != Thumbs.Kind.Video) throw new ArgumentException("Nur für Videos.");
+            return Thumbs.Accept(s.Space.Db, f, ms.ToArray()) ? Results.Ok() : Results.BadRequest(new { error = "Kein Bild." });
         });
 
         // Alle Medien (Ansicht „Medien“): neueste zuerst, mit dem Eintrag dazu

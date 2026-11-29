@@ -620,6 +620,28 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         });
     }
 
+    /// <summary>Einzelne Knöpfe aus allen Nachrichten nehmen, deren Knöpfe <paramref name="like"/> enthalten (Vorauswahl per LIKE).</summary>
+    public void ClearActions(string like, Func<ChatAction, bool> drop)
+    {
+        Run(conn =>
+        {
+            var wake = new List<string>();
+            foreach (var (id, room, json) in UserDb.Query(conn, "SELECT id, room, actions FROM messages WHERE actions LIKE $k",
+                r => (r.GetInt64(0), r.GetInt64(1), r.GetString(2)), ("$k", "%" + like + "%")))
+            {
+                var list = JsonSerializer.Deserialize<List<ChatAction>>(json, Json) ?? [];
+                var keep = list.Where(a => !drop(a)).ToList();
+                if (keep.Count == list.Count) continue;
+                var seq = NextSeq(conn);
+                UserDb.Exec(conn, "UPDATE messages SET actions=$a, seq=$s WHERE id=$i",
+                    ("$a", keep.Count > 0 ? JsonSerializer.Serialize(keep, Json) : null), ("$s", seq), ("$i", id));
+                Touch(conn, room, seq);
+                wake.AddRange(MemberIds(conn, room));
+            }
+            return wake.Distinct();
+        });
+    }
+
     /// <summary>@Erwaehnungen: nur Mitglieder ausser mir (und Pukki, der antwortet ohnehin) - als ",id,id," bzw. null.</summary>
     private static string? MentionList(IReadOnlyList<string>? mentions, List<string> members, string me)
     {

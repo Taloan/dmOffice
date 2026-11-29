@@ -216,7 +216,7 @@ const waiting: (() => void)[] = []
 const slot = () => new Promise<void>(r => { if (running < 2) { running++; r() } else waiting.push(() => { running++; r() }) })
 const free = () => { running--; waiting.shift()?.() }
 
-function videoFrame(url: string): Promise<Blob | null> {
+export function videoFrame(url: string): Promise<Blob | null> {
   return new Promise(resolve => {
     const v = document.createElement('video')
     v.muted = true; v.preload = 'metadata'; v.crossOrigin = 'use-credentials'; v.playsInline = true

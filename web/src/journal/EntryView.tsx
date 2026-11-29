@@ -5,7 +5,8 @@ import { ArrowMove20Regular, Edit20Regular, Folder20Regular, LockClosed16Regular
 import { useEffect, useState } from 'react'
 import { t } from '../i18n'
 import { fmtCoords, mapLink } from './EntryEditor'
-import { DayEvent, Entry, fileUrl, isAudio, isImage, isVideo, journalApi, moodEmoji, thumbUrl } from './api'
+import { DayEvent, Entry, fileUrl, isAudio, isImage, isVideo, journalApi, moodEmoji } from './api'
+import { JournalThumb } from './JournalThumb'
 import { MediaLightbox } from './MediaLightbox'
 
 const useStyles = makeStyles({
@@ -73,7 +74,7 @@ export function EntryView({ entry, own, onEdit, onMove, onClose }: {
                 <div className={s.grid}>
                   {pics.map((m, i) => (
                     <button key={m.path} className={s.tile} onClick={() => setBig(i)} aria-label={t('Groß anzeigen')}>
-                      <img src={thumbUrl(entry.journal, m, 512)} alt="" className={s.img} loading="lazy" />
+                      <JournalThumb journal={entry.journal} m={m} size={512} className={s.img} />
                       {isVideo(m) && <span style={{ position: 'absolute', left: 8, top: 6, color: 'white', textShadow: '0 0 4px black' }}>▶</span>}
                     </button>
                   ))}

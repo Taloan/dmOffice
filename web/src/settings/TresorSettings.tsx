@@ -86,7 +86,7 @@ export function TresorSettings() {
   // Gerade eingerichtet oder neue Codes: einmal zeigen
   if (shown) return (
     <>
-      <MessageBar intent="warning"><MessageBarBody>{t('Bitte jetzt ausdrucken oder sicher ablegen. Ohne Tresor-Passwort, Codes und Wiederherstellungsschlüssel ist der Inhalt verloren.')}</MessageBarBody></MessageBar>
+      <MessageBar intent="warning"><MessageBarBody>{t('Bitte drucke die Codes und den Schlüssel jetzt aus oder bewahre sie sicher auf. Wenn das Tresor-Passwort, die Codes und der Wiederherstellungsschlüssel verloren gehen, kann niemand mehr auf den Inhalt zugreifen.')}</MessageBarBody></MessageBar>
       <RecoverySheet codes={shown.codes} recoveryKey={shown.key} />
       <div><Button appearance="primary" onClick={() => setShown(null)}>{t('Erledigt')}</Button></div>
     </>
@@ -110,14 +110,14 @@ export function TresorSettings() {
             <Button appearance="primary" onClick={() => requestTresorOpen()}>{t('Tresor öffnen')}</Button></>}
       </div>
 
-      <Section title={t('Öffnen')} hint={t('Mit einem Passkey öffnest du den Tresor über Windows Hello, Fingerabdruck oder die PIN des Geräts statt mit dem Tresor-Passwort.')}>
+      <Section title={t('Öffnen')} hint={t('Mit einem Passkey kannst du den Tresor auch ohne Tresor-Passwort öffnen, über Windows Hello, deinen Fingerabdruck oder die PIN des Geräts.')}>
         <div className={s.form}>
           {(st.passkeys ?? []).map(p => (
             <div key={p.id} className={s.device}>
               <Text style={{ flex: 1 }}>{p.name ?? t('Passkey')}<br />
                 <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('seit {date}', { date: when(p.created) })}</Text></Text>
               <Button size="small" onClick={async () => {
-                if (!await askConfirm('', t('Diesen Passkey entfernen? Den Tresor öffnet er danach nicht mehr.'), t('Entfernen'))) return
+                if (!await askConfirm('', t('Soll dieser Passkey entfernt werden? Danach kannst du den Tresor damit nicht mehr öffnen.'), t('Entfernen'))) return
                 try { await api.del(`/api/tresor/remembered/${p.id}`); load() } catch (e) { fail(e) }
               }}>{t('Entfernen')}</Button>
             </div>
@@ -127,7 +127,7 @@ export function TresorSettings() {
               try { if (await addTresorPasskey(st.user, me?.login ?? '')) notify(t('Passkey hinterlegt')) }
               catch (e) { if (!(e instanceof Error && e.name === 'NotAllowedError')) fail(e) }
             })}>{t('Passkey hinzufügen')}</Button></div>
-            : <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Passkeys gehen nur über eine sichere Verbindung (https).')}</Text>}
+            : <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Passkeys funktionieren nur über eine sichere Verbindung (https).')}</Text>}
         </div>
       </Section>
 
@@ -135,26 +135,26 @@ export function TresorSettings() {
         <ChangePassword />
       </Section>
 
-      <Section title={t('tresor|Wiederherstellung')} hint={t('Mit einem Wiederherstellungscode oder dem Wiederherstellungsschlüssel öffnest du den Tresor, wenn du das Tresor-Passwort vergessen hast.')}>
+      <Section title={t('tresor|Wiederherstellung')} hint={t('Wenn du dein Tresor-Passwort vergessen hast, kannst du den Tresor mit einem Wiederherstellungscode oder mit dem Wiederherstellungsschlüssel öffnen.')}>
         <div className={s.form}>
           <Text>{t('Noch gültige Wiederherstellungscodes: {n} von 10', { n: st.codesLeft ?? 0 })}</Text>
           <div className={s.row}>
             <Button onClick={needOpen(async () => {
-              if (!await askConfirm('', t('Zehn neue Codes erzeugen? Die bisherigen gelten danach nicht mehr.'), t('Neu erzeugen'))) return
+              if (!await askConfirm('', t('Sollen zehn neue Codes erzeugt werden? Die bisherigen Codes werden dadurch ungültig.'), t('Neu erzeugen'))) return
               try { const r = await api.post<{ recoveryCodes: string[] }>('/api/tresor/codes'); setShown({ codes: r.recoveryCodes, key: null }); load() } catch (e) { fail(e) }
             })}>{t('Codes neu erzeugen')}</Button>
             <Button onClick={needOpen(async () => {
               try { const r = await api.get<{ recoveryKey: string }>('/api/tresor/recovery-key'); setShown({ codes: null, key: r.recoveryKey }) } catch (e) { fail(e) }
             })}>{t('Wiederherstellungsschlüssel anzeigen und drucken')}</Button>
             <Button onClick={needOpen(async () => {
-              if (!await askConfirm('', t('Einen neuen Wiederherstellungsschlüssel erzeugen? Der bisherige gilt danach nicht mehr.'), t('Neu erzeugen'))) return
+              if (!await askConfirm('', t('Soll ein neuer Wiederherstellungsschlüssel erzeugt werden? Der bisherige wird dadurch ungültig.'), t('Neu erzeugen'))) return
               try { const r = await api.post<{ recoveryKey: string }>('/api/tresor/recovery-key'); setShown({ codes: null, key: r.recoveryKey }) } catch (e) { fail(e) }
             })}>{t('Wiederherstellungsschlüssel neu erzeugen')}</Button>
           </div>
         </div>
       </Section>
 
-      <Section title={t('Automatisch schließen')} hint={t('Gilt je Gerät. Bei „nie“ kann sich ein Gerät den Tresor merken und öffnet ihn nach einem Neustart des Servers von selbst wieder.')}>
+      <Section title={t('Automatisch schließen')} hint={t('Diese Einstellung gilt für jedes Gerät einzeln. Bei „nie“ kann sich ein Gerät den Tresor merken und ihn nach einem Neustart des Servers automatisch wieder öffnen.')}>
         <div className={s.form}>
           <Dropdown value={AUTO.find(a => a.value === settings.autoClose)?.label} selectedOptions={[settings.autoClose]} disabled={!open}
             onOptionSelect={async (_, d) => {
@@ -164,18 +164,18 @@ export function TresorSettings() {
             }}>
             {AUTO.map(a => <Option key={a.value} value={a.value}>{a.label}</Option>)}
           </Dropdown>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Setzt ein Administrator dein Passwort oder die Zwei-Faktor-Anmeldung zurück, schließt sich der Tresor auf allen Geräten.')}</Text>
-          {!open && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Ändern geht nur bei offenem Tresor.')}</Text>}
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Wenn ein Administrator dein Passwort oder die Zwei-Faktor-Anmeldung zurücksetzt, wird der Tresor auf allen Geräten geschlossen.')}</Text>
+          {!open && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Ändern kannst du das nur, wenn der Tresor offen ist.')}</Text>}
         </div>
       </Section>
 
       <Section title={t('Nextcloud und WebDAV')} hint={t('Der Tresor liegt als Cryptomator-Tresor im Ordner „dmVAULT“ deiner Dateien.')}>
         <div className={s.form}>
-          {st.oldFormat && <MessageBar intent="warning"><MessageBarBody>{t('Der Tresor ist noch nicht als Cryptomator-Tresor angelegt, der Ordner „dmVAULT“ fehlt deshalb. Umgestellt wird er beim nächsten Öffnen; vorhandene Dateien werden dabei übernommen.')}</MessageBarBody></MessageBar>}
-          {st.needsPassword && <MessageBar intent="info"><MessageBarBody>{t('Für Cryptomator am Rechner fehlt noch die Datei masterkey.cryptomator. Sie entsteht beim nächsten Öffnen mit dem Tresor-Passwort.')}</MessageBarBody></MessageBar>}
+          {st.oldFormat && <MessageBar intent="warning"><MessageBarBody>{t('Der Tresor ist noch nicht als Cryptomator-Tresor angelegt, der Ordner „dmVAULT“ fehlt deshalb. Er wird beim nächsten Öffnen umgestellt, und deine vorhandenen Dateien werden dabei übernommen.')}</MessageBarBody></MessageBar>}
+          {st.needsPassword && <MessageBar intent="info"><MessageBarBody>{t('Für Cryptomator am Rechner fehlt noch die Datei masterkey.cryptomator. Sie wird angelegt, wenn du den Tresor das nächste Mal mit dem Tresor-Passwort öffnest.')}</MessageBarBody></MessageBar>}
           <Text>{settings.dav ? t('Der Ordner „dmVAULT“ ist für Nextcloud und WebDAV sichtbar.') : t('Der Ordner „dmVAULT“ ist für Nextcloud und WebDAV ausgeblendet.')}</Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Ein- und ausblenden lässt er sich in der Dateiablage über das Kontextmenü (Rechtsklick) auf „Tresor“.')}</Text>
-          {settings.dav && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Für Zugriff ohne Server im Nextcloud-Client den Ordner dmVAULT immer lokal verfügbar halten (nicht als virtuelle Dateien). Geöffnet wird er mit Cryptomator und dem Tresor-Passwort.')}</Text>}
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Du kannst ihn in der Dateiablage über das Kontextmenü (Rechtsklick) auf „Tresor“ ein- und ausblenden.')}</Text>
+          {settings.dav && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Wenn du auch ohne Server auf den Tresor zugreifen möchtest, muss der Ordner dmVAULT im Nextcloud-Client immer lokal verfügbar sein (nicht als virtuelle Dateien). Öffnen kannst du ihn dann mit Cryptomator und dem Tresor-Passwort.')}</Text>}
         </div>
       </Section>
 
@@ -237,7 +237,7 @@ function Setup({ onDone }: { onDone: (codes: string[], key: string) => void }) {
   return (
     <Section title={t('Einrichten')} last>
       <form className={s.form} onSubmit={e => { e.preventDefault(); go() }}>
-        <MessageBar intent="warning"><MessageBarBody>{t('Ohne Tresor-Passwort, Wiederherstellungscodes und Wiederherstellungsschlüssel kommt niemand mehr an den Inhalt – auch Administratoren nicht. Gleich nach dem Einrichten bekommst du Codes und Schlüssel zum Ausdrucken.')}</MessageBarBody></MessageBar>
+        <MessageBar intent="warning"><MessageBarBody>{t('Wenn das Tresor-Passwort, die Wiederherstellungscodes und der Wiederherstellungsschlüssel verloren gehen, kann niemand mehr auf den Inhalt zugreifen, auch kein Administrator. Direkt nach der Einrichtung bekommst du die Codes und den Schlüssel und kannst sie ausdrucken.')}</MessageBarBody></MessageBar>
         {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
         <Field label={t('Tresor-Passwort')} hint={t('Mindestens 10 Zeichen, nicht dasselbe wie zum Anmelden.')}>
           <Input type="password" value={pw} onChange={(_, d) => setPw(d.value)} autoComplete="new-password" />

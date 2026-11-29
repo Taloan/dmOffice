@@ -126,4 +126,9 @@ export const lenscorr: Record<string, string> = {
   'Regel gespeichert. Sie passt zu 1 Foto ohne Objektivkorrektur.': 'Rule saved. It matches 1 photo without lens correction.',
   'Objektivkorrektur eintragen': 'Adding lens correction',
   'Regel bearbeiten': 'Edit rule',
+  // Aktivität: Ergebnis eines Laufs, der mit deutscher Oberfläche gestartet wurde
+  'activity|Objektivkorrektur bei 1 Foto eingetragen': 'Lens correction added to 1 photo',
+  'activity|Objektivkorrektur bei {n} Fotos eingetragen': 'Lens correction added to {n} photos',
+  'activity|Abgebrochen: Objektivkorrektur bei {n} von {m} Fotos eingetragen': 'Cancelled: lens correction added to {n} of {m} photos',
+  'activity|{n} Vorschaubilder nicht erneuert': '{n} previews not renewed',
 }

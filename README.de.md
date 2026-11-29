@@ -12,7 +12,7 @@
 > - Erinnerungen im Kalender, eigene Felder im DMS, Versionen von Notizen, Zeitpläne für Backups, Dunkelmodus mit Akzent Limette
 > - Sicherheitsaudit durchgeführt
 >
-> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.2.0) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.2.1) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 Ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, Notizen und Dateien – mit einem eigenen Server dazu. Alles läuft in einem Container, mit einer verschlüsselten Datenbank je Benutzer.
 

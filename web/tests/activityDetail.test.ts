@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { englishNumber, translateDetail } from '../src/i18n/detail.ts'
+import { app } from '../src/i18n/en/app.ts'
+import { lenscorr } from '../src/i18n/en/lenscorr.ts'
+
+const en = { ...app, ...lenscorr }
+const tr = (s: string) => translateDetail(s, en)
+
+test('Zahlen in englischer Schreibweise', () => {
+  assert.equal(englishNumber('1.234'), '1,234')
+  assert.equal(englishNumber('1.234.567'), '1,234,567')
+  assert.equal(englishNumber('1,5'), '1.5')
+  assert.equal(englishNumber('42'), '42')
+})
+
+test('Zahlen als Platzhalter, Teile an Komma und Punkt', () => {
+  assert.equal(tr('3 Ordner, 1.234 Fotos und Videos, 2 überwacht'), '3 folders, 1,234 photos and videos, 2 watched')
+  assert.equal(tr('1 Ordner, 1 Fotos und Videos'), '1 folder, 1 photo or video')
+  assert.equal(tr('4 Datenbanken, alles in Ordnung'), '4 databases, everything OK')
+  assert.equal(tr('4 Datenbanken, 1 Index neu aufgebaut, alles in Ordnung'), '4 databases, 1 index rebuilt, everything OK')
+  assert.equal(tr('24 Dateien am Ziel'), '24 files at the destination')
+  assert.equal(tr('angehalten · 2 überwachte Ordner'), 'paused · 2 watched folders')
+  assert.equal(tr('ausgeschaltet · 1.200 von 1.500 Inhalten am Ziel, 300 offen'), 'switched off · 1,200 of 1,500 items at the destination, 300 pending')
+})
+
+test('Muster mit wechselndem Text', () => {
+  assert.equal(tr('Fotos 2024, Urlaub angefordert – startet gleich'), 'Fotos 2024, Urlaub requested – starting shortly')
+  assert.equal(tr('12 Fotos noch nicht ausgelesen – gerade /mnt/fotos (Vorschauen)'), '12 photos not read yet – currently /mnt/fotos (previews)')
+  assert.equal(tr('Abgleich Urlaub: 3 von 1.000 am neuen Ziel gefunden, 2 aus dem Index entfernt'), 'Matching Urlaub: 3 of 1,000 found at the new location, 2 removed from the index')
+  assert.equal(tr('Abgleich Urlaub: 3 von 1.000 am neuen Ziel gefunden'), 'Matching Urlaub: 3 of 1,000 found at the new location')
+  assert.equal(tr('Abgleich Urlaub'), 'Matching Urlaub')
+  assert.equal(tr('/mnt/fotos: Vorschaubilder 1.200'), '/mnt/fotos: thumbnails 1,200')
+  assert.equal(tr('prüft „Archiv“: 5.000 Einträge'), 'checking “Archiv”: 5,000 entries')
+  assert.equal(tr('Beschädigt: Mail, Notizen – Verwaltung → Dateien → Datenbanken'), 'Damaged: Mail, Notizen – Admin → Files → Databases')
+})
+
+test('Ergebnisse aus Feature-Wörterbüchern', () => {
+  assert.equal(tr('Objektivkorrektur bei 8 Fotos eingetragen'), 'Lens correction added to 8 photos')
+  assert.equal(tr('Objektivkorrektur bei 1 Foto eingetragen, 2 Vorschaubilder nicht erneuert'), 'Lens correction added to 1 photo, 2 previews not renewed')
+})
+
+test('Unbekanntes und schon Englisches bleiben', () => {
+  assert.equal(tr('IMG_1234.jpg'), 'IMG_1234.jpg')
+  assert.equal(tr('Lens correction added to 8 photos'), 'Lens correction added to 8 photos')
+  assert.equal(tr('anna@example.org'), 'anna@example.org')
+  assert.equal(tr(''), '')
+})

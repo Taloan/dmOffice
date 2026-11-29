@@ -268,6 +268,31 @@ public class EmergencyTests : IClassFixture<SharedCalendarFixture>
         store.Delete(Id("anna"), p.Id);
     }
 
+    /// <summary>Pukkis Nachrichten zum Notfallzugang in der Sprache der Oberfläche des Empfängers.</summary>
+    [Fact]
+    public void Nachrichten_in_der_Sprache_des_Empfaengers()
+    {
+        var store = Get<EmergencyStore>();
+        var annaDb = Get<Spaces>().Get(Id("anna")).Db;
+        var before = annaDb.Get("ui.prefs");
+        annaDb.Set("ui.prefs", "{\"language\":\"en\"}");
+        try
+        {
+            var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Sprache", Account = true, Requesters = [Id("dora")], WaitDays = 5 });
+            var r = store.Ask(p.Id, Id("dora"));
+            Get<EmergencyService>().Asked(p, r);
+            var chat = Get<DmOffice.Chat.ChatStore>();
+            List<string> Texts(string login) => DmOffice.Chat.Pukki.RoomOf(chat, Id(login)) is { } room
+                ? chat.Messages(Id(login), room, limit: 50).Select(m => m.Text ?? "").ToList() : new();
+            Assert.Contains(Texts("anna"), t => t.Contains("has requested your emergency access “Sprache”") && t.Contains("the whole account"));
+            Assert.Contains(Texts("dora"), t => t.Contains("Deine Anfrage für den Notfallzugang „Sprache“"));
+            Assert.Contains("Thank you", EmergencyService.DenyFromChat(_fx.Factory.Services, Id("anna"), r.Id));
+            Assert.Contains(Texts("dora"), t => t.Contains("Alles gut, es gibt keinen Notfall") && t.Contains("„Sprache“"));
+            store.Delete(Id("anna"), p.Id);
+        }
+        finally { if (before != null) annaDb.Set("ui.prefs", before); else annaDb.Set("ui.prefs", "{}"); }
+    }
+
     private async Task<HttpClient> Browser(string login)
     {
         var b = _fx.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = true });
@@ -305,6 +330,24 @@ public class EmergencyTests : IClassFixture<SharedCalendarFixture>
             store.Revoke(r.Id, Id("anna"));
             store.Delete(Id("anna"), p.Id);
         }
+    }
+
+    [Fact]
+    public void Knoepfe_verschwinden_nach_der_Entscheidung()
+    {
+        var store = Get<EmergencyStore>();
+        var svc = Get<EmergencyService>();
+        var chat = Get<DmOffice.Chat.ChatStore>();
+        var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Knöpfe", HasText = true, Requesters = [Id("dora")], WaitDays = 5 });
+        var r = store.Ask(p.Id, Id("dora"));
+        svc.Asked(store.Package(p.Id)!, r);
+        bool Buttons() => DmOffice.Chat.Pukki.RoomOf(chat, Id("anna")) is { } room
+            && chat.Messages(Id("anna"), room, limit: 50).Any(m => m.Actions?.Any(a => a.Data == r.Id) == true);
+        Assert.True(Buttons());
+        // Entschieden (hier über die Einstellungen statt den Knopf): auch ältere Nachrichten verlieren die Knöpfe
+        svc.Denied(store.Package(p.Id)!, store.Deny(r.Id, Id("anna")));
+        Assert.False(Buttons());
+        store.Delete(Id("anna"), p.Id);
     }
 
     [Theory]

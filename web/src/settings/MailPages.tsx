@@ -77,7 +77,7 @@ export function PreviewPaneSettings() {
   return (
     <>
       <SectionTabs page="pane">
-      <Section title={t('Layout')} hint={t('Wie möchten Sie Ihr Vorschaufenster gestalten?')}>
+      <Section title={t('Layout')} hint={t('Wie möchtest du dein Vorschaufenster gestalten?')}>
         <div className={s.layouts}>
           {([['right', t('Rechts')], ['bottom', t('Unten')], ['off', t('Vollbildansicht')]] as const).map(([k, l]) => (
             <button key={k} className={s.layout} onClick={() => update({ readingPane: k })}>

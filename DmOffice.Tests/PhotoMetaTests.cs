@@ -247,3 +247,37 @@ public class PhotoMetaTests : IClassFixture<ChatFixture>
         Assert.Equal(151.2093, PhotoMeta.ParseAdobeGps("151,12,33.48E")!.Value, 4);
     }
 }
+
+/// <summary>TIFF-Scans ohne Exif-Unterverzeichnis: Aufnahmezeit aus „DateTime“ im ersten Verzeichnis.</summary>
+public class PhotoMetaTiffTests
+{
+    static byte[] Tiff(string dateTime)
+    {
+        var ms = new MemoryStream(); var w = new BinaryWriter(ms);
+        var dt = System.Text.Encoding.ASCII.GetBytes(dateTime + "\0");
+        var entries = new (ushort tag, ushort type, uint count, uint value)[]
+        {
+            (256, 3, 1, 1), (257, 3, 1, 1), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1),
+            (273, 4, 1, 0), (278, 3, 1, 1), (279, 4, 1, 1), (306, 2, (uint)dt.Length, 0),
+        };
+        var ifdSize = 2 + entries.Length * 12 + 4;
+        uint dtOff = (uint)(8 + ifdSize), pixOff = dtOff + (uint)dt.Length;
+        w.Write((byte)'I'); w.Write((byte)'I'); w.Write((ushort)42); w.Write(8u);
+        w.Write((ushort)entries.Length);
+        foreach (var e in entries)
+        {
+            w.Write(e.tag); w.Write(e.type); w.Write(e.count);
+            var v = e.tag == 273 ? pixOff : e.tag == 306 ? dtOff : e.value;
+            if (e.type == 3) { w.Write((ushort)v); w.Write((ushort)0); } else w.Write(v);
+        }
+        w.Write(0u); w.Write(dt); w.Write((byte)128);
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void Tiff_ohne_Exif_nimmt_DateTime_als_Aufnahmezeit()
+    {
+        var row = FileMeta.Read("scan.tif", new MemoryStream(Tiff("1987:07:14 10:30:00")), TimeZoneInfo.Utc)!;
+        Assert.Equal(new DateTimeOffset(1987, 7, 14, 10, 30, 0, TimeSpan.Zero).ToUnixTimeMilliseconds(), row.Taken);
+    }
+}

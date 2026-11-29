@@ -17,8 +17,29 @@ let cache: MailCategory[] | null = null
 let loading: Promise<MailCategory[]> | null = null
 const listeners = new Set<(c: MailCategory[]) => void>()
 
+// Mitgelieferte Kategorien (Server: Categories.Defaults und SmartInbox.BuiltIn) heißen auf dem Server deutsch. Solange der
+// Name unverändert ist, zeigt die Oberfläche ihn in ihrer Sprache und schreibt beim Speichern den deutschen Namen zurück.
+// Erkannt am Schlüssel; die lernenden zusätzlich an der Voreinstellung (falls der Schlüssel beim Anlegen schon vergeben war).
+const builtIn = (): [string, string | null, string, string][] => [
+  ['dm_wichtig', null, 'Wichtig', t('mailcat|Wichtig')], ['dm_rechnung', null, 'Rechnung', t('mailcat|Rechnung')],
+  ['dm_spaeter', null, 'Später', t('mailcat|Später')], ['dm_privat', null, 'Privat', t('mailcat|Privat')],
+  ['dm_arbeit', null, 'Arbeit', t('mailcat|Arbeit')], ['dm_familie', null, 'Familie', t('mailcat|Familie')],
+  ['dm_bestellungen', 'orders', 'Bestellungen & Rechnungen', t('Bestellungen & Rechnungen')], ['dm_reisen', 'travel', 'Reisen', t('Reisen')],
+  ['dm_vertraege', 'contracts', 'Verträge & Konten', t('Verträge & Konten')], ['dm_newsletter', 'newsletter', 'Newsletter', t('Newsletter')],
+  ['dm_sozial', 'social', 'Soziale Netzwerke', t('Soziale Netzwerke')], ['dm_benachrichtigungen', 'notify', 'Benachrichtigungen', t('Benachrichtigungen')],
+]
+const rename = (list: MailCategory[], from: 2 | 3, to: 2 | 3) => {
+  const b = builtIn()
+  return list.map(c => {
+    const m = b.find(x => (x[0] === c.key || x[1] != null && x[1] === c.preset) && x[from] === c.name)
+    return m ? { ...c, name: m[to] } : c
+  })
+}
+const shown = (list: MailCategory[]) => rename(list, 2, 3)
+const stored = (list: MailCategory[]) => rename(list, 3, 2)
+
 function load() {
-  loading ??= api.get<MailCategory[]>('/api/settings/categories').then(c => { cache = c; listeners.forEach(l => l(c)); return c })
+  loading ??= api.get<MailCategory[]>('/api/settings/categories').then(shown).then(c => { cache = c; listeners.forEach(l => l(c)); return c })
     .catch(() => { loading = null; return [] })
   return loading
 }
@@ -34,7 +55,7 @@ export const silenced = (cats: MailCategory[], keywords: string[] | undefined) =
 }
 
 export async function saveCategories(list: MailCategory[]) {
-  const saved = await api.put<MailCategory[]>('/api/settings/categories', list)
+  const saved = shown(await api.put<MailCategory[]>('/api/settings/categories', stored(list)))
   cache = saved
   listeners.forEach(l => l(saved))
   return saved

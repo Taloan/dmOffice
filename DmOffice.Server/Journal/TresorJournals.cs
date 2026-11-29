@@ -153,6 +153,15 @@ public static class TresorJournals
         return webp;
     }
 
+    /// <summary>Standbild eines Videos aus dem Browser: neu kodiert als kleines und großes Vorschaubild ablegen.</summary>
+    public static bool AcceptThumb(TresorDb db, MediaFile m, byte[] image)
+    {
+        if (image.Length > 8 * 1024 * 1024 || Thumbs.FromBytes(image, Thumbs.Small) is not { } small) return false;
+        db.Exec("UPDATE journal_media SET thumb_small = $s, thumb_large = $l WHERE path = $p",
+            ("$s", small), ("$l", Thumbs.FromBytes(image, Thumbs.Large) ?? small), ("$p", m.Path));
+        return true;
+    }
+
     /// <summary>Medien löschen, auf die kein Eintrag im Tresor mehr verweist.</summary>
     public static void Prune(TresorDb db, IEnumerable<string> paths)
     {

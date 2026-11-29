@@ -13,7 +13,7 @@ import { api, featureOn } from '../api'
 // import { api } from '../api'
 // [/feature:lenslib]
 import { useApp } from '../App'
-import { lang, t } from '../i18n'
+import { lang, t, tDetail } from '../i18n'
 import { PickPhotoDialog } from '../files/PickPhotoDialog'
 import { askConfirm, askText } from '../shell/context'
 import { FilterSelect } from '../shell/FilterSelect'
@@ -631,7 +631,7 @@ function ApplyDialog({ rule, rules, nameOf, focalText, onClose }: {
             <Text>{job?.total ? t('{a} von {b} Fotos', { a: n(job.done ?? 0), b: n(job.total) }) : t('Beginnt …')}</Text>
             <Text size={200}>{t('Läuft im Hintergrund weiter, auch wenn du dieses Fenster schließt oder die Seite verlässt. Den Stand zeigt die Aktivität.')}</Text>
           </>}
-          {phase === 'done' && <Text>{job?.error ?? job?.detail ?? t('Alle passenden Fotos haben die Objektivkorrektur schon.')}</Text>}
+          {phase === 'done' && <Text>{job?.error ?? (job?.detail && tDetail(job.detail)) ?? t('Alle passenden Fotos haben die Objektivkorrektur schon.')}</Text>}
         </div>}
       </DialogContent>
       <DialogActions>

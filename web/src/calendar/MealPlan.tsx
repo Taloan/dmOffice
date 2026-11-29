@@ -161,7 +161,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
   const menu = () => {
     const x = cm.ctx?.data
     if (!x) return null
-    const paste = clip && canWrite && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent="Strg+V" onClick={() => pasteInto(x.day, x.meal)}>{t('„{name}“ einfügen', { name: clip.ev.title || t('Termin') })}</MenuItem>
+    const paste = clip && canWrite && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteInto(x.day, x.meal)}>{t('„{name}“ einfügen', { name: clip.ev.title || t('Termin') })}</MenuItem>
     if (x.kind === 'cell') return <>
       {canWrite && <MenuItem icon={<Add20Regular />} onClick={() => setSlot({ day: x.day, meal: x.meal.key })}>{t('Eintragen')}</MenuItem>}
       {paste}
@@ -170,8 +170,8 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
     return <>
       <MenuItem icon={<Open20Regular />} onClick={() => setSlot({ day: x.day, meal: x.meal.key, ev: x.e })}>{t('Öffnen')}</MenuItem>
       <MenuDivider />
-      <MenuItem icon={<Copy20Regular />} secondaryContent="Strg+C" onClick={() => setEventClip(x.e, false)}>{t('Kopieren')}</MenuItem>
-      {w && <MenuItem icon={<Cut20Regular />} secondaryContent="Strg+X" onClick={() => setEventClip(x.e, true)}>{t('Ausschneiden')}</MenuItem>}
+      <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => setEventClip(x.e, false)}>{t('Kopieren')}</MenuItem>
+      {w && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => setEventClip(x.e, true)}>{t('Ausschneiden')}</MenuItem>}
       {paste}
       {w && <><MenuDivider /><MenuItem icon={<Delete20Regular />} onClick={() => removeEntry(x.e)}>{t('Löschen')}</MenuItem></>}
     </>

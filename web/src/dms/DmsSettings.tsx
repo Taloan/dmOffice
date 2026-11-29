@@ -491,8 +491,8 @@ function RoleInNameSetting() {
     <Section title={t('Rolle im Dateinamen')} hint={t('Das Dokument, das eine Rolle gerade innehat, trägt den Namen der Rolle in eckigen Klammern im Dateinamen. Das gilt für alle Ablageprofile, in der Dateiablage und im Tresor. Bekommt ein anderes Dokument die Rolle, verliert das bisherige den Zusatz.')} last>
       <RadioGroup value={at} disabled={busy} onChange={(_, d) => save(d.value)}>
         <Radio value="off" label={t('Nicht anzeigen')} />
-        <Radio value="start" label={t('Am Anfang, etwa „[Elster Zertifikat] 2026-09-29 Bescheinigung.pfx“')} />
-        <Radio value="end" label={t('Am Ende, etwa „2026-09-29 Bescheinigung [Elster Zertifikat].pfx“')} />
+        <Radio value="start" label={t('Am Anfang, etwa „[Steuerzertifikat] 2026-09-29 Bescheinigung.pfx“')} />
+        <Radio value="end" label={t('Am Ende, etwa „2026-09-29 Bescheinigung [Steuerzertifikat].pfx“')} />
       </RadioGroup>
     </Section>
   )

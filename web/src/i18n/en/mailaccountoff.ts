@@ -11,7 +11,7 @@ export const mailaccountoff: Record<string, string> = {
   "Catch-all läuft über dieses Konto und ruht.": "Catch-all runs through this account and is paused.",
   "Regeln: {count} betreffen dieses Konto und ruhen.": "Rules: {count} concern this account and are paused.",
   "Kalender, Kontakte und Aufgaben von Microsoft werden nicht abgeglichen.": "Calendars, contacts and tasks from Microsoft are not synced.",
-  "Wiedervorlage und Entfernen nach Zeit: {count} Einträge ruhen.": "Snooze and remove after time: {count} entries are paused.",
+  "Wiedervorlage und Entfernen nach Zeit: {count} Einträge ruhen.": "Snooze and timed removal: {count} entries are paused.",
   "DMS: Mailordner dieses Kontos als Quelle ruhen.": "DMS: mail folders of this account used as sources are paused.",
   "Dieses Mailkonto ist deaktiviert.": "This mail account is disabled.",
   "Dieses Mailkonto ist deaktiviert. Aktivieren lässt es sich unter Einstellungen › E-Mail › E-Mail-Konten.": "This mail account is disabled. You can enable it under Settings › Email › Email accounts.",

@@ -2,7 +2,7 @@ import { Button, Link, Popover, PopoverSurface, PopoverTrigger, ProgressBar, Spi
 import { CheckmarkCircle16Regular, ErrorCircle16Regular, Pulse20Regular, Clock16Regular, Circle16Regular, PauseCircle16Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn, fmtSize } from '../api'
-import { locale, t, tError } from '../i18n'
+import { locale, t, tDetail, tError } from '../i18n'
 import { usePoll } from './hooks'
 
 export interface ActivityItem {
@@ -111,11 +111,11 @@ function nameOf(id: string): string {
 /** Ein Satz zum Zustand: was gerade geschieht, was noch ansteht, wann es zuletzt lief. */
 function describe(i: ActivityItem): string {
   const parts: string[] = []
-  if (i.hold === 'paused') parts.push(i.state === 'running' ? t('hält an') : t('angehalten'))
+  if (i.hold === 'paused') parts.push(i.state === 'running' ? t('hält an') : t('job|angehalten'))
   else if (i.hold === 'skipped') parts.push(t('übersprungen bis {when}', { when: new Date(i.holdUntil!).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) }))
   else if (i.state === 'running') parts.push(t('läuft'))
   else if (i.state === 'waiting') parts.push(t('wartet'))
-  if (i.detail) parts.push(i.detail)
+  if (i.detail) parts.push(tDetail(i.detail))
   // Übertragen zählt Bytes - als Größe zeigen (190,0 MB von 3,1 GB), sonst Anzahl
   const amount = (x: number) => (i.id === 'files-transfer' || i.id === 'gallery-save' ? fmtSize(x) : n(x))
   if (i.total != null && i.done != null) parts.push(t('{done} von {total}', { done: amount(i.done), total: amount(i.total) }))
@@ -175,7 +175,7 @@ function Row({ item, onChanged }: { item: ActivityItem; onChanged?: () => void }
         <span className={s.name}>{nameOf(item.id)}</span>
         <span className={s.sub}>{describe(item)}</span>
         {bar != null && <ProgressBar value={bar} thickness="medium" />}
-        {item.error && <span className={s.err}>{tError(item.error)}</span>}
+        {item.error && <span className={s.err}>{tDetail(tError(item.error))}</span>}
         <Controls item={item} onDone={() => { onChanged?.(); window.dispatchEvent(new Event('dmoffice:activity')) }} />
         {/* [feature:photoexport] */}
         {item.link != null && item.state !== 'running' && <Link href={'#/files/' + item.link.split('/').filter(Boolean).map(encodeURIComponent).join('/')}>{t('Zielordner öffnen')}</Link>}

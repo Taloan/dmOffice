@@ -112,7 +112,7 @@ public static class EmergencyPage
         var r = store.RequestsOf(p.Id).FirstOrDefault(x => x.Requester == me);
         var b = new StringBuilder($"<h1>{E(T(l, "Notfallzugang", "Emergency access"))}: {E(p.Name)}</h1>");
         b.Append($"<p>{E(T(l, $"Hallo {hit.Contact.Name}, {owner} hat dich als Berechtigten für dieses Notfallpaket eingetragen. Im Notfall erhältst du Zugriff auf {svc.Content(p)}.",
-            $"Hello {hit.Contact.Name}, {owner} has named you as authorized for this emergency package. In an emergency you get access to: {svc.Content(p)}."))}</p>");
+            $"Hello {hit.Contact.Name}, {owner} has named you as authorized for this emergency package. In an emergency you get access to: {svc.ContentEn(p)}."))}</p>");
         if (error != null) b.Append($"<p class=\"err\" role=\"alert\">{E(error)}</p>");
 
         if (hit.Contact.UserId != null && r?.State == EmergencyRequest.Granted)
@@ -199,7 +199,7 @@ public static class EmergencyPage
         {
             var (hit, error) = Resolve(http, token);
             if (hit == null) return error!;
-            if (!SameOrigin(http)) return Message(hit.Lang, "Anfrage abgelehnt.", 403);
+            if (!SameOrigin(http)) return Message(hit.Lang, T(hit.Lang, "Anfrage abgelehnt.", "Request rejected."), 403);
             if (await FormOf(http, ct) is not { } form) return Show(http, hit, status: 400);
             var store = http.RequestServices.GetRequiredService<EmergencyStore>();
             if (hit.Package.PublicKey == null) return Show(http, hit, status: 400);
@@ -217,7 +217,7 @@ public static class EmergencyPage
         {
             var (hit, error) = Resolve(http, token);
             if (hit == null) return error!;
-            if (!SameOrigin(http)) return Message(hit.Lang, "Anfrage abgelehnt.", 403);
+            if (!SameOrigin(http)) return Message(hit.Lang, T(hit.Lang, "Anfrage abgelehnt.", "Request rejected."), 403);
             var store = http.RequestServices.GetRequiredService<EmergencyStore>();
             var me = Requester(hit.Contact);
             if (store.RequestsOf(hit.Package.Id).FirstOrDefault(x => x.Requester == me && x.State == EmergencyRequest.Open) is { } r)
@@ -229,7 +229,7 @@ public static class EmergencyPage
         {
             var (hit, error) = Resolve(http, token);
             if (hit == null) return error!;
-            if (!SameOrigin(http)) return Message(hit.Lang, "Anfrage abgelehnt.", 403);
+            if (!SameOrigin(http)) return Message(hit.Lang, T(hit.Lang, "Anfrage abgelehnt.", "Request rejected."), 403);
             if (await FormOf(http, ct) is not { } form) return Show(http, hit, status: 400);
             var pw = form["password"].ToString();
             if (pw != form["password2"].ToString())

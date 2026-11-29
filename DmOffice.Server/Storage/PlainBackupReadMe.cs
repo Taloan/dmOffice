@@ -45,7 +45,7 @@ public static class PlainBackupReadMe
             Öffnen:
               .ics → Kalenderprogramm (Outlook, Thunderbird, Google Kalender, Apple Kalender)
               .vcf → Adressbuch (Kontakte-App, Outlook, Thunderbird)
-              .md  → Texteditor oder Markdown-Programm (z. B. Obsidian)
+              .md  → Texteditor oder Markdown-Programm
               .csv → Tabellenkalkulation (Excel, LibreOffice); Trennzeichen Semikolon
               .json → Texteditor
 

@@ -31,7 +31,7 @@ export const catchalldomains: Record<string, string> = {
   'Letzte': 'Last',
   'Häufigste Absender gibt es für angelegte Aliase.': 'Most frequent senders are shown for set-up aliases.',
   'Domain eintragen': 'Add domain',
-  'Entfernen nach Zeit': 'Remove after time',
+  'Entfernen nach Zeit': 'Timed removal',
   '{n} Aliase': '{n} aliases',
   'Absender eintippen …': 'Type sender …',
   'Mailkonten': 'Mail accounts',

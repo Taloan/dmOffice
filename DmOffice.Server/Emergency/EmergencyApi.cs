@@ -155,13 +155,13 @@ public static class EmergencyApi
             });
             var forMe = store.RequestableBy(me).Select(p => new
             {
-                p.Id, p.Name, ownerName = svc.Name(p.Owner), p.WaitDays, content = svc.Content(p), p.Account,
+                p.Id, p.Name, ownerName = svc.Name(p.Owner), p.WaitDays, content = svc.Content(p), parts = svc.ContentParts(p), p.Account,
                 sealedContent = p.PublicKey != null && (p.HasText || p.Files.Count > 0), hasKey = p.PublicKey != null,
                 request = store.RequestsOf(p.Id).Where(r => r.Requester == me).Select(Req).FirstOrDefault(),
             });
             var toDecide = store.ToDecide(me).Select(r => store.Package(r.Package) is { } p ? new
             {
-                r.Id, packageName = p.Name, ownerName = svc.Name(p.Owner), own = p.Owner == me, requesterName = svc.Name(r.Requester), r.Due, content = svc.Content(p),
+                r.Id, packageName = p.Name, ownerName = svc.Name(p.Owner), own = p.Owner == me, requesterName = svc.Name(r.Requester), r.Due, content = svc.Content(p), parts = svc.ContentParts(p),
             } : null).Where(x => x != null);
             // Mailkonto: nur für Hinweise an Benutzer ohne Konto
             return new { mine, forMe, toDecide, canMail = EmergencyMail.CanSend(space) };
@@ -313,7 +313,7 @@ public static class EmergencyApi
             var r = store.RequestsOf(id).FirstOrDefault(x => x.Requester == me);
             return Results.Ok(new
             {
-                p.Id, p.Name, ownerName = svc.Name(p.Owner), p.WaitDays, content = svc.Content(p), p.Account, hasKey = p.PublicKey != null,
+                p.Id, p.Name, ownerName = svc.Name(p.Owner), p.WaitDays, content = svc.Content(p), parts = svc.ContentParts(p), p.Account, hasKey = p.PublicKey != null,
                 request = r == null ? null : new { r.Id, r.State, r.Created, r.Due, r.Decided, decidedByName = r.DecidedBy == null ? null : svc.Name(r.DecidedBy) },
             });
         });
@@ -337,9 +337,10 @@ public static class EmergencyApi
             return Results.Ok();
         });
 
-        api.MapPost("/requests/{id}/withdraw", (string id, HttpContext http, EmergencyStore store) =>
+        api.MapPost("/requests/{id}/withdraw", (string id, HttpContext http, EmergencyStore store, EmergencyService svc) =>
         {
             store.Withdraw(id, http.Space().User.Id);
+            svc.ClearSettled();
             return Results.Ok();
         });
 

@@ -121,6 +121,13 @@ public class DmsTests
         Assert.Equal(FileStore.Parent(vorher), FileStore.Parent(nachher));
         Assert.EndsWith("/Zertifikat 2026.txt", nachher);
         Assert.StartsWith("[Elster Zertifikat] ", Path.GetFileName(D.Get(space.Db, dritt.Id).Path!));
+
+        // Rolle umbenannt: der alte Name verschwindet aus dem Dateinamen, der neue steht dort
+        D.Update(space.Db, role.Id, "Steuerzertifikat", null, null, null, null, false);
+        DmsImport.RolesRenamed(space, host, ["Elster Zertifikat"], null);
+        Assert.StartsWith("[Steuerzertifikat] ", Path.GetFileName(D.Get(space.Db, dritt.Id).Path!));
+        Assert.DoesNotContain("Elster", D.Get(space.Db, dritt.Id).Path!);
+        Assert.Contains("Elster Zertifikat", DmsImport.Settings(space.Db).FormerRoles);
     }
 
     private static async Task<DmsDoc> Import(UserSpace space, DmsHost host, string name, string text, DmsImport.Info? info = null)

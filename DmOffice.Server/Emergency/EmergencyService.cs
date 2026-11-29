@@ -19,6 +19,7 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
         // Release-Liste: in dieser Version nicht freigeschaltet - nichts im Hintergrund
         if (!DmOffice.Core.Features.On(DmOffice.Core.Features.Emergency)) return;
         try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { return; }
+        ClearSettled();
         while (!ct.IsCancellationRequested)
         {
             try { Tick(DateTime.UtcNow); }
@@ -56,28 +57,40 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
     {
         Remind(p, r, first: true);
         store.Reminded(r.Id);
-        Tell(r.Requester, $"Deine Anfrage für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist eingegangen. Wenn bis {When(r.Requester, r.Due)} "
-            + "niemand bestätigt, dass kein Notfall vorliegt, bekommst du Zugriff – "
-            + (IsContact(r.Requester) ? "den Stand kannst du jederzeit über deinen Link sehen." : "ich sage dir Bescheid."));
+        Tell(r.Requester, En(r.Requester)
+            ? $"Your request for the emergency access “{p.Name}” from {Name(p.Owner)} has been received. If nobody confirms by {When(r.Requester, r.Due)} "
+                + "that there is no emergency, you get access – I'll let you know."
+            : $"Deine Anfrage für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist eingegangen. Wenn bis {When(r.Requester, r.Due)} "
+                + "niemand bestätigt, dass kein Notfall vorliegt, bekommst du Zugriff – "
+                + (IsContact(r.Requester) ? "den Stand kannst du jederzeit über deinen Link sehen." : "ich sage dir Bescheid."));
     }
 
     private void Remind(EmergencyPackage p, EmergencyRequest r, bool first)
     {
         foreach (var v in store.Vetoers(p).Where(v => v != r.Requester))
         {
-            var whose = v == p.Owner ? "deinen Notfallzugang" : $"den Notfallzugang von {Name(p.Owner)}";
-            var text = (first ? "⚠️ " : "⚠️ Erinnerung: ") + $"{Name(r.Requester)} hat {whose} „{p.Name}“ angefordert. "
-                + $"Wenn niemand bis {When(v, r.Due)} bestätigt, dass kein Notfall vorliegt, bekommt {Name(r.Requester)} Zugriff auf {Content(p)}.";
-            Tell(v, text, [new ChatAction(DenyKey, "Kein Notfall", r.Id)]);
+            var en = En(v);
+            var whose = en ? (v == p.Owner ? "your emergency access" : $"the emergency access of {Name(p.Owner)}")
+                : v == p.Owner ? "deinen Notfallzugang" : $"den Notfallzugang von {Name(p.Owner)}";
+            var text = en
+                ? (first ? "⚠️ " : "⚠️ Reminder: ") + $"{Name(r.Requester)} has requested {whose} “{p.Name}”. "
+                    + $"If nobody confirms by {When(v, r.Due)} that there is no emergency, {Name(r.Requester)} gets access to {ContentEn(p)}."
+                : (first ? "⚠️ " : "⚠️ Erinnerung: ") + $"{Name(r.Requester)} hat {whose} „{p.Name}“ angefordert. "
+                    + $"Wenn niemand bis {When(v, r.Due)} bestätigt, dass kein Notfall vorliegt, bekommt {Name(r.Requester)} Zugriff auf {Content(p)}.";
+            var actions = new List<ChatAction> { new(DenyKey, en ? "No emergency" : "Kein Notfall", r.Id) };
+            Tell(v, text, actions);
         }
     }
 
     public void Denied(EmergencyPackage p, EmergencyRequest r)
     {
         var by = Name(r.DecidedBy ?? p.Owner);
-        Tell(r.Requester, $"Alles gut, es gibt keinen Notfall – {by} hat das für „{p.Name}“ bestätigt.");
+        Tell(r.Requester, En(r.Requester) ? $"All good, there is no emergency – {by} has confirmed this for “{p.Name}”."
+            : $"Alles gut, es gibt keinen Notfall – {by} hat das für „{p.Name}“ bestätigt.");
         foreach (var v in store.Vetoers(p).Where(v => v != r.Requester && v != r.DecidedBy))
-            Tell(v, $"{by} hat bestätigt, dass kein Notfall vorliegt – die Anfrage von {Name(r.Requester)} für „{p.Name}“ ist erledigt.");
+            Tell(v, En(v) ? $"{by} has confirmed that there is no emergency – the request from {Name(r.Requester)} for “{p.Name}” is settled."
+                : $"{by} hat bestätigt, dass kein Notfall vorliegt – die Anfrage von {Name(r.Requester)} für „{p.Name}“ ist erledigt.");
+        ClearSettled();
     }
 
     private void Granted(EmergencyPackage p, EmergencyRequest r)
@@ -92,24 +105,54 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
             Mail(pc.Package, pc.Contact, $"Die Frist für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist abgelaufen, ohne dass jemand widersprochen hat. "
                 + $"Du hast jetzt Zugriff auf {Content(p)}.\n\nDafür hat dmOffice ein Konto für dich angelegt, Anmeldename: {u.Login}. "
                 + "Über deinen Link kannst du mit dem Notfallcode dein Passwort festlegen und dich danach anmelden.");
-        Tell(r.Requester, $"Die Frist für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist abgelaufen, ohne dass jemand widersprochen hat. "
+        var why = $"Die Frist für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist abgelaufen, ohne dass jemand widersprochen hat.";
+        if (En(r.Requester))
+        {
+            var howEn = new List<string>();
+            if (p.Folders.Count > 0) howEn.Add("the folders are in File storage under “Shared with me”");
+            if (p.HasText || p.Files.Count > 0) howEn.Add("open the emergency text and files with the emergency code under Settings → Emergency access");
+            if (p.Account) howEn.Add("open the account under Settings → Emergency access");
+            if (r.MadeAdmin) howEn.Add("you now have admin rights");
+            Tell(r.Requester, $"The waiting period for the emergency access “{p.Name}” from {Name(p.Owner)} has ended without anyone objecting. "
+                + $"You now have access to {ContentEn(p)}" + (howEn.Count > 0 ? " – " + string.Join("; ", howEn) : "") + ".");
+        }
+        else Tell(r.Requester, why + " "
             + $"Du hast jetzt Zugriff auf {Content(p)}" + (how.Count > 0 ? " – " + string.Join("; ", how) : "") + ".");
         foreach (var v in store.Vetoers(p).Where(v => v != r.Requester))
-            Tell(v, $"Die Frist ist abgelaufen: {Name(r.Requester)} hat jetzt Zugriff auf „{p.Name}“ ({Content(p)}). "
-                + "Zurücknehmen geht unter Einstellungen → Notfallzugang.");
+            Tell(v, En(v)
+                ? $"The waiting period has ended: {Name(r.Requester)} now has access to “{p.Name}” ({ContentEn(p)}). "
+                    + "The access can be ended under Settings → Emergency access."
+                : $"Die Frist ist abgelaufen: {Name(r.Requester)} hat jetzt Zugriff auf „{p.Name}“ ({Content(p)}). "
+                    + "Beenden lässt sich der Zugriff unter Einstellungen → Notfallzugang.");
+        ClearSettled();
+    }
+
+    /// <summary>
+    /// Knopf „Kein Notfall“ aus Pukkis Nachrichten nehmen, sobald über die Anfrage entschieden ist
+    /// (auch in älteren Erinnerungen); das Ergebnis steht in Pukkis nächster Nachricht.
+    /// </summary>
+    public void ClearSettled()
+    {
+        try
+        {
+            services.GetRequiredService<ChatStore>().ClearActions("\"emergency-", a => a.Key == DenyKey
+                && store.Request(a.Data ?? "")?.State != EmergencyRequest.Open);
+        }
+        catch (Exception e) { log.LogWarning(e, "Notfallzugang: Knöpfe entschiedener Anfragen nicht entfernt"); }
     }
 
     public void Revoked(EmergencyPackage p, EmergencyRequest r)
     {
         var text = $"{Name(r.DecidedBy ?? p.Owner)} hat den Notfallzugang „{p.Name}“ zurückgenommen.";
-        Tell(r.Requester, text);
+        Tell(r.Requester, En(r.Requester) ? $"{Name(r.DecidedBy ?? p.Owner)} has withdrawn the emergency access “{p.Name}”." : text);
         if (store.ContactByUser(r.Requester) is { } pc) Mail(pc.Package, pc.Contact, text);
     }
 
     public void Entered(EmergencyPackage p, EmergencyRequest r)
     {
         foreach (var v in store.Vetoers(p).Where(v => v != r.Requester))
-            Tell(v, $"{Name(r.Requester)} hat über den Notfallzugang „{p.Name}“ das Konto von {(v == p.Owner ? "dir" : Name(p.Owner))} geöffnet.");
+            Tell(v, En(v) ? $"{Name(r.Requester)} has opened {(v == p.Owner ? "your account" : $"the account of {Name(p.Owner)}")} via the emergency access “{p.Name}”."
+                : $"{Name(r.Requester)} hat über den Notfallzugang „{p.Name}“ das Konto von {(v == p.Owner ? "dir" : Name(p.Owner))} geöffnet.");
     }
 
     /// <summary>Knopf „Kein Notfall“ unter Pukkis Nachricht.</summary>
@@ -120,7 +163,7 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
         {
             var r = store.Deny(requestId, user);
             if (store.Package(r.Package) is { } p) services.GetRequiredService<EmergencyService>().Denied(p, r);
-            return "Danke – ich habe Bescheid gegeben, dass kein Notfall vorliegt.";
+            return English(services, user) ? "Thank you – I have let everyone know that there is no emergency." : "Danke – ich habe Bescheid gegeben, dass kein Notfall vorliegt.";
         }
         catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or UnauthorizedAccessException) { return e.Message; }
     }
@@ -144,6 +187,43 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
         return parts.Count == 0 ? "nichts" : List(parts);
     }
 
+    /// <summary>Was das Paket gewährt, als Teile für die Oberfläche (dort in der Sprache des Benutzers zusammengesetzt):
+    /// folders (names), text, files (count), account, admin.</summary>
+    public List<object> ContentParts(EmergencyPackage p)
+    {
+        var parts = new List<object>();
+        if (p.Folders.Count > 0)
+        {
+            var db = services.GetRequiredService<Spaces>().Get(p.Owner).Db;
+            parts.Add(new { kind = "folders", names = p.Folders.Select(f => FileStore.ById(db, f)?.Name).Where(n => !string.IsNullOrEmpty(n)).ToList() });
+        }
+        if (p.HasText) parts.Add(new { kind = "text" });
+        if (p.Files.Count > 0) parts.Add(new { kind = "files", count = p.Files.Count });
+        if (p.Account) parts.Add(new { kind = "account" });
+        if (p.Admin) parts.Add(new { kind = "admin" });
+        return parts;
+    }
+
+    /// <summary>Wie <see cref="Content(EmergencyPackage)"/>, englisch - für die Seite des Notfallzugangs.</summary>
+    public string ContentEn(EmergencyPackage p)
+    {
+        var parts = new List<string>();
+        if (p.Folders.Count > 0)
+        {
+            var db = services.GetRequiredService<Spaces>().Get(p.Owner).Db;
+            var names = p.Folders.Select(f => FileStore.ById(db, f)?.Name).Where(n => !string.IsNullOrEmpty(n)).Select(n => $"“{n}”").ToList();
+            parts.Add((names.Count == 1 ? "the folder " : "the folders ") + ListEn(names) + " (read)");
+        }
+        if (p.HasText) parts.Add("the emergency text");
+        if (p.Files.Count > 0) parts.Add(p.Files.Count == 1 ? "one file" : $"{p.Files.Count} files");
+        if (p.Account) parts.Add("the whole account");
+        if (p.Admin) parts.Add("administration rights");
+        return parts.Count == 0 ? "nothing" : ListEn(parts);
+    }
+
+    static string ListEn(IReadOnlyList<string> x) =>
+        x.Count <= 1 ? string.Join("", x) : string.Join(", ", x.Take(x.Count - 1)) + " and " + x[^1];
+
     /// <summary>Aufzählung mit „und“ vor dem letzten Teil: „a, b und c“.</summary>
     static string List(IReadOnlyList<string> x) =>
         x.Count <= 1 ? string.Join("", x) : string.Join(", ", x.Take(x.Count - 1)) + " und " + x[^1];
@@ -154,10 +234,23 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
 
     private string When(string user, DateTime utc)
     {
+        var en = En(user);
+        var culture = en ? CultureInfo.GetCultureInfo("en-GB") : CultureInfo.InvariantCulture;
+        var format = en ? "d MMMM yyyy, HH:mm" : "dd.MM.yyyy, HH:mm";
         // Person ohne Konto: Zeitzone des Besitzers
         if (IsContact(user) && store.Contact(user) is { } c) user = c.Package.Owner;
-        try { return TimeZoneInfo.ConvertTimeFromUtc(utc, services.GetRequiredService<Spaces>().Get(user).Zone).ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture) + " Uhr"; }
-        catch (Exception) { return utc.ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture) + " UTC"; }
+        try { return TimeZoneInfo.ConvertTimeFromUtc(utc, services.GetRequiredService<Spaces>().Get(user).Zone).ToString(format, culture) + (en ? "" : " Uhr"); }
+        catch (Exception) { return utc.ToString(format, culture) + " UTC"; }
+    }
+
+    /// <summary>Hat der Empfänger eine englische Oberfläche? Wie bei Pukki: die Spracheinstellung des Kontos. Personen ohne Konto
+    /// bekommen Mails, die bleiben deutsch.</summary>
+    private bool En(string user) => !IsContact(user) && English(services, user);
+
+    private static bool English(IServiceProvider services, string user)
+    {
+        try { return Pukki.WantsEnglish(services.GetRequiredService<Spaces>().Get(user)); }
+        catch (Exception) { return false; }
     }
 
     private static bool IsContact(string id) => id.StartsWith(EmergencyStore.ContactPrefix, StringComparison.Ordinal);

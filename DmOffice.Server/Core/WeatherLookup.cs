@@ -15,7 +15,7 @@ public static class WeatherLookup
     /// Mit Uhrzeit (Ortszeit des Eintrags, 7 bis 20 Uhr) das Wetter dieser Stunde: „sonnig, 16 °C (Tag 18 / 5 °C)“ - abends und
     /// nachts geschrieben gilt der Tag. Null: nichts zu bekommen.
     /// </summary>
-    public static async Task<string?> Weather(HttpClient http, double lat, double lon, DateOnly day, CancellationToken ct, int? hour = null)
+    public static async Task<string?> Weather(HttpClient http, double lat, double lon, DateOnly day, CancellationToken ct, int? hour = null, bool en = false)
     {
         if (hour is not (>= 7 and <= 20)) hour = null;
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -36,8 +36,8 @@ public static class WeatherLookup
             var min = Num("temperature_2m_min");
             if (max == null && code == null) return null;
             var temp = max != null && min != null ? $"{Math.Round(max.Value):0} / {Math.Round(min.Value):0} °C" : max != null ? $"{Math.Round(max.Value):0} °C" : null;
-            if (at?.Temp is double now) temp = $"{Math.Round(now):0} °C" + (temp != null ? $" (Tag {temp})" : "");
-            return string.Join(", ", new[] { code is double c ? Describe((int)c) : null, temp }.Where(x => x != null));
+            if (at?.Temp is double now) temp = $"{Math.Round(now):0} °C" + (temp != null ? $" ({(en ? "day" : "Tag")} {temp})" : "");
+            return string.Join(", ", new[] { code is double c ? Describe((int)c, en) : null, temp }.Where(x => x != null));
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException or TaskCanceledException or InvalidOperationException) { return null; }
     }
@@ -68,6 +68,22 @@ public static class WeatherLookup
         }
         return null;
     }
+
+    /// <summary>WMO-Wettercode in Worten, mit en auf Englisch.</summary>
+    public static string Describe(int code, bool en) => en ? code switch
+    {
+        0 => "sunny",
+        1 or 2 => "fair",
+        3 => "overcast",
+        45 or 48 => "fog",
+        >= 51 and <= 57 => "drizzle",
+        >= 61 and <= 67 => "rain",
+        >= 71 and <= 77 => "snow",
+        >= 80 and <= 82 => "rain showers",
+        85 or 86 => "snow showers",
+        >= 95 => "thunderstorm",
+        _ => "changeable",
+    } : Describe(code);
 
     /// <summary>WMO-Wettercode in Worten.</summary>
     public static string Describe(int code) => code switch

@@ -8,6 +8,9 @@ public sealed class SubfolderDriver(IStorageDriver inner, string root) : IStorag
 {
     public int Parallel => inner.Parallel;
 
+    /// <summary>Der Speicher, in dem der Unterordner liegt</summary>
+    public IStorageDriver Inner => inner;
+
     private readonly string _root = StoragePath.Clean(root);
 
     private string Full(string path) => StoragePath.Join(_root, StoragePath.Clean(path));

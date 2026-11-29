@@ -56,7 +56,7 @@ export function remindText(r: RemindRule, allDay: boolean, lists?: Collection[])
       : m % 10080 === 0 ? (m === 10080 ? t('1 Woche vorher') : t('{n} Wochen vorher', { n: m / 10080 }))
       : m % 1440 === 0 ? (m === 1440 ? t('1 Tag vorher') : t('{n} Tage vorher', { n: m / 1440 }))
       : m % 60 === 0 ? (m === 60 ? t('1 Stunde vorher') : t('{n} Stunden vorher', { n: m / 60 }))
-      : t('{n} Minuten vorher', { n: m })
+      : m === 1 ? t('1 Minute vorher') : t('{n} Minuten vorher', { n: m })
   }
   if (r.list != null) {
     const name = lists?.find(l => l.id === r.list)?.name ?? '?'
@@ -78,13 +78,16 @@ function Row({ rule, onChange, onRemove, allDay, taskLists }: {
 }) {
   const s = useStyles()
   const [unit, setUnit] = useState<Unit>(() => unitOf(rule, allDay))
-  const units: [Unit, string][] = [
-    ...(allDay !== false ? [['at', t('Tage vorher um')] as [Unit, string]] : []),
-    ['min', t('Minuten vorher')], ['hour', t('Stunden vorher')], ['day', t('Tage vorher')], ['week', t('Wochen vorher')],
-  ]
   const set = (minutes: number, u: Unit = unit) => onChange({ ...rule, minutes: Math.max(-1440, Math.min(MAX_REMIND, minutes)), at: u === 'at' })
   const dt = toDayTime(rule.minutes)
   const amount = unit === 'at' ? dt.days : Math.round(rule.minutes / factor[unit])
+  // Einheit in Einzahl, wenn die Anzahl 1 ist („1 Stunde vorher“)
+  const one = amount === 1
+  const units: [Unit, string][] = [
+    ...(allDay !== false ? [['at', one ? t('Tag vorher um') : t('Tage vorher um')] as [Unit, string]] : []),
+    ['min', one ? t('Minute vorher') : t('Minuten vorher')], ['hour', one ? t('Stunde vorher') : t('Stunden vorher')],
+    ['day', one ? t('Tag vorher') : t('Tage vorher')], ['week', one ? t('Woche vorher') : t('Wochen vorher')],
+  ]
   const changeUnit = (u: Unit) => {
     setUnit(u)
     if (u === 'at') set(fromDayTime(Math.max(1, Math.ceil(Math.max(rule.minutes, 0) / 1440)), '18:00'), u)

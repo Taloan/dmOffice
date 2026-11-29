@@ -8,7 +8,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
-import { lang, t } from '../i18n'
+import { lang, t, tDetail } from '../i18n'
 import { askConfirm, askText } from '../shell/context'
 import { FilterSelect, type FilterItem } from '../shell/FilterSelect'
 import { RibbonActions, RibbonButton, RibbonDivider, RibbonViewActions } from '../shell/Ribbon'
@@ -129,7 +129,7 @@ function ImportDialog({ file, running, onClose, onChanged }: { file: File | null
             {failedText && <Text size={200}>{failedText}</Text>}
             <Text size={200}>{t('Läuft im Hintergrund weiter, auch wenn du dieses Fenster schließt. Den Stand zeigt die Aktivität.')}</Text>
           </>}
-          {phase === 'done' && <Text>{job?.error ?? job?.detail ?? t('Fertig.')}</Text>}
+          {phase === 'done' && <Text>{job?.error ?? (job?.detail && tDetail(job.detail)) ?? t('Fertig.')}</Text>}
           {phase === 'done' && job?.report && job.report.length > 0 && <details>
             <summary>{t('Nicht lesbare Dateien ({n})', { n: job.report.length })}</summary>
             <div style={{ maxHeight: 200, overflow: 'auto', fontSize: 12 }}>{job.report.map(r => <div key={r}>{r}</div>)}</div>

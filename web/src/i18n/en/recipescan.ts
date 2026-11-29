@@ -12,7 +12,7 @@ export const recipescan: Record<string, string> = {
   'Dieses Rezept entfernen': 'Remove this recipe',
   '{n} Rezepte anlegen': 'Create {n} recipes',
   'Mit KI erkennen': 'Recognize with AI',
-  'z. B. 4 Portionen': 'e.g. 4 Portionen',
+  'z. B. 4 Portionen': 'e.g. 4 servings',
   'Koch-/Backzeit': 'Cooking/baking time',
   'Gesamtzeit': 'Total time',
   'Kalorien je Portion': 'Calories per serving',

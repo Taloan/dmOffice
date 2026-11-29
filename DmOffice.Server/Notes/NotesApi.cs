@@ -23,7 +23,8 @@ public static class NotesApi
     public record DatabaseBody(string Folder);
     public record ShareBody(List<string> Members, List<string>? ReadOnly, List<string>? ShowOnly = null);
     public record RecipeIds(List<string> Ids);
-    public record RecipeLink(string Url, string? Folder);
+    /// <summary>Lang: Sprache der Oberfläche („en“: Überschriften der Rezept-Notiz auf Englisch).</summary>
+    public record RecipeLink(string Url, string? Folder, string? Lang = null);
     public record RecipeScanSettings(bool Ai);
 
     public static void Map(WebApplication app)
@@ -313,7 +314,7 @@ public static class NotesApi
             if (scope.IsShared) scope.Writable();
             try
             {
-                var id = await RecipeImport.ImportAsync(scope.Space, scope.Db, body.Url, folder, ct);
+                var id = await RecipeImport.ImportAsync(scope.Space, scope.Db, body.Url, folder, ct, body.Lang == "en");
                 sync.Kick(scope.Space.User.Id, TimeSpan.FromSeconds(10));
                 return Results.Ok(new { id = scope.Wire(id) });
             }
@@ -420,7 +421,7 @@ public static class NotesApi
             }
             byte[]? image = form.Files.GetFile("image") is { Length: > 0 and <= RecipeScan.MaxPageBytes } img ? await Read(img) : null;
             if (image != null) VirusScan.CheckBytes(image, scope.Space.User.Id, "Notizen/Rezept-Scan");
-            var id = await RecipeScan.SaveAsync(scope.Space, scope.Db, scope.Vault, draft, folder, image, ct);
+            var id = await RecipeScan.SaveAsync(scope.Space, scope.Db, scope.Vault, draft, folder, image, ct, form["lang"].ToString() == "en");
             sync.Kick(scope.Space.User.Id, TimeSpan.FromSeconds(10));
             return Results.Ok(new { id = scope.Wire(id) });
         }).DisableAntiforgery();

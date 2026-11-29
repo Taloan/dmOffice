@@ -737,7 +737,7 @@ public static class RecipeScan
     }
 
     /// <summary>Notiz anlegen: Titelbild (verkleinert) oben, Tag „recipe“. Die Seiten selbst bleiben nicht. Gibt die Nummer der Notiz zurück.</summary>
-    public static async Task<long> SaveAsync(UserSpace space, NotesDb db, string? vault, Draft draft, string? folder, byte[]? image, CancellationToken ct)
+    public static async Task<long> SaveAsync(UserSpace space, NotesDb db, string? vault, Draft draft, string? folder, byte[]? image, CancellationToken ct, bool en = false)
     {
         string? blob = null;
         if (image != null && Jpeg(image, 1600, 85) is { } img)
@@ -745,7 +745,7 @@ public static class RecipeScan
             blob = await NotesSync.BlobNameAsync(space, img, ct, vault);
             db.PutBlob(blob, img);
         }
-        var (html, plain) = RecipeImport.ToNote(ToRecipe(draft), blob);
+        var (html, plain) = RecipeImport.ToNote(ToRecipe(draft), blob, en);
         var id = db.CreateNote(folder);
         db.SaveNote(id, html, plain);
         db.SetTags(id, [Recipes.Tag]);

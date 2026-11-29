@@ -253,7 +253,7 @@ function EditProfile({ data, profile, onClose }: { data: Data; profile: Profile 
                 <SpinButton style={{ width: 90 }} min={5} max={1440} value={f.every} onChange={(_, d) => set({ every: d.value ?? (Number(d.displayValue) || f.every) })} />
                 <Text>{t('Minuten auf neue Dateien prüfen')}</Text>
               </div>}
-              <Text size={200} className={s.muted}>{t('Ordner der eigenen Ablage werden sofort geprüft, sobald dort eine Datei fertig gespeichert ist. Externe Ordner werden im eingestellten Abstand geprüft.')}</Text>
+              <Text size={200} className={s.muted}>{t('Ordner der eigenen Ablage werden sofort geprüft, sobald dort eine Datei fertig gespeichert ist. Externe Ordner werden im eingestellten Abstand geprüft; eine Datei wird erst einsortiert, wenn sie dort zwei Minuten lang unverändert geblieben ist.')}</Text>
               <div className={s.line}>
                 <Checkbox checked={!!f.since} label={t('Nur Fotos, aufgenommen ab')} onChange={(_, d) => set({ since: d.checked ? (f.since || today) : null })} />
                 <Input type="date" disabled={!f.since} value={f.since ?? today} onChange={(_, d) => set({ since: d.value || null })} />

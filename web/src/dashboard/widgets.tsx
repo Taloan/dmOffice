@@ -8,7 +8,7 @@ import { api, fmtSize, q } from '../api'
 import { featureOn } from '../api' // [feature:diaryrecallthumbs]
 import { useApp } from '../App'
 import { undoAllOn } from '../shell/undo'
-import { locale, t } from '../i18n'
+import { lang, locale, t } from '../i18n'
 import { parseNaturalDate } from '../shell/naturalDate'
 import { taskDue } from '../shell/DateHint'
 import { fromDevice } from '../chat/store'
@@ -17,10 +17,18 @@ import { usePrefs } from '../prefs'
 import { KindIcon, Thumb, hasThumb, kindOf } from '../files/common'
 import { gallerySource, openPhotoFromElsewhere } from '../files/GalleryFolders'
 // [feature:journal]
-import { MOODS } from '../journal/api'
+import { MOODS, otdLabel } from '../journal/api'
 // [/feature:journal]
 import { UserAvatar } from '../chat/UserAvatar'
 import { Widget, dashboardApi, useWidgetData } from './api'
+
+/** Kopf eines Tages im Kalender-Widget: der Server liefert ihn deutsch, auf Englisch hier im Browser gebildet */
+const dayHead = (dd: { day: string; label: string; weekday: string }, today: string) => {
+  if (lang === 'de') return `${dd.label} · ${dd.weekday}`
+  const d = new Date(dd.day + 'T12:00'), n = Math.round((d.getTime() - new Date(today + 'T12:00').getTime()) / 864e5)
+  const wd = d.toLocaleDateString(locale, { weekday: 'long' })
+  return n === 1 ? `${t('Morgen')} · ${wd}` : n === 2 ? `${t('Übermorgen')} · ${wd}` : d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })
+}
 
 export const useWidgetStyles = makeStyles({
   head: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: tokens.fontSizeBase200, fontWeight: 600, color: tokens.colorBrandForeground2, marginBottom: '8px', letterSpacing: '0.2px' },
@@ -152,7 +160,7 @@ export function EventsWidget({ w, big }: { w: Widget; big: boolean }) {
       {big && <div className={s.scroll}>
         {data.days.slice(1).map(dd => (
           <div key={dd.day} style={{ marginTop: 8 }}>
-            <div className={s.mut} style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', marginBottom: 4 }}>{dd.label} · {dd.weekday}</div>
+            <div className={s.mut} style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', marginBottom: 4 }}>{dayHead(dd, first.day)}</div>
             {dd.items.length === 0 ? <Text size={200} className={s.mut}>–</Text> : dd.items.slice(0, 4).map((e, i) => <Item key={i} e={e} d={dd.day} />)}
           </div>
         ))}
@@ -493,18 +501,18 @@ export function JournalWidget({ w, big }: { w: Widget; big: boolean }) {
       {e && img && (
         <div className={s.photo} style={{ width: '42%', flexShrink: 0, borderRadius: 0 }} onClick={() => openBack(e)}>
           <img className={s.img} src={'/api/journal/file?' + q({ journal: e.journal, path: img, size: 512 })} alt="" loading="lazy" />
-          <span style={{ position: 'absolute', left: 8, bottom: 8, background: 'rgba(0,0,0,.55)', color: '#fff', borderRadius: 999, padding: '2px 8px', fontSize: 11 }}>{cur.label}</span>
+          <span style={{ position: 'absolute', left: 8, bottom: 8, background: 'rgba(0,0,0,.55)', color: '#fff', borderRadius: 999, padding: '2px 8px', fontSize: 11 }}>{otdLabel(cur.label)}</span>
         </div>
       )}
       <div className={s.col} style={{ padding: 14, paddingLeft: img ? 0 : 14 }}>
         <Head label={t('Tagebuch') + (groups.length ? ' · ' + t('Rückblick') : '')} onClick={() => go('#/journal')} />
         {e ? <>
-          <div style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer' }} className={s.ell} onClick={() => openBack(e)}>{e.title || cur.label}</div>
+          <div style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer' }} className={s.ell} onClick={() => openBack(e)}>{e.title || otdLabel(cur.label)}</div>
           <div className={s.mut} style={{ fontSize: 12, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: big ? 5 : 2, WebkitBoxOrient: 'vertical' }}>{e.snippet}</div>
-          {!img && <span className={s.mut} style={{ fontSize: 11 }}>{cur.label}{e.mood ? ' · ' + MOODS.find(m => m.value === e.mood)?.emoji : ''}</span>}
+          {!img && <span className={s.mut} style={{ fontSize: 11 }}>{otdLabel(cur.label)}{e.mood ? ' · ' + MOODS.find(m => m.value === e.mood)?.emoji : ''}</span>}
         </> : <Empty text={data.today.length ? '' : t('Kein Rückblick – an diesem Tag gab es noch keinen Eintrag.')} />}
         <div style={{ flex: 1 }} />
-        {groups.length > 1 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{groups.slice(0, 5).map((g, i) => <span key={g.day} className={mergeClasses(s.chip, i === idx && s.chipOn)} onClick={() => setIdx(i)}>{g.label}</span>)}</div>}
+        {groups.length > 1 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{groups.slice(0, 5).map((g, i) => <span key={g.day} className={mergeClasses(s.chip, i === idx && s.chipOn)} onClick={() => setIdx(i)}>{otdLabel(g.label)}</span>)}</div>}
         {data.today.length > 0
           ? <Text size={200} className={s.mut} style={{ cursor: 'pointer' }} onClick={() => openEntry(data.today[0])}>{t('Heute')}: {data.today[0].title || data.today[0].snippet.slice(0, 50)}{data.streak > 1 ? ` · ${t('{n} Tage in Folge', { n: data.streak })}` : ''}</Text>
           : data.writeTo != null && <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Text size={200} className={s.mut}>{t('Heute schreiben')}:</Text>{MOODS.map(m => <span key={m.value} style={{ cursor: 'pointer', fontSize: 18 }} title={t('Wie geht es dir?')} onClick={() => write(m.value)}>{m.emoji}</span>)}</div>}

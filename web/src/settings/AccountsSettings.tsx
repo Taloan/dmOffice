@@ -597,7 +597,7 @@ function AccountEditor({ initial, microsoft, onDone }: { initial: AccountForm; m
           <Field label={t('Port')} style={{ width: 100 }}><Input type="number" disabled={managed} value={String(a.imapPort)} onChange={(_, d) => set({ imapPort: Number(d.value) })} /></Field>
           <Field label={t('Verschlüsselung')} style={{ flex: 1 }}>{secDrop(a.imapSecurity, v => set({ imapSecurity: v, imapPort: v === 'Ssl' ? 993 : 143 }))}</Field>
         </div>
-        <Field label={t('Benutzer')}><Input disabled={managed} value={a.imapUser} onChange={(_, d) => set({ imapUser: d.value })} /></Field>
+        <Field label={t('login|Benutzer')}><Input disabled={managed} value={a.imapUser} onChange={(_, d) => set({ imapUser: d.value })} /></Field>
         {(microsoft || isMs) && !managed && (
           <Field label={t('Anmeldung')}>
             <Dropdown value={isMs ? t('Microsoft-Konto (OAuth2)') : t('Passwort')} selectedOptions={[a.auth ?? 'Password']}
@@ -628,7 +628,7 @@ function AccountEditor({ initial, microsoft, onDone }: { initial: AccountForm; m
           <Field label={t('Port')} style={{ width: 100 }}><Input type="number" disabled={managed} value={String(a.smtpPort)} onChange={(_, d) => set({ smtpPort: Number(d.value) })} /></Field>
           <Field label={t('Verschlüsselung')} style={{ flex: 1 }}>{secDrop(a.smtpSecurity, v => set({ smtpSecurity: v, smtpPort: v === 'Ssl' ? 465 : 587 }))}</Field>
         </div>
-        <Field label={t('Benutzer')} hint={t('leer: wie IMAP')}><Input disabled={managed} value={a.smtpUser} onChange={(_, d) => set({ smtpUser: d.value })} /></Field>
+        <Field label={t('login|Benutzer')} hint={t('leer: wie IMAP')}><Input disabled={managed} value={a.smtpUser} onChange={(_, d) => set({ smtpUser: d.value })} /></Field>
         {!isMs && !managed && <Field label={t('Passwort')} hint={t('leer: wie IMAP')}><Input type="password" value={a.smtpPassword} onChange={(_, d) => set({ smtpPassword: d.value })} autoComplete="new-password" /></Field>}
 
         <Text className={s.section}>{t('Synchronisieren')}</Text>

@@ -5,7 +5,7 @@ import {
 import { useEffect, useState } from 'react'
 import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
-import { t } from '../i18n'
+import { lang, t } from '../i18n'
 import { FilterSelect } from '../shell/FilterSelect'
 
 interface Hit {
@@ -55,7 +55,7 @@ export function RecipeSearchDialog({ targets, folder, dbName, onClose }: {
     setImporting(true)
     let n = 0
     for (const url of picked) {
-      try { await api.post('/api/notes/recipes/import', { url, folder: target || null }); n++ } catch (e) { fail(e) }
+      try { await api.post('/api/notes/recipes/import', { url, folder: target || null, lang }); n++ } catch (e) { fail(e) }
     }
     setImporting(false)
     if (n) notify(t('{n} Rezepte übernommen', { n }))

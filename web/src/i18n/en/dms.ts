@@ -61,8 +61,8 @@ export const dms: Record<string, string> = {
   'Rolle im Dateinamen': 'Role in the file name',
   'Das Dokument, das eine Rolle gerade innehat, trägt den Namen der Rolle in eckigen Klammern im Dateinamen. Das gilt für alle Ablageprofile, in der Dateiablage und im Tresor. Bekommt ein anderes Dokument die Rolle, verliert das bisherige den Zusatz.': 'The document that currently holds a role carries the role name in square brackets in its file name. This applies to all filing profiles, in file storage and in the vault. When another document gets the role, the previous one loses the addition.',
   'Nicht anzeigen': 'Do not show',
-  'Am Anfang, etwa „[Elster Zertifikat] 2026-09-29 Bescheinigung.pfx“': 'At the beginning, e.g. “[Elster certificate] 2026-09-29 Certificate.pfx”',
-  'Am Ende, etwa „2026-09-29 Bescheinigung [Elster Zertifikat].pfx“': 'At the end, e.g. “2026-09-29 Certificate [Elster certificate].pfx”',
+  'Am Anfang, etwa „[Steuerzertifikat] 2026-09-29 Bescheinigung.pfx“': 'At the beginning, e.g. “[Tax certificate] 2026-09-29 Certificate.pfx”',
+  'Am Ende, etwa „2026-09-29 Bescheinigung [Steuerzertifikat].pfx“': 'At the end, e.g. “2026-09-29 Certificate [Tax certificate].pfx”',
   'Korrespondent': 'Correspondent',
   'Korrespondenten': 'Correspondents',
   'Dokumenttyp': 'Document type',
@@ -131,8 +131,8 @@ export const dms: Record<string, string> = {
   'Die Quelle „{name}“ wird gelöscht. Übernommene Dokumente bleiben.': 'The source “{name}” will be deleted. Imported documents remain.',
   'Zuletzt geprüft {when}: {n} übernommen, {d} schon vorhanden, insgesamt {total}': 'Last checked {when}: {n} imported, {d} already present, {total} in total',
   'Aus einem überwachten Ordner übernimmt das DMS neue Dateien selbst. Eine Datei wird übernommen, aus der eigenen Ablage sobald sie fertig gespeichert ist, aus externen Ordnern wenn sie zwei Minuten unverändert liegt. Danach wird sie im Ordner entfernt (in der eigenen Ablage: in den Papierkorb). Aus externen Ordnern nur zum Lesen wird sie nicht entfernt; das DMS merkt sich, was übernommen ist.': 'The DMS takes over new files from a watched folder by itself. A file is taken over from your own storage as soon as it is completely saved, from external folders once it has been unchanged for two minutes. After that it is removed from the folder (in your own storage: to the trash). From read-only external folders it is not removed; the DMS remembers what has been taken over.',
-  'Ordner der eigenen Ablage werden sofort geprüft, sobald dort eine Datei fertig gespeichert ist. Externe Ordner werden im eingestellten Abstand geprüft.':
-    'Folders in your own files are checked immediately once a file has been saved completely. External folders are checked at the set interval.',
+  'Ordner der eigenen Ablage werden sofort geprüft, sobald dort eine Datei fertig gespeichert ist. Externe Ordner werden im eingestellten Abstand geprüft; eine Datei wird erst einsortiert, wenn sie dort zwei Minuten lang unverändert geblieben ist.':
+    'Folders in your own files are checked immediately once a file has been saved completely. External folders are checked at the set interval; a file is only sorted once it has stayed unchanged there for two minutes.',
   'Im Hintergrund regelmäßig prüfen': 'Check regularly in the background',
   'Noch keine Quellen.': 'No sources yet.',
   'Neue Quelle': 'New source',

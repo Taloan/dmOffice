@@ -181,7 +181,9 @@ export function PhotoExportDialog({ ids, onClose }: { ids: string[]; onClose: ()
               {o.size === 'print' && <>
                 <div className={s.line}>
                   <Field label={t('Papierformat')}>
-                    <Dropdown style={{ minWidth: 180 }} placeholder={t('Papierformat wählen')} value=""
+                    <Dropdown style={{ minWidth: 180 }} placeholder={t('Papierformat wählen')}
+                      value={PAPER.find(p => (p.w === o.widthCm && p.h === o.heightCm) || (p.w === o.heightCm && p.h === o.widthCm))?.name ?? ''}
+                      selectedOptions={PAPER.filter(p => (p.w === o.widthCm && p.h === o.heightCm) || (p.w === o.heightCm && p.h === o.widthCm)).map(p => p.name)}
                       onOptionSelect={(_, d) => { const p = PAPER.find(x => x.name === d.optionValue); if (p) set({ widthCm: p.w, heightCm: p.h }) }}>
                       {PAPER.map(p => <Option key={p.name} value={p.name}>{p.name}</Option>)}
                     </Dropdown>

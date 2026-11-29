@@ -59,6 +59,19 @@ public class RecipeImportTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public void Notiz_auf_Englisch()
+    {
+        var r = RecipeImport.FromHtml(Page, new Uri("https://www.kochseite.de/rezepte/kuerbissuppe"))!;
+        var (html, plain) = RecipeImport.ToNote(r, null, en: true);
+        Assert.Contains("<h3>Ingredients</h3>", html);
+        Assert.Contains("Recipe from <a href=", html);
+        Assert.DoesNotContain("Zutaten", html);
+        Assert.True(Recipes.IsRecipe(plain.Replace("\r", "")));
+        var note = new NoteRow { Id = 1, SyncId = "x", Html = html, Plain = plain };
+        Assert.Equal(4, Recipes.Ingredients(note).Count);
+    }
+
+    [Fact]
     public void Ohne_Rezept_und_Dauer()
     {
         Assert.Null(RecipeImport.FromHtml("<html><script type=\"application/ld+json\">{\"@type\":\"Article\"}</script></html>", new Uri("https://x.de/")));

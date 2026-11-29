@@ -31,7 +31,7 @@ import { ClipboardPaste20Regular, Cut20Regular, FolderArrowUp20Regular, FolderOp
 import { MicrosoftSignIn } from '../settings/AccountsSettings'
 
 /** available: gerade erreichbar (der Server prüft es beim Laden der Liste) */
-export interface ExternalMount { id: string; name: string; kind: 'folder' | 'webdav' | 'onedrive' | 'pcloud'; readOnly: boolean; search?: boolean; available?: boolean; account?: string | null; access?: string | null; path?: string | null; /** WebDAV-Ziel mit sftp://-Adresse */ sftp?: boolean }
+export interface ExternalMount { id: string; name: string; kind: 'folder' | 'webdav' | 'onedrive' | 'pcloud'; readOnly: boolean; search?: boolean; available?: boolean; account?: string | null; access?: string | null; path?: string | null; /** WebDAV-Ziel mit sftp://-Adresse */ sftp?: boolean; /** Warum nicht erreichbar (letzte Prüfung) */ why?: string | null }
 interface Entry { name: string; isDir: boolean; size: number; modified: string | null }
 
 const useStyles = makeStyles({

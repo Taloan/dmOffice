@@ -1,7 +1,7 @@
 // Übersicht (Dashboard)
 export const dashboard: Record<string, string> = {
   'Übersicht': 'Overview',
-  'Anpassen': 'Customize',
+  'Anpassen': 'Customise',
   'Fertig': 'Done',
   'Widget hinzufügen': 'Add widget',
   'Hintergrund': 'Background',

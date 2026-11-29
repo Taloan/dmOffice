@@ -1,3 +1,4 @@
+import { lang, t } from '../i18n'
 import { api, q } from '../api'
 import { uploadChunked } from '../files/chunked'
 
@@ -91,7 +92,7 @@ export const journalApi = {
   places: (journal?: number) => api.get<PlaceHit[]>('/api/journal/places?' + q({ journal })),
   settings: () => api.get<Settings>('/api/journal/settings'),
   saveSettings: (s: { imageSize?: number; lookup?: boolean; ask?: string }) => api.put<Settings>('/api/journal/settings', s),
-  lookup: (lat: number, lon: number, date: string) => api.get<{ weather: string | null; place: string | null }>('/api/journal/lookup?' + q({ lat, lon, date })),
+  lookup: (lat: number, lon: number, date: string) => api.get<{ weather: string | null; place: string | null }>('/api/journal/lookup?' + q({ lat, lon, date, lang })),
   events: (day: string) => api.get<DayEvent[]>('/api/journal/events?' + q({ date: day })),
   suggest: (day: string) => api.get<{ html: string; events: number; tasks: number }>('/api/journal/suggest?' + q({ date: day })),
   fromFiles: (paths: string[], journal?: number) => api.post<Found[]>('/api/journal/media/files', { paths, journal }),
@@ -113,3 +114,6 @@ export const fileUrl = (journal: number, m: Media, download = false) => '/api/jo
 export const isImage = (m: Media) => m.mime.startsWith('image/')
 export const isVideo = (m: Media) => m.mime.startsWith('video/')
 export const isAudio = (m: Media) => m.mime.startsWith('audio/')
+
+/** Marke für „Heute vor …“ (vom Server deutsch) in der Sprache der Oberfläche */
+export const otdLabel = (l: string) => { const m = /^vor (\d+) Jahren$/.exec(l); return m ? t('vor {n} Jahren', { n: m[1] }) : t(l) }

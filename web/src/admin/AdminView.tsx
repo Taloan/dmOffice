@@ -141,7 +141,7 @@ export default function AdminView() {
   const [tab, setTab] = useState<string>(() => { try { const v = localStorage.getItem('dmoffice.admin.tab') ?? 'users'; return v === 'files' ? 'quota' : v } catch { return 'users' } })
   // Vier Bereiche links; ihre Seiten oben als Reiter (früher alle Seiten untereinander - das Menü wurde zu lang)
   const groups: { key: string; label: string; icon: React.ReactNode; pages: [string, string][] }[] = [
-    { key: 'people', label: t('Benutzer'), icon: <People20Regular />, pages: [['users', t('Benutzer')], ...(featureOn('oidc') ? [['sso', t('Anmeldung (OIDC)')] as [string, string]] : [])] },
+    { key: 'people', label: t('users|Benutzer'), icon: <People20Regular />, pages: [['users', t('users|Benutzer')], ...(featureOn('oidc') ? [['sso', t('Anmeldung (OIDC)')] as [string, string]] : [])] },
     { key: 'space', label: t('Speicher'), icon: <Storage20Regular />, pages: [['quota', t('Kontingente und Grenzen')], ['storage', t('Storage Extender')], ['backup', t('Backup-Strategie')],
       ['serverfolders', t('Server-Mounts')], ['external', t('Benutzer-Mounts')], ['plainbackup', t('Benutzer-Datenexport')]] },
     // Office, Coach und Bankzugang nur mit eingeschaltetem Modul (Hauptschalter: System → Module)
@@ -269,6 +269,11 @@ export default function AdminView() {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   // Aktualisieren im Menüband lädt die gezeigte Seite neu (neu einhängen)
   const [rev, setRev] = useState(0)
+  // Ist der Anbieter deaktiviert, sind die Knöpfe „Anmeldung über OIDC“ gesperrt
+  const [oidcOn, setOidcOn] = useState(false)
+  useEffect(() => {
+    if (featureOn('oidc')) api.get<{ enabled: boolean }>('/api/admin/oidc').then(o => setOidcOn(o.enabled)).catch(() => {})
+  }, [tab, rev])
   const nv = useNavStyles()
   const mobile = useIsMobile()
   const [drawer, toggleSide, closeSide] = useSidePane('admin')
@@ -283,7 +288,7 @@ export default function AdminView() {
     // Mit Menüband nur Anzeige: Ändern über „Anmeldung über OIDC“ bzw. „Kontingent festlegen“ im Menüband
     ...(featureOn('oidc') ? [{ key: 'oidc', label: () => 'OIDC', width: 150, sort: (u: User) => (u.oidcLinked ? 0 : u.oidcExpected || u.oidcInvite ? 1 : 2), render: (u: User) => {
       const v = u.oidcLinked ? t('verknüpft') : u.oidcInvite ? t('eingeladen') : u.oidcExpected ? t('vorgemerkt: {name}', { name: u.oidcExpected }) : '–'
-      return ribbon ? v : <Button appearance="subtle" size="small" icon={<Edit16Regular />} onClick={() => setOidcUser(u)} title={t('Anmeldung über OIDC')} style={{ justifyContent: 'flex-start' }}>{v}</Button>
+      return ribbon ? v : <Button appearance="subtle" size="small" icon={<Edit16Regular />} disabled={!oidcOn} onClick={() => setOidcUser(u)} title={t('Anmeldung über OIDC')} style={{ justifyContent: 'flex-start' }}>{v}</Button>
     } } as AdminCol<User>] : []),
     { key: 'db', label: () => t('Datenbank'), width: 100, sort: u => u.size, render: u => fmtSize(u.size) },
     { key: 'files', label: () => t('Dateiablage'), width: 100, sort: u => (u.filesOff ? 1 : 0), render: u => <Switch checked={!u.filesOff} onChange={() => toggleFiles(u)} aria-label={t('Dateiablage')}
@@ -346,7 +351,7 @@ export default function AdminView() {
           <RibbonDivider />
           <RibbonButton icon={<Key20Regular />} label={t('Passwort setzen')} disabled={!picked} onClick={() => picked && resetPassword(picked)} />
           <RibbonButton icon={<Edit20Regular />} label={t('Kontingent festlegen')} disabled={!picked} onClick={() => picked && setQuotaUser(picked)} />
-          {featureOn('oidc') && <RibbonButton icon={<PersonKey20Regular />} label={t('Anmeldung über OIDC')} disabled={!picked} onClick={() => picked && setOidcUser(picked)} />}
+          {featureOn('oidc') && <RibbonButton icon={<PersonKey20Regular />} label={t('Anmeldung über OIDC')} disabled={!picked || !oidcOn} onClick={() => picked && setOidcUser(picked)} />}
           <RibbonButton icon={<ShieldDismiss20Regular />} label={t('2FA zurücksetzen')} disabled={!picked?.twoFactor} onClick={() => picked && reset2fa(picked)} />
           <RibbonDivider />
           {lockOn && (picked?.locked
@@ -370,7 +375,7 @@ export default function AdminView() {
           <ContextMenu at={userMenu.ctx.at} onClose={userMenu.close}>
             <MenuItem icon={<Key20Regular />} onClick={() => resetPassword(u)}>{t('Passwort setzen')}</MenuItem>
             <MenuItem icon={<Edit20Regular />} onClick={() => setQuotaUser(u)}>{t('Kontingent festlegen')}</MenuItem>
-            {featureOn('oidc') && <MenuItem icon={<Edit20Regular />} onClick={() => setOidcUser(u)}>{t('Anmeldung über OIDC')}</MenuItem>}
+            {featureOn('oidc') && <MenuItem icon={<Edit20Regular />} disabled={!oidcOn} onClick={() => setOidcUser(u)}>{t('Anmeldung über OIDC')}</MenuItem>}
             <MenuDivider />
             <MenuItem icon={check(u.isAdmin)} disabled={u.id === me.id} onClick={() => toggleAdmin(u)}>{t('Admin')}</MenuItem>
             <MenuItem icon={check(!u.filesOff)} onClick={() => toggleFiles(u)}>{t('Dateiablage')}</MenuItem>
@@ -455,7 +460,7 @@ export default function AdminView() {
     }
     const apps = tabsOf('apps')
     const areas: { key: string; label: string; pages: { key: string; label: string; dot?: string }[] }[] = [
-      { key: 'people', label: t('Benutzer'), pages: [{ key: 'users', label: t('Benutzer') }, ...(featureOn('oidc') ? [{ key: 'sso', label: t('Anmeldung (OIDC)') }] : [])] },
+      { key: 'people', label: t('users|Benutzer'), pages: [{ key: 'users', label: t('users|Benutzer') }, ...(featureOn('oidc') ? [{ key: 'sso', label: t('Anmeldung (OIDC)') }] : [])] },
       { key: 'space', label: t('Speicher'), pages: [{ key: 'quota', label: t('Kontingente') }, { key: 'storage', label: t('Storage Extender') },
         { key: 'backup', label: t('Backup'), dot: setupOpen.some(k => k === 'backup' || k === 'masterkey') || status?.oldKeyFile ? t('Einrichtung offen') : undefined }, { key: 'mounts', label: t('Mounts') }] },
       { key: 'services', label: t('Dienste'), pages: [{ key: 'mail', label: t('E-Mail') }, { key: 'chat', label: t('Chat') }, { key: 'ai', label: t('KI') },
@@ -473,7 +478,7 @@ export default function AdminView() {
     const former = FORMER[tab]
     const [page, forced] = former ?? [areas.some(a => a.pages.some(p => p.key === tab)) ? tab : 'users']
     const area = areas.find(a => a.pages.some(p => p.key === page))
-    const title = area?.pages.find(p => p.key === page)?.label ?? t('Benutzer')
+    const title = area?.pages.find(p => p.key === page)?.label ?? t('users|Benutzer')
     const tabs = tabsOf(page)
     const stored = () => { try { return localStorage.getItem('dmoffice.admin.sub.' + page) } catch { return null } }
     const wanted = forced ?? subs[page] ?? stored()
@@ -503,7 +508,7 @@ export default function AdminView() {
           <RibbonButton primary icon={<PersonAdd20Regular />} label={t('Neuer Benutzer')} onClick={() => setAdding(true)} />
           <RibbonDivider />
           <RibbonButton icon={<Key20Regular />} label={t('Passwort setzen')} disabled={!picked} onClick={() => picked && resetPassword(picked)} />
-          {featureOn('oidc') && <RibbonButton icon={<PersonKey20Regular />} label={t('Anmeldung über OIDC')} disabled={!picked} onClick={() => picked && setOidcUser(picked)} />}
+          {featureOn('oidc') && <RibbonButton icon={<PersonKey20Regular />} label={t('Anmeldung über OIDC')} disabled={!picked || !oidcOn} onClick={() => picked && setOidcUser(picked)} />}
           <RibbonButton icon={<ShieldDismiss20Regular />} label={t('2FA zurücksetzen')} disabled={!picked?.twoFactor} onClick={() => picked && reset2fa(picked)} />
           <RibbonDivider />
           {lockOn && (picked?.locked

@@ -113,7 +113,7 @@ public static class ExternalFolders
 
     /// <param name="Search">Server-Mount, in dem gesucht werden kann</param>
     /// <param name="Available">Gerade erreichbar (nur in Listen, die es prüfen - siehe <see cref="WithReachAsync"/>)</param>
-    public sealed record Mount(string Id, string Name, string Kind, bool ReadOnly, bool Search = false, bool Available = true, string? Account = null, string? Access = null, string? Path = null, bool Sftp = false);
+    public sealed record Mount(string Id, string Name, string Kind, bool ReadOnly, bool Search = false, bool Available = true, string? Account = null, string? Access = null, string? Path = null, bool Sftp = false, string? Why = null);
 
     // ---------------- Erreichbarkeit ----------------
     // Ein Ordner auf dem Server kann fehlen (Freigabe nicht eingehängt, NAS aus), ein WebDAV-Ordner offline sein. Geprüft wird mit
@@ -122,6 +122,8 @@ public static class ExternalFolders
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, bool Ok, string? Why)> Reach = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<bool>> Checking = new();
+    /// <summary>Je Ordner: wann zuletzt ein Zugriff auf seinen SFTP-Server gelang (auch durch die Indexierung oder andere Ordner dort)</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<DateTime>> LastOk = new();
     // [feature:sftptrust]
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> KeyWait = new();
     /// <summary>Ordner, deren letzte Prüfung am unbestätigten Fingerabdruck des SFTP-Servers scheiterte (Liste der Kennungen).</summary>
@@ -133,7 +135,7 @@ public static class ExternalFolders
         foreach (var k in KeyWait.Keys) { KeyWait.TryRemove(k, out _); Reach.TryRemove(k, out _); }
     }
     // [/feature:sftptrust]
-    private static readonly TimeSpan ReachFresh = TimeSpan.FromSeconds(30), ReachWait = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ReachFresh = TimeSpan.FromSeconds(30), ReachWait = TimeSpan.FromSeconds(3), ReachLimit = TimeSpan.FromSeconds(60);
 
     /// <summary>
     /// Ist der externe Ordner gerade erreichbar? Antwortet spätestens nach ReachWait. Dauert die Prüfung länger (große Freigabe über
@@ -156,12 +158,18 @@ public static class ExternalFolders
                 var (d, _) = Open(space, config, id);
                 using (d)
                 {
+                    var inner = d;
+                    while (inner is SubfolderDriver sub) inner = sub.Inner;
+                    if (inner is SftpDriver s) LastOk[key] = s.LastSuccess;
                     // Auf Wunsch geprüft: nicht die Pause nach gescheiterten Versuchen abwarten (SftpDriver)
-                    if (fresh && d is SftpDriver sftp) sftp.RetryNow();
-                    await d.ListAsync("", CancellationToken.None);
+                    if (fresh && inner is SftpDriver sftp) sftp.RetryNow();
+                    // Mit Frist: wartet die Prüfung sonst auf eine Verbindung, die nie frei wird, gilt ihr altes Ergebnis für immer
+                    using var limit = new CancellationTokenSource(ReachLimit);
+                    await d.ListAsync("", limit.Token);
                 }
                 ok = true;
             }
+            catch (OperationCanceledException) { ok = false; why = "Der Server hat nicht rechtzeitig geantwortet oder alle Verbindungen zu ihm sind belegt"; }
             // [feature:sftptrust]
             // Fingerabdruck wartet auf Bestätigung: nicht erreichbar, aber der Ordner lässt sich öffnen und zeigt dort, was zu bestätigen ist
             catch (SftpHostKeyException e) { ok = false; why = Reason(e); KeyWait[key] = true; }
@@ -171,7 +179,11 @@ public static class ExternalFolders
             Checking.TryRemove(key, out _);
             return ok;
         }));
-        return await Task.WhenAny(check, Task.Delay(ReachWait)) == check ? check.Result : !known || r.Ok;
+        if (await Task.WhenAny(check, Task.Delay(ReachWait)) == check) return check.Result;
+        // Prüfung dauert noch (etwa weil die Indexierung alle Verbindungen zum Server belegt): gelang seit dem letzten
+        // Fehlschlag ein Zugriff auf diesen Server, gilt der Ordner als erreichbar - sonst blieb ein altes „nicht erreichbar“ stehen
+        if (known && !r.Ok && LastOk.TryGetValue(key, out var last) && last() > r.At) return true;
+        return !known || r.Ok;
     }
 
     /// <summary>Warum die letzte Prüfung von <see cref="ReachableAsync"/> fehlschlug (kurz, ohne Zugangsdaten); null, wenn sie gelang oder keine lief.</summary>
@@ -194,7 +206,8 @@ public static class ExternalFolders
 
     /// <summary>Die Liste mit gesetztem <see cref="Mount.Available"/> (alle gleichzeitig geprüft).</summary>
     public static async Task<List<Mount>> WithReachAsync(UserSpace space, ServerConfig config, List<Mount> mounts) =>
-        (await Task.WhenAll(mounts.Select(async m => m with { Available = await ReachableAsync(space, config, m.Id) }))).ToList();
+        (await Task.WhenAll(mounts.Select(async m => await ReachableAsync(space, config, m.Id) is var ok && ok
+            ? m with { Available = true } : m with { Available = false, Why = ReachError(space, m.Id) }))).ToList();
 
     /// <summary>Alle eigenen Einträge (externe Ziele und Einbindungen). Beim ersten Lesen nach der Umstellung auf externe Ziele
     /// (01.11.2026) wird jeder bisherige Ordner geteilt: seine Zugangsdaten werden ein externes Ziel, er selbst eine Einbindung

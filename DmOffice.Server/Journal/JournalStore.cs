@@ -89,7 +89,8 @@ public static class JournalStore
         {
             var v = p.Value.Trim();
             if (!v.StartsWith(FilesScheme, StringComparison.OrdinalIgnoreCase)) return null;
-            return new JournalMedia(Uri.UnescapeDataString(v[FilesScheme.Length..]), p.Param("FMTTYPE") ?? "application/octet-stream",
+            var path = Uri.UnescapeDataString(v[FilesScheme.Length..]);
+            return new JournalMedia(path, Repaired(p.Param("FMTTYPE"), path),
                 long.TryParse(p.Param("X-DM-SIZE"), out var s) ? s : null, int.TryParse(p.Param("X-DM-W"), out var w) ? w : null,
                 int.TryParse(p.Param("X-DM-H"), out var h) ? h : null, Stamp(p.Param("X-DM-TAKEN")));
         }).OfType<JournalMedia>().ToList();
@@ -207,7 +208,25 @@ public static class JournalStore
     }
 
     /// <summary>MIME-Typ ohne Zeichen, die in einem iCalendar-Parameter stören.</summary>
-    private static string? Safe(string? mime) => mime != null && Regex.IsMatch(mime, @"^[\w.+-]+/[\w.+-]+$") ? mime.ToLowerInvariant() : null;
+    /// <summary>Art ohne Zusätze: „audio/webm;codecs=opus“ (Sprachaufnahme in Chromium) wird „audio/webm“.</summary>
+    private static string? Safe(string? mime)
+    {
+        if (mime == null) return null;
+        var key = FilesApi.MimeKey(mime);
+        return Regex.IsMatch(key, @"^[\w.+-]+/[\w.+-]+$") ? key : null;
+    }
+
+    /// <summary>
+    /// Frühere Sprachaufnahmen stehen als „application/octet-stream“ im Eintrag (die Art mit Zusatz wurde verworfen):
+    /// Tonaufnahmen an der Endung erkennen. Eine WebM-Datei ohne Art ist eine solche Aufnahme - Videos kamen immer mit Art.
+    /// </summary>
+    private static string Repaired(string? mime, string path)
+    {
+        if (mime is { Length: > 0 } && mime != "application/octet-stream") return mime;
+        if (path.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)) return "audio/webm";
+        var byName = JournalMediaStore.MimeOf(path);
+        return byName.StartsWith("audio/") ? byName : "application/octet-stream";
+    }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 

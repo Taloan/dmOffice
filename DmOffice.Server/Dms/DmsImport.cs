@@ -16,6 +16,8 @@ public sealed class DmsSettings
     public string RoleInName { get; set; } = "off";
     /// <summary>Im geschlossenen Tresor noch umzubenennen (Einstellung geändert): beim nächsten Öffnen.</summary>
     public bool RoleSyncTresor { get; set; }
+    /// <summary>Frühere Namen umbenannter oder zusammengeführter Rollen: „[alter Name]“ wird weiter aus Dateinamen genommen (höchstens 100).</summary>
+    public List<string> FormerRoles { get; set; } = [];
 }
 
 /// <summary>
@@ -719,7 +721,7 @@ public static class DmsImport
         if (now == null) return null;
         var path = now.Value.Path;
         var entries = Dms.Entries(space.Db);
-        var roles = entries.Where(e => e.Kind == Dms.Role).Select(e => e.Name).ToList();
+        var roles = entries.Where(e => e.Kind == Dms.Role).Select(e => e.Name).Concat(Settings(space.Db).FormerRoles).Distinct().ToList();
         var name = Path.GetFileNameWithoutExtension(path);
         var bare = DmsFiling.WithoutRoles(name, roles);
         var current = doc.Role != null && doc.RoleCurrent ? entries.FirstOrDefault(e => e.Id == doc.Role)?.Name : null;
@@ -729,6 +731,21 @@ public static class DmsImport
         // War die Datei nach Vorgabe abgelegt, gilt der neue Name weiter als „nach Vorgabe“
         db.Exec("UPDATE dms_docs SET placed_path = $p WHERE id = $d AND placed_path = $o", ("$p", moved), ("$d", id), ("$o", path));
         return moved;
+    }
+
+    /// <summary>
+    /// Rollen umbenannt oder zusammengeführt: alte Namen merken und die Dateinamen angleichen - Ablage sofort, Tresor jetzt oder beim nächsten Öffnen.
+    /// </summary>
+    public static void RolesRenamed(UserSpace space, IDmsFiles files, IEnumerable<string> oldNames, DmsStore? tresor)
+    {
+        var s = Settings(space.Db);
+        var add = oldNames.Where(n => n.Length > 0 && !s.FormerRoles.Contains(n)).ToList();
+        if (add.Count == 0) return;
+        s.FormerRoles = [.. s.FormerRoles.Concat(add).TakeLast(100)];
+        if (tresor == null && Core.Tresor.Exists(space.User.Id)) s.RoleSyncTresor = true;
+        SaveSettings(space.Db, s);
+        SyncRoleTags(space, files, space.Db);
+        if (tresor != null) SyncRoleTags(space, files, tresor);
     }
 
     /// <summary>Alle Dokumente mit Rolle (geltend oder früher) eines Bereichs angleichen - nach dem Ändern der Einstellung.</summary>

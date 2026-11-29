@@ -19,7 +19,8 @@ import { EntryEditor, fmtCoords } from './EntryEditor'
 import { EntryView } from './EntryView'
 import { MediaLightbox } from './MediaLightbox'
 import { useHistoryClose } from '../shell/mobile'
-import { dayOf, Entry, ImportStatus, inTresor, TRESOR_ANY, isImage, isVideo, Journal, journalApi, JOURNAL_RESTORED, Media, moodEmoji, MOODS, OnThisDay, Preview, Settings, thumbUrl } from './api'
+import { otdLabel, dayOf, Entry, ImportStatus, inTresor, TRESOR_ANY, isImage, isVideo, Journal, journalApi, JOURNAL_RESTORED, Media, moodEmoji, MOODS, OnThisDay, Preview, Settings, thumbUrl } from './api'
+import { JournalThumb } from './JournalThumb'
 import { undoAllOn } from '../shell/undo'
 import { PickFileDialog } from '../files/PickFileDialog'
 import { parentOf } from '../files/common'
@@ -575,7 +576,7 @@ function StoryCard({ e, onOpen, tile, onMenu }: { e: Preview; onOpen: () => void
                   {/* Großes Foto ganz zeigen (nichts abgeschnitten), den Rand füllt es verschwommen selbst - wie in Journey */}
                   <img src={thumbUrl(e.journal, m, 1024)} alt="" aria-hidden className={s.photoBlur} loading="lazy" />
                   <img src={thumbUrl(e.journal, m, 1024)} alt="" className={s.photoWhole} loading="lazy" />
-                </> : <img src={thumbUrl(e.journal, m, i === 0 ? 1024 : 512)} alt="" className={s.thumbImg} style={{ objectPosition: '50% 25%' }} loading="lazy" />}
+                </> : <JournalThumb journal={e.journal} m={m} size={i === 0 ? 1024 : 512} className={s.thumbImg} style={{ objectPosition: '50% 25%' }} />}
                 {isVideo(m) && <span style={{ position: 'absolute', left: 8, top: 6, color: 'white', textShadow: '0 0 4px black' }}>▶</span>}
                 {i === shown.length - 1 && pics.length > shown.length && <span className={s.moreBig}>+{pics.length - shown.length}</span>}
               </div>
@@ -625,7 +626,7 @@ export function EntryCard({ e, onOpen }: { e: Preview; onOpen: () => void }) {
       </div>
       {pics.length > 0 && (
         <div className={s.thumb}>
-          <img src={thumbUrl(e.journal, pics[0], 256)} alt="" className={s.thumbImg} loading="lazy" />
+          <JournalThumb journal={e.journal} m={pics[0]} size={256} className={s.thumbImg} />
           {pics.length > 1 && <span className={s.more}>+{pics.length - 1}</span>}
         </div>
       )}
@@ -727,7 +728,7 @@ function CalendarMonth({ id, eager, month, journal, version, onDay, onNew }: {
               style={sameDay(d, today) ? { fontWeight: 700, boxShadow: `inset 0 0 0 2px ${tokens.colorBrandForeground1}` } : undefined}
               title={here.length ? here.map(e => e.title || e.snippet).filter(Boolean).join('\n') : t('Neuer Eintrag am {day}', { day: d.toLocaleDateString() })}
               aria-label={here.length ? d.toLocaleDateString() + ' · ' + (here.length === 1 ? t('1 Eintrag') : t('{n} Einträge', { n: here.length })) : t('Neuer Eintrag am {day}', { day: d.toLocaleDateString() })}>
-              {pic && withPic && <img src={thumbUrl(withPic.journal, pic, 256)} alt="" className={s.calImg} loading="lazy" />}
+              {pic && withPic && <JournalThumb journal={withPic.journal} m={pic} size={256} className={s.calImg} />}
               <span className={s.calNum}>{i + 1}{here.length > 1 ? ` · ${here.length}` : ''}{here[0]?.mood ? ' ' + moodEmoji(here[0].mood) : ''}</span>
               {label && <span className={s.calText}>{label}</span>}
               {here.length === 0 && <span className={mergeClasses(s.calPlus, 'dm-cal-plus')} aria-hidden>+</span>}
@@ -815,7 +816,7 @@ function MediaTiles({ list, onOpen }: { list: MediaItem[]; onOpen: (x: MediaItem
     <div className={s.mediaGrid}>
       {list.map(x => (
         <div key={x.entry + x.media.path} className={s.mediaTile} onClick={() => onOpen(x)} title={new Date(x.date).toLocaleDateString()}>
-          <img src={thumbUrl(x.journal, x.media, 256)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} loading="lazy" />
+          <JournalThumb journal={x.journal} m={x.media} size={256} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
           {isVideo(x.media) && <span style={{ position: 'absolute', left: 6, bottom: 4, color: 'white', textShadow: '0 0 4px black' }}>▶</span>}
         </div>
       ))}
@@ -833,7 +834,7 @@ function OnThisDayView({ onOpen, highlight, tiles, onMenu }: { onOpen: (p: Previ
   useEffect(() => { marked.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [highlight, list])
   if (!list) return <Spinner style={{ marginTop: 32 }} />
   if (!list.length) return <div className={s.empty}><Text>{t('An diesem Tag gibt es noch nichts aus früheren Wochen, Monaten oder Jahren.')}</Text></div>
-  const title = (g: OnThisDay) => `${t(g.label)} · ${new Date(g.day).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`
+  const title = (g: OnThisDay) => `${otdLabel(g.label)} · ${new Date(g.day).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`
   const card = (e: OnThisDay['entries'][number]) => {
     const on = highlight != null && e.id === highlight
     return <div ref={on ? marked : undefined} style={on ? { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: 4, borderRadius: 12 } : undefined}><StoryCard e={e} onOpen={() => onOpen(e)} tile={tiles} onMenu={onMenu && (x => onMenu(e, x))} /></div>
@@ -1056,7 +1057,7 @@ function SettingsDialog({ onClose }: { onClose: (s: Settings | null) => void }) 
 }
 
 /**
- * Export als ZIP: je Eintrag eine Markdown-Datei (Jahr/Monat), Fotos und Videos im Original daneben, dazu tagebuch.json zum
+ * Export als ZIP: je Eintrag eine Markdown-Datei (Jahr/Monat), Fotos und Videos in der Tagebuch-Größe daneben, dazu tagebuch.json zum
  * Wiedereinlesen (auch in ein anderes dmOffice). Ganzes Tagebuch, ein Jahr oder ein Zeitraum.
  */
 function ExportDialog({ journal, journals, onClose }: { journal: number; journals: Journal[]; onClose: () => void }) {
@@ -1069,13 +1070,23 @@ function ExportDialog({ journal, journals, onClose }: { journal: number; journal
   const span = range === 'year' ? { from: year + '-01-01', to: year + '-12-31' } : range === 'last' ? { from: (year - 1) + '-01-01', to: (year - 1) + '-12-31' }
     : range === 'custom' ? { from: from || undefined, to: to || undefined } : {}
   const url = '/api/journal/export?' + q({ journal: target, ...span, media: media ? undefined : false })
+  // Jahre ohne Einträge im gewählten Tagebuch nicht anbieten
+  const [filled, setFilled] = useState<Record<number, boolean>>({})
+  useEffect(() => {
+    let live = true
+    setFilled({})
+    Promise.all([year, year - 1].map(y => journalApi.entries({ journal: target, from: new Date(y, 0, 1).toISOString(), to: new Date(y + 1, 0, 1).toISOString(), limit: 1 })
+      .then(l => [y, l.length > 0] as const).catch(() => [y, true] as const)))
+      .then(r => { if (!live) return; const m = Object.fromEntries(r); setFilled(m); setRange(x => (x === 'year' && !m[year]) || (x === 'last' && !m[year - 1]) ? 'all' : x) })
+    return () => { live = false }
+  }, [target, year])
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
       <DialogSurface>
         <DialogBody>
           <DialogTitle>{t('Tagebuch exportieren')}</DialogTitle>
           <DialogContent>
-            <Text block>{t('Du bekommst eine ZIP-Datei: je Eintrag eine Markdown-Datei (lesbar mit jedem Texteditor, Obsidian und Co.), die Fotos und Videos im Original daneben und eine Datei tagebuch.json mit allem – damit lässt sich der Export wieder einlesen, auch in ein anderes dmOffice.')}</Text>
+            <Text block>{t('Du bekommst eine ZIP-Datei: je Eintrag eine Markdown-Datei, die sich mit jedem Texteditor lesen lässt, die Fotos und Videos in der Größe, in der sie im Tagebuch liegen, und eine Datei tagebuch.json mit allen Daten. Mit ihr lässt sich der Export wieder einlesen, auch in ein anderes dmOffice.')}</Text>
             {journals.length > 1 && (
               <Field label={t('Tagebuch')} style={{ marginTop: 12 }}>
                 <Dropdown value={journals.find(j => j.id === target)?.name ?? ''} selectedOptions={[String(target)]} onOptionSelect={(_, d) => setTarget(Number(d.optionValue))}>
@@ -1086,8 +1097,8 @@ function ExportDialog({ journal, journals, onClose }: { journal: number; journal
             <Field label={t('Zeitraum')} style={{ marginTop: 12 }}>
               <RadioGroup value={range} onChange={(_, d) => setRange(d.value as typeof range)}>
                 <Radio value="all" label={t('Alles')} />
-                <Radio value="year" label={String(year)} />
-                <Radio value="last" label={String(year - 1)} />
+                {filled[year] && <Radio value="year" label={String(year)} />}
+                {filled[year - 1] && <Radio value="last" label={String(year - 1)} />}
                 <Radio value="custom" label={t('Von – bis')} />
               </RadioGroup>
             </Field>

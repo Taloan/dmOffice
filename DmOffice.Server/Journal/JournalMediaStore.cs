@@ -44,7 +44,8 @@ public static class JournalMediaStore
     {
         var space = files.Space;
         name = Path.GetFileName(string.IsNullOrWhiteSpace(name) ? "Datei" : name.Trim());
-        mime = string.IsNullOrWhiteSpace(mime) || mime == "application/octet-stream" ? MimeOf(name) : mime;
+        // Ohne Zusätze wie „;codecs=opus“ (Sprachaufnahme in Chromium) - sonst landete die Aufnahme ohne Art im Eintrag
+        mime = string.IsNullOrWhiteSpace(mime) || FilesApi.MimeKey(mime) == "application/octet-stream" ? MimeOf(name) : FilesApi.MimeKey(mime);
         // Die Art entscheidet der Inhalt, nicht Name oder Angabe des Browsers: ein Bild unter anderer Endung wird ein Bild,
         // eine Datei mit Bild-Endung ohne Bildinhalt (leer, kaputt, Text, SVG) eine gewöhnliche Datei
         var head = new byte[16];

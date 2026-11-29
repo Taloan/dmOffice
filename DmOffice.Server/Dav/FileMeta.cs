@@ -292,6 +292,10 @@ public static class FileMeta
                 ? DateTime.SpecifyKind(local - (offset.StartsWith('-') ? -off.Duration() : off), DateTimeKind.Utc)
                 : Ics.ToUtc(local, zone);
         }
+        // TIFF-Scans tragen die Zeit oft nur als „DateTime“ im ersten Verzeichnis (ohne Exif-Unterverzeichnis); sie ist dort die Aufnahme- bzw. Scanzeit
+        if (taken == null && ifd0 != null && (path.EndsWith(".tif", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tiff", StringComparison.OrdinalIgnoreCase))
+            && ifd0.TryGetDateTime(ExifDirectoryBase.TagDateTime, out var scanned) && scanned.Year > 1900)
+            taken = Ics.ToUtc(DateTime.SpecifyKind(scanned, DateTimeKind.Unspecified), zone);
         var movie = dirs.OfType<QuickTimeMovieHeaderDirectory>().FirstOrDefault();
         if (taken == null && movie != null && movie.TryGetDateTime(QuickTimeMovieHeaderDirectory.TagCreated, out var created) && created.Year > 1970)
             taken = DateTime.SpecifyKind(created, DateTimeKind.Utc);

@@ -1,6 +1,6 @@
 import {
   Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, MessageBar, MessageBarActions,
-  MessageBarBody, Select, Switch, Tab, TabList, Text, makeStyles, tokens, MenuItem, MenuDivider,
+  MessageBarBody, Select, Spinner, Switch, Tab, TabList, Text, makeStyles, tokens, MenuItem, MenuDivider,
 } from '@fluentui/react-components'
 import {
   Add20Regular, ArrowDownload20Regular, ArrowUp20Regular, Copy20Regular, Delete20Regular, Dismiss20Regular, Edit20Regular, Folder20Regular,
@@ -17,6 +17,7 @@ import { useApp } from '../App'
 import { t } from '../i18n'
 import { copyText } from '../shell/browser'
 import { Hint, Section } from './parts'
+import { contentText, type ContentPart } from './emergencyContent'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
 import { CategorySelect } from '../shell/CategorySelect'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
@@ -34,8 +35,8 @@ interface Mine {
 /** Benutzer ohne Konto: fordert über den eigenen Link mit dem Notfallcode an; nach der Frist legt dmOffice ein Konto an */
 interface Contact { id?: string; name: string; email?: string; token?: string; userId?: string | null; passwordSet?: boolean }
 interface PkgFile { id: string; name: string; path?: string; size: number; copied: string; missing: boolean }
-interface ForMe { id: string; name: string; ownerName: string; waitDays: number; content: string; account: boolean; sealedContent: boolean; hasKey: boolean; request: Req | null }
-interface ToDecide { id: string; packageName: string; ownerName: string; own: boolean; requesterName: string; due: string; content: string }
+interface ForMe { id: string; name: string; ownerName: string; waitDays: number; content: string; parts?: ContentPart[]; account: boolean; sealedContent: boolean; hasKey: boolean; request: Req | null }
+interface ToDecide { id: string; packageName: string; ownerName: string; own: boolean; requesterName: string; due: string; content: string; parts?: ContentPart[] }
 interface Data { mine: Mine[]; forMe: ForMe[]; toDecide: ToDecide[]; canMail: boolean }
 interface Person { id: string; login: string; displayName: string }
 interface FolderOpt { id: number; path: string; members: string[]; shareable?: boolean }
@@ -92,13 +93,18 @@ export function EmergencySettings() {
   const ctxall = featureOn('ctxall')
   // Aus dem Link #/notfall/<Kennung>: dieses Paket hervorheben
   const [focus] = useState(() => location.hash.split('/')[3] ?? '')
-  const load = () => api.get<Data>('/api/emergency').then(setData).catch(fail)
+  // Ladefehler bleibt sichtbar (mit Knopf zum erneuten Laden) - sonst blieb die Seite beim ersten Aufruf leer bis zum Neuladen
+  const [loadFailed, setLoadFailed] = useState(false)
+  const load = () => api.get<Data>('/api/emergency').then(d => { setData(d); setLoadFailed(false) }).catch(e => { setLoadFailed(true); fail(e) })
   useEffect(() => { load(); api.get<Person[]>('/api/pim/people').then(setPeople).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const nameOf = (id: string) => { const p = people.find(x => x.id === id); return p ? p.displayName || p.login : '?' }
   const act = async (url: string, done?: string, body?: unknown) => {
     try { await api.post(url, body); if (done) notify(done); load(); window.dispatchEvent(new Event(EMERGENCY_CHANGED)); return true } catch (e) { fail(e); return false }
   }
-  if (!data) return null
+  if (!data) return loadFailed
+    ? <MessageBar intent="error"><MessageBarBody>{t('Die Notfallpakete konnten nicht geladen werden.')}</MessageBarBody>
+      <MessageBarActions><Button size="small" onClick={() => { setLoadFailed(false); load() }}>{t('Erneut versuchen')}</Button></MessageBarActions></MessageBar>
+    : <Spinner size="small" label={t('Wird geladen …')} />
 
   const copyLink = (p: Mine) => { copyText(linkOf(p.id)); notify(t('Link kopiert')) }
   const showGuide = (p: Mine) => setGuideOf({ id: p.id })
@@ -127,7 +133,7 @@ export function EmergencySettings() {
       {ask}
     </>
     if (r.state === 'revoked') return <>
-      <Text className={s.muted}>{t('Zurückgenommen von {name}.', { name: r.decidedByName ?? '?' })}</Text>
+      <Text className={s.muted}>{t('Zugriff beendet von {name}.', { name: r.decidedByName ?? '?' })}</Text>
       {ask}
     </>
     const p = pf
@@ -152,8 +158,8 @@ export function EmergencySettings() {
             <MessageBar key={r.id} intent="error" layout="multiline">
               <MessageBarBody>
                 {r.own
-                  ? t('{who} hat deinen Notfallzugang „{name}“ angefordert. Ohne Widerspruch bekommt {who} am {when} Zugriff auf {content}.', { who: r.requesterName, name: r.packageName, when: when(r.due), content: r.content })
-                  : t('{who} hat den Notfallzugang „{name}“ von {owner} angefordert. Ohne Widerspruch bekommt {who} am {when} Zugriff auf {content}.', { who: r.requesterName, name: r.packageName, owner: r.ownerName, when: when(r.due), content: r.content })}
+                  ? t('{who} hat deinen Notfallzugang „{name}“ angefordert. Ohne Widerspruch bekommt {who} am {when} Zugriff auf {content}.', { who: r.requesterName, name: r.packageName, when: when(r.due), content: contentText(r.parts, r.content) })
+                  : t('{who} hat den Notfallzugang „{name}“ von {owner} angefordert. Ohne Widerspruch bekommt {who} am {when} Zugriff auf {content}.', { who: r.requesterName, name: r.packageName, owner: r.ownerName, when: when(r.due), content: contentText(r.parts, r.content) })}
               </MessageBarBody>
               <MessageBarActions><Button appearance="primary" onClick={() => act(`/api/emergency/requests/${r.id}/deny`, t('Danke – kein Notfall bestätigt'))}>{t('Kein Notfall')}</Button></MessageBarActions>
             </MessageBar>
@@ -166,7 +172,7 @@ export function EmergencySettings() {
           {data.forMe.map(p => (
             <div key={p.id} className={s.card + (p.id === focus ? ' ' + s.focus : '')}>
               <Text weight="semibold">{p.name} <span className={s.muted}>· {t('von {owner}', { owner: p.ownerName })}</span></Text>
-              <Text size={200} className={s.muted}>{t('{content} · Frist {days}', { content: p.content, days: days(p.waitDays) })}</Text>
+              <Text size={200} className={s.muted}>{t('{content} · Frist {days}', { content: contentText(p.parts, p.content), days: days(p.waitDays) })}</Text>
               {status(p.request, p.account, p.id, p.waitDays)}
             </div>
           ))}
@@ -225,7 +231,7 @@ export function EmergencySettings() {
                   : t('{who} hat Zugriff seit {when}', { who: r.requesterName ?? '?', when: when(r.decided ?? r.due) })}</Text>
                 {r.state === 'open'
                   ? <Button size="small" appearance="primary" onClick={() => act(`/api/emergency/requests/${r.id}/deny`, t('Danke – kein Notfall bestätigt'))}>{t('Kein Notfall')}</Button>
-                  : <Button size="small" onClick={async () => { if (await askConfirm('', t('Zugriff zurücknehmen?'))) act(`/api/emergency/requests/${r.id}/revoke`, t('Zurückgenommen')) }}>{t('Zurücknehmen')}</Button>}
+                  : <Button size="small" onClick={async () => { if (await askConfirm('', t('Der Zugriff von {who} endet sofort.', { who: r.requesterName ?? '?' }), t('Zugriff beenden'))) act(`/api/emergency/requests/${r.id}/revoke`, t('Zugriff beendet')) }}>{t('Zugriff beenden')}</Button>}
               </div>
             ))}
             {p.log.length > 0 && <div>

@@ -269,7 +269,7 @@ function OpenDialog({ st, done }: { st: TresorState; done: (ok: boolean) => void
                 <Input type={useCode ? 'text' : 'password'} value={password} onChange={(_, d) => setPassword(d.value)} autoFocus={!hasPasskey} autoComplete="off" />
               </Field>
               {!useCode && never && canRemember() && <Checkbox checked={keep} onChange={(_, d) => setKeep(!!d.checked)}
-                label={t('Auf diesem Gerät merken – nach einem Neustart des Servers öffnet sich der Tresor hier von selbst')} />}
+                label={t('Auf diesem Gerät merken, damit sich der Tresor nach einem Neustart des Servers automatisch öffnet')} />}
               <Link onClick={() => { setUseCode(!useCode); setPassword('') }}>{useCode ? t('Tresor-Passwort eingeben') : t('Passwort vergessen? Wiederherstellungscode verwenden')}</Link>
             </DialogContent>
             <DialogActions>

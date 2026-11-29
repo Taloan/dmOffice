@@ -6,7 +6,7 @@ import { ArrowDown16Regular, ArrowUp16Regular, Delete16Regular, DocumentPdf20Reg
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
-import { t } from '../i18n'
+import { lang, t } from '../i18n'
 import { Section } from '../settings/parts'
 
 export interface ScanDraft {
@@ -129,6 +129,7 @@ export function RecipeScanDialog({ folder, onClose }: { folder: string | null; o
         const form = new FormData()
         form.append('draft', JSON.stringify(drafts[i]))
         if (folder) form.append('folder', folder)
+        form.append('lang', lang)
         if (images[i]) form.append('image', images[i]!, 'titelbild.jpg')
         last = (await api.form<{ id: number }>('/api/notes/recipes/scan/save', form)).id
       }

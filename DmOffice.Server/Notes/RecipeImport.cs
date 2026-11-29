@@ -62,7 +62,7 @@ public static class RecipeImport
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new ArgumentException("Bitte einen Link mit http:// oder https:// angeben.");
         using var res = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Die Seite antwortet mit {(int)res.StatusCode}.");
+        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Die Seite ist nicht abrufbar, Statuscode: {(int)res.StatusCode}");
         var html = await ReadLimited(res, MaxPage, ct);
         return FromHtml(Encoding.UTF8.GetString(html), res.RequestMessage?.RequestUri ?? uri)
             ?? throw new InvalidOperationException("Auf dieser Seite steht kein Rezept in maschinenlesbarer Form (schema.org).");
@@ -72,7 +72,7 @@ public static class RecipeImport
     internal static async Task<string> PageAsync(Uri uri, CancellationToken ct)
     {
         using var res = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Die Seite antwortet mit {(int)res.StatusCode}.");
+        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Die Seite ist nicht abrufbar, Statuscode: {(int)res.StatusCode}");
         return Encoding.UTF8.GetString(await ReadLimited(res, MaxPage, ct));
     }
 
@@ -220,9 +220,14 @@ public static class RecipeImport
         return string.Join('\n', s.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)).Trim();
     }
 
-    /// <summary>Notiz in der Gestalt der notizi-Vorlage (XHTML wie im Editor) und ihr Klartext.</summary>
-    public static (string Html, string Plain) ToNote(Recipe r, string? imageBlob)
+    /// <summary>Notiz in der Gestalt der notizi-Vorlage (XHTML wie im Editor) und ihr Klartext. en: Überschriften und Eckdaten auf Englisch
+    /// (Oberflächensprache); Zutaten und Schritte bleiben, wie die Quelle sie schreibt.</summary>
+    public static (string Html, string Plain) ToNote(Recipe r, string? imageBlob, bool en = false)
     {
+        string L(string de, string english) => en ? english : de;
+        // Zeiten kommen normiert als „1 Std. 30 Min.“, Portionen als „4 Portionen“
+        string Time(string v) => en ? Regex.Replace(Regex.Replace(v, @"(?<=\d) Std\.", " h"), @"(?<=\d) Min\.", " min") : v;
+        string Servings(string v) => en && Regex.Match(v, @"^(\d+) Portionen$") is { Success: true } m ? m.Groups[1].Value + " servings" : v;
         var h = new StringBuilder("<div data-notizi=\"1\">");
         var p = new StringBuilder();
         void Para(string text, string? tag = null)
@@ -230,20 +235,20 @@ public static class RecipeImport
             h.Append(tag == null ? "<p>" : $"<{tag}>").Append(Esc(text)).Append(tag == null ? "</p>" : $"</{tag}>");
             p.Append(text).Append('\n');
         }
-        Para(r.Name.Length > 0 ? r.Name : "Rezept");
+        Para(r.Name.Length > 0 ? r.Name : L("Rezept", "Recipe"));
         if (imageBlob != null) h.Append("<p><img src=\"blob:").Append(imageBlob).Append("\" /></p>");
         var facts = new List<string>();
-        if (r.Yield.Length > 0) facts.Add(r.Yield);
+        if (r.Yield.Length > 0) facts.Add(Servings(r.Yield));
         // Kalorien je Portion: daran misst der Essensplan, wie das Rezept in den Tag passt
-        if (Recipes.Kcal(r.Calories.Trim() + " kcal je Portion") is int kcal) facts.Add(kcal + " kcal je Portion");
-        if (r.PrepTime.Length > 0) facts.Add("Arbeitszeit " + r.PrepTime);
-        if (r.CookTime.Length > 0) facts.Add("Koch-/Backzeit " + r.CookTime);
-        if (r.TotalTime.Length > 0 && r.TotalTime != r.PrepTime) facts.Add("Gesamt " + r.TotalTime);
+        if (Recipes.Kcal(r.Calories.Trim() + " kcal je Portion") is int kcal) facts.Add(kcal + L(" kcal je Portion", " kcal per serving"));
+        if (r.PrepTime.Length > 0) facts.Add(L("Arbeitszeit ", "Prep time ") + Time(r.PrepTime));
+        if (r.CookTime.Length > 0) facts.Add(L("Koch-/Backzeit ", "Cook time ") + Time(r.CookTime));
+        if (r.TotalTime.Length > 0 && r.TotalTime != r.PrepTime) facts.Add(L("Gesamt ", "Total ") + Time(r.TotalTime));
         if (facts.Count > 0) Para(string.Join("  ·  ", facts));
         if (r.Description.Length > 0) { h.Append("<p><i>").Append(Esc(r.Description)).Append("</i></p>"); p.Append(r.Description).Append('\n'); }
         if (r.Ingredients.Count > 0)
         {
-            Para("Zutaten", "h3");
+            Para(L("Zutaten", "Ingredients"), "h3");
             foreach (var g in r.Ingredients)
             {
                 if (g.Name.Length > 0) Para(g.Name, "h4");
@@ -254,7 +259,7 @@ public static class RecipeImport
         }
         if (r.Steps.Count > 0)
         {
-            Para("Zubereitung", "h3");
+            Para(L("Zubereitung", "Preparation"), "h3");
             foreach (var s in r.Steps)
             {
                 if (s.Name.Length > 0) Para(s.Name, "h4");
@@ -265,17 +270,17 @@ public static class RecipeImport
         }
         if (r.Tip.Length > 0)
         {
-            Para("Tipp", "h3");
+            Para(L("Tipp", "Tip"), "h3");
             foreach (var line in r.Tip.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) Para(line);
         }
         if (Uri.TryCreate(r.Source, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
         {
             var host = u.Host.Replace("www.", "");
-            h.Append("<p>Rezept von <a href=\"").Append(Esc(r.Source)).Append("\">").Append(Esc(host)).Append("</a></p>");
-            p.Append("Rezept von ").Append(host);
+            h.Append("<p>").Append(L("Rezept von ", "Recipe from ")).Append("<a href=\"").Append(Esc(r.Source)).Append("\">").Append(Esc(host)).Append("</a></p>");
+            p.Append(L("Rezept von ", "Recipe from ")).Append(host);
         }
         // Rezept-Scan: Buch und Seite als Text, ohne Angabe keine Zeile
-        else if (r.Source.Trim().Length > 0) Para("Rezept von " + r.Source.Trim());
+        else if (r.Source.Trim().Length > 0) Para(L("Rezept von ", "Recipe from ") + r.Source.Trim());
         h.Append("</div>");
         return (h.ToString(), p.ToString().Replace("\n", "\r\n"));
     }
@@ -312,7 +317,7 @@ public static class RecipeImport
     }
 
     /// <summary>Alles zusammen: holen, Bild in den Notizspeicher, Notiz anlegen (Tag „recipe“). Gibt die Nummer der Notiz zurück.</summary>
-    public static async Task<long> ImportAsync(UserSpace space, NotesDb db, string url, string? folder, CancellationToken ct)
+    public static async Task<long> ImportAsync(UserSpace space, NotesDb db, string url, string? folder, CancellationToken ct, bool en = false)
     {
         var recipe = await FetchAsync(url, ct);
         string? blob = null;
@@ -321,7 +326,7 @@ public static class RecipeImport
             blob = await NotesSync.BlobNameAsync(space, data, ct);
             db.PutBlob(blob, data);
         }
-        var (html, plain) = ToNote(recipe, blob);
+        var (html, plain) = ToNote(recipe, blob, en);
         var id = db.CreateNote(folder);
         db.SaveNote(id, html, plain);
         db.SetTags(id, [Recipes.Tag]);

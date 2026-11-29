@@ -29,7 +29,7 @@ import { useApp } from '../App'
 import { useDebounced } from '../shell/hooks'
 import { useNavStyles } from '../shell/nav'
 import { STORAGE_CHANGED, storageLimit, type Storage } from '../shell/StorageInfo'
-import { lang, locale, t } from '../i18n'
+import { lang, locale, t, tError } from '../i18n'
 import { failedText } from './failedText'
 import {
   FILTERS, Item, Kind, KindIcon, Thumb, WITH_ME, quietScroll, preloadThumbs, extOf, fmtWhen, hasThumb, inWithMe, inside, join, kindLabel, kindOf, nameOf, ownSource, parentOf, viewKind, stackPhotos, unstack, stackLabel, openStacks,
@@ -3741,7 +3741,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
               <Button size="small" appearance="subtle" icon={<ArrowUp20Regular />} disabled={view.kind === 'folder' && !path} onClick={goUp} aria-label={t('Eine Ebene höher')} title={t('Eine Ebene höher (Alt+↑)')} />
             </div>}
             <div className={s.crumbs} ref={el => { if (el) el.scrollLeft = el.scrollWidth }} title={addressBar && view.kind === 'folder' && !inTresor && !isCmv(path) && !ext ? t('In die freie Fläche klicken, um einen Pfad einzugeben') : undefined}
-              onClick={e => { if (addressBar && e.target === e.currentTarget && view.kind === 'folder' && !inTresor && !isCmv(path) && !ext && !searching) setEditPath('/' + (path ?? '')) }}>
+              onClick={e => { if (addressBar && !(e.target as HTMLElement).closest('button, a, input') && view.kind === 'folder' && !inTresor && !isCmv(path) && !ext && !searching) setEditPath('/' + (path ?? '')) }}>
               {editPath !== null ? <Input autoFocus size="small" value={editPath} style={{ width: '100%' }} aria-label={t('Pfad')}
                 onChange={(_, d) => setEditPath(d.value)} onBlur={() => setEditPath(null)}
                 onKeyDown={e => { if (e.key === 'Enter') void goTyped(editPath); else if (e.key === 'Escape') setEditPath(null) }} />
@@ -4173,8 +4173,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
             </div>
             {!extFolded && extMounts.map(m => (
               <div key={m.id} className={mergeClasses(s.nav, navExt?.mount === m.id && s.active)} style={m.available === false ? { opacity: 0.5 } : undefined}
-                title={m.available === false ? t('Gerade nicht erreichbar') : m.kind === 'webdav' ? (m.sftp ? t('SFTP-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('WebDAV-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen')) : m.kind === 'onedrive' ? t('OneDrive-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : m.kind === 'pcloud' ? t('pCloud-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('Ordner auf dem Server')}
-                onClick={() => { if (m.available === false) { notify(t('Ordner nicht erreichbar'), t('{name} ist gerade nicht erreichbar.', { name: m.name })); return } sideExt({ mount: m.id, path: '' }); if (mobile) closeSide() }}
+                title={m.available === false ? (m.why ? t('Gerade nicht erreichbar: {reason}', { reason: tError(m.why) }) : t('Gerade nicht erreichbar')) : m.kind === 'webdav' ? (m.sftp ? t('SFTP-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('WebDAV-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen')) : m.kind === 'onedrive' ? t('OneDrive-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : m.kind === 'pcloud' ? t('pCloud-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('Ordner auf dem Server')}
+                onClick={() => { if (m.available === false) { notify(t('Ordner nicht erreichbar'), m.why ? t('{name} ist gerade nicht erreichbar: {reason}', { name: m.name, reason: tError(m.why) }) : t('{name} ist gerade nicht erreichbar.', { name: m.name }), 'warning'); return } sideExt({ mount: m.id, path: '' }); if (mobile) closeSide() }}
                 onContextMenu={m.kind !== 'folder' ? e => { e.preventDefault(); setExtSetup({ mount: m }) } : undefined}>
                 <span className={s.twisty} /><span style={{ display: 'inline-flex', color: EXT_COLOR }}>{m.sftp ? <Server20Regular /> : m.kind === 'webdav' ? <Globe20Regular /> : m.kind === 'onedrive' || m.kind === 'pcloud' ? <Cloud20Regular /> : <HardDrive20Regular />}</span><span className={s.navName}>{m.name}</span>
                 {m.available === false && <Prohibited16Filled color="#E5484D" style={{ flexShrink: 0 }} />}

@@ -203,6 +203,7 @@ public static class DmsApi
             // Rolle im Dateinamen hat einen eigenen Aufruf (benennt um)
             body.RoleInName = before.RoleInName;
             body.RoleSyncTresor = before.RoleSyncTresor;
+            body.FormerRoles = before.FormerRoles;
             DmsImport.SaveSettings(http.Space().Db, body);
             return Results.Ok(body);
         });
@@ -239,9 +240,15 @@ public static class DmsApi
         api.MapPut("/lists/{id}", (string id, EntryBody b, HttpContext http) =>
         {
             DmsEntry e;
+            var old = Dms.Entries(http.Space().Db).FirstOrDefault(x => x.Id == id);
             try { e = Dms.Update(http.Space().Db, id, b.Name, b.Parent, b.Color, b.Match, b.MatchText, b.CaseSensitive); }
             // Name vergeben: mit dmsmerge bietet das Web „Zusammenführen“ an
             catch (DmsNameTakenException x) when (Features.On(Features.DmsMerge)) { return Results.Conflict(new { error = x.Message, existing = x.Existing }); }
+            // [feature:dmsrolename]
+            // Rolle umbenannt: „[alter Name]“ in den Dateinamen durch den neuen ersetzen
+            if (Features.On(Features.DmsRoleName) && old is { Kind: Dms.Role } && old.Name != e.Name)
+                try { DmsImport.RolesRenamed(http.Space(), Host(), [old.Name], Core.Tresor.IsOpen(http, touch: false) && Core.Tresor.DbOf(http.Space().User.Id) is { } rtdb2 ? DmsStore.ForTresor(http.Space().Db, rtdb2) : null); } catch (Exception x) when (x is not OutOfMemoryException) { /* beim nächsten Ändern */ }
+            // [/feature:dmsrolename]
             Reassess(http.Space());
             return Results.Ok(e);
         });
@@ -260,6 +267,10 @@ public static class DmsApi
                     tdb == null ? null : DmsMerge.Affected(DmsStore.ForTresor(space.Db, tdb), sources).Count, tresorExists && tdb == null, ""));
             var change = "merge-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
             var (result, refile) = DmsMerge.Run(space.Db, tdb, tresorExists, plan, change);
+            // [feature:dmsrolename]
+            if (Features.On(Features.DmsRoleName) && plan.Target.Kind == Dms.Role)
+                DmsImport.RolesRenamed(space, Host(), plan.Sources.Where(s => s.Name != plan.Target.Name).Select(s => s.Name), tdb == null ? null : DmsStore.ForTresor(space.Db, tdb));
+            // [/feature:dmsrolename]
             foreach (var (store, docs) in refile)
                 foreach (var d in docs)
                     try

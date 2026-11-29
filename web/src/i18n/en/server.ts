@@ -111,6 +111,7 @@ export const server: Record<string, string> = {
   'Block gibt es nicht.': 'Block does not exist.',
   'Gesperrte Blöcke wurden verändert - nicht gespeichert.': 'Locked blocks were changed - not saved.',
   'Kein Bild.': 'No image.',
+  'Das Bild ist zu groß.': 'The image is too large.',
   'Ordner gibt es nicht': 'Folder does not exist',
   'Notiz gibt es nicht': 'Note does not exist',
   'Das E2EE-Passwort passt nicht zu diesem Ordner.': 'The E2EE password does not match this folder.',

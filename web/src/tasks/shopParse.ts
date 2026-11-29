@@ -1,7 +1,20 @@
 // Einkaufs- und Checklisten: "2 kg Kartoffeln" in Menge, Einheit und Artikel zerlegen,
 // und fuer neue Artikel eine passende Abteilung raten.
 
+import { lang, t } from '../i18n'
+
 export interface ShopItem { qty: string; unit: string; item: string }
+
+/**
+ * Abteilungen, die der Server für neue Einkaufslisten anlegt (Lists.DefaultShopSections). Er kennt die Sprache der Oberfläche nicht,
+ * gespeichert wird deutsch; solange der Name unverändert ist, zeigt die Oberfläche ihn übersetzt.
+ */
+const DEFAULT_SECTIONS = ['Obst & Gemüse', 'Brot & Backwaren', 'Kühlregal', 'Fleisch & Wurst', 'Käse', 'Tiefkühl',
+  'Konserven & Vorrat', 'Getränke', 'Süßes & Snacks', 'Drogerie', 'Haushalt', 'Sonstiges']
+/** Anzeigename einer Abteilung */
+export const sectionLabel = (x: string) => lang === 'en' && DEFAULT_SECTIONS.includes(x) ? t(x) : x
+/** Zurück zum gespeicherten Namen: die Übersetzung einer vorgegebenen Abteilung wird wieder zum deutschen Namen. */
+export const sectionStored = (x: string) => lang === 'en' ? DEFAULT_SECTIONS.find(d => t(d) === x) ?? x : x
 
 const units = [
   'kg', 'g', 'mg', 'l', 'ml', 'cl', 'dl', 'Stk', 'Stück', 'St', 'Pck', 'Pkg', 'Packung', 'Packungen', 'Pack', 'Dose', 'Dosen',

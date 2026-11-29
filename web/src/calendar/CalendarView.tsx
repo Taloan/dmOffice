@@ -621,7 +621,7 @@ export default function CalendarView() {
           {t('Neuer Termin um {time}', { time: x.start.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: prefs.timeFormat === '12' }) })}
         </MenuItem>}
         <MenuItem icon={<CalendarEmpty20Regular />} onClick={() => newEvent(day, nextDay, true)}>{t('Neuer ganztägiger Termin')}</MenuItem>
-        {clipOn && clip && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent="Strg+V" onClick={() => pasteAt(x.start, x.allDay)}>{t('„{name}“ einfügen', { name: clip.ev.title || t('Termin') })}</MenuItem>}
+        {clipOn && clip && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteAt(x.start, x.allDay)}>{t('„{name}“ einfügen', { name: clip.ev.title || t('Termin') })}</MenuItem>}
         <MenuDivider />
         <MenuItem icon={<CalendarDay20Regular />} disabled={view === 'timeGridDay'} onClick={() => goDay(day)}>{t('Tagesansicht')}</MenuItem>
         <MenuItem icon={<CalendarToday20Regular />} onClick={goToday}>{t('Heute')}</MenuItem>
@@ -639,8 +639,8 @@ export default function CalendarView() {
       const targets = writable.filter(c => c.components.includes('VEVENT'))
       return <>
         <MenuItem icon={<Open20Regular />} onClick={() => openEvent(e, x.start, x.end)}>{t('Öffnen')}</MenuItem>
-        {clipOn && !shown && <MenuItem icon={<Copy20Regular />} secondaryContent="Strg+C" onClick={() => setEventClip({ ...e, start: x.start.toISOString(), end: x.end.toISOString() }, false)}>{t('Kopieren')}</MenuItem>}
-        {clipOn && canCut(e) && <MenuItem icon={<Cut20Regular />} secondaryContent="Strg+X" onClick={() => setEventClip(e, true)}>{t('Ausschneiden')}</MenuItem>}
+        {clipOn && !shown && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => setEventClip({ ...e, start: x.start.toISOString(), end: x.end.toISOString() }, false)}>{t('Kopieren')}</MenuItem>}
+        {clipOn && canCut(e) && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => setEventClip(e, true)}>{t('Ausschneiden')}</MenuItem>}
         {!ro && <>
           <MenuDivider />
           <Menu>

@@ -7,9 +7,10 @@ import {
   Add20Regular, ArrowClockwise20Regular, ArrowLeft16Regular, ArrowRight16Regular, ArrowReset20Regular, Checkmark20Regular, Dismiss16Regular, Dismiss20Regular, Edit20Regular, Image20Regular, Settings16Regular,
 } from '@fluentui/react-icons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, featureOn, q } from '../api'
+import { featureOn, q } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
+import { loadCategories } from '../mail/Categories'
 import { useIsMobile } from '../shell/mobile'
 import { RibbonButton, RibbonDivider, RibbonHeader } from '../shell/Ribbon'
 import { PickPhotoDialog } from '../files/PickPhotoDialog'
@@ -424,7 +425,7 @@ function SettingsDialog({ w, layout, onSave, onClose, onAddToStack, onRemoveFrom
       const [source, from] = key.split(':')
       dashboardApi.data<any>(source as WidgetType, {}).then(d => setLists(l => ({ ...l, [from]: (d[from] ?? []) as { id: number | string; name: string }[] }))).catch(fail)
     }
-    if (w.type === 'mail') api.get<{ key: string; name: string }[]>('/api/settings/categories').then(setCats).catch(() => {})
+    if (w.type === 'mail') loadCategories().then(setCats).catch(() => {})
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const o = draft.opts ?? {}
   const set = (k: string, v: unknown) => setDraft(d => ({ ...d, opts: { ...(d.opts ?? {}), [k]: v } }))

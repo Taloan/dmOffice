@@ -27,7 +27,7 @@ import { cleanPaste, plainToHtml } from './cleanPaste'
 import { RecipeSearchDialog } from './RecipeSearchDialog'
 import { RecipeScanDialog } from './RecipeScanDialog'
 import { fixContrast } from './contrast'
-import { t, tError } from '../i18n'
+import { lang, t, tError } from '../i18n'
 import { Snippet } from '../shell/Snippet'
 import { MenuItemRadio, MenuDivider } from '@fluentui/react-components'
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components' // [feature:noteimg]
@@ -374,7 +374,7 @@ export default function NotesView() {
     if (!url?.trim()) return
     setImporting(true)
     try {
-      const r = await api.post<{ id: number }>('/api/notes/recipes/import', { url: url.trim(), folder: view.kind === 'folder' ? view.id : null })
+      const r = await api.post<{ id: number }>('/api/notes/recipes/import', { url: url.trim(), folder: view.kind === 'folder' ? view.id : null, lang })
       await loadNotes()
       setSelected(r.id)
       notify(t('Rezept übernommen'))

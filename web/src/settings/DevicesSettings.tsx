@@ -312,7 +312,7 @@ export function NotesSettings() {
             <div><Button size="small" icon={<Copy16Regular />} onClick={() => copy(conn.link)}>{t('Link kopieren')}</Button></div>
             <div className={s.urls} style={{ padding: 0 }}>
               {row(t('Adresse'), conn.url)}
-              {row(t('Benutzer'), conn.login)}
+              {row(t('login|Benutzer'), conn.login)}
               {row(t('Passwort'), conn.password)}
             </div>
             <Text size={200} className={s.muted}>{t('Der QR-Code bleibt hier stehen, bis du die Seite verlässt – scanne ihn mit allen Geräten, auf denen notizi läuft. Jeder Code ist ein eigener Zugang; ältere bleiben gültig und lassen sich unter „Geräte & Sync“ einzeln entfernen.')}</Text>

@@ -24,7 +24,7 @@ import { RibbonButton, RibbonDivider, RibbonHeader, useSidePane } from '../shell
 import { SidePane, useBackClose } from '../shell/mobile'
 import { usePrefs } from '../prefs'
 import { ShoppingList, ListMeta, doneMode, sectionWords } from './ShoppingList'
-import { composeItem, itemOf } from './shopParse'
+import { composeItem, itemOf, sectionLabel, sectionStored } from './shopParse'
 import { api, Collection, featureOn, Task } from '../api'
 import { useApp } from '../App'
 import { CollectionDialog, removeCollection } from '../calendar/CollectionDialog'
@@ -337,7 +337,7 @@ export default function TasksView() {
     if (x.kind === 'side') return <MenuItem icon={<TaskListAdd20Regular />} onClick={() => setListDialog('new')}>{t('Neue Liste')}</MenuItem>
     if (x.kind === 'main') return <>
       {!system && <MenuItem icon={<TaskListAdd20Regular />} onClick={newTask}>{listType === 'tasks' ? t('Neue Aufgabe') : t('list|Neuer Eintrag')}</MenuItem>}
-      {clipOn && clip && !sysView && pasteTarget != null && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent="Strg+V" onClick={() => pasteInto(pasteTarget)}>{t('Einfügen')}</MenuItem>}
+      {clipOn && clip && !sysView && pasteTarget != null && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteInto(pasteTarget)}>{t('Einfügen')}</MenuItem>}
       {!system && order.length > 0 && <MenuItem icon={<CheckboxChecked20Regular />} onClick={ms.all}>{t('Alle auswählen')}</MenuItem>}
       <MenuItem icon={showDone ? <EyeOff20Regular /> : <Eye20Regular />} onClick={() => setShowDone(v => !v)}>{showDone ? t('Erledigte ausblenden') : t('Erledigte zeigen')}</MenuItem>
     </>
@@ -403,8 +403,8 @@ export default function TasksView() {
         </MenuPopover>
       </Menu>
       <MenuDivider />
-      {clipOn && <MenuItem icon={<Cut20Regular />} secondaryContent="Strg+X" disabled={!sel.some(y => canWriteList(y.list))} onClick={() => toClip(sel, true)}>{t('Ausschneiden')}</MenuItem>}
-      {clipOn && <MenuItem icon={<Copy20Regular />} secondaryContent="Strg+C" onClick={() => toClip(sel, false)}>{t('Kopieren')}</MenuItem>}
+      {clipOn && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} disabled={!sel.some(y => canWriteList(y.list))} onClick={() => toClip(sel, true)}>{t('Ausschneiden')}</MenuItem>}
+      {clipOn && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => toClip(sel, false)}>{t('Kopieren')}</MenuItem>}
       <TargetMenu kind="move" targets={lists.filter(l => !(lists1.size === 1 && lists1.has(l.id))).map(l => ({ id: l.id, label: l.owner ? `${l.name} · ${l.owner}` : l.name }))}
         onPick={id => patchMany(sel.filter(y => y.list !== id), () => ({ moveTo: Number(id) }))} />
       {sel.some(y => !shownList(y.list)) && <TargetMenu kind="copy" targets={lists.map(l => ({ id: l.id, label: l.owner ? `${l.name} · ${l.owner}` : l.name }))}
@@ -766,9 +766,9 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
           <Field label={t('Einheit')} style={{ flex: 1 }}><Input value={cur.unit ?? ''} onChange={(_, d) => set({ unit: d.value })} placeholder="kg, l, Stk …" /></Field>
         </div>
         <Field label={sectionWords(!!check).one}>
-          <Dropdown value={cur.section || sectionWords(!!check).none} selectedOptions={[cur.section ?? '']} onOptionSelect={(_, d) => set({ section: d.optionValue ?? '' })}>
+          <Dropdown value={cur.section ? sectionLabel(cur.section) : sectionWords(!!check).none} selectedOptions={[cur.section ?? '']} onOptionSelect={(_, d) => set({ section: d.optionValue ?? '' })}>
             <Option value="" text={sectionWords(!!check).none}>{sectionWords(!!check).none}</Option>
-            {sections!.map(x => <Option key={x} value={x}>{x}</Option>)}
+            {sections!.map(x => <Option key={x} value={x}>{sectionLabel(x)}</Option>)}
           </Dropdown>
         </Field>
       </> : <Field label={t('Titel')}><Input value={cur.title} onChange={(_, d) => set({ title: d.value })} /></Field>}
@@ -811,13 +811,13 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
 /** Abteilungen (Einkauf) bzw. Kategorien (Checkliste) in der gewuenschten Reihenfolge: ziehen oder mit den Pfeilen verschieben. */
 function SectionsDialog({ sections, check, onClose }: { sections: string[]; check: boolean; onClose: (v: string[] | null) => void }) {
   const words = sectionWords(check)
-  const [rows, setRows] = useState(() => sections.map((name, i) => ({ id: i, name })))
+  const [rows, setRows] = useState(() => sections.map((name, i) => ({ id: i, name: sectionLabel(name) })))
   const [drag, setDrag] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const [grab, setGrab] = useState<number | null>(null)   // nur am Griff ziehen, damit man im Feld Text markieren kann
   const [added, setAdded] = useState('')
   const nextId = useRef(sections.length)
-  const dirty = added.trim() !== '' || rows.length !== sections.length || rows.some((r, i) => r.name !== sections[i])
+  const dirty = added.trim() !== '' || rows.length !== sections.length || rows.some((r, i) => sectionStored(r.name) !== sections[i])
   const askClose = async () => { if (!dirty || await askConfirm('', t('Änderungen verwerfen?'), t('Verwerfen'))) onClose(null) }
   const move = (from: number, to: number) => setRows(r => {
     if (to < 0 || to >= r.length || from === to) return r
@@ -865,7 +865,7 @@ function SectionsDialog({ sections, check, onClose }: { sections: string[]; chec
           </DialogContent>
           <DialogActions>
             <Button onClick={() => onClose(null)}>{t('Abbrechen')}</Button>
-            <Button appearance="primary" onClick={() => onClose([...rows.map(r => r.name), added].map(x => x.trim()).filter(Boolean))}>{t('Speichern')}</Button>
+            <Button appearance="primary" onClick={() => onClose([...rows.map(r => r.name), added].map(x => sectionStored(x.trim())).filter(Boolean))}>{t('Speichern')}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>

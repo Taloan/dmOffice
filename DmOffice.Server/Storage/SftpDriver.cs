@@ -195,6 +195,8 @@ public sealed class SftpDriver : IStorageDriver
         public DateTime PauseUntil;
         public int Failures;
         public string? LastError;
+        /// <summary>Wann zuletzt ein Zugriff über dieses Ziel gelang (Erreichbarkeitsprüfung, wenn sie hinter belegten Verbindungen wartet)</summary>
+        public DateTime LastOk;
         public bool KeyRefused; // [feature:sftptrust]
         public HostKeyInfo? RefusedKey; // [feature:sftptrust]
 
@@ -244,6 +246,9 @@ public sealed class SftpDriver : IStorageDriver
 
     /// <summary>Nächsten Verbindungsversuch sofort erlauben (Prüfen auf Wunsch).</summary>
     public void RetryNow() { lock (_target) _target.PauseUntil = DateTime.MinValue; }
+
+    /// <summary>Liefert, wann zuletzt ein Zugriff auf diesen Server (gleiche Adresse, gleicher Benutzer) gelang; auch nachdem dieser Treiber geschlossen ist.</summary>
+    public Func<DateTime> LastSuccess { get { var t = _target; return () => t.LastOk; } }
 
     private async Task<SftpClient> Acquire(CancellationToken ct)
     {
@@ -328,7 +333,7 @@ public sealed class SftpDriver : IStorageDriver
     private async Task<T> Use<T>(string what, Func<SftpClient, Task<T>> work, CancellationToken ct)
     {
         var c = await Acquire(ct);
-        try { return await work(c); }
+        try { var result = await work(c); _target.LastOk = DateTime.UtcNow; return result; }
         catch (Exception e) when (e is not OperationCanceledException && e is not KeyNotFoundException && e is not UnauthorizedAccessException && e is not ArgumentException) { throw Translate(e, what); }
         finally { Release(c); }
     }
@@ -549,9 +554,13 @@ public sealed class SftpDriver : IStorageDriver
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         protected override void Dispose(bool disposing)
         {
-            if (Interlocked.Exchange(ref _closed, 1) == 0) { try { inner.Dispose(); } finally { done(); } }
+            if (Interlocked.Exchange(ref _closed, 1) == 0) { try { inner.Dispose(); } catch (Exception) when (!disposing) { } finally { done(); } }
             base.Dispose(disposing);
         }
+
+        // Vergisst ein Aufrufer das Schließen (abgebrochene Antwort, Fehlerpfad), gibt spätestens die Speicherbereinigung die
+        // Verbindung zurück - sonst blieb sie belegt, bis alle Verbindungen zum Server fehlten und jeder Zugriff dort wartete
+        ~Lease() => Dispose(false);
     }
 
     // ---------------- Schlüssel erzeugen ----------------

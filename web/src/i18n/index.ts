@@ -4,6 +4,7 @@
 // Ein Sprachwechsel laedt die Seite neu - so muss nicht jede Stelle neu zeichnen.
 import { currentPrefs } from '../prefs'
 import { en } from './en'
+import { translateDetail } from './detail'
 
 export type Lang = 'de' | 'en'
 
@@ -49,4 +50,18 @@ export function tError(message: string): string {
   const j = message.lastIndexOf(': ')
   if (j > 0 && en[message.slice(j + 2)]) return tError(message.slice(0, j)) + ': ' + en[message.slice(j + 2)]
   return message
+}
+
+const details = new Map<string, string>()
+
+/** Angaben vom Server in der Aktivität („3 Ordner, 1.234 Fotos und Videos“): Zahlen und Teile einzeln, siehe detail.ts. */
+export function tDetail(text: string): string {
+  if (lang === 'de' || !text) return text
+  let s = details.get(text)
+  if (s == null) {
+    s = translateDetail(text, en)
+    if (details.size > 500) details.clear()
+    details.set(text, s)
+  }
+  return s
 }

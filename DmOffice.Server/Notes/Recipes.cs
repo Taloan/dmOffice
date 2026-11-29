@@ -25,10 +25,13 @@ public static class Recipes
         foreach (var raw in plain.Split('\n'))
         {
             var line = raw.Trim();
+            // Englisch: so legt der Import die Notiz bei englischer Oberfläche an
             if (line.Equals("Zutaten", StringComparison.OrdinalIgnoreCase) || line.Equals("Zubereitung", StringComparison.OrdinalIgnoreCase)
-                || line.StartsWith("Rezept von ", StringComparison.OrdinalIgnoreCase)) return true;
+                || line.Equals("Ingredients", StringComparison.OrdinalIgnoreCase) || line.Equals("Preparation", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("Rezept von ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("Recipe from ", StringComparison.OrdinalIgnoreCase)) return true;
         }
-        return plain.Contains("Arbeitszeit", StringComparison.Ordinal) && plain.Contains("Koch-/Backzeit", StringComparison.Ordinal);
+        return plain.Contains("Arbeitszeit", StringComparison.Ordinal) && plain.Contains("Koch-/Backzeit", StringComparison.Ordinal)
+            || plain.Contains("Prep time", StringComparison.Ordinal) && plain.Contains("Cook time", StringComparison.Ordinal);
     }
 
     // „520 kcal je Portion“ (so schreibt es die Vorlage), „Pro Portion ca. 2180 kJ / 520 kcal, 24 g E“, „Kalorien je Portion: 520“, „520 calories per serving“
@@ -75,7 +78,7 @@ public static class Recipes
         return boxes.Count > 0 ? boxes : IngredientsFromText(note.Plain);
     }
 
-    private static readonly string[] EndHeadings = ["Zubereitung", "Anleitung", "Zubereitungsschritte", "Schritte", "Notizen", "Tipps", "Hinweise", "Preparation", "Directions", "Instructions", "Notes"];
+    private static readonly string[] EndHeadings = ["Zubereitung", "Anleitung", "Zubereitungsschritte", "Schritte", "Notizen", "Tipp", "Tipps", "Hinweise", "Preparation", "Directions", "Instructions", "Notes", "Tip", "Tips"];
 
     /// <summary>Zeilen zwischen "Zutaten" (bzw. "Ingredients") und der naechsten Ueberschrift, ohne Aufzaehlungszeichen.</summary>
     public static List<string> IngredientsFromText(string plain)
@@ -91,7 +94,7 @@ public static class Recipes
                 continue;
             }
             if (line.Length == 0) continue;
-            if (EndHeadings.Any(h => line.TrimEnd(':').Equals(h, StringComparison.OrdinalIgnoreCase)) || line.StartsWith("Rezept von ", StringComparison.OrdinalIgnoreCase)) break;
+            if (EndHeadings.Any(h => line.TrimEnd(':').Equals(h, StringComparison.OrdinalIgnoreCase)) || line.StartsWith("Rezept von ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("Recipe from ", StringComparison.OrdinalIgnoreCase)) break;
             line = line.TrimStart('-', '–', '•', '*', '·', '☐', '☑', '☒', ' ').Trim();
             if (line.Length > 0 && line.Length <= 200) result.Add(line);
             if (result.Count >= 80) break;

@@ -3,7 +3,7 @@ import { Add20Regular, Camera16Regular, Dismiss12Regular, Edit16Regular, History
 import { useMemo, useRef, useState } from 'react'
 import { Task } from '../api'
 import { t } from '../i18n'
-import { composeItem, guessSection, itemOf, parseItem } from './shopParse'
+import { composeItem, guessSection, itemOf, parseItem, sectionLabel } from './shopParse'
 
 export interface ListMeta {
   type: 'tasks' | 'shop' | 'check'
@@ -168,10 +168,10 @@ export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inpu
             else if (e.key === 'Escape') setText('')
           }} />
         {meta.sections.length > 0 && (
-          <Dropdown style={{ minWidth: 150 }} aria-label={words.one} value={section || words.auto} selectedOptions={[section]}
+          <Dropdown style={{ minWidth: 150 }} aria-label={words.one} value={section ? sectionLabel(section) : words.auto} selectedOptions={[section]}
             onOptionSelect={(_, d) => setSection(d.optionValue ?? '')}>
             <Option value="" text={words.auto}>{t('Automatisch')}</Option>
-            {meta.sections.map(x => <Option key={x} value={x}>{x}</Option>)}
+            {meta.sections.map(x => <Option key={x} value={x}>{sectionLabel(x)}</Option>)}
           </Dropdown>
         )}
         <Button appearance="primary" type="submit" disabled={!text.trim()}>{t('Hinzufügen')}</Button>
@@ -194,7 +194,7 @@ export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inpu
       {tasks.length === 0 && <Text className={s.hint}>{shop ? t('Die Liste ist leer.') : t('Noch keine Einträge.')}</Text>}
       {groups.map(g => (
         <div key={g.sec} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {(meta.sections.length > 0) && <div className={s.group} style={color ? { backgroundColor: `color-mix(in srgb, ${color} 22%, transparent)` } : undefined}>{g.sec === NONE ? words.none : g.sec}</div>}
+          {(meta.sections.length > 0) && <div className={s.group} style={color ? { backgroundColor: `color-mix(in srgb, ${color} 22%, transparent)` } : undefined}>{g.sec === NONE ? words.none : sectionLabel(g.sec)}</div>}
           {g.items.map(row)}
         </div>
       ))}

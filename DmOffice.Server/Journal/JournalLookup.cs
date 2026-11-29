@@ -19,7 +19,7 @@ public static class JournalLookup
     public static void SetEnabled(UserDb db, bool on) => db.Set(Key, on ? "1" : null);
 
     /// <summary>Ortsname zu Koordinaten: Ort bzw. Stadtteil und Land, z. B. „Füssen, Deutschland“.</summary>
-    public static async Task<string?> PlaceName(HttpClient http, double lat, double lon, CancellationToken ct)
+    public static async Task<string?> PlaceName(HttpClient http, double lat, double lon, CancellationToken ct, string language = "de")
     {
         await NominatimGate.WaitAsync(ct);
         try
@@ -27,7 +27,7 @@ public static class JournalLookup
             var wait = TimeSpan.FromSeconds(1.1) - (DateTime.UtcNow - _lastNominatim);
             if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
             _lastNominatim = DateTime.UtcNow;
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=de"
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=" + (language == "en" ? "en" : "de")
                 + $"&lat={lat.ToString("0.######", CultureInfo.InvariantCulture)}&lon={lon.ToString("0.######", CultureInfo.InvariantCulture)}");
             req.Headers.UserAgent.ParseAdd("dmOffice/2.0 (Tagebuch; https://github.com/Taloan/dmOffice)");
             using var res = await http.SendAsync(req, ct);

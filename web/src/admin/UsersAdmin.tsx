@@ -75,7 +75,7 @@ export function UsersAdmin(p: UsersAdminProps) {
           <option value="no2fa">{t('ohne 2FA')}</option>
         </Select>
       </div>
-      <div className={s.list} role="listbox" aria-label={t('Benutzer')}>
+      <div className={s.list} role="listbox" aria-label={t('users|Benutzer')}>
         {shown.map(u => <div key={u.id} {...pressable(() => p.onPick(u.id))} onClick={() => p.onPick(u.id)} role="option" aria-selected={u.id === p.picked} className={mergeClasses(s.li, u.id === p.picked && s.sel)}>
           <div className={s.line}>
             <span className={s.name}>{u.displayName || u.login}</span>

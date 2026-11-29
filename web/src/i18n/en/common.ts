@@ -2,6 +2,10 @@
 export const common: Record<string, string> = {
   'Speichern': 'Save',
   'Abbrechen': 'Cancel',
+  'Aus der dmOffice-Galerie': 'From the dmOffice gallery',
+  'Betrag': 'Amount',
+  'Fixiert': 'Locked',
+  'Vorschau': 'Preview',
   'Löschen': 'Delete',
   'Schließen': 'Close',
   'Fehler': 'Error',
@@ -33,4 +37,11 @@ export const common: Record<string, string> = {
   // 2.2: Abschnitte der Einstellungen
   'Lernen': 'Learning',
   'Grenzwerte': 'Thresholds',
+  // Auch ohne die Schalter coach/household nötig (GateKeeper, Objektivkorrektur)
+  'Statistik': 'Statistics',
+  'Verbindungen': 'Connections',
+  'Herkunft': 'Origin',
+  'Eigenes': 'Own',
+  'Foto': 'Photo',
+  'Von Hand': 'Manual',
 }
