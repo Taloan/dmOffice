@@ -158,6 +158,17 @@ public static class PhotoExport
     public static async Task<Rendered> RenderAsync(byte[] src, string name, PhotoEdits.Edit? edit, Options o, ILogger? log, CancellationToken ct,
         PhotoMeta.Fields? text = null, string? lensUser = null)
     {
+        // Ein Foto in voller Größe belegt mehrere Bildkopien: höchstens zwei Exporte rechnen gleichzeitig
+        await Gate.WaitAsync(ct);
+        try { return await RenderOneAsync(src, name, edit, o, log, ct, text, lensUser); }
+        finally { Gate.Release(); }
+    }
+
+    private static readonly SemaphoreSlim Gate = new(2);
+
+    private static async Task<Rendered> RenderOneAsync(byte[] src, string name, PhotoEdits.Edit? edit, Options o, ILogger? log, CancellationToken ct,
+        PhotoMeta.Fields? text, string? lensUser)
+    {
         var e = o.Edited ? edit : null;
         PhotoAdjust.Values? adjust = e?.Adjust is { IsNeutral: false } a ? a.Clamped() : null;
         var metaSource = src;
@@ -234,6 +245,7 @@ public static class PhotoExport
     private static SKBitmap Decode(byte[] data)
     {
         using var codec = SKCodec.Create(new MemoryStream(data)) ?? throw new PhotoFailed("Das Format lässt sich nicht lesen.");
+        if ((long)codec.Info.Width * codec.Info.Height > PhotoEdit.MaxPixels) throw new PhotoFailed("Das Foto ist zu groß.");
         var origin = codec.EncodedOrigin;
         var raw = SKBitmap.Decode(codec) ?? throw new PhotoFailed("Das Foto ließ sich nicht lesen.");
         var up = PhotoEdit.Upright(raw, origin);
@@ -623,7 +635,8 @@ public static class PhotoExport
     {
         if (s.Own is { } loc)
             return new Item(s.Name, s.Modified, s.Edit, _ =>
-                Task.FromResult(FileStore.Data(loc.Db, loc.Path) ?? throw new KeyNotFoundException()), s.Title, s.Description, loc.Db.UserId);
+                s.Size > MaxSourceBytes ? throw new PhotoFailed("Das Foto ist zu groß.")
+                    : Task.FromResult(FileStore.Data(loc.Db, loc.Path) ?? throw new KeyNotFoundException()), s.Title, s.Description, loc.Db.UserId);
         return new Item(s.Name, s.Modified, s.Edit, async ct =>
         {
             var mount = s.Ext!.Mount;

@@ -186,6 +186,7 @@ public static class JournalMediaStore
             var scale = Math.Min(1f, (float)max / longEdge);
             // JPEG dekodiert direkt verkleinert (1/2, 1/4, 1/8) - höchstens doppelt so groß wie nötig
             var dims = codec.GetScaledDimensions(Math.Min(1f, scale * 2));
+            if ((long)dims.Width * dims.Height > DmOffice.Dav.Thumbs.MaxPixels) return null;
             using var decoded = new SKBitmap(new SKImageInfo(dims.Width, dims.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
             if (codec.GetPixels(decoded.Info, decoded.GetPixels()) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
             int w = Math.Max(1, (int)Math.Round(info.Width * scale)), h = Math.Max(1, (int)Math.Round(info.Height * scale));
@@ -229,11 +230,11 @@ public static class JournalMediaStore
         catch (Exception) { return null; }
     }
 
+    /// <summary>Ganz lesen, höchstens <see cref="MaxImageBytes"/> - auch wenn die angegebene Größe kleiner ist.</summary>
     private static async Task<byte[]> ReadAll(Stream s, CancellationToken ct)
     {
-        using var ms = new MemoryStream();
-        await s.CopyToAsync(ms, ct);
-        return ms.ToArray();
+        try { return await DmOffice.Core.ReadLimit.ReadAllAsync(s, MaxImageBytes, ct); }
+        catch (DmOffice.Core.ReadLimit.TooLargeException) { throw new ArgumentException("Das Foto ist zu groß."); }
     }
 
     private static string? ImageMime(string ext) => ext switch
@@ -328,10 +329,12 @@ public sealed class JournalFiles(UserSpace space, TresorDb? tresor, bool droppin
     {
         if (dropping)
         {
-            using var ms = new MemoryStream();
-            await data.CopyToAsync(ms, ct);
-            TresorJournals.Drop(space, path, mime, ms.ToArray(), null);
-            return ms.Length;
+            byte[] buffered;
+            try { buffered = await DmOffice.Core.ReadLimit.ReadAllAsync(data, TresorJournals.MaxDropBytes, ct); }
+            catch (DmOffice.Core.ReadLimit.TooLargeException)
+            { throw new ArgumentException($"Bei geschlossenem Tresor höchstens {TresorJournals.MaxDropBytes / 1024 / 1024} MB je Datei."); }
+            TresorJournals.Drop(space, path, mime, buffered, null);
+            return buffered.LongLength;
         }
         if (tresor != null) return await TresorJournals.PutAsync(tresor, path, data, mime, null, ct);
         await FileStore.PutAsync(space.Db, path, data, mime, ct: ct);

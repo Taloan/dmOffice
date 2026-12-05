@@ -65,7 +65,7 @@ public class SpamHeadersTests
 
     [Theory]
     [InlineData(true, 0.95, true)]    // sicherer Absender: immer zurück
-    [InlineData(false, 0.10, true)]   // dmOffice hält sie für harmlos
+    [InlineData(false, 0.10, false)]  // niedrige Bewertung allein holt nicht zurück
     [InlineData(false, 0.20, false)]  // ab „unsicher“ bleibt sie in Junk
     [InlineData(false, 0.95, false)]
     [InlineData(false, null, false)]  // keine eigene Bewertung: Urteil des Anbieters gilt

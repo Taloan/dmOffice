@@ -14,6 +14,27 @@ public class SeriesLimitTests
 
     private static readonly DateTime Day = new(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc);
 
+    [Theory]
+    [InlineData("FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30")]
+    [InlineData("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=31")]
+    [InlineData("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30")]
+    public void Regel_ohne_Treffer_endet_schnell(string rule)
+    {
+        var task = Task.Run(() => SeriesLimit.Occurrences(Load("20260101T000000Z", rule), Day, Day.AddDays(7)));
+        Assert.True(task.Wait(TimeSpan.FromSeconds(10)), "rechnet zu lange");
+        Assert.True(task.Result == null || task.Result.Count == 0);
+    }
+
+    [Fact]
+    public void Ausnahmeregel_wird_nicht_ausgerechnet()
+    {
+        var cal = Ical.Net.Calendar.Load(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//DE\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTAMP:20260101T000000Z\r\n" +
+            "DTSTART:19700101T000000Z\r\nDTEND:19700101T000000Z\r\nRRULE:FREQ=DAILY\r\nEXRULE:FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        var task = Task.Run(() => SeriesLimit.Occurrences(cal, Day, Day.AddDays(7)));
+        Assert.True(task.Wait(TimeSpan.FromSeconds(10)), "rechnet zu lange");
+    }
+
     [Fact]
     public void Normale_Serie_unveraendert()
     {

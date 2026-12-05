@@ -94,6 +94,8 @@ public sealed class EmergencyRequest
     /// <summary>Ordner, in denen der Anfragende durch den Notfall neu Mitglied wurde - nur die nimmt Zuruecknehmen wieder weg.</summary>
     public List<long> AddedFolders { get; set; } = new();
     public bool MadeAdmin { get; set; }
+    /// <summary>Beim Gewähren wurde für eine Person ohne Konto ein Konto angelegt - Zurücknehmen sperrt es.</summary>
+    public bool CreatedAccount { get; set; }
 }
 
 public sealed record EmergencyLogEntry(DateTime At, string Package, string? Request, string Who, string What);
@@ -123,10 +125,14 @@ public sealed class EmergencyStore
     private readonly object _lock = new();
     private readonly FolderShareStore _shares;
     private readonly UserStore _users;
+    private readonly ServerConfig _config;
+    private readonly IServiceProvider _services;
     private Data _data;
 
-    public EmergencyStore(DataPaths paths, FolderShareStore shares, UserStore users)
+    public EmergencyStore(DataPaths paths, FolderShareStore shares, UserStore users, ServerConfig config, IServiceProvider services)
     {
+        _config = config;
+        _services = services;
         _path = Path.Combine(paths.Root, "emergency.json");
         _shares = shares;
         _users = users;
@@ -144,6 +150,14 @@ public sealed class EmergencyStore
     public static bool MayAsk(EmergencyPackage p, string requester) =>
         p.Requesters.Contains(requester) || requester.StartsWith(ContactPrefix, StringComparison.Ordinal)
             && p.Contacts.Any(c => ContactPrefix + c.Id == requester && c.UserId == null);
+
+    /// <summary>
+    /// Konten für Personen ohne Konto: Administratoren können sie immer eintragen, andere Benutzer nur, wenn die Verwaltung das
+    /// freigegeben hat (<see cref="ServerSettings.EmergencyAccounts"/>).
+    /// </summary>
+    public bool AccountsAllowed(string owner) => _users.ById(owner) is { } o && (o.IsAdmin || _config.Current.EmergencyAccounts);
+
+    public const string AccountsRefused = "Benutzer ohne Konto lassen sich nur eintragen, wenn die Verwaltung das freigegeben hat.";
 
     /// <summary>Person ohne Konto zur Kennung "c:…" - mit ihrem Paket.</summary>
     public (EmergencyPackage Package, EmergencyContact Contact)? Contact(string requester)
@@ -231,6 +245,8 @@ public sealed class EmergencyStore
             if (email.Length > 0 && contacts.Any(x => x.Email == email)) continue;
             contacts.Add(new EmergencyContact { Id = c.Id ?? "", Name = cname, Email = email });
         }
+        // Neue Personen ohne Konto nur mit Freigabe; bereits eingetragene bleiben beim Bearbeiten stehen
+        if (contacts.Any(c => c.Id.Length == 0 || !Known(owner, input.Id, c.Id)) && !AccountsAllowed(owner)) throw new ArgumentException(AccountsRefused);
         if (contacts.Count > MaxContacts) throw new ArgumentException($"Ein Paket kann höchstens {MaxContacts} Benutzer ohne Konto enthalten.");
         if (requesters.Count == 0 && contacts.Count == 0) throw new ArgumentException("Bitte mindestens einen Benutzer angeben, der das Paket anfordern darf.");
         if (input.Folders.Count == 0 && !input.Account && !input.Admin && !input.HasText && input.Files.Count == 0)
@@ -355,6 +371,8 @@ public sealed class EmergencyStore
         {
             var p = _data.Packages.FirstOrDefault(x => x.Id == packageId && MayAsk(x, requester))
                     ?? throw new KeyNotFoundException("Notfallzugang nicht gefunden.");
+            if (requester.StartsWith(ContactPrefix, StringComparison.Ordinal) && !AccountsAllowed(p.Owner))
+                throw new InvalidOperationException("Der Notfallzugang für Benutzer ohne Konto ist auf diesem Server nicht freigegeben.");
             var mine = _data.Requests.Where(r => r.Package == p.Id && r.Requester == requester).OrderByDescending(r => r.Created).FirstOrDefault();
             if (mine?.State is EmergencyRequest.Open) throw new InvalidOperationException("Die Anfrage läuft schon.");
             if (mine?.State is EmergencyRequest.Granted) throw new InvalidOperationException("Der Zugriff ist schon gewährt.");
@@ -406,6 +424,10 @@ public sealed class EmergencyStore
         // Person ohne Konto: jetzt bekommt sie eins - ab hier gilt alles wie bei Personen mit Konto
         if (r.Requester.StartsWith(ContactPrefix, StringComparison.Ordinal))
         {
+            // Freigabe inzwischen entzogen: kein Konto - die Anfrage endet
+            if (!AccountsAllowed(p.Owner))
+                return Set(requestId, x => { if (x.State == EmergencyRequest.Open) { x.State = EmergencyRequest.Denied; x.DecidedBy = "dmoffice"; x.Decided = DateTime.UtcNow; } },
+                    "dmoffice", "Kein Konto angelegt – über die Verwaltung nicht freigegeben");
             r = AccountFor(r);
             p = Package(r.Package)!;
         }
@@ -455,7 +477,8 @@ public sealed class EmergencyStore
         var who = r.Requester;
         var found = Contact(who) ?? throw new KeyNotFoundException("Berechtigter nicht gefunden.");
         var c = found.Contact;
-        var user = c.UserId is { } existing && _users.ById(existing) != null ? _users.ById(existing)!
+        var created = !(c.UserId is { } existing && _users.ById(existing) != null);
+        var user = !created ? _users.ById(c.UserId!)!
             : _users.Create(FreeLogin(c.Email.Length > 0 ? c.Email : c.Name), c.Name, Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24)), false);
         lock (_lock)
         {
@@ -465,6 +488,7 @@ public sealed class EmergencyStore
                 if (!p.Requesters.Contains(user.Id)) p.Requesters.Add(user.Id);
             }
             foreach (var x in _data.Requests.Where(x => x.Requester == who)) x.Requester = user.Id;
+            if (created && _data.Requests.FirstOrDefault(x => x.Id == r.Id) is { } mine) mine.CreatedAccount = true;
             AddLog(r.Package, r.Id, "dmoffice", $"Konto „{user.Login}“ für {c.Name} angelegt");
             Save();
         }
@@ -497,7 +521,9 @@ public sealed class EmergencyStore
         {
             var c = _data.Packages.FirstOrDefault(x => x.Id == package)?.Contacts.FirstOrDefault(x => x.Id == contactId)
                     ?? throw new KeyNotFoundException("Berechtigter nicht gefunden.");
-            if (c.UserId == null || c.PasswordSet) throw new InvalidOperationException("Das Passwort lässt sich hier nicht (mehr) festlegen.");
+            if (c.UserId == null || c.PasswordSet
+                || !_data.Requests.Any(x => x.Package == package && x.Requester == c.UserId && x.State == EmergencyRequest.Granted))
+                throw new InvalidOperationException("Das Passwort lässt sich hier nicht (mehr) festlegen.");
             userId = c.UserId;
             c.PasswordSet = true;
             AddLog(package, null, ContactPrefix + c.Id, "Passwort festgelegt");
@@ -522,6 +548,8 @@ public sealed class EmergencyStore
             if (_shares.Of(p.Owner, f) is { } s && s.Members.Contains(r.Requester))
                 _shares.Set(p.Owner, f, s.Members.Where(m => m != r.Requester), s.ReadOnly.Where(m => m != r.Requester), s.ShowOnly.Where(m => m != r.Requester));
         if (r.MadeAdmin) _users.Update(r.Requester, u => u.IsAdmin = false);
+        // Für den Notfall angelegtes Konto: gesperrt (die Verwaltung kann es wieder freigeben oder löschen)
+        if (r.CreatedAccount && _users.ById(r.Requester) != null) AdminApi.Lock(_services, _users, _services.GetRequiredService<Spaces>(), r.Requester);
         return Set(requestId, x => { x.State = EmergencyRequest.Revoked; x.DecidedBy = user; x.Decided = DateTime.UtcNow; }, user, "Zugriff zurückgenommen");
     }
 
@@ -548,6 +576,12 @@ public sealed class EmergencyStore
     }
 
     // ---------------- intern ----------------
+
+    /// <summary>Steht die Person ohne Konto schon im gespeicherten Paket?</summary>
+    private bool Known(string owner, string packageId, string contactId)
+    {
+        lock (_lock) return _data.Packages.FirstOrDefault(p => p.Id == packageId && p.Owner == owner)?.Contacts.Any(c => c.Id == contactId) == true;
+    }
 
     private EmergencyRequest Set(string requestId, Action<EmergencyRequest> change, string? who, string? what)
     {

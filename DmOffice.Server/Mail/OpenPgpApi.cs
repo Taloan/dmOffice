@@ -36,7 +36,7 @@ public static class OpenPgpApi
             {
                 tried = true;
                 var rings = await OpenPgpWkd.FetchAsync(from, ct);
-                foreach (var r in rings) added |= OpenPgpKeys.Store(space.Db, r, OpenPgpKeys.Wkd);
+                foreach (var r in rings) added |= OpenPgpKeys.Store(space.Db, r, OpenPgpKeys.Wkd, from);
                 OpenPgpKeys.WkdChecked(space.Db, from, rings.Count > 0);
                 if (rings.Count > 0) status = OpenPgpMail.Verify(space.Db, message);
             }

@@ -105,9 +105,14 @@ public sealed class EmergencyContent(DataPaths paths, EmergencyStore store, Spac
 
     public void RemoveFile(string owner, string package, string id)
     {
-        var p = store.Change(owner, package, x => x.Files.RemoveAll(f => f.Id == id), "Datei entfernt");
-        File.Delete(Path.Combine(Dir(package), "files", id + ".bin"));
+        var removed = false;
+        store.Change(owner, package, x => removed = x.Files.RemoveAll(f => f.Id == id) > 0, "Datei entfernt");
+        // Nur eine Datei, die im Paket stand: die Kennung geht in den Dateinamen
+        if (removed && FileId(id)) File.Delete(Path.Combine(Dir(package), "files", id + ".bin"));
     }
+
+    /// <summary>Kennung einer Dateikopie: 12 Hex-Zeichen (siehe <see cref="AddFile"/>).</summary>
+    private static bool FileId(string id) => id.Length == 12 && id.All(char.IsAsciiHexDigitLower);
 
     /// <summary>
     /// Kopien auf den Stand der Herkunft bringen: geändert (anderes ETag) oder ersetzt (gleicher Pfad, neue fileid) - neu

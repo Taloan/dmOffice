@@ -52,33 +52,45 @@ public static partial class PhishCheck
 
     public static List<Finding> Check(UserSpace space, MailAccount account, MimeMessage m)
     {
-        try
+        try { return Evaluate(space, account, m); }
+        // Ein Hinweis darf die Anzeige der Mail nie verhindern
+        catch (Exception) { return []; }
+    }
+
+    /// <summary>Geprüft und nichts gefunden. Lässt sich die Mail nicht prüfen, gilt sie nicht als sauber.</summary>
+    internal static bool Clean(UserSpace space, MailAccount account, MimeMessage m)
+    {
+        try { return Evaluate(space, account, m).Count == 0; }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>Hat der eigene Mailserver bestätigt, dass die Mail von der Domain des Absenders stammt (DMARC oder deren DKIM)?</summary>
+    internal static bool SenderVerified(MimeMessage m, MailAccount account) =>
+        Ascii(DomainOf(m.From.Mailboxes.FirstOrDefault()?.Address ?? "")) is { } host
+        && Auth(m, [account.ImapHost, DomainOf(account.Email)]) is var auth
+        && auth.Dmarc != "fail" && (auth.Dmarc == "pass" || auth.DkimDomains.Contains(Registrable(host)));
+
+    private static List<Finding> Evaluate(UserSpace space, MailAccount account, MimeMessage m)
+    {
+        var known = SafeSenders.Known(space);
+        var from = m.From.Mailboxes.FirstOrDefault()?.Address?.ToLowerInvariant() ?? "";
+        var domains = new HashSet<string>(KnownDomainsOf(known));
+        foreach (var a in space.Settings.MailAccounts)
+            if (Ascii(DomainOf(a.Email)) is { } own) domains.Add(Registrable(own));
+        var ctx = new Context
         {
-            var known = SafeSenders.Known(space);
-            var from = m.From.Mailboxes.FirstOrDefault()?.Address?.ToLowerInvariant() ?? "";
-            var domains = new HashSet<string>(KnownDomainsOf(known));
-            foreach (var a in space.Settings.MailAccounts)
-                if (Ascii(DomainOf(a.Email)) is { } own) domains.Add(Registrable(own));
-            var ctx = new Context
-            {
-                // Sichere Absender aus „Kein Betrug“/„Kein Junk“ (SafeList) zählen wie bekannte - nur mit bestätigter Absenderdomain
-                KnownSender = from.Length > 0 && (known.Contains(from) || (Features.On(Features.PhishTrust)
-                    && SafeList.Trusts(space.Db, m, SpamSignals.Of(m, [account.ImapHost, DomainOf(account.Email)])))),
-                KnownDomains = domains,
-                OwnHosts = [account.ImapHost, DomainOf(account.Email)],
-                OwnAddresses = space.Settings.MailAccounts.Select(a => a.Email.ToLowerInvariant()).ToList(),
-                // Die angezeigte Mail liegt selbst schon in der Datenbank - "frueher" heisst also eine zweite. Bei Firefox Relay
-                // steht die eigene Tarnadresse als Absender (für alle gleich): dort sagt das nichts
-                WroteBefore = () => from.Length > 0 && Forwarders.Decode(from, m.From.Mailboxes.FirstOrDefault()?.Name) is not { PerSender: false } && space.Db.Query(
-                    "SELECT COUNT(*) FROM (SELECT 1 FROM mail WHERE from_addr = $a COLLATE NOCASE LIMIT 2)", r => r.GetInt64(0), ("$a", from))[0] > 1,
-            };
-            return Analyze(m, ctx);
-        }
-        catch (Exception)
-        {
-            // Ein Hinweis darf die Anzeige der Mail nie verhindern
-            return [];
-        }
+            // Sichere Absender aus „Kein Betrug“/„Kein Junk“ (SafeList) zählen wie bekannte - nur mit bestätigter Absenderdomain
+            KnownSender = from.Length > 0 && (known.Contains(from) || (Features.On(Features.PhishTrust)
+                && SafeList.Trusts(space.Db, m, SpamSignals.Of(m, [account.ImapHost, DomainOf(account.Email)])))),
+            KnownDomains = domains,
+            OwnHosts = [account.ImapHost, DomainOf(account.Email)],
+            OwnAddresses = space.Settings.MailAccounts.Select(a => a.Email.ToLowerInvariant()).ToList(),
+            // Die angezeigte Mail liegt selbst schon in der Datenbank - "frueher" heisst also eine zweite. Bei Firefox Relay
+            // steht die eigene Tarnadresse als Absender (für alle gleich): dort sagt das nichts
+            WroteBefore = () => from.Length > 0 && Forwarders.Decode(from, m.From.Mailboxes.FirstOrDefault()?.Name) is not { PerSender: false } && space.Db.Query(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM mail WHERE from_addr = $a COLLATE NOCASE LIMIT 2)", r => r.GetInt64(0), ("$a", from))[0] > 1,
+        };
+        return Analyze(m, ctx);
     }
 
     /// <summary>Domains der sicheren Absender, je Fassung der Menge einmal gerechnet (SafeSenders haelt sie 10 Minuten).</summary>
@@ -199,9 +211,10 @@ public static partial class PhishCheck
     internal static AuthResult Auth(MimeMessage m, IEnumerable<string> ownHosts)
     {
         var trusted = ownHosts.Select(Ascii).OfType<string>().Select(Registrable).ToHashSet();
-        // Dazu die ersten Empfangsstationen ("Received: from … by mx.google.com"): sie stehen oben, darunter kann der Absender schreiben
+        // Dazu die oberste Empfangsstation mit Namen ("Received: from … by mx.google.com"); eine Station nur mit Adresse davor
+        // (Gmail: "by 2002:…") wird übersprungen. Alles darunter kann der Absender selbst schreiben.
         foreach (var r in m.Headers.Where(h => h.Id == HeaderId.Received).Take(2))
-            if (ByRx().Match(r.Value) is { Success: true } x && Ascii(x.Groups[1].Value) is { } by) trusted.Add(Registrable(by));
+            if (ByRx().Match(r.Value) is { Success: true } x && Ascii(x.Groups[1].Value) is { } by) { trusted.Add(Registrable(by)); break; }
         // Exchange Online schreibt keine Kennung
         bool microsoft = trusted.Any(t => t is "office365.com" or "outlook.com");
 

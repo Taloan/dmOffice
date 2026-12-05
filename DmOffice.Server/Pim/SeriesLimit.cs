@@ -92,10 +92,18 @@ internal static class SeriesLimit
             budget.Left -= (long)Math.Ceiling(total);
         }
         if (end <= from) return [];
-        // Ical.Net liefert ab dem Beginn alle Vorkommen, die in den Zeitraum hineinreichen, der Reihe nach und ohne Ende
-        return ical.GetOccurrences(new CalDateTime(DateTime.SpecifyKind(from, DateTimeKind.Utc), CalDateTime.UtcTzId, true))
-            .TakeWhileBefore(new CalDateTime(DateTime.SpecifyKind(end, DateTimeKind.Utc), CalDateTime.UtcTzId, true)).ToHashSet();
+        // Ical.Net liefert ab dem Beginn alle Vorkommen, die in den Zeitraum hineinreichen, der Reihe nach und ohne Ende.
+        // Eine Regel, die nie trifft (30. Februar), sucht es sonst bis zum Jahr 9999 oder ohne Ende weiter.
+        try
+        {
+            return ical.GetOccurrences(new CalDateTime(DateTime.SpecifyKind(from, DateTimeKind.Utc), CalDateTime.UtcTzId, true), Options)
+                .TakeWhileBefore(new CalDateTime(DateTime.SpecifyKind(end, DateTimeKind.Utc), CalDateTime.UtcTzId, true)).ToHashSet();
+        }
+        catch (Ical.Net.Evaluation.EvaluationException) { return null; }
     }
+
+    /// <summary>Höchstens so viele Schritte ohne Vorkommen am Stück (minütlich: eine Woche, täglich: 27 Jahre).</summary>
+    private static readonly Ical.Net.Evaluation.EvaluationOptions Options = new() { MaxUnmatchedIncrementsLimit = 10_000 };
 
     private static double Seconds(Ical.Net.FrequencyType f) => f switch
     {

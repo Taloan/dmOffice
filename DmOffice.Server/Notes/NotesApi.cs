@@ -774,7 +774,7 @@ public static class NotesApi
     }
 
     private static bool BlobName(string? name) =>
-        !string.IsNullOrEmpty(name) && System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9._-]+$");
+        !string.IsNullOrEmpty(name) && System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9._-]+$") && name.Trim('.').Length > 0;
 
     /// <summary>Setzt text-align im ersten Tag eines Blocks; "left" nimmt es heraus.</summary>
     private static string WithAlign(string block, string align)
@@ -916,7 +916,8 @@ public static class NotesApi
         {
             if (e.Tag?.LocalName == "a" || e.SanitizedUrl is not { } url) return;
             var u = url.TrimStart();
-            if (!u.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+            // blob: nur mit dem Namen eines Anhangs - die Oberfläche setzt ihn in eine Adresse des Servers
+            if (u.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) ? !BlobName(u[5..]) : !u.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
                 e.SanitizedUrl = null;
         };
         sanitizer.PostProcessNode += (_, e) =>

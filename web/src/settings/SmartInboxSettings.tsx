@@ -44,7 +44,7 @@ export function SmartInboxSettings() {
         <Hint>{t('Gilt für Kategorien mit „Lernt“ (E-Mail → Kategorien).')}</Hint>
         {featureOn('autounsub') && <>
           <Switch disabled={off} checked={st.unsubscribe} label={t('Von Newslettern automatisch abmelden')} onChange={(_, d) => save({ unsubscribe: d.checked })} />
-          <Hint>{t('Wenn du eine E-Mail in den Junk-Ordner verschiebst, meldet dmOffice dich von der Verteilerliste des Absenders ab. Bietet der Absender keine direkte Abmeldung an, ruft dmOffice den Abmeldelink auf. Verlangt die Seite danach noch eine Bestätigung, bleibt die Abmeldung unvollständig.')}</Hint>
+          <Hint>{t('Wenn du einen Newsletter aus dem Posteingang in den Junk-Ordner verschiebst, kann dmOffice dich von der Verteilerliste abmelden. Dafür muss der Newsletter die Abmeldung mit einem Klick anbieten, dein Mailserver den Absender bestätigt haben und die Phishing-Prüfung ohne Befund sein. Außerdem müssen mindestens drei frühere E-Mails des Absenders außerhalb von Junk-Ordner und Papierkorb liegen, die älteste mindestens 30 Tage alt.')}</Hint>
           <UnsubscribedList />
         </>}
       </Section>

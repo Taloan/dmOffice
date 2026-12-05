@@ -171,10 +171,10 @@ export function GateKeeperAdmin() {
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Einstellungen des Servers: Ladeabstand und Adressen im eigenen Netz
-  const saveSettings = async (v: { refreshHours: number; allowPrivate: boolean }) => {
+  const saveSettings = async (v: { refreshHours: number; allowPrivate: boolean; enabled: boolean }) => {
     try { setSt(await api.put<GkAdmin>('/api/admin/gatekeeper', v)); notify(t('Gespeichert')); return true } catch (e) { fail(e); return false }
   }
-  const saved = { refreshHours: st?.refreshHours ?? 24, allowPrivate: st?.allowPrivate ?? false }
+  const saved = { refreshHours: st?.refreshHours ?? 24, allowPrivate: st?.allowPrivate ?? false, enabled: st?.enabled ?? false }
   // Ohne Menüband der Verwaltung: Änderungen hier sammeln, „Übernehmen“ speichert
   const [local, setLocal] = useState<typeof saved | null>(null)
   // [feature:savemode]
@@ -228,7 +228,7 @@ export function GateKeeperAdmin() {
       title={list ? t('Lädt die gewählte Filterliste neu.') : t('Lädt alle eingeschalteten Filterlisten neu.')} onClick={() => refresh(list?.id)} />
   </>
 
-  const dirtySettings = shownSettings.refreshHours !== saved.refreshHours || shownSettings.allowPrivate !== saved.allowPrivate
+  const dirtySettings = shownSettings.refreshHours !== saved.refreshHours || shownSettings.allowPrivate !== saved.allowPrivate || shownSettings.enabled !== saved.enabled
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 1000 }}>
       {shows('lists') && (inRibbon ? <RibbonActions>{actions}</RibbonActions> : <div className={s.fallback}>{actions}</div>)}
@@ -266,6 +266,11 @@ export function GateKeeperAdmin() {
 
       {shows('settings') && <>
       <AdminHeading>{t('Einstellungen')}</AdminHeading>
+      <Switch checked={shownSettings.enabled} disabled={!!st.demo} onChange={(_, d) => set({ ...shownSettings, enabled: d.checked })}
+        label={t('Benutzer können GateKeeper verwenden')} />
+      <Text size={200} className={s.muted}>{st.demo
+        ? t('Im Demo-Modus ist GateKeeper immer deaktiviert.')
+        : t('Ist die Einstellung aktiviert, können Benutzer GateKeeper in der Android-App von dmOffice aktivieren. Der Datenverkehr der gefilterten Apps läuft dann über diesen Server und erscheint im Internet mit dessen Adresse. Standardmäßig ist die Einstellung deaktiviert.')}</Text>
       <div className={s.bar}>
         <Field label={t('Filterlisten laden alle')} hint={t('1 bis 168 Stunden')}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

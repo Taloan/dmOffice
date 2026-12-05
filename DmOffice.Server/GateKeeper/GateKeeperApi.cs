@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using DmOffice.Core;
 
 namespace DmOffice.GateKeeper;
@@ -10,7 +11,7 @@ namespace DmOffice.GateKeeper;
 public static class GateKeeperApi
 {
     public record RuleBody(string Domain, string Action);
-    public record AdminBody(int? RefreshHours, bool? AllowPrivate);
+    public record AdminBody(int? RefreshHours, bool? AllowPrivate, bool? Enabled);
     public record ListBody(string? Url, string? Name, bool? Enabled);
     public record RefreshBody(long? Id);
 
@@ -48,6 +49,7 @@ public static class GateKeeperApi
                 today = Totals(days.Where(d => d.Day == today).ToList()), month = Totals(days),
                 top = store.Hits(me, "hits", 5),
                 filter = new { lists = store.Lists().Count(l => l.Enabled), entries = lists.Current.Count },
+                enabled = store.Enabled,
             });
         });
 
@@ -92,6 +94,10 @@ public static class GateKeeperApi
         {
             if (!http.WebSockets.IsWebSocketRequest) return Results.BadRequest(new { error = "Nur als WebSocket." });
             if (!http.User.HasClaim(c => c.Type == Auth.DeviceClaim)) return Results.StatusCode(403);
+            // In der Verwaltung freigegeben und an ein App-Passwort gebunden: wird es gelöscht, endet der Tunnel
+            if (!store.Enabled) return Results.StatusCode(403);
+            if (http.User.FindFirstValue(Auth.AppPasswordIdClaim) is not { Length: > 0 } appPassword) return Results.StatusCode(403);
+            var space = http.Space();
             if (http.Request.Query["v"] != GateKeeperProtocol.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 return Results.BadRequest(new { error = "Unbekannte Version des Tunnels." });
             var me = http.Space().User.Id;
@@ -115,8 +121,10 @@ public static class GateKeeperApi
                     OnDns = () => stats.Dns(me),
                     OnBlocked = domain => stats.Blocked(me, domain),
                     OnTraffic = (up, down) => stats.Traffic(me, up, down),
-                    // Konto gesperrt, Passwort geändert, abgemeldet, GateKeeper auf dem Server abgeschaltet: Tunnel endet
-                    StillAllowed = () => Features.On(Features.GateKeeper) && users.ById(me) is { LockedOut: false } u && u.Stamp == stamp,
+                    // Konto gesperrt, Passwort geändert, abgemeldet, App-Passwort gelöscht, GateKeeper auf dem Server abgeschaltet: Tunnel endet
+                    RecheckEvery = TimeSpan.FromMinutes(1),
+                    StillAllowed = () => Features.On(Features.GateKeeper) && store.Enabled && users.ById(me) is { LockedOut: false } u && u.Stamp == stamp
+                        && AppPasswords.Exists(space.Db, appPassword),
                 };
                 await new GateKeeperTunnel(ws, options, logs.CreateLogger("GateKeeper")).RunAsync(http.RequestAborted);
                 return Results.Empty;
@@ -128,7 +136,7 @@ public static class GateKeeperApi
 
         object AdminView(GateKeeperStore store, GateKeeperLists lists) => new
         {
-            lists = store.Lists(), refreshHours = store.RefreshHours, allowPrivate = store.AllowPrivate,
+            lists = store.Lists(), refreshHours = store.RefreshHours, allowPrivate = store.AllowPrivate, enabled = store.Enabled, demo = Demo.Enabled,
             entries = lists.Current.Count, dns = GateKeeperDns.Default != null,
         };
 
@@ -154,6 +162,7 @@ public static class GateKeeperApi
         {
             if (body.RefreshHours is { } h) store.RefreshHours = h;
             if (body.AllowPrivate is { } p) store.AllowPrivate = p;
+            if (body.Enabled is { } e) store.Enabled = e;
             return Results.Ok(AdminView(store, lists));
         });
 

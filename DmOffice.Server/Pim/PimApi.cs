@@ -166,16 +166,19 @@ public static class PimApi
         {
             var space = http.Space();
             PimStore.EnsureDefaults(space.Db);
-            var ids = Ids(calendars) ?? PimStore.Collections(space.Db, PimStore.Calendar).Select(c => c.Id)
-                .Concat(SharedLists.WithMe(http).Where(x => x.Coll.Components.Contains("VEVENT")).Select(x => -(long)x.Share.Id)).ToList();
+            var ids = (Ids(calendars) ?? PimStore.Collections(space.Db, PimStore.Calendar).Select(c => c.Id)
+                .Concat(SharedLists.WithMe(http).Where(x => x.Coll.Components.Contains("VEVENT")).Select(x => -(long)x.Share.Id))).Distinct().Take(MaxCalendars).ToList();
             var start = CalendarModel.ParseIso(from, out _);
             var end = CalendarModel.ParseIso(to, out _);
+            // Zeitraum höchstens drei Jahre; ein Budget für Serien über alle Kalender der Anfrage
+            if (end - start > MaxSpan) end = start + MaxSpan;
+            var budget = new SeriesBudget(SeriesLimit.PerRequest);
             var result = new List<EventDto>();
             foreach (var id in ids)
             {
                 ListRef r;
                 try { r = SharedLists.Resolve(http, id); } catch (KeyNotFoundException) { continue; }
-                result.AddRange(CalendarReminders.Decorate(r.Space.Db, CalendarModel.Events(r.Space, start, end, new[] { r.Collection }), r.Collection, Mine(space, r)).Select(e => Public(e, r)));
+                result.AddRange(CalendarReminders.Decorate(r.Space.Db, CalendarModel.Events(r.Space, start, end, new[] { r.Collection }, budget), r.Collection, Mine(space, r)).Select(e => Public(e, r)));
             }
             return result.OrderBy(e => e.Start).ToList();
         });
@@ -187,7 +190,7 @@ public static class PimApi
             var space = http.Space();
             PimStore.EnsureDefaults(space.Db);
             var ids = Ids(calendars) ?? PimStore.Collections(space.Db, PimStore.Calendar).Select(c => c.Id)
-                .Concat(SharedLists.WithMe(http).Where(x => x.Coll.Components.Contains("VEVENT")).Select(x => -(long)x.Share.Id)).ToList();
+                .Concat(SharedLists.WithMe(http).Where(x => x.Coll.Components.Contains("VEVENT")).Select(x => -(long)x.Share.Id)).Distinct().Take(MaxCalendars).ToList();
             var now = DateTime.UtcNow;
             var result = new List<EventDto>();
             foreach (var id in ids)
@@ -796,6 +799,9 @@ public static class PimApi
         List = t.List, Uri = t.Uri, Etag = t.Etag, Title = t.Title, Description = t.Description, Due = t.Due, DueAllDay = t.DueAllDay,
         Priority = t.Priority, Completed = completed, Percent = completed ? 100 : 0, Categories = t.Categories,
     };
+
+    private const int MaxCalendars = 500;
+    private static readonly TimeSpan MaxSpan = TimeSpan.FromDays(3 * 366);
 
     private static List<long>? Ids(string? csv) =>
         string.IsNullOrWhiteSpace(csv) ? null : csv.Split(',').Select(long.Parse).ToList();

@@ -151,10 +151,12 @@ public static class OpenPgpMail
         var shown = match ?? ids.FirstOrDefault();
         string state;
         if (!ok) state = "bad";
+        // Unterschlüssel, die laut Ring nicht signieren dürfen, gelten nicht als Unterzeichner
+        else if (ring != null && !OpenPgpKeys.MaySign(ring, signer)) state = "bad";
         else if (signer.HasRevocation() || master.HasRevocation()) state = "revoked";
         else if (OpenPgpKeys.Expired(master, signedAt) || OpenPgpKeys.Expired(signer, signedAt)) state = "expired";
         else if (match == null) state = "mismatch";
-        else state = known?.Confirmed == true ? "valid" : "unconfirmed";
+        else state = known is { Confirmed: true } k && k.ConfirmedEmails.Contains(from) ? "valid" : "unconfirmed";
         return new Status(state, kind, shown != null ? OpenPgpKeys.AddressOf(shown) : null, shown != null ? OpenPgpKeys.NameOf(shown) : null,
             fp, OpenPgpKeys.KeyId(signer.KeyId), signedAt, known?.Source, partial);
     }

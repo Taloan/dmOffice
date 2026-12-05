@@ -220,6 +220,8 @@ public static class Ics
         int bytes = 0;
         foreach (var rune in line.EnumerateRunes())
         {
+            // Eine logische Zeile enthaelt nie einen Umbruch; ungeschuetzte CR/LF aus Werten fallen weg.
+            if (rune.Value is '\r' or '\n') continue;
             int len = rune.Utf8SequenceLength;
             if (bytes + len > 75)
             {
@@ -233,7 +235,7 @@ public static class Ics
     }
 
     public static string Escape(string s) =>
-        s.Replace("\\", "\\\\").Replace(";", "\\;").Replace(",", "\\,").Replace("\r\n", "\\n").Replace("\n", "\\n");
+        s.Replace("\\", "\\\\").Replace(";", "\\;").Replace(",", "\\,").Replace("\r\n", "\\n").Replace("\n", "\\n").Replace("\r", "\\n");
 
     public static string Unescape(string s)
     {

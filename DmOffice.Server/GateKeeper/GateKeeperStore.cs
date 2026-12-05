@@ -1,3 +1,4 @@
+using DmOffice.Core;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
@@ -169,6 +170,13 @@ public sealed class GateKeeperStore
         set => SetSetting("refreshHours", Math.Clamp(value, 1, 168).ToString(CultureInfo.InvariantCulture));
     }
 
+    /// <summary>Dürfen Benutzer GateKeeper verwenden (Vorgabe nein)? In der Demo nie.</summary>
+    public bool Enabled
+    {
+        get => !Demo.Enabled && Setting("enabled") == "1";
+        set => SetSetting("enabled", value ? "1" : null);
+    }
+
     /// <summary>Dürfen Verbindungen über GateKeeper Adressen im eigenen Netz des Servers erreichen (Vorgabe nein)?</summary>
     public bool AllowPrivate
     {
@@ -270,6 +278,10 @@ public sealed class GateKeeperStore
                     INSERT INTO gk_hit (user, domain, hits, last) VALUES ($u, $d, $h, $l)
                     ON CONFLICT(user, domain) DO UPDATE SET hits=hits+excluded.hits, last=max(last, excluded.last)
                     """, ("$u", user), ("$d", domain), ("$h", n), ("$l", last));
+            // Je Benutzer höchstens MaxHits Namen, auch zwischen den stündlichen Aufräumläufen
+            if (t.Scalar("SELECT count(*) FROM gk_hit WHERE user=$u", ("$u", user)) is long count && count > MaxHits)
+                t.Execute("DELETE FROM gk_hit WHERE rowid IN (SELECT rowid FROM gk_hit WHERE user=$u ORDER BY last DESC LIMIT -1 OFFSET $m)",
+                    ("$u", user), ("$m", MaxHits));
             return 0;
         });
     }

@@ -11,7 +11,8 @@ import { Ribbon, RibbonButton, RibbonDivider, RibbonFrame, RibbonTabs } from '..
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { Compose, ComposeHandle, ComposeInit, forwardOf, replyOf } from './Compose'
-import { ReadingPane, saveMailSource } from './ReadingPane'
+import { ReadingPane } from './ReadingPane'
+import { useMailSource } from './MailSource'
 import { ExpiryMenuItems } from './ExpiryMenu'
 import { useIsDark } from '../theme'
 import { usePrefs } from '../prefs'
@@ -83,6 +84,7 @@ export function MailWindow() {
 
 function ReadWindow() {
   const { fail, notify } = useApp()
+  const mailSource = useMailSource()
   const [item, setItem] = useState<MailItem | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -140,7 +142,7 @@ function ReadWindow() {
               <MenuTrigger disableButtonEnhancement><RibbonButton icon={<MoreHorizontal20Regular />} label={t('Mehr')} /></MenuTrigger>
               <MenuPopover>
                 <MenuList>
-                  <MenuItem icon={<Code20Regular />} disabled={junkLock} onClick={() => saveMailSource(item)}>{t('Quelltext (.eml)')}</MenuItem>
+                  <MenuItem icon={<Code20Regular />} disabled={junkLock} onClick={() => mailSource.open(item)}>{t('Quelltext (.eml)')}</MenuItem>
                   {featureOn('mailexpiry') && <MenuDivider />}
                   <ExpiryMenuItems targets={[item]} onError={fail}
                     onDone={w => { tellOpener(); notify(w === 'set' ? t('Entfernen nach Zeit eingeplant') : t('Entfernen nach Zeit zurückgenommen')) }} />
@@ -164,6 +166,7 @@ function ReadWindow() {
             catch (e) { fail(e) }
           }} />
       )}
+      {mailSource.element}
     </div>
   )
 }

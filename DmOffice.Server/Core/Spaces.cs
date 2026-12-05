@@ -158,4 +158,8 @@ public static class HttpUser
 {
     public static UserSpace Space(this HttpContext http) =>
         http.RequestServices.GetRequiredService<Spaces>().Current(http.User);
+
+    /// <summary>Verwaltungsrecht dieser Anfrage: Konto mit Verwaltungsrecht, aber nie in einer Notfallsitzung (Kennung dm:emergency).</summary>
+    public static bool Admin(this HttpContext http) =>
+        http.Space().User.IsAdmin && http.User.FindFirst("dm:emergency") == null;
 }

@@ -180,10 +180,11 @@ public class EmergencyTests : IClassFixture<SharedCalendarFixture>
             Assert.Throws<InvalidOperationException>(() => store.SetPassword(pkg.Id, contact.Id, "Nochmal-2026!"));
             Assert.Contains("erika.muster", await (await anon.GetAsync("/n/" + token)).Content.ReadAsStringAsync());
 
-            // Zurücknehmen: Ordner weg, das Konto bleibt
+            // Zurücknehmen: Ordner weg, das angelegte Konto bleibt gesperrt
+            Assert.True(store.Request(req.Id)!.CreatedAccount);
             store.Revoke(req.Id, Id("anna"));
             Assert.DoesNotContain(userId, Get<FolderShareStore>().Of(Id("anna"), folder)?.Members ?? []);
-            Assert.NotNull(Get<UserStore>().ById(userId));
+            Assert.True(Get<UserStore>().ById(userId)!.Locked);
             Get<UserStore>().Delete(userId);
             store.Forget(userId);
         }
@@ -191,6 +192,45 @@ public class EmergencyTests : IClassFixture<SharedCalendarFixture>
         {
             EmergencyMail.Capture = null;
             store.Delete(Id("anna"), pkg.Id);
+        }
+    }
+
+    [Fact]
+    public void Benutzer_ohne_Konto_nur_mit_Freigabe_der_Verwaltung()
+    {
+        var store = Get<EmergencyStore>();
+        var config = Get<ServerConfig>();
+        var before = config.Current.EmergencyAccounts;
+        EmergencyPackage? p = null;
+        try
+        {
+            config.Update(c => c.EmergencyAccounts = false);
+            // Ben ist kein Administrator: ohne Freigabe kein Benutzer ohne Konto
+            Assert.False(store.AccountsAllowed(Id("ben")));
+            Assert.True(store.AccountsAllowed(Id("anna")));
+            Assert.Throws<ArgumentException>(() => store.Save(Id("ben"), new EmergencyPackage { Name = "Ben", Account = true, WaitDays = 1, Contacts = [new EmergencyContact { Name = "Ohne" }] }));
+
+            config.Update(c => c.EmergencyAccounts = true);
+            p = store.Save(Id("ben"), new EmergencyPackage { Name = "Ben", Account = true, WaitDays = 1, Contacts = [new EmergencyContact { Name = "Ohne" }] });
+            var c = p.Contacts[0];
+
+            // Freigabe entzogen: Bearbeiten behält den Eintrag, Anfordern geht nicht mehr
+            config.Update(x => x.EmergencyAccounts = false);
+            p = store.Save(Id("ben"), new EmergencyPackage { Id = p.Id, Name = "Ben 2", Account = true, WaitDays = 1, Contacts = [new EmergencyContact { Id = c.Id, Name = "Ohne" }] });
+            Assert.Throws<InvalidOperationException>(() => store.Ask(p.Id, EmergencyStore.ContactPrefix + c.Id));
+
+            // Während der Frist entzogen: kein Konto, die Anfrage endet
+            config.Update(x => x.EmergencyAccounts = true);
+            var r = store.Ask(p.Id, EmergencyStore.ContactPrefix + c.Id);
+            config.Update(x => x.EmergencyAccounts = false);
+            Assert.Equal(EmergencyRequest.Denied, store.Grant(r.Id).State);
+            Assert.Null(store.Package(p.Id)!.Contacts[0].UserId);
+            Assert.Throws<InvalidOperationException>(() => store.SetPassword(p.Id, c.Id, "Notfall-2026!"));
+        }
+        finally
+        {
+            config.Update(x => x.EmergencyAccounts = before);
+            if (p != null) store.Delete(Id("ben"), p.Id);
         }
     }
 

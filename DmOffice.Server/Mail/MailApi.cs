@@ -379,6 +379,26 @@ public static class MailApi
             return Results.File(ms.ToArray(), "message/rfc822", $"mail-{uid}.eml");
         });
 
+        // Quelltext (.eml) in die eigene Ablage speichern - folgt wie die Anhänge der Einstellung „Beim Speichern von Anhängen“
+        api.MapPost("/{acc}/source/save", async (string acc, SourceSaveBody body, HttpContext http, ImapPool pool, CancellationToken ct) =>
+        {
+            var space = http.Space();
+            if (!Features.On(Features.AttachSave)) return Results.NotFound();
+            if (DmOffice.Dav.FileStore.FilesOff(space.Db)) return Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403);
+            if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
+            var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
+            if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
+                return Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – ihre Anhänge sind gesperrt." }, statusCode: 403);
+            var dir = DmOffice.Dav.FileStore.Normalize(body.Dir ?? "");
+            DmOffice.Dav.FileStore.EnsureDir(space.Db, dir);
+            using var data = new MemoryStream();
+            await message.WriteToAsync(data, ct);
+            data.Position = 0;
+            var path = await DmOffice.Dav.FileStore.PutNewAsync(space.Db, DmOffice.Dav.FileStore.Normalize((dir.Length > 0 ? dir + "/" : "") + $"mail-{body.Uid}.eml"),
+                data, "message/rfc822", ct);
+            return Results.Ok(new { path, dir });
+        });
+
         api.MapPost("/{acc}/flags", async (string acc, FlagsBody body, HttpContext http, ImapPool pool, MailSync sync, MailOutbox outbox, CancellationToken ct) =>
         {
             var space = http.Space();
@@ -477,7 +497,7 @@ public static class MailApi
                     {
                         var m = await Load(space, account, body.Folder, uid, pool, ct);
                         SpamFilter.Train(space.Db, m, spam: isSpam);
-                        if (isSpam) AutoUnsubscribe.Trigger(space, account, m);
+                        if (isSpam) AutoUnsubscribe.Trigger(space, account, m, body.Folder, body.Uids);
                         // Gemeinsames Junk-Wissen: melden bzw. die eigene Meldung zurücknehmen
                         if (isSpam) JunkPrints.Shared?.Report(space, m); else JunkPrints.Shared?.Withdraw(space, m);
                     }
@@ -633,7 +653,7 @@ public static class MailApi
                 SpamFilter.Train(space.Db, m, spam: true);
                 // Gemeinsames Junk-Wissen (wenn eingeschaltet): Fingerabdruck melden - schützt die anderen im Haushalt
                 JunkPrints.Shared?.Report(space, m);
-                AutoUnsubscribe.Trigger(space, account, m);
+                AutoUnsubscribe.Trigger(space, account, m, body.Folder, body.Uids);
             }
             var junk = MailStore.Folders(space.Db, acc).FirstOrDefault(f => f.Special == "junk")
                 ?? throw new InvalidOperationException("Kein Junk-Ordner gefunden.");
@@ -1170,6 +1190,7 @@ public static class MailApi
     /// <summary>Aus der Datenbank; fehlt der Inhalt noch (Sync nicht so weit, zu gross), vom Server.</summary>
     public record PartBody(string Folder, uint Uid, int Index);
     public record PartSaveBody(string Folder, uint Uid, int Index, string? Dir);
+    public record SourceSaveBody(string Folder, uint Uid, string? Dir);
 
     /// <summary>Art zum Ansehen in dmOffice (Positivliste), aus dem MIME-Typ oder - bei „application/octet-stream“ - der Endung; sonst null.</summary>
     internal static string? ViewableMime(string mime, string name)
@@ -1556,7 +1577,7 @@ public static class MailApi
         return new MessageDto(acc, uid, folder, m.Subject ?? "", Addrs(m.From).FirstOrDefault(), Addrs(m.To), Addrs(m.Cc),
             Addrs(m.Bcc), Addrs(m.ReplyTo), m.Date, sanitized.Html, sanitized.HasRemoteImages, MailStore.BodyText(m),
             attachments, m.MessageId, m.InReplyTo, m.References.ToList(), row.Seen, row.Flagged, row.Spam, row.Cached, images, trusted,
-            Unsubscribe.Of(m), junk, ListId: m.Headers[HeaderId.ListId], Pgp: Features.On(Features.Pgp) ? OpenPgpMail.Hint(m) : null, Plain: plain && Features.On(Features.MailPlain))
+            Unsubscribe.Offer(m), junk, ListId: m.Headers[HeaderId.ListId], Pgp: Features.On(Features.Pgp) ? OpenPgpMail.Hint(m) : null, Plain: plain && Features.On(Features.MailPlain))
         {
             Trackers = Features.On(Features.MailTrackers) ? new TrackerInfo(sanitized.Trackers, sanitized.CleanedLinks) : null,
         };

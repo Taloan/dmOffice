@@ -2925,4 +2925,10 @@ export const app: Record<string, string> = {
   'activity|{n} Konflikte': '{n} conflicts',
   'activity|{n} zusammengefuehrt': '{n} merged',
   'activity|{n} verbunden': '{n} linked',
+  'Weitere Benutzer ohne Konto lassen sich nur eintragen, wenn die Verwaltung das freigegeben hat.': 'Further users without an account can only be added if the administration allows it.',
+  'Alle Benutzer können Benutzer ohne Konto in ein Notfallpaket eintragen': 'All users can add users without an account to an emergency package',
+  'Wird einem Benutzer ohne Konto der Notfallzugang gewährt, legt dmOffice für ihn ein Konto an. Administratoren können Benutzer ohne Konto immer eintragen. Ist die Einstellung deaktiviert, können andere Benutzer keine weiteren Benutzer ohne Konto eintragen, und bereits eingetragene Benutzer ohne Konto können ihre Notfallpakete nicht mehr anfordern.': 'When a user without an account is granted emergency access, dmOffice creates an account for them. Administrators can always add users without an account. If the setting is disabled, other users cannot add further users without an account, and users without an account who are already listed can no longer request their emergency packages.',
+  'Wird der Notfallzugang zurückgenommen, sperrt dmOffice das dafür angelegte Konto. Über die Verwaltung lässt sich das Konto wieder entsperren oder löschen.': 'If emergency access is revoked, dmOffice locks the account created for it. The account can be unlocked or deleted in the administration.',
+  'Benutzer ohne Konto lassen sich nur eintragen, wenn die Verwaltung das freigegeben hat.': 'Users without an account can only be added if the administration allows it.',
+  'Der Notfallzugang für Benutzer ohne Konto ist auf diesem Server nicht freigegeben.': 'Emergency access for users without an account is not enabled on this server.',
 }

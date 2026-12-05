@@ -11,6 +11,7 @@ export interface GkState {
   month: GkCounts
   top?: GkHit[]
   filter: { lists: number; entries: number }
+  enabled?: boolean
 }
 export interface GkDay extends GkCounts { day: string; people?: number }
 export interface GkHit { domain: string; hits: number; last: number }
@@ -19,7 +20,7 @@ export interface GkCheck { domain: string; blocked: boolean; source: 'none' | 'u
 
 export interface GkList { id: number; url: string; name: string; enabled: boolean; fetched: number | null; status: string | null; entries: number }
 export interface GkAdminStats { days: GkDay[]; today: GkCounts; totals: GkCounts; peopleToday: number; people: number }
-export interface GkAdmin { lists: GkList[]; refreshHours: number; allowPrivate: boolean; entries: number; dns: boolean }
+export interface GkAdmin { lists: GkList[]; refreshHours: number; allowPrivate: boolean; enabled?: boolean; demo?: boolean; entries: number; dns: boolean }
 
 /** Zeitpunkt in Unix-Sekunden wie in den übrigen Listen (heute nur Uhrzeit, sonst Tag). */
 export const fmtUnix = (s: number | null | undefined) => (s ? fmtDate(new Date(s * 1000).toISOString()) : '–')

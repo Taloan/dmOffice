@@ -629,7 +629,7 @@ public static class SftpApi
             var info = await SftpDriver.ProbeHostAsync(host, port, allow, ct);
             if (info.Fingerprint != b.Fingerprint?.Trim())
                 return Results.Json(new { error = "Der Server meldet inzwischen einen anderen Fingerabdruck. Bitte noch einmal prüfen." }, statusCode: 409);
-            if (info.State == "changed" && !DmOffice.Core.HttpUser.Space(http).User.IsAdmin)
+            if (info.State == "changed" && !DmOffice.Core.HttpUser.Admin(http))
                 return Results.Json(new { error = "Einen geänderten Fingerabdruck bestätigt ein Admin." }, statusCode: 403);
             if (info.State != "trusted") SftpDriver.ConfirmHost(info.Host, info.Port, info.Fingerprint);
             return Results.Ok(info with { Known = info.Fingerprint, State = "trusted" });
@@ -643,7 +643,7 @@ public static class SftpApi
     private static IResult? Where(KeyBody b, HttpContext http, DmOffice.Core.ServerConfig config, out string host, out int port, out Func<System.Net.IPAddress, bool>? allow)
     {
         host = ""; port = 22; allow = null;
-        var admin = DmOffice.Core.HttpUser.Space(http).User.IsAdmin;
+        var admin = DmOffice.Core.HttpUser.Admin(http);
         var url = b.Url;
         var server = false;
         if (!string.IsNullOrEmpty(b.Mount))

@@ -38,4 +38,11 @@ public class SystemLogTests
         Assert.Contains("3 Anfragen", e.Message);
         Assert.Contains("/admin/phpinfo.php", e.Message);
     }
+    [Theory]
+    [InlineData("/s/Ab3dEf9hIjKlMnOpQrSt", "/s/Ab3d…")]
+    [InlineData("/api/auth/emergency/0123456789abcdef0123", "/api/auth/emergency/0123…")]
+    [InlineData("/api/files/Urlaubsfotos_2024_Sommer.jpg", "/api/files/Urlaubsfotos_2024_Sommer.jpg")]
+    [InlineData("/api/photos/thumb", "/api/photos/thumb")]
+    public void Lange_Kennungen_im_Pfad_sind_gekuerzt(string path, string expected) =>
+        Assert.Equal(expected, SystemLog.Masked(new Microsoft.AspNetCore.Http.PathString(path)));
 }

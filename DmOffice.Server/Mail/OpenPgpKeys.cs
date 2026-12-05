@@ -47,12 +47,21 @@ public static class OpenPgpKeys
 
     private static readonly SecureRandom Random = new();
 
-    internal static void Ensure(UserDb db) => db.Exec(@"
+    internal static void Ensure(UserDb db)
+    {
+        db.Exec(@"
         CREATE TABLE IF NOT EXISTS pgp_keys (fingerprint TEXT PRIMARY KEY, emails TEXT NOT NULL, ring BLOB NOT NULL, source TEXT NOT NULL,
             confirmed INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL, updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pgp_key_ids (key_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY (key_id, fingerprint));
         CREATE TABLE IF NOT EXISTS pgp_own (account TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, secret BLOB NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pgp_wkd (email TEXT PRIMARY KEY, checked INTEGER NOT NULL, found INTEGER NOT NULL);");
+        if (db.Scalar("SELECT 1 FROM pragma_table_info('pgp_keys') WHERE name='confirmed_emails'") != null) return;
+        // Bestätigt gilt je Adresse: ältere Einträge übernehmen ihre Adressen, per WKD geholte nur die dort abgefragten
+        db.Exec(@"ALTER TABLE pgp_keys ADD COLUMN confirmed_emails TEXT NOT NULL DEFAULT '[]';
+            UPDATE pgp_keys SET confirmed_emails = emails WHERE confirmed=1 AND source<>'wkd';
+            UPDATE pgp_keys SET confirmed_emails = (SELECT coalesce(json_group_array(e.value), '[]') FROM json_each(pgp_keys.emails) e
+                WHERE e.value IN (SELECT email FROM pgp_wkd WHERE found=1)) WHERE confirmed=1 AND source='wkd';");
+    }
 
     public static Settings GetSettings(UserDb db) => db.GetJson<Settings>("pgp.settings");
     public static void SaveSettings(UserDb db, Settings s) => db.SetJson("pgp.settings", s);
@@ -125,16 +134,19 @@ public static class OpenPgpKeys
     }
 
     /// <summary>Speichert einen Schlüsselring. Ein schon bekannter Schlüssel (gleicher Fingerabdruck) wird nur durch eine
-    /// mindestens so verlässliche Quelle ersetzt; bestätigt bleibt bestätigt. Gibt zurück, ob er neu ist.</summary>
-    public static bool Store(UserDb db, PgpPublicKeyRing ring, string source)
+    /// mindestens so verlässliche Quelle ersetzt; bestätigt bleibt bestätigt. Bestätigt gilt je Adresse: eigene und
+    /// importierte Schlüssel für alle ihre Adressen, per WKD geholte nur für die abgefragte (<paramref name="queried"/>).
+    /// Gibt zurück, ob er neu ist.</summary>
+    public static bool Store(UserDb db, PgpPublicKeyRing ring, string source, string? queried = null)
     {
         Ensure(db);
         ring = OnlyBound(ring);
         var fp = Fingerprint(ring.GetPublicKey());
         var confirmed = source is Own or Import or Wkd;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var old = db.Query("SELECT source, confirmed, ring FROM pgp_keys WHERE fingerprint=$f",
-            r => (Source: r.GetString(0), Confirmed: r.GetInt64(1) == 1, Ring: (byte[])r[2]), ("$f", fp)).FirstOrDefault();
+        var old = db.Query("SELECT source, confirmed, ring, confirmed_emails FROM pgp_keys WHERE fingerprint=$f",
+            r => (Source: r.GetString(0), Confirmed: r.GetInt64(1) == 1, Ring: (byte[])r[2], ConfirmedEmails: ReadList(r.GetString(3))),
+            ("$f", fp)).FirstOrDefault();
         if (old.Source != null)
         {
             if (Rank(source) < Rank(old.Source) && old.Confirmed) return false;
@@ -143,15 +155,21 @@ public static class OpenPgpKeys
             catch (Exception e) when (e is PgpException or IOException or ArgumentException) { }
         }
         var emails = Emails(ring);
+        var sure = new SortedSet<string>(old.ConfirmedEmails ?? []);
+        if (source is Own or Import) sure.UnionWith(emails);
+        else if (source == Wkd && queried?.Trim().ToLowerInvariant() is { } q && emails.Contains(q)) sure.Add(q);
+        sure.IntersectWith(emails);
+        var sureJson = System.Text.Json.JsonSerializer.Serialize(sure.ToList());
         if (old.Source != null)
         {
-            db.Exec("UPDATE pgp_keys SET emails=$e, ring=$r, source=$s, confirmed=max(confirmed, $c), updated=$n WHERE fingerprint=$f",
+            db.Exec("UPDATE pgp_keys SET emails=$e, ring=$r, source=$s, confirmed=max(confirmed, $c), confirmed_emails=$ce, updated=$n WHERE fingerprint=$f",
                 ("$e", System.Text.Json.JsonSerializer.Serialize(emails)), ("$r", ring.GetEncoded()),
-                ("$s", Rank(source) >= Rank(old.Source) ? source : old.Source), ("$c", confirmed ? 1 : 0), ("$n", now), ("$f", fp));
+                ("$s", Rank(source) >= Rank(old.Source) ? source : old.Source), ("$c", confirmed ? 1 : 0), ("$ce", sureJson), ("$n", now), ("$f", fp));
         }
         else
-            db.Exec("INSERT INTO pgp_keys(fingerprint, emails, ring, source, confirmed, added, updated) VALUES($f, $e, $r, $s, $c, $n, $n)",
-                ("$f", fp), ("$e", System.Text.Json.JsonSerializer.Serialize(emails)), ("$r", ring.GetEncoded()), ("$s", source), ("$c", confirmed ? 1 : 0), ("$n", now));
+            db.Exec("INSERT INTO pgp_keys(fingerprint, emails, ring, source, confirmed, confirmed_emails, added, updated) VALUES($f, $e, $r, $s, $c, $ce, $n, $n)",
+                ("$f", fp), ("$e", System.Text.Json.JsonSerializer.Serialize(emails)), ("$r", ring.GetEncoded()), ("$s", source), ("$c", confirmed ? 1 : 0),
+                ("$ce", sureJson), ("$n", now));
         db.Exec("DELETE FROM pgp_key_ids WHERE fingerprint=$f", ("$f", fp));
         foreach (var k in ring.GetPublicKeys().Where(k => Bound(ring, k)))
             db.Exec("INSERT OR IGNORE INTO pgp_key_ids(key_id, fingerprint) VALUES($k, $f)", ("$k", k.KeyId), ("$f", fp));
@@ -163,7 +181,15 @@ public static class OpenPgpKeys
     /// Bindungssignatur des Hauptschlüssels (RFC 4880 5.2.1, 0x18), ein Unterschlüssel zum Signieren zusätzlich mit der
     /// eingebetteten Gegensignatur (0x19). Sonst könnte jeder einen eigenen Unterschlüssel neben einen fremden Hauptschlüssel legen.
     /// </summary>
-    public static bool Bound(PgpPublicKeyRing ring, PgpPublicKey key)
+    public static bool Bound(PgpPublicKeyRing ring, PgpPublicKey key) => Binding(ring, key, signing: false);
+
+    /// <summary>
+    /// Darf der Schlüssel Mails dieses Rings signieren? Der Hauptschlüssel ja; ein Unterschlüssel nur, wenn seine
+    /// Bindungssignatur das Signieren erlaubt und die Gegensignatur (0x19) trägt.
+    /// </summary>
+    public static bool MaySign(PgpPublicKeyRing ring, PgpPublicKey key) => Binding(ring, key, signing: true);
+
+    private static bool Binding(PgpPublicKeyRing ring, PgpPublicKey key, bool signing)
     {
         var master = ring.GetPublicKey();
         if (key.IsMasterKey) return key.KeyId == master.KeyId;
@@ -175,7 +201,8 @@ public static class OpenPgpKeys
                 sig.InitVerify(master);
                 if (!sig.VerifyCertification(master, key)) continue;
                 var flags = sig.HasSubpackets ? sig.GetHashedSubPackets().GetKeyFlags() : 0;
-                if ((flags & PgpKeyFlags.CanSign) == 0 || BackSigned(sig, master, key)) return true;
+                var canSign = (flags & PgpKeyFlags.CanSign) != 0;
+                if (signing ? canSign && BackSigned(sig, master, key) : !canSign || BackSigned(sig, master, key)) return true;
             }
             catch (Exception e) when (e is PgpException or IOException or InvalidOperationException) { }
         }
@@ -211,21 +238,21 @@ public static class OpenPgpKeys
     private static int Rank(string source) => source switch { Own => 4, Import => 3, Wkd => 2, _ => 1 };
 
     /// <summary>Schlüsselring, der den (Unter-)Schlüssel mit dieser Kennung enthält.</summary>
-    public static (PgpPublicKeyRing Ring, string Source, bool Confirmed)? ByKeyId(UserDb db, long keyId)
+    public static (PgpPublicKeyRing Ring, string Source, bool Confirmed, List<string> ConfirmedEmails)? ByKeyId(UserDb db, long keyId)
     {
         Ensure(db);
         // Nur Ringe, in denen dieser Schlüssel gebunden ist (ältere Einträge können ungebundene Unterschlüssel enthalten)
-        return db.Query(@"SELECT k.ring, k.source, k.confirmed FROM pgp_key_ids i JOIN pgp_keys k ON k.fingerprint = i.fingerprint
+        return db.Query(@"SELECT k.ring, k.source, k.confirmed, k.confirmed_emails FROM pgp_key_ids i JOIN pgp_keys k ON k.fingerprint = i.fingerprint
                 WHERE i.key_id = $k ORDER BY k.confirmed DESC, k.updated DESC LIMIT 20",
-            r => ((PgpPublicKeyRing Ring, string Source, bool Confirmed)?)(new PgpPublicKeyRing((byte[])r[0]), r.GetString(1), r.GetInt64(2) == 1),
+            r => ((PgpPublicKeyRing Ring, string Source, bool Confirmed, List<string> ConfirmedEmails)?)(new PgpPublicKeyRing((byte[])r[0]), r.GetString(1), r.GetInt64(2) == 1, ReadList(r.GetString(3))),
             ("$k", keyId)).FirstOrDefault(x => x!.Value.Ring.GetPublicKey(keyId) is { } key && Bound(x.Value.Ring, key));
     }
 
-    public static (PgpPublicKeyRing Ring, string Source, bool Confirmed)? ByFingerprint(UserDb db, string fingerprint)
+    public static (PgpPublicKeyRing Ring, string Source, bool Confirmed, List<string> ConfirmedEmails)? ByFingerprint(UserDb db, string fingerprint)
     {
         Ensure(db);
-        return db.Query("SELECT ring, source, confirmed FROM pgp_keys WHERE fingerprint=$f",
-            r => ((PgpPublicKeyRing Ring, string Source, bool Confirmed)?)(new PgpPublicKeyRing((byte[])r[0]), r.GetString(1), r.GetInt64(2) == 1),
+        return db.Query("SELECT ring, source, confirmed, confirmed_emails FROM pgp_keys WHERE fingerprint=$f",
+            r => ((PgpPublicKeyRing Ring, string Source, bool Confirmed, List<string> ConfirmedEmails)?)(new PgpPublicKeyRing((byte[])r[0]), r.GetString(1), r.GetInt64(2) == 1, ReadList(r.GetString(3))),
             ("$f", fingerprint.ToUpperInvariant())).FirstOrDefault();
     }
 
@@ -261,9 +288,16 @@ public static class OpenPgpKeys
     public static void Confirm(UserDb db, string fingerprint)
     {
         Ensure(db);
-        if (db.Exec("UPDATE pgp_keys SET confirmed=1, updated=$n WHERE fingerprint=$f",
+        // Bestätigt werden die Adressen, die der Schlüssel beim Bestätigen enthält
+        if (db.Exec("UPDATE pgp_keys SET confirmed=1, confirmed_emails=emails, updated=$n WHERE fingerprint=$f",
                 ("$n", DateTimeOffset.UtcNow.ToUnixTimeSeconds()), ("$f", fingerprint.ToUpperInvariant())) == 0)
             throw new KeyNotFoundException("Diesen Schlüssel gibt es nicht.");
+    }
+
+    private static List<string> ReadList(string json)
+    {
+        try { return System.Text.Json.JsonSerializer.Deserialize<List<string>>(json) ?? []; }
+        catch (System.Text.Json.JsonException) { return []; }
     }
 
     public static void Delete(UserDb db, string fingerprint)

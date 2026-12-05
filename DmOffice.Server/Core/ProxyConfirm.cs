@@ -5,9 +5,8 @@ namespace DmOffice.Core;
 
 /// <summary>
 /// Kennung proxyconfirm: X-Forwarded-For/-Proto/-Host gelten nur von bestätigten Reverse-Proxys (Verwaltung → Sicherheit) und von
-/// dieser Maschine selbst. Absender mit solchen Kopfzeilen werden festgehalten und dort zum Bestätigen gezeigt. Beim ersten Start
-/// läuft eine Übernahmezeit (<see cref="LearningTime"/>): Absender, denen die bisherige Regel (<see cref="ProxyTrust.Networks"/>) glaubte,
-/// werden in dieser Zeit „automatisch übernommen“ - bestehende Aufbauten hinter einem Proxy laufen nach dem Update weiter.
+/// dieser Maschine selbst. Absender mit solchen Kopfzeilen werden festgehalten und dort zum Bestätigen gezeigt. Neue Proxys gelten
+/// erst nach ausdrücklicher Bestätigung; früher „automatisch übernommene“ Einträge bleiben gültig.
 /// Liste in &lt;Daten&gt;/proxies.json. Gilt nicht, wenn DMOFFICE_TRUSTED_PROXIES gesetzt ist (dann allein diese Liste).
 /// </summary>
 public sealed class ProxyConfirm
@@ -51,7 +50,8 @@ public sealed class ProxyConfirm
         foreach (var e in s.Proxies ?? []) _all[e.Address] = e;
     }
 
-    public bool Learning(DateTime now) => now < LearnUntil;
+    /// <summary>Keine automatische Übernahme mehr: jeder neue Proxy braucht eine Bestätigung.</summary>
+    public bool Learning(DateTime now) => false;
 
     public static IPAddress Normal(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 
@@ -75,17 +75,12 @@ public sealed class ProxyConfirm
             _all.TryGetValue(key, out var e);
             var trusted = e?.State is Auto or Confirmed;
             var changed = false;
-            if (!trusted && Learning(now) && _legacy.Any(n => n.Contains(ip)))
-            {
-                trusted = true;
-                changed = true;
-                e = e == null ? new Entry(key, Auto, now, now, 0, host, null, now) : e with { State = Auto, Since = now };
-            }
             if (e == null)
             {
                 changed = true;
                 e = new Entry(key, Seen, now, now, 0, host, null, null);
-                var seen = _all.Values.Where(x => x.State == Seen).OrderBy(x => x.Last).ToList();
+                // Zuerst fallen selten gesehene heraus: viele einmalige Absender verdrängen keinen echten Proxy
+                var seen = _all.Values.Where(x => x.State == Seen).OrderBy(x => x.Hits).ThenBy(x => x.Last).ToList();
                 foreach (var old in seen.Take(Math.Max(0, seen.Count - MaxSeen + 1))) _all.Remove(old.Address);
             }
             _all[key] = e with { Last = now, Hits = e.Hits + 1, Host = host ?? e.Host };

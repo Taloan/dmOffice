@@ -63,6 +63,17 @@ public class PhishCheckTests
     }
 
     [Fact]
+    public void Nur_die_oberste_benannte_Empfangsstation_gilt()
+    {
+        // Die zweite Station hat der Absender selbst geschrieben: ihr Prüfergebnis zählt nicht
+        var m = Mail("chef@firma.example", headers:
+            [("Received", "from a.example by mx.eigen.example with ESMTPS id y; Wed, 21 Oct 2026 10:00:00 -0700"),
+             ("Received", "from b.example by mx.boese.example with ESMTPS id z; Wed, 21 Oct 2026 10:00:00 -0700"),
+             ("Authentication-Results", "mx.boese.example; dmarc=pass header.from=firma.example")]);
+        Assert.Null(PhishCheck.Auth(m, []).Dmarc);
+    }
+
+    [Fact]
     public void Spf_fehlgeschlagen_ohne_Dmarc_ist_mittel_mit_Dkim_nichts()
     {
         var f = Assert.Single(Check(Mail("a@firma.example", headers: ("Authentication-Results", "mx.beispiel.de; spf=fail smtp.mailfrom=firma.example; dkim=none"))));

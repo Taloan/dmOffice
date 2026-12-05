@@ -43,6 +43,15 @@ public sealed class GkTunnelOptions
 public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILogger? log = null)
 {
     public const int MaxStreams = 512;
+    /// <summary>Höchstens so viele Bytes warten im Tunnel auf den Versand zur App; darüber lesen die Ströme nicht weiter.</summary>
+    public const int MaxQueued = 4 * 1024 * 1024;
+    /// <summary>Höchstens so viele DNS-Anfragen gleichzeitig je Tunnel; weitere bekommen sofort eine Fehlerantwort.</summary>
+    public const int MaxDnsPending = 32;
+    /// <summary>Höchstens so viele Bytes von der App je Strom, die noch nicht beim Ziel sind (Fenster plus ein Rahmen).</summary>
+    internal const int MaxUnsent = P.InitialWindow + P.MaxData;
+
+    private long _queued;
+    private int _dnsPending;
 
     private readonly Channel<byte[]> _out = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
     private readonly ConcurrentDictionary<uint, GkStream> _streams = new();
@@ -78,14 +87,26 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
     internal int OpenStreams => _streams.Count;
     private GkTunnelOptions Options => options;
 
-    private void Send(byte[] frame) => _out.Writer.TryWrite(frame);
+    private void Send(byte[] frame)
+    {
+        if (_out.Writer.TryWrite(frame)) Interlocked.Add(ref _queued, frame.Length);
+    }
+
+    /// <summary>Wartet, solange zu viel für die App ansteht (die Verbindung zur App liest langsamer, als die Ziele liefern).</summary>
+    private async Task DrainedAsync(CancellationToken ct)
+    {
+        while (Interlocked.Read(ref _queued) > MaxQueued) await Task.Delay(10, ct);
+    }
 
     private async Task SendLoopAsync(CancellationToken ct)
     {
         try
         {
             await foreach (var f in _out.Reader.ReadAllAsync(ct))
+            {
                 await ws.SendAsync(f, WebSocketMessageType.Binary, true, ct);
+                Interlocked.Add(ref _queued, -f.Length);
+            }
         }
         catch (OperationCanceledException) { }
         catch (WebSocketException) { _cts.Cancel(); }
@@ -149,13 +170,25 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
                 break;
             case P.Dns:
                 var query = payload.ToArray();
+                if (!TryStartDns()) { if (GateKeeperFilter.ReadDnsQuestion(query) != null) Send(P.Frame(P.Dns, id, GateKeeperFilter.FailedDnsAnswer(query))); break; }
                 _ = Task.Run(async () =>
                 {
-                    var answer = await AnswerDnsAsync(query, ct);
-                    if (answer != null) Send(P.Frame(P.Dns, id, answer));
+                    try
+                    {
+                        var answer = await AnswerDnsAsync(query, ct);
+                        if (answer != null) Send(P.Frame(P.Dns, id, answer));
+                    }
+                    finally { Interlocked.Decrement(ref _dnsPending); }
                 }, ct);
                 break;
         }
+    }
+
+    private bool TryStartDns()
+    {
+        if (Interlocked.Increment(ref _dnsPending) <= MaxDnsPending) return true;
+        Interlocked.Decrement(ref _dnsPending);
+        return false;
     }
 
     private void Abort(uint id, P.Reason reason)
@@ -169,6 +202,7 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
     {
         if (options.AllowLoopback && IPAddress.IsLoopback(a)) return true;
         if (DmOffice.Storage.ExternalFolders.NeverAllowed(a)) return false;
+        if (!options.AllowLoopback && GkOwnAddresses.Contains(a)) return false;
         return options.AllowPrivate || !DmOffice.Storage.ExternalFolders.Private(a);
     }
 
@@ -236,6 +270,8 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
         private readonly Channel<byte[]> _toRemote = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
         private readonly SemaphoreSlim _credit = new(0);
         private int _window = P.InitialWindow;
+        // Von der App angenommen, beim Ziel noch nicht abgeliefert
+        private int _unsent;
         private List<byte>? _peek = mode is Mode.Tls or Mode.Http ? new() : null;
         private bool _decided = mode is Mode.Plain;
         private Socket? _socket;
@@ -245,10 +281,16 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
         // Durchgereichte Bytes (für die Statistik)
         private long _up, _down;
 
+        /// <summary>Freigabe der App: das Fenster wächst höchstens bis zum Vierfachen des Startfensters.</summary>
         public void Grant(int bytes)
         {
-            Interlocked.Add(ref _window, bytes);
-            _credit.Release();
+            int cur, next;
+            do
+            {
+                cur = Volatile.Read(ref _window);
+                next = (int)Math.Min((long)cur + bytes, P.InitialWindow * 4L);
+            } while (Interlocked.CompareExchange(ref _window, next, cur) != cur);
+            if (_credit.CurrentCount == 0) _credit.Release();
         }
 
         public void StartPeekTimer() => _ = Task.Run(async () =>
@@ -261,6 +303,8 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
         public void FromApp(byte[] data)
         {
             if (mode == Mode.Dns) { DnsData(data); return; }
+            // Mehr als das zugesagte Fenster: die App hält sich nicht an das Protokoll
+            if (Interlocked.Add(ref _unsent, data.Length) > MaxUnsent) { tunnel.Abort(id, P.Reason.Protocol); return; }
             Interlocked.Add(ref _up, data.Length);
             lock (_lock)
             {
@@ -351,6 +395,7 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
                     }
                     var sent = 0;
                     while (sent < chunk.Length) sent += await socket.SendAsync(chunk.AsMemory(sent), SocketFlags.None, _cts.Token);
+                    Interlocked.Add(ref _unsent, -chunk.Length);
                     tunnel.Send(P.WindowFrame(id, chunk.Length));
                 }
             }
@@ -366,6 +411,7 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
                 while (true)
                 {
                     while (Volatile.Read(ref _window) <= 0) await _credit.WaitAsync(_cts.Token);
+                    await tunnel.DrainedAsync(_cts.Token);
                     var max = Math.Min(buf.Length, Volatile.Read(ref _window));
                     var n = await socket.ReceiveAsync(buf.AsMemory(0, max), SocketFlags.None, _cts.Token);
                     if (n == 0)
@@ -413,9 +459,13 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
             }
             tunnel.Send(P.WindowFrame(id, data.Length));
             foreach (var q in queries)
+            {
+                if (!tunnel.TryStartDns()) { tunnel.Abort(id, P.Reason.Abort); return; }
                 _ = Task.Run(async () =>
                 {
-                    var answer = await tunnel.AnswerDnsAsync(q, _cts.Token);
+                    byte[]? answer;
+                    try { answer = await tunnel.AnswerDnsAsync(q, _cts.Token); }
+                    finally { Interlocked.Decrement(ref tunnel._dnsPending); }
                     if (answer == null || answer.Length > 65535) return;
                     var framed = new byte[2 + answer.Length];
                     BinaryPrimitives.WriteUInt16BigEndian(framed, (ushort)answer.Length);
@@ -424,6 +474,7 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
                     for (int off = 0; off < framed.Length; off += P.MaxData)
                         tunnel.Send(P.Frame(P.Data, id, framed.AsSpan(off, Math.Min(P.MaxData, framed.Length - off))));
                 });
+            }
         }
 
         public void Dispose()
@@ -439,6 +490,40 @@ public sealed class GateKeeperTunnel(WebSocket ws, GkTunnelOptions options, ILog
             }
             if (connected && mode != Mode.Dns) tunnel.Options.OnTraffic?.Invoke(Interlocked.Read(ref _up), Interlocked.Read(ref _down));
         }
+    }
+}
+
+/// <summary>
+/// Adressen dieser Maschine (alle Schnittstellen) und ihrer Gateways: über GateKeeper nie erreichbar, auch mit „Heimnetz
+/// erlauben“. Wird höchstens jede Minute neu gelesen.
+/// </summary>
+public static class GkOwnAddresses
+{
+    private static HashSet<IPAddress> _set = [];
+    private static long _readAt = long.MinValue;
+
+    public static bool Contains(IPAddress a)
+    {
+        var now = Environment.TickCount64;
+        if (_readAt == long.MinValue || now - _readAt > 60_000) { _set = Read(); _readAt = now; }
+        return _set.Contains(DmOffice.Storage.ExternalFolders.Embedded(a));
+    }
+
+    private static HashSet<IPAddress> Read()
+    {
+        var set = new HashSet<IPAddress>();
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                var props = nic.GetIPProperties();
+                foreach (var u in props.UnicastAddresses) set.Add(u.Address);
+                foreach (var g in props.GatewayAddresses) if (!g.Address.Equals(IPAddress.Any) && !g.Address.Equals(IPAddress.IPv6Any)) set.Add(g.Address);
+            }
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException) { }
+        catch (PlatformNotSupportedException) { }
+        return set;
     }
 }
 

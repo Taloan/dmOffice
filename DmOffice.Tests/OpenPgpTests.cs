@@ -299,6 +299,19 @@ public class OpenPgpTests
     }
 
     [Fact]
+    public void Unterschluessel_ohne_Signierrecht_gilt_nicht_als_Unterzeichner()
+    {
+        var master = OpenPgpKeys.Generate(Db(), Account.Id, Account.DisplayName, Account.Email);
+        var (sub, subSecret) = SigningSubkey(true, master.Secret.GetSecretKey(), PgpKeyFlags.CanEncryptCommunications);
+        var ring = PgpPublicKeyRing.InsertPublicKey(master.Public, sub);
+        Assert.True(OpenPgpKeys.Bound(ring, ring.GetPublicKey(sub.KeyId)));
+        Assert.False(OpenPgpKeys.MaySign(ring, ring.GetPublicKey(sub.KeyId)));
+        var me = Db();
+        OpenPgpKeys.ImportPublic(me, Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(ring)));
+        Assert.Equal("bad", OpenPgpMail.Verify(me, Roundtrip(Mail(text: ClearSign(subSecret, "Hallo\n"))))!.State);
+    }
+
+    [Fact]
     public void Inline_PGP_neben_HTML_gilt_nur_fuer_einen_Teil()
     {
         var sender = Db();
@@ -343,6 +356,54 @@ public class OpenPgpTests
         Assert.False(OpenPgpKeys.GetSettings(db).Wkd);
     }
 
+    [Fact]
+    public void Per_Wkd_bestaetigt_gilt_nur_fuer_die_abgefragte_Adresse()
+    {
+        var sender = Db();
+        var own = OpenPgpKeys.Generate(sender, Account.Id, Account.DisplayName, Account.Email);
+        // Weitere Kennung, vom Inhaber selbst eingetragen
+        var priv = own.Secret.GetSecretKey().ExtractPrivateKey(Array.Empty<char>());
+        var master = own.Public.GetPublicKey();
+        var sg = new PgpSignatureGenerator(master.Algorithm, HashAlgorithmTag.Sha256);
+        sg.InitSign(PgpSignature.PositiveCertification, priv);
+        const string other = "Chefin <chefin@firma.example>";
+        var withOther = PgpPublicKey.AddCertification(master, other, sg.GenerateCertification(other, master));
+        var ring = PgpPublicKeyRing.InsertPublicKey(own.Public, withOther);
+        Assert.Contains("chefin@firma.example", OpenPgpKeys.Emails(ring));
+
+        var me = Db();
+        OpenPgpKeys.Store(me, ring, OpenPgpKeys.Wkd, Account.Email);
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Signed(sender))!.State);
+        Assert.Equal("unconfirmed", OpenPgpMail.Verify(me, Signed(sender, from: "chefin@firma.example"))!.State);
+
+        // Nochmals per WKD, diesmal für die andere Adresse abgefragt: dann gilt auch sie
+        OpenPgpKeys.Store(me, ring, OpenPgpKeys.Wkd, "chefin@firma.example");
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Signed(sender, from: "chefin@firma.example"))!.State);
+    }
+
+    [Fact]
+    public void Von_Hand_bestaetigt_gilt_fuer_die_Adressen_beim_Bestaetigen()
+    {
+        var sender = Db();
+        var own = OpenPgpKeys.Generate(sender, Account.Id, Account.DisplayName, Account.Email);
+        var me = Db();
+        OpenPgpKeys.Store(me, own.Public, OpenPgpKeys.Autocrypt);
+        Assert.Equal("unconfirmed", OpenPgpMail.Verify(me, Signed(sender))!.State);
+        OpenPgpKeys.Confirm(me, own.Fingerprint);
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Signed(sender))!.State);
+
+        // Später hinzugekommene Kennung ist nicht mitbestätigt
+        var priv = own.Secret.GetSecretKey().ExtractPrivateKey(Array.Empty<char>());
+        var master = own.Public.GetPublicKey();
+        var sg = new PgpSignatureGenerator(master.Algorithm, HashAlgorithmTag.Sha256);
+        sg.InitSign(PgpSignature.PositiveCertification, priv);
+        const string other = "Chefin <chefin@firma.example>";
+        var ring = PgpPublicKeyRing.InsertPublicKey(own.Public, PgpPublicKey.AddCertification(master, other, sg.GenerateCertification(other, master)));
+        OpenPgpKeys.Store(me, ring, OpenPgpKeys.Autocrypt);
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Signed(sender))!.State);
+        Assert.Equal("unconfirmed", OpenPgpMail.Verify(me, Signed(sender, from: "chefin@firma.example"))!.State);
+    }
+
     // ---------------- Hilfen ----------------
 
     private static MimePart KeyPart(PgpPublicKeyRing ring) => OpenPgpMail.KeyAttachment(ring, Account.Email);
@@ -357,7 +418,7 @@ public class OpenPgpTests
 
     /// <summary>Signier-Unterschlüssel, gebunden an <paramref name="master"/> (ohne Angabe: an einen neuen, fremden Hauptschlüssel),
     /// mit oder ohne eingebettete Gegensignatur.</summary>
-    private static (PgpPublicKey Public, PgpPrivateKey Secret) SigningSubkey(bool backSig, PgpSecretKey? master = null)
+    private static (PgpPublicKey Public, PgpPrivateKey Secret) SigningSubkey(bool backSig, PgpSecretKey? master = null, int flags = PgpKeyFlags.CanSign)
     {
         var rnd = new SecureRandom();
         PgpKeyPair Pair()
@@ -377,7 +438,7 @@ public class OpenPgpTests
         var masterPriv = master.ExtractPrivateKey(Array.Empty<char>());
         var sub = Pair();
         var hashed = new PgpSignatureSubpacketGenerator();
-        hashed.SetKeyFlags(false, PgpKeyFlags.CanSign);
+        hashed.SetKeyFlags(false, flags);
         if (backSig)
         {
             var bg = new PgpSignatureGenerator(PublicKeyAlgorithmTag.EdDsa_Legacy, HashAlgorithmTag.Sha256);

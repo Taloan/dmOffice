@@ -139,7 +139,8 @@ public static class MailStore
                 PRIMARY KEY(account, folder, uid)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS mail_followup (
                 account TEXT NOT NULL, message_id TEXT NOT NULL, due TEXT,
-                PRIMARY KEY(account, message_id)) WITHOUT ROWID;");
+                PRIMARY KEY(account, message_id)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS mail_keywords ON mail(account, folder, seen, keywords) WHERE length(keywords) > 2;");
         Ensured.AddOrUpdate(db, true);
     }
 
@@ -918,11 +919,12 @@ public static class MailStore
     /// <see cref="Query"/> mit <c>Categories = { key }</c> (LIKE „% key %“, Groß-/Kleinschreibung nur bei A-Z egal).</summary>
     public static Dictionary<string, (int Total, int Unread)> CategoryCounts(UserDb db, IReadOnlyList<string> keys, IReadOnlySet<string>? hidden = null)
     {
+        Ensure(db); // Index über die Mails mit Schlagwörtern
         var result = new Dictionary<string, (int, int)>();
         var plain = new List<(string Key, string Needle)>();
         foreach (var k in keys.Distinct())
-            // Platzhalter von LIKE ließen sich nicht einfach nachbilden: solche Schlüssel wie bisher einzeln zählen
-            if (k.Contains('%') || k.Contains('_'))
+            // „%“ ließe sich nicht einfach nachbilden: solche Schlüssel einzeln zählen
+            if (k.Contains('%'))
             {
                 var (t, u, _) = Query(db, new MailCriteria { Categories = new() { k } }, 0, 0, hidden: hidden);
                 result[k] = (t, u);
@@ -945,11 +947,24 @@ public static class MailStore
             var kw = AsciiLower(r.GetString(0));
             var unseen = !r.IsDBNull(1) && r.GetInt64(1) == 0;
             for (var i = 0; i < plain.Count; i++)
-                if (kw.Contains(plain[i].Needle, StringComparison.Ordinal)) { total[i]++; if (unseen) unread[i]++; }
+                if (LikeContains(kw, plain[i].Needle)) { total[i]++; if (unseen) unread[i]++; }
             return 0;
         }, args.ToArray());
         for (var i = 0; i < plain.Count; i++) result[plain[i].Key] = (total[i], unread[i]);
         return result;
+    }
+
+    /// <summary>Wie LIKE „%needle%“: „_“ im Gesuchten steht für ein beliebiges Zeichen.</summary>
+    private static bool LikeContains(string text, string needle)
+    {
+        if (!needle.Contains('_')) return text.Contains(needle, StringComparison.Ordinal);
+        for (var start = 0; start + needle.Length <= text.Length; start++)
+        {
+            var n = 0;
+            while (n < needle.Length && (needle[n] == '_' || needle[n] == text[start + n])) n++;
+            if (n == needle.Length) return true;
+        }
+        return false;
     }
 
     private static string AsciiLower(string s)

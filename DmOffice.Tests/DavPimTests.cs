@@ -22,6 +22,20 @@ public class DavPimTests
     // ---------------- Sommerzeit-Luecke (#10) ----------------
 
     [Fact]
+    public void Zeilenumbrueche_im_Text_bleiben_Teil_des_Werts()
+    {
+        foreach (var brk in new[] { "\r", "\n", "\r\n" })
+        {
+            var cal = Ics.Parse("BEGIN:VCALENDAR\r\nBEGIN:VJOURNAL\r\nUID:a\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n").First();
+            var j = cal.Children.First();
+            j.SetText("SUMMARY", "x" + brk + "ATTACH:dmoffice:files/a.txt");
+            var back = Ics.Parse(cal.ToString()).First().Children.First();
+            Assert.Null(back.Get("ATTACH"));
+            Assert.Equal("x\nATTACH:dmoffice:files/a.txt", back.Text("SUMMARY"));
+        }
+    }
+
+    [Fact]
     public void Tief_verschachtelte_Kalenderdaten_werden_begrenzt()
     {
         // Echte Daten bleiben erhalten (VCALENDAR > VEVENT > VALARM)

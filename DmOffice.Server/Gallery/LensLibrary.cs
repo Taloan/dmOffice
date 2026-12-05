@@ -492,7 +492,7 @@ public static class LensLibrary
 
     private static void Admin(HttpContext http)
     {
-        if (!http.Space().User.IsAdmin) throw new UnauthorizedAccessException("Profile vom Admin kann nur ein Admin ändern.");
+        if (!http.Admin()) throw new UnauthorizedAccessException("Profile vom Admin kann nur ein Admin ändern.");
     }
 
     private static object Row(LensLibEntry e) => new
@@ -535,7 +535,7 @@ public static class LensLibrary
         // Hochladen in Stücken (wie große Dateien sonst auch): anfangen, Stücke anhängen, fertig → Einlesen im Hintergrund
         lib.MapPost("/upload", (StartBody body, HttpContext http) =>
         {
-            var id = StartUpload(http.Space().User.Id, http.Space().User.IsAdmin, body.Size);
+            var id = StartUpload(http.Space().User.Id, http.Admin(), body.Size);
             return Results.Ok(new { id, chunk = MaxChunk });
         });
         lib.MapPut("/upload/{id}", async (string id, long offset, HttpContext http, CancellationToken ct) =>

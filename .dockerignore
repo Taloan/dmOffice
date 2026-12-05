@@ -10,3 +10,7 @@ data
 *.user
 
 KOORDINATION.md
+
+**/.env
+**/.env.*
+**/.secrets

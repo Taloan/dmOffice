@@ -1,4 +1,3 @@
-import { saveUrl } from '../shell/browser'
 import { DmsAttachmentButton, DmsAttachmentMenuItem, DmsFiledHint } from '../dms/MailToDms'
 import {
   Avatar, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Text, Tooltip, makeStyles, tokens,
@@ -10,6 +9,7 @@ import {
 } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { addrFull, api, featureOn, fmtSize, MailItem, Message, q } from '../api'
+import { asLightMail } from './lightMail'
 import { clearAll, peek, remember } from './messageCache'
 import { useApp } from '../App'
 import { CategoryChips } from './Categories'
@@ -64,11 +64,6 @@ const useStyles = makeStyles({
 /** Hinweis „PDFs können Schadcode enthalten“ vor dem ersten Öffnen im Browser-Tab; einmal wegklickbar. */
 const pdfNoticeSeen = () => { try { return localStorage.getItem('dmoffice.mail.pdfNotice') === '1' } catch { return false } }
 const rememberPdfNotice = () => { try { localStorage.setItem('dmoffice.mail.pdfNotice', '1') } catch { /* nur Komfort */ } }
-
-/** Quelltext (.eml) der Mail speichern - Menüband „Mehr“ im Hauptfenster und im eigenen Fenster. */
-export function saveMailSource(item: Pick<MailItem, 'account' | 'folder' | 'uid'>) {
-  saveUrl(`/api/mail/${item.account}/source?` + q({ folder: item.folder, uid: item.uid }))
-}
 
 /** Einstellung „Als gelesen markieren“ (Sekunden; 0 = sofort, -1 = nie), einmal geholt; nach dem Speichern neu (Ereignis dmoffice:mailsettings) */
 let readDelay: Promise<number> | null = null
@@ -270,10 +265,11 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
     // Bilder zurückdrehen nur am äußersten Element: ein Bild in einem Element mit Hintergrundbild würde sonst doppelt zurückgedreht (wieder invertiert)
     ? '@media screen{html{color-scheme:dark;filter:invert(1) hue-rotate(180deg);background:transparent}body{background:transparent}:where(a){color:#0b5cad}:is(img,video,[style*="background-image"]):not(:is(img,video,[style*="background-image"]) *){filter:invert(1) hue-rotate(180deg)}}'
     : ''
+  const html = asLightMail(message.html)
   const doc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank">
 <style>body{margin:0;font-family:'Segoe UI',Calibri,Arial,sans-serif;font-size:14px;line-height:1.45;color:#242424;background:#fff;word-wrap:break-word;overflow-wrap:anywhere}
 img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:8px;padding-left:10px;border-left:3px solid #ccc}
-img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;background:#f3f3f3}${darkStyle}${plainStyle}</style></head><body>${message.html}</body></html>`
+img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;background:#f3f3f3}${darkStyle}${plainStyle}</style></head><body>${html}</body></html>`
 
   const recipients = [...message.to, ...message.cc]
   // Der Kalenderteil einer Einladung steckt in der Karte - nicht noch einmal als "Teil 1" zeigen; echte .ics-Dateien bleiben

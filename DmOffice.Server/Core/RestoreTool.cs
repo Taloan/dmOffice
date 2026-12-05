@@ -127,6 +127,7 @@ public static class RestoreTool
         restore find  <benutzer>: <text>                nach Namen suchen, auch im Papierkorb
         restore copy  <benutzer>:/<pfad> <zielordner>   Datei oder Ordner entschlüsselt kopieren
                       [--trash]  [--version <nr>]
+                      Zielordner verwenden, den nur der Betreiber beschreiben kann.
 
         Welcher Stand:  ohne Angabe der neueste    --at <datum> der letzte bis zu diesem Tag (2026-11-04 oder 2026-11-04T03:00)
         Woher:          im Container des Servers aus dessen Einstellungen
@@ -346,12 +347,19 @@ public static class RestoreTool
                 ct.ThrowIfCancellationRequested();
                 var to = Path.GetFullPath(Path.Combine(root, item.Rel.Replace('/', Path.DirectorySeparatorChar)));
                 if (!to.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal) && to != root) { missing++; await e.WriteLineAsync($"Überspringe {item.Rel}: Pfad außerhalb des Zielordners."); continue; }
-                if (item.Dir) { Directory.CreateDirectory(to); continue; }
-                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                var directory = item.Dir ? to : Path.GetDirectoryName(to)!;
+                if (!RestoreDirectory(directory))
+                {
+                    missing++;
+                    await e.WriteLineAsync($"Überspringe {item.Rel}: Zielpfad enthält einen Dateisystemverweis.");
+                    continue;
+                }
+                if (item.Dir) continue;
                 if (File.Exists(to)) { missing++; await e.WriteLineAsync($"Überspringe {item.Rel}: Datei gibt es im Zielordner schon."); continue; }
                 if (item.Blob == null)
                 {
-                    await File.WriteAllBytesAsync(to, item.Data ?? [], ct);
+                    await using var target = new FileStream(to, FileMode.CreateNew, FileAccess.Write);
+                    await target.WriteAsync(item.Data ?? [], ct);
                     written++;
                     continue;
                 }
@@ -368,7 +376,7 @@ public static class RestoreTool
                 try { db.Blobs.Adopt(item.Blob, raw); }
                 catch (Exception x) when (x is CryptographicException or InvalidDataException) { missing++; await e.WriteLineAsync($"Inhalt beschädigt: {item.Rel}"); continue; }
                 await using (var s = db.Blobs.OpenRead(item.Blob))
-                await using (var f = File.Create(to)) await s.CopyToAsync(f, ct);
+                await using (var f = new FileStream(to, FileMode.CreateNew, FileAccess.Write)) await s.CopyToAsync(f, ct);
                 db.Blobs.Delete(item.Blob);
                 written++;
                 await o.WriteLineAsync(item.Rel);
@@ -377,6 +385,18 @@ public static class RestoreTool
             return missing > 0 ? 3 : 0;
         }
         finally { foreach (var source in sources) source.Remote.Dispose(); }
+    }
+
+    // Das Zielverzeichnis muss während der Wiederherstellung ausschließlich dem Betreiber zur Verfügung stehen.
+    internal static bool RestoreDirectory(string path)
+    {
+        var parent = Path.GetDirectoryName(path);
+        if (parent != null && !RestoreDirectory(parent)) return false;
+        var directory = new DirectoryInfo(path);
+        if (directory.LinkTarget != null) return false;
+        if (!directory.Exists) directory.Create();
+        directory.Refresh();
+        return (directory.Attributes & FileAttributes.ReparsePoint) == 0;
     }
 
     private static string? StandPrefix(ServerConfig config)

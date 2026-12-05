@@ -5,6 +5,36 @@ namespace DmOffice.Tests;
 /// <summary>Bedienung von „restore“: benutzer:/pfad wie rclone und Wahl des Stands nach Datum.</summary>
 public class RestoreToolTests
 {
+    [Fact]
+    public void Restore_bereitet_Unterordner_vor()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var target = Path.Combine(root, "first", "second");
+            Assert.True(RestoreTool.RestoreDirectory(target));
+            Assert.True(Directory.Exists(target));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void Restore_ueberspringt_Verzeichnisverweise()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var other = Path.Combine(root, "other");
+        Directory.CreateDirectory(other);
+        try
+        {
+            var link = Path.Combine(root, "link");
+            Directory.CreateSymbolicLink(link, other);
+            Assert.False(RestoreTool.RestoreDirectory(Path.Combine(link, "child")));
+            Assert.False(Directory.Exists(Path.Combine(other, "child")));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Theory]
     [InlineData("anna:/Verträge/x.pdf", "anna", "/Verträge/x.pdf")]
     [InlineData("anna:", "anna", "")]

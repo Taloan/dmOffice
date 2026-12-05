@@ -1,5 +1,5 @@
 import {
-  Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Radio, RadioGroup, SearchBox, Select, Text,
+  Badge, Button, MessageBar, MessageBarBody, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Radio, RadioGroup, SearchBox, Select, Text,
   makeStyles, tokens,
 } from '@fluentui/react-components'
 import {
@@ -61,6 +61,7 @@ export function GateKeeperOverview() {
     <>
       <SectionTabs page="gatekeeper">
       <GkRibbon onReload={reload} />
+      {st.enabled === false && <MessageBar intent="warning"><MessageBarBody>{t('GateKeeper ist auf diesem Server deaktiviert. Über die Verwaltung lässt sich GateKeeper aktivieren.')}</MessageBarBody></MessageBar>}
       <Section title="GateKeeper" hint={t('GateKeeper filtert Werbung und unerwünschten Verkehr aus den Handy-Apps, die du in der Android-App von dmOffice wählst. Ihr Verkehr läuft über deinen dmOffice-Server; alle übrigen Apps gehen wie gewohnt direkt ins Netz.')}>
         <Text>{t('Eigene Regeln: {r}', { r: st.rules.length })}</Text>
       </Section>

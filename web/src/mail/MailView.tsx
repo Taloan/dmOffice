@@ -35,7 +35,8 @@ import { FollowUpItems, FollowUpRibbon } from './FollowUpMenu'
 import { SEARCH_FOLDERS_CHANGED, useVirtualName } from './VirtualFolders'
 import { MessageList } from './MessageList'
 import { checkTrust, TrustCheck, TrustOffer } from './TrustOffer'
-import { markReadDelay, ReadingPane, saveMailSource } from './ReadingPane'
+import { markReadDelay, ReadingPane } from './ReadingPane'
+import { useMailSource } from './MailSource'
 import { useIsDark } from '../theme'
 import { ConversationPane } from './Conversation' // [feature:mailthreads]
 import { AiReplyMenu, aiHtml, useAiReply } from './AiReply' // [feature:mailaireply]
@@ -131,6 +132,7 @@ export default function MailView({ status }: { status: any }) {
   const { prefs, update } = usePrefs()
   const pane = stacked ? 'off' : prefs.readingPane ?? 'right'
   const { fail, notify, undoable } = useApp()
+  const mailSource = useMailSource()
   const [accounts, setAccounts] = useState<Account[] | null>(null)
   // Ordner wie vom Server (at = Beginn der Anfrage); angezeigt mit den Änderungen, die noch unterwegs sind (pending.ts)
   const [serverFolders, setServerFolders] = useState<{ at: number; list: Record<string, Folder[]> }>({ at: 0, list: {} })
@@ -1611,7 +1613,7 @@ export default function MailView({ status }: { status: any }) {
           <MenuItem icon={<Filter20Filled />} disabled={!current} onClick={() => current && ruleFromMail(current, shown).catch(fail)}>{t('Regel erstellen …')}</MenuItem>
           {featureOn('similarmail') && <MenuItem icon={<DocumentSearch20Regular />} disabled={!current} onClick={() => current && findSimilar(current)}>{t('Ähnliche Mails suchen')}</MenuItem>}
           <MenuItem icon={<Print20Regular />} disabled={!current} onClick={() => window.dispatchEvent(new Event('dm-mail-print'))}>{t('Drucken')}</MenuItem>
-          <MenuItem icon={<Code20Regular />} disabled={!current || junkLock} onClick={() => current && saveMailSource(current)}>{t('Quelltext (.eml)')}</MenuItem>
+          <MenuItem icon={<Code20Regular />} disabled={!current || junkLock} onClick={() => current && mailSource.open(current)}>{t('Quelltext (.eml)')}</MenuItem>
           {featureOn('mailexpiry') && <MenuDivider />}
           <ExpiryMenuItems targets={selectedItems} onError={fail}
             onDone={w => notify(w === 'set' ? t('Entfernen nach Zeit eingeplant') : t('Entfernen nach Zeit zurückgenommen'))} />
@@ -1639,7 +1641,7 @@ export default function MailView({ status }: { status: any }) {
         <MenuTrigger disableButtonEnhancement><RibbonButton icon={<MoreHorizontal20Regular />} label={t('Mehr')} /></MenuTrigger>
         <MenuPopover style={{ maxHeight: '70vh', overflowY: 'auto' }}>{actionList(current, () => {}, <>
           <MenuItem icon={<Print20Regular />} onClick={() => window.dispatchEvent(new Event('dm-mail-print'))}>{t('Drucken')}</MenuItem>
-          <MenuItem icon={<Code20Regular />} disabled={junkLock} onClick={() => saveMailSource(current)}>{t('Quelltext (.eml)')}</MenuItem>
+          <MenuItem icon={<Code20Regular />} disabled={junkLock} onClick={() => mailSource.open(current)}>{t('Quelltext (.eml)')}</MenuItem>
         </>)}</MenuPopover>
       </Menu>
     </>}
@@ -1647,6 +1649,7 @@ export default function MailView({ status }: { status: any }) {
 
   return (
     <div className={s.outer} ref={rootRef}>
+      {mailSource.element}
       {/* Menueband ueber die ganze Breite wie in Office - auch ueber dem Ordnerbereich */}
       {mobile ? (
         <MobileRibbonRow onMenu={() => setFoldersOpen(o => !o)} view={ribbonTab === 'view'}

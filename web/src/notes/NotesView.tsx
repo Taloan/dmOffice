@@ -1082,7 +1082,12 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
       const nodes = Array.from(tpl.content.children) as HTMLElement[]
       nodes.forEach(node => node.querySelectorAll('img').forEach(img => {
         const src = img.getAttribute('src') || ''
-        if (src.startsWith('blob:')) { img.setAttribute('data-blob', src.slice(5)); img.setAttribute('src', `${NB}/blob/${src.slice(5)}`) }
+        // Nur Namen von Anhängen (wie der Server sie prüft), kodiert in die Adresse
+        if (src.startsWith('blob:')) {
+          const name = src.slice(5)
+          if (!/^[A-Za-z0-9._-]+$/.test(name) || /^\.+$/.test(name)) { img.removeAttribute('src'); return }
+          img.setAttribute('data-blob', name); img.setAttribute('src', `${NB}/blob/${encodeURIComponent(name)}`)
+        }
       }))
       return nodes
     }

@@ -259,6 +259,7 @@ public static class GateKeeperFilter
     {
         if (q.Length < 12) return null;
         if ((q[2] & 0x80) != 0) return null; // Antwort statt Frage
+        if ((q[2] & 0x78) != 0) return null; // nur gewöhnliche Abfragen (Opcode QUERY), kein UPDATE oder NOTIFY
         if (BinaryPrimitives.ReadUInt16BigEndian(q.Slice(4, 2)) < 1) return null;
         var sb = new StringBuilder();
         int p = 12;

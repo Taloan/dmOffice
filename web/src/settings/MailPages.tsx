@@ -201,7 +201,7 @@ export function AttachmentSettings() {
   const intern = settings.attachSaveTarget === 'ablage'
   return (
     <>
-      <Section title={t('Beim Speichern von Anhängen')} hint={t('Gilt für den Hauptknopf an jedem Anhang, in Web und App.')}>
+      <Section title={t('Beim Speichern von Anhängen')} hint={t('Gilt für den Hauptknopf an jedem Anhang, in Web und App, und im Web für den Quelltext (.eml) einer Mail.')}>
         <RadioGroup value={settings.attachSaveTarget} onChange={(_, d) => set({ attachSaveTarget: d.value as 'ablage' | 'browser' })}>
           <Radio value="ablage" label={t('Intern: in meine Ablage speichern')} />
           <Radio value="browser" label={t('Extern: Download des Browsers')} />

@@ -130,4 +130,8 @@ export const gatekeeper: Record<string, string> = {
   'Am häufigsten gesperrt': 'Blocked most often',
   'Datenverkehr {a}, eingespart etwa {b}': 'data traffic {a}, about {b} saved',
   'Die Statistik fasst alle Benutzer zusammen. Welche Adressen im Einzelnen gesperrt wurden, kann jeder Benutzer nur für sich selbst in seinen Einstellungen einsehen.': 'These statistics combine all users. Each user can see which addresses were blocked only for themselves, in their own settings.',
+  'GateKeeper ist auf diesem Server deaktiviert. Über die Verwaltung lässt sich GateKeeper aktivieren.': 'GateKeeper is disabled on this server. It can be enabled in the administration.',
+  'Benutzer können GateKeeper verwenden': 'Users can use GateKeeper',
+  'Im Demo-Modus ist GateKeeper immer deaktiviert.': 'GateKeeper is always disabled in demo mode.',
+  'Ist die Einstellung aktiviert, können Benutzer GateKeeper in der Android-App von dmOffice aktivieren. Der Datenverkehr der gefilterten Apps läuft dann über diesen Server und erscheint im Internet mit dessen Adresse. Standardmäßig ist die Einstellung deaktiviert.': 'If enabled, users can turn on GateKeeper in the dmOffice Android app. The traffic of the filtered apps then runs through this server and appears on the internet with its address. Disabled by default.',
 }

@@ -21,3 +21,9 @@ __pycache__/
 
 # Gebaute Web-Teile der Plugins (web/build-plugins.mjs)
 plugins/*/web/entry.js
+
+/.secrets/
+
+.env
+.env.*
+!.env.example

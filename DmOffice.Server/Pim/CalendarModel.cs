@@ -107,11 +107,14 @@ public static class CalendarModel
 
     // ---------------- Termine lesen ----------------
 
-    public static List<EventDto> Events(UserSpace space, DateTime from, DateTime to, IEnumerable<long> calendars)
+    public static List<EventDto> Events(UserSpace space, DateTime from, DateTime to, IEnumerable<long> calendars) => Events(space, from, to, calendars, null);
+
+    /// <param name="budget">Gemeinsames Budget mehrerer Aufrufe einer Anfrage; ohne: eigenes Budget.</param>
+    internal static List<EventDto> Events(UserSpace space, DateTime from, DateTime to, IEnumerable<long> calendars, SeriesBudget? budget)
     {
         var zone = space.Zone;
         var result = new List<EventDto>();
-        var budget = new SeriesBudget(SeriesLimit.PerRequest);
+        budget ??= new SeriesBudget(SeriesLimit.PerRequest);
         foreach (var obj in PimStore.InRange(space.Db, calendars, "VEVENT", from, to))
         {
             Component cal;
@@ -228,7 +231,9 @@ public static class CalendarModel
             }
             catch
             {
-                if (Dto(obj, master, zone, null, null, true) is { } d) result.Add(d);
+                // Ein fehlerhafter Termin darf die uebrigen nicht mitnehmen.
+                try { if (Dto(obj, master, zone, null, null, true) is { } d) result.Add(d); }
+                catch (Exception e) when (e is FormatException or OverflowException or ArgumentException or InvalidOperationException) { }
             }
         }
     }

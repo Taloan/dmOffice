@@ -60,6 +60,9 @@ public sealed class ServerSettings
     /// <summary>Kopfzeile fuer das JWT (ONLYOFFICE: JWT_HEADER), Vorgabe Authorization.</summary>
     public string? OfficeJwtHeader { get; set; }
 
+    /// <summary>Notfallzugang: Benutzer ohne Verwaltungsrecht dürfen Personen ohne Konto eintragen; beim Gewähren legt dmOffice für sie
+    /// ein Konto an. Vorgabe deaktiviert - Administratoren dürfen es immer.</summary>
+    public bool EmergencyAccounts { get; set; }
 
     /// <summary>Anmeldung über einen Identitätsanbieter (OpenID Connect), zusätzlich zu Anmeldename und Passwort.</summary>
     public OidcSettings Oidc { get; set; } = new();

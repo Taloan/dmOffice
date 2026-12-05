@@ -14,25 +14,48 @@ public class ProxyConfirmTests : IDisposable
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
 
     [Fact]
-    public void Nach_dem_Update_wird_der_bisherige_Proxy_uebernommen()
+    public void Proxy_gilt_erst_nach_Bestaetigung_auch_beim_ersten_Start()
     {
         var pc = new ProxyConfirm(File, Legacy, T0);
-        Assert.True(pc.Trusted(IPAddress.Parse("172.18.0.2"), "office.example", T0.AddMinutes(5)));
-        Assert.True(pc.Trusted(IPAddress.Parse("::ffff:172.18.0.2"), null, T0.AddMinutes(6)));
+        Assert.False(pc.Learning(T0));
+        Assert.False(pc.Trusted(IPAddress.Parse("172.18.0.2"), "office.example", T0.AddMinutes(5)));
+        Assert.False(pc.Trusted(IPAddress.Parse("::ffff:172.18.0.2"), null, T0.AddMinutes(6)));
         var e = Assert.Single(pc.List());
-        Assert.Equal(ProxyConfirm.Auto, e.State);
+        Assert.Equal(ProxyConfirm.Seen, e.State);
         Assert.Equal("office.example", e.Host);
         Assert.Equal(2, e.Hits);
+        pc.Confirm("172.18.0.2", "admin");
+        Assert.True(pc.Trusted(IPAddress.Parse("172.18.0.2"), null, T0.AddMinutes(7)));
         // Fremder Absender im Heimnetz: nur festgehalten, nicht geglaubt
         Assert.False(pc.Trusted(IPAddress.Parse("192.168.178.20"), null, T0.AddMinutes(7)));
         Assert.Equal(ProxyConfirm.Seen, pc.List().Single(x => x.Address == "192.168.178.20").State);
         // Diese Maschine selbst gilt immer, ohne Eintrag
         Assert.True(pc.Trusted(IPAddress.Loopback, null));
         Assert.Equal(2, pc.List().Count);
-        // Übernommener Proxy gilt auch nach der Übernahmezeit und nach einem Neustart
+        // Bestätigter Proxy gilt auch nach einem Neustart
         var again = new ProxyConfirm(File, Legacy, T0.AddDays(3));
-        Assert.Equal(T0 + ProxyConfirm.LearningTime, again.LearnUntil);
         Assert.True(again.Trusted(IPAddress.Parse("172.18.0.2"), null, T0.AddDays(3)));
+    }
+
+    [Fact]
+    public void Frueher_uebernommener_Proxy_bleibt_gueltig()
+    {
+        System.IO.File.WriteAllText(File, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            LearnUntil = T0,
+            Proxies = new[] { new ProxyConfirm.Entry("172.18.0.2", ProxyConfirm.Auto, T0, T0, 5, null, null, T0) },
+        }));
+        var pc = new ProxyConfirm(File, Legacy, T0.AddDays(1));
+        Assert.True(pc.Trusted(IPAddress.Parse("172.18.0.2"), null, T0.AddDays(1)));
+    }
+
+    [Fact]
+    public void Viele_einmalige_Absender_verdraengen_keinen_haeufigen()
+    {
+        var pc = new ProxyConfirm(File, [], T0);
+        for (var i = 0; i < 5; i++) pc.Trusted(IPAddress.Parse("10.0.0.5"), null, T0.AddSeconds(i));
+        for (var i = 0; i < ProxyConfirm.MaxSeen * 2; i++) pc.Trusted(IPAddress.Parse("203.0.113." + (i % 250)), null, T0.AddMinutes(1).AddSeconds(i));
+        Assert.Contains(pc.List(), e => e.Address == "10.0.0.5");
     }
 
     [Fact]

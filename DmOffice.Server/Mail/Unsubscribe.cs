@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using DmOffice.Core;
 using MimeKit;
 
@@ -8,8 +9,8 @@ namespace DmOffice.Mail;
 /// <summary>
 /// Von Newslettern abmelden ueber die Kopfzeilen List-Unsubscribe (RFC 2369) und List-Unsubscribe-Post (RFC 8058).
 /// Reihenfolge wie bei Gmail/Outlook: One-Click per HTTPS-POST, sonst eine Mail an die mailto-Adresse, sonst bleibt
-/// nur der Link - den oeffnet der Browser bzw. die App. Selbst ruft der Server Abmeldelinks nur auf, wenn die Person
-/// „Automatisch abmelden“ eingeschaltet hat (AutoUnsubscribe).
+/// nur der Link - den oeffnet der Browser bzw. die App. Automatisch (AutoUnsubscribe) meldet der Server nur
+/// unter engen Voraussetzungen und nur mit One-Click ab.
 /// </summary>
 public static class Unsubscribe
 {
@@ -34,6 +35,18 @@ public static class Unsubscribe
             && post.Contains("List-Unsubscribe=One-Click", StringComparison.OrdinalIgnoreCase);
         return new Info(url, mailto, oneClick);
     }
+
+    /// <summary>Die Abmeldung, die als Newsletter angeboten wird. Manche Absender hängen die Kopfzeilen auch an Mails zu einem
+    /// Auftrag (Versandmeldung, Rechnung) - die sind kein Newsletter: Dort steht eine Auftrags-, Bestell-, Rechnungs- oder
+    /// Sendungsnummer in Betreff oder Text.</summary>
+    public static Info? Offer(MimeMessage m) => Of(m) is { } info && !AboutOrder(m) ? info : null;
+
+    private static bool AboutOrder(MimeMessage m) => OrderNumber.IsMatch(m.Subject + "\n" + MailStore.BodyText(m));
+
+    private static readonly Regex OrderNumber = new(
+        @"\b(?:(?:auftrags|bestell|rechnungs|buchungs|sendungs|vorgangs)(?:-?nummer|-?nr\b)|(?:order|invoice|booking|tracking)\s*(?:number|no\b|id\b|#))" +
+        @"[\s.:#]{0,6}(?=[A-Z0-9/-]{0,20}\d{3})[A-Z0-9][A-Z0-9/-]{4,}",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     /// <summary>One-Click-Abmeldung (RFC 8058). Nur HTTPS und nur zu oeffentlichen Adressen - eine Mail darf den Server
     /// nicht dazu bringen, Geraete im eigenen Netz anzusprechen.</summary>

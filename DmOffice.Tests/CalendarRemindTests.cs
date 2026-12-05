@@ -109,6 +109,8 @@ public class CalendarRemindTests : IClassFixture<SharedCalendarFixture>
         Assert.Equal(-15, CalendarReminders.ParseTrigger("PT15M"));
         Assert.Equal(15, CalendarReminders.ParseTrigger("-PT900S"));
         Assert.Null(CalendarReminders.ParseTrigger("20261231T100000Z"));
+        Assert.Null(CalendarReminders.ParseTrigger("-P99999999999D"));
+        Assert.Null(CalendarReminders.ParseTrigger("-PT99999999999999999999M"));
     }
 
     private static string AllDay(UserSpace space, long cal, string title, string day, List<RemindRule>? reminders = null, int? reminder = null) =>

@@ -27,6 +27,7 @@ import { OidcAdmin } from './OidcAdmin'
 import { OidcUserDialog } from './OidcUserDialog'
 import { SecurityAdmin } from './SecurityAdmin'
 import { PublicUrlAdmin } from './PublicUrlAdmin' // [feature:publicurl]
+import { EmergencyAdmin } from './EmergencyAdmin'
 import { StorageAdmin } from './StorageAdmin'
 import { BackupStrategy } from './BackupStrategy'
 import { ExternalAdmin } from './ExternalAdmin'
@@ -146,6 +147,7 @@ export default function AdminView() {
       ['serverfolders', t('Server-Mounts')], ['external', t('Benutzer-Mounts')], ['plainbackup', t('Benutzer-Datenexport')]] },
     // Office, Coach und Bankzugang nur mit eingeschaltetem Modul (Hauptschalter: System → Module)
     { key: 'services', label: t('Dienste'), icon: <AppsListDetail20Regular />, pages: [...(featureOn('office') ? [['office', t('Office im Browser')] as [string, string]] : []), ['chat', t('Chat')], ['mail', t('E-Mail')], ['ai', t('KI')],
+      ...(featureOn('emergency') ? [['emergency', t('Notfallzugang')] as [string, string]] : []),
       ...(featureOn('gatekeeper') ? [['gatekeeper', 'GateKeeper'] as [string, string]] : []), // [feature:gatekeeper]
       ] },
     // Plugins vor Module: welche Module es zum Einschalten gibt, hängt von den Plugins ab
@@ -423,6 +425,7 @@ export default function AdminView() {
       {tab === 'address' && featureOn('publicurl') && <PublicUrlAdmin />} {/* [feature:publicurl] */}
       {tab === 'security' && <SecurityAdmin />}
       {tab === 'security' && featureOn('clamav') && <VirusAdmin />}
+      {tab === 'emergency' && featureOn('emergency') && <EmergencyAdmin />}
       {tab === 'gatekeeper' && featureOn('gatekeeper') && <GateKeeperAdmin />} {/* [feature:gatekeeper] */}
       {tab === 'sso' && featureOn('oidc') && <OidcAdmin />}
       {status && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Datenverzeichnis: {dir}', { dir: status.dataDir })}</Text>}
@@ -446,6 +449,7 @@ export default function AdminView() {
         ]
         case 'apps': return [
           ...x('office', t('Office im Browser'), featureOn('office')),
+          ...x('emergency', t('Notfallzugang'), featureOn('emergency')),
           ...x('gallery', t('Galerie'), featureOn('lenslib')), // [feature:lenslib]
         ]
         case 'gatekeeper': return [...x('lists', t('Filterlisten')), ...x('settings', t('Einstellungen'))]
@@ -474,6 +478,7 @@ export default function AdminView() {
       files: ['quota', 'quota'], plainbackup: ['backup', 'export'], serverfolders: ['mounts', 'server'], external: ['mounts', 'users'],
       office: ['apps', 'office'], coach: ['apps', 'coach'], banking: ['apps', 'finance'], plugins: ['ext', 'plugins'], modules: ['ext', 'modules'],
       address: ['server', 'address'], log: ['server', 'log'], updates: ['server', 'updates'], db: ['server', 'db'],
+      emergency: ['apps', 'emergency'],
     }
     const former = FORMER[tab]
     const [page, forced] = former ?? [areas.some(a => a.pages.some(p => p.key === tab)) ? tab : 'users']
@@ -553,6 +558,7 @@ export default function AdminView() {
       {page === 'chat' && <ChatRightsAdmin />}
       {page === 'ai' && <AiAdmin />}
       {page === 'apps' && sub === 'office' && featureOn('office') && <OfficeSettings />}
+      {page === 'apps' && sub === 'emergency' && featureOn('emergency') && <EmergencyAdmin />}
       {/* [feature:lenslib] */}
       {page === 'apps' && sub === 'gallery' && featureOn('lenslib') && <Suspense fallback={null}>
         <AdminHeading first>{t('Objektivprofile')}</AdminHeading>

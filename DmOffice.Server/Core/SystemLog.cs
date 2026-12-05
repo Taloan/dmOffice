@@ -106,7 +106,11 @@ public sealed class SystemLog : ILoggerProvider
         await next();
         var status = ctx.Response.StatusCode;
         var ip = Auth.IpKey(ctx.Connection.RemoteIpAddress);
-        if (status == 429) Throttled(ip, $"{ctx.Request.Method} {ctx.Request.Path}");
-        else if (status >= 500) Add(LogLevel.Error, "Http", $"{status} {ctx.Request.Method} {ctx.Request.Path} ({ip})");
+        if (status == 429) Throttled(ip, $"{ctx.Request.Method} {Masked(ctx.Request.Path)}");
+        else if (status >= 500) Add(LogLevel.Error, "Http", $"{status} {ctx.Request.Method} {Masked(ctx.Request.Path)} ({ip})");
     });
+
+    /// <summary>Pfad ohne Zugangsschlüssel: lange Kennungen (Freigabe-Links, Notfall-Links) nur mit den ersten Zeichen, Dateinamen bleiben lesbar.</summary>
+    internal static string Masked(PathString path) => string.Join('/', (path.Value ?? "").Split('/').Select(p =>
+        p.Length >= 16 && p.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? p[..4] + "…" : p));
 }

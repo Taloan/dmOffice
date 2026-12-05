@@ -409,6 +409,9 @@ public static partial class ChatApi
                 Pim.InternalInvites.Respond(services, space, m, key);
                 return Results.Ok();
             }
+            // Einer Notfallanfrage widerspricht nur der Besitzer selbst, nie eine Notfallsitzung
+            if (key == DmOffice.Emergency.EmergencyService.DenyKey && http.User.FindFirst(DmOffice.Emergency.EmergencyApi.SessionClaim) != null)
+                return Results.Json(new { error = "Im Notfallzugang nicht erlaubt." }, statusCode: 403);
             using (Pukki.ForDevice(space)) Pukki.Act(services, chat, space, m, key);
             return Results.Ok();
         });

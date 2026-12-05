@@ -63,7 +63,7 @@ public sealed class OneDriveDriver : IStorageDriver
     }
 
     /// <summary>Senden mit Anmeldung; bei 429/503 warten (Retry-After) und erneut, bei Netzfehlern ebenso.</summary>
-    private async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> make, CancellationToken ct, bool auth = true, HttpCompletionOption read = HttpCompletionOption.ResponseContentRead)
+    private async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> make, CancellationToken ct, bool auth = true, HttpCompletionOption read = HttpCompletionOption.ResponseHeadersRead)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -86,16 +86,25 @@ public sealed class OneDriveDriver : IStorageDriver
     private static TimeSpan Backoff(int attempt, TimeSpan? after) =>
         after is { } a && a > TimeSpan.Zero ? (a > TimeSpan.FromMinutes(5) ? TimeSpan.FromMinutes(5) : a) : TimeSpan.FromSeconds(Math.Min(60, 2 << attempt));
 
+    /// <summary>Größte JSON-Antwort von OneDrive (eine Seite einer Ordnerliste ist weit kleiner).</summary>
+    private const long MaxJson = 16 * 1024 * 1024;
+
+    private static async Task<JsonDocument> JsonOf(HttpResponseMessage res, CancellationToken ct)
+    {
+        await using var s = await res.Content.ReadAsStreamAsync(ct);
+        return JsonDocument.Parse(await DmOffice.Core.ReadLimit.ReadAllAsync(s, MaxJson, ct));
+    }
+
     private static async Task CheckAsync(HttpResponseMessage res, string what)
     {
         if (res.IsSuccessStatusCode) return;
         var message = "";
         try
         {
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            using var doc = await JsonOf(res, default);
             if (doc.RootElement.TryGetProperty("error", out var e) && e.TryGetProperty("message", out var m)) message = m.GetString() ?? "";
         }
-        catch (JsonException) { }
+        catch (Exception x) when (x is JsonException or IOException) { }
         var tail = message.Length > 0 ? " (" + message + ")" : "";
         throw res.StatusCode switch
         {
@@ -129,7 +138,7 @@ public sealed class OneDriveDriver : IStorageDriver
             if (!url.StartsWith(_base + "/", StringComparison.Ordinal)) throw new IOException("Unerwartete Adresse von Microsoft.");
             using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, url), ct);
             await CheckAsync(res, "Auflisten");
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            using var doc = await JsonOf(res, ct);
             foreach (var e in doc.RootElement.GetProperty("value").EnumerateArray()) list.Add(Entry(e));
             next = doc.RootElement.TryGetProperty("@odata.nextLink", out var n) ? n.GetString() : null;
         }
@@ -141,7 +150,7 @@ public sealed class OneDriveDriver : IStorageDriver
         using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, Item(path) + "?$select=name,size,folder,file,lastModifiedDateTime"), ct);
         if (res.StatusCode == HttpStatusCode.NotFound) return null;
         await CheckAsync(res, "Abfragen");
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        using var doc = await JsonOf(res, ct);
         return Entry(doc.RootElement);
     }
 
@@ -222,7 +231,7 @@ public sealed class OneDriveDriver : IStorageDriver
                }, ct))
         {
             await CheckAsync(res, "Hochladen beginnen");
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            using var doc = await JsonOf(res, ct);
             uploadUrl = doc.RootElement.GetProperty("uploadUrl").GetString()!;
         }
         var buffer = new byte[Chunk];
@@ -316,7 +325,7 @@ public sealed class OneDriveDriver : IStorageDriver
     {
         using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, Item(path) + "?$select=id"), ct);
         await CheckAsync(res, "Zielordner");
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        using var doc = await JsonOf(res, ct);
         return doc.RootElement.GetProperty("id").GetString() ?? "";
     }
 
@@ -325,7 +334,7 @@ public sealed class OneDriveDriver : IStorageDriver
         var drive = _drive == null ? _base + "/me/drive" : _base + "/drives/" + Uri.EscapeDataString(_drive);
         using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, drive + "?$select=quota"), ct);
         await CheckAsync(res, "Platz abfragen");
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        using var doc = await JsonOf(res, ct);
         if (!doc.RootElement.TryGetProperty("quota", out var q)) return null;
         long? N(string name) => q.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : null;
         return N("remaining") is { } free ? new DriverSpace(N("used"), free) : null;
@@ -336,7 +345,7 @@ public sealed class OneDriveDriver : IStorageDriver
     {
         using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, _base + "/me?$select=userPrincipalName,mail,displayName"), ct);
         await CheckAsync(res, "Konto abfragen");
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        using var doc = await JsonOf(res, ct);
         string? S(string n) => doc.RootElement.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         return S("mail") ?? S("userPrincipalName") ?? S("displayName");
     }
@@ -354,7 +363,7 @@ public sealed class OneDriveDriver : IStorageDriver
             if (!url.StartsWith(_base + "/", StringComparison.Ordinal)) throw new IOException("Unerwartete Adresse von Microsoft.");
             using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, url), ct);
             await CheckAsync(res, "Auflisten");
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            using var doc = await JsonOf(res, ct);
             foreach (var e in doc.RootElement.GetProperty("value").EnumerateArray().Where(e => e.TryGetProperty("folder", out _)))
                 list.Add((e.GetProperty("id").GetString() ?? "", e.TryGetProperty("name", out var n) ? n.GetString() ?? "" : ""));
             next = doc.RootElement.TryGetProperty("@odata.nextLink", out var nl) ? nl.GetString() : null;
@@ -367,7 +376,7 @@ public sealed class OneDriveDriver : IStorageDriver
     {
         using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, _base + "/me/drive?$select=id,driveType,owner"), ct);
         await CheckAsync(res, "OneDrive");
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        using var doc = await JsonOf(res, ct);
         var json = doc.RootElement;
         if (!json.TryGetProperty("id", out var id)) throw new IOException("Unerwartete Antwort von Microsoft.");
         string? owner = json.TryGetProperty("owner", out var o) && o.TryGetProperty("user", out var u) && u.TryGetProperty("displayName", out var n) ? n.GetString() : null;

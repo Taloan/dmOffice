@@ -37,7 +37,7 @@ interface Contact { id?: string; name: string; email?: string; token?: string; u
 interface PkgFile { id: string; name: string; path?: string; size: number; copied: string; missing: boolean }
 interface ForMe { id: string; name: string; ownerName: string; waitDays: number; content: string; parts?: ContentPart[]; account: boolean; sealedContent: boolean; hasKey: boolean; request: Req | null }
 interface ToDecide { id: string; packageName: string; ownerName: string; own: boolean; requesterName: string; due: string; content: string; parts?: ContentPart[] }
-interface Data { mine: Mine[]; forMe: ForMe[]; toDecide: ToDecide[]; canMail: boolean }
+interface Data { mine: Mine[]; forMe: ForMe[]; toDecide: ToDecide[]; canMail: boolean; contactsAllowed?: boolean }
 interface Person { id: string; login: string; displayName: string }
 interface FolderOpt { id: number; path: string; members: string[]; shareable?: boolean }
 
@@ -258,7 +258,7 @@ export function EmergencySettings() {
         <RibbonActions><RibbonButton primary icon={<Add20Regular />} label={t('Notfallpaket anlegen')} onClick={() => setEdit('new')} /></RibbonActions>
       </Section>
 
-      {edit && <PackageDialog pkg={edit === 'new' ? null : edit} people={people} canMail={data.canMail} onClose={(saved, made) => {
+      {edit && <PackageDialog pkg={edit === 'new' ? null : edit} people={people} canMail={data.canMail} contactsAllowed={data.contactsAllowed !== false} onClose={(saved, made) => {
         setEdit(null)
         if (saved) load()
         if (made) setGuideOf(made)
@@ -272,7 +272,7 @@ export function EmergencySettings() {
   )
 }
 
-function PackageDialog({ pkg, people, canMail, onClose }: { pkg: Mine | null; people: Person[]; canMail: boolean; onClose: (saved: boolean, made?: { id: string; code: string }) => void }) {
+function PackageDialog({ pkg, people, canMail, contactsAllowed, onClose }: { pkg: Mine | null; people: Person[]; canMail: boolean; contactsAllowed: boolean; onClose: (saved: boolean, made?: { id: string; code: string }) => void }) {
   const s = useStyles()
   const { fail, me } = useApp()
   const [name, setName] = useState(pkg?.name ?? '')
@@ -424,7 +424,7 @@ function PackageDialog({ pkg, people, canMail, onClose }: { pkg: Mine | null; pe
                   items={choices(requesters)} onChange={id => { toggle(requesters, setRequesters, id, true); setExtra(extra.filter(x => x !== id)) }} />}
               </div>
             </Field>
-            <Field label={t('Benutzer ohne Konto')}>
+            {(contactsAllowed || contacts.length > 0) && <Field label={t('Benutzer ohne Konto')}>
               <div className={s.chosen}>
                 {contacts.map((c, i) => <div key={c.id ?? 'neu' + i} className={s.chosenRow}>
                   <Text className={s.grow}>{c.name} <span className={s.muted}>{c.email ? ' · ' + c.email : ''}{c.userId ? ' · ' + t('Konto angelegt') : ''}</span></Text>
@@ -433,19 +433,20 @@ function PackageDialog({ pkg, people, canMail, onClose }: { pkg: Mine | null; pe
                     if (c.userId) setRequesters(requesters.filter(x => x !== c.userId))
                   }} />
                 </div>)}
-                <div className={s.row}>
+                {contactsAllowed && <div className={s.row}>
                   <Input size="small" value={newName} onChange={(_, d) => setNewName(d.value)} placeholder={t('Name')} style={{ maxWidth: 200 }}
                     onKeyDown={e => { if (e.key === 'Enter') addContact() }} />
                   <Input size="small" type="email" value={newMail} onChange={(_, d) => setNewMail(d.value)} placeholder={t('E-Mail-Adresse (freiwillig)')} style={{ maxWidth: 240 }}
                     onKeyDown={e => { if (e.key === 'Enter') addContact() }} />
                   <Button size="small" icon={<Add20Regular />} disabled={!newName.trim() || !mailOk} onClick={addContact}>{t('Hinzufügen')}</Button>
-                </div>
+                </div>}
               </div>
-              <Hint>{t('Für jeden hier eingetragenen Benutzer erstellt dmOffice einen eigenen Link. Mit diesem Link und dem Notfallcode kann der Benutzer das Notfallpaket ohne Anmeldung anfordern. Nach Ablauf der Frist legt dmOffice für ihn ein Konto an.')}
+              {!contactsAllowed && <Hint>{t('Weitere Benutzer ohne Konto lassen sich nur eintragen, wenn die Verwaltung das freigegeben hat.')}</Hint>}
+              {contactsAllowed && <Hint>{t('Für jeden hier eingetragenen Benutzer erstellt dmOffice einen eigenen Link. Mit diesem Link und dem Notfallcode kann der Benutzer das Notfallpaket ohne Anmeldung anfordern. Nach Ablauf der Frist legt dmOffice für ihn ein Konto an.')}
                 {' '}{canMail
                   ? t('Ist eine E-Mail-Adresse eingetragen, erhält der Benutzer zusätzlich Hinweise per Mail.')
-                  : t('Hinweise per Mail kann dmOffice nur senden, wenn in deinem Konto ein Mailkonto eingerichtet ist.')}</Hint>
-            </Field>
+                  : t('Hinweise per Mail kann dmOffice nur senden, wenn in deinem Konto ein Mailkonto eingerichtet ist.')}</Hint>}
+            </Field>}
             <Field label={t('Wer widersprechen darf')}>
               <Text size={200}>{t('Du selbst kannst jederzeit widersprechen. Außerdem können alle Benutzer widersprechen, mit denen die gewählten Ordner geteilt sind, und alle Benutzer, die du hier hinzufügst.')}</Text>
               <div className={s.chosen}>

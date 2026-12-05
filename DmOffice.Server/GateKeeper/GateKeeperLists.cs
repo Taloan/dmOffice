@@ -58,14 +58,20 @@ public sealed class GateKeeperLists(GateKeeperStore store, DataPaths paths, IHtt
         finally { _gate.Release(); }
     }
 
-    private async Task FetchAsync(GkList list, CancellationToken ct)
+    private async Task FetchAsync(GkList list, CancellationToken outer)
     {
+        var ct = outer;
         var tmp = FileOf(list.Id) + ".part";
         try
         {
             using var client = http.CreateClient("gatekeeper");
             client.Timeout = TimeSpan.FromMinutes(2);
-            using var resp = await client.GetAsync(list.Url, HttpCompletionOption.ResponseHeadersRead, ct);
+            // Der ganze Abruf samt Lesen hat eine Zeitgrenze (die des Clients gilt nur bis zu den Kopfzeilen)
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromMinutes(5));
+            ct = limit.Token;
+            using var resp = await GetAsync(client, list.Url, ct);
+            if (resp == null) { store.ListFetched(list.Id, "Weiterleitung nicht erlaubt", null); return; }
             if (!resp.IsSuccessStatusCode) { store.ListFetched(list.Id, "HTTP " + (int)resp.StatusCode, null); return; }
             if (resp.Content.Headers.ContentLength > MaxBytes) { store.ListFetched(list.Id, "zu groß", null); return; }
             await using (var src = await resp.Content.ReadAsStreamAsync(ct))
@@ -87,14 +93,32 @@ public sealed class GateKeeperLists(GateKeeperStore store, DataPaths paths, IHtt
             File.Move(tmp, FileOf(list.Id), overwrite: true);
             store.ListFetched(list.Id, "ok", parsed.Count);
         }
-        catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException && !outer.IsCancellationRequested)
         {
             log.LogWarning("GateKeeper: Liste {Id} nicht geladen: {Error}", list.Id, e.Message);
-            store.ListFetched(list.Id, e is TaskCanceledException ? "Zeitüberschreitung" : "nicht erreichbar", null);
+            store.ListFetched(list.Id, e is OperationCanceledException ? "Zeitüberschreitung" : "nicht erreichbar", null);
         }
         finally
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>
+    /// Abruf mit höchstens fünf Weiterleitungen. Die eingetragene Adresse gilt, wie sie ist; Weiterleitungen nur zu
+    /// öffentlichen Adressen über http(s). null: Weiterleitung nicht erlaubt.
+    /// </summary>
+    private static async Task<HttpResponseMessage?> GetAsync(HttpClient client, string url, CancellationToken ct)
+    {
+        var uri = new Uri(url);
+        for (var hop = 0; ; hop++)
+        {
+            var resp = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)resp.StatusCode is < 300 or > 399 || resp.Headers.Location is not { } next) return resp;
+            resp.Dispose();
+            if (hop >= 5) return null;
+            uri = next.IsAbsoluteUri ? next : new Uri(uri, next);
+            if (uri.Scheme is not ("http" or "https") || !await DmOffice.Mail.Unsubscribe.IsPublicAsync(uri.IdnHost, ct)) return null;
         }
     }
 
@@ -158,6 +182,8 @@ public sealed class GateKeeperStats(GateKeeperStore store, ILogger<GateKeeperSta
         var b = Of(user);
         Interlocked.Increment(ref b.Blocked);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // Neue Namen nur bis zur Obergrenze der Liste; gezählt wird jede Sperre
+        if (b.Hits.Count >= GateKeeperStore.MaxHits && !b.Hits.ContainsKey(domain)) return;
         b.Hits.AddOrUpdate(domain, _ => (1, now), (_, v) => (v.Hits + 1, now));
     }
 

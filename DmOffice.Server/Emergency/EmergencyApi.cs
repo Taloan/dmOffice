@@ -18,6 +18,7 @@ public static class EmergencyApi
     /// <summary>Person ohne Konto: Id leer = neu.</summary>
     public record ContactBody(string? Id, string Name, string? Email = null);
     public record TextBody(string Html);
+    public record AdminBody(bool Accounts);
     public record FilesBody(List<long> Ids);
     public record CodeBody(string Code);
 
@@ -81,6 +82,8 @@ public static class EmergencyApi
         // Nichts, was nach dem Zurücknehmen weiter Daten nach außen gibt: Weiterleitungen, Datensicherung, externe Ziele, Links
         if (!get && (Starts(p, "/api/settings/rules") || Starts(p, "/api/plainbackup") || Starts(p, "/api/files/external") || Starts(p, "/api/files/links")
             || Starts(p, "/api/gallery/albums") && p.Contains("/links"))) return true;
+        // Keine Freigaben und Mitgliedschaften an andere Konten: sie gälten über das Zurücknehmen hinaus
+        if (!get && (Segment(p, "shares") || Segment(p, "members") || Segment(p, "invite") || Segment(p, "access"))) return true;
         return false;
     }
 
@@ -97,6 +100,10 @@ public static class EmergencyApi
     // Ein verlorenes Handy (App-Passwort) darf anfragen und widersprechen, aber die Notfallpakete nicht aendern
     private static bool ViaDevice(HttpContext http) => http.User.HasClaim(c => c.Type == Auth.DeviceClaim);
     private const string DeviceError = "Notfallzugänge richtest du im Browser ein.";
+
+    /// <summary>Kommt der Abschnitt im Pfad vor (/api/pim/shares/3, /api/chat/rooms/4/members)?</summary>
+    private static bool Segment(string p, string name) =>
+        p.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     private static bool Starts(string p, string prefix) =>
         p.Equals(prefix, StringComparison.OrdinalIgnoreCase) || p.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
@@ -164,7 +171,16 @@ public static class EmergencyApi
                 r.Id, packageName = p.Name, ownerName = svc.Name(p.Owner), own = p.Owner == me, requesterName = svc.Name(r.Requester), r.Due, content = svc.Content(p), parts = svc.ContentParts(p),
             } : null).Where(x => x != null);
             // Mailkonto: nur für Hinweise an Benutzer ohne Konto
-            return new { mine, forMe, toDecide, canMail = EmergencyMail.CanSend(space) };
+            return new { mine, forMe, toDecide, canMail = EmergencyMail.CanSend(space), contactsAllowed = store.AccountsAllowed(me) };
+        });
+
+        // Verwaltung: ob Benutzer ohne Verwaltungsrecht Personen ohne Konto eintragen dürfen
+        var admin = app.MapGroup("/api/admin/emergency").RequireAuthorization("admin");
+        admin.MapGet("", (ServerConfig config) => Results.Ok(new { accounts = config.Current.EmergencyAccounts }));
+        admin.MapPut("", (AdminBody body, ServerConfig config) =>
+        {
+            config.Update(c => c.EmergencyAccounts = body.Accounts);
+            return Results.Ok(new { accounts = body.Accounts });
         });
 
         // Gewählte Ordner (Kennungen aus dem Ordnerbrowser): Pfad, ob teilbar, und mit wem schon geteilt (sie dürfen widersprechen).
@@ -359,7 +375,7 @@ public static class EmergencyApi
         {
             var me = http.Space().User.Id;
             if (store.Request(id) is not { State: EmergencyRequest.Granted } r || r.Requester != me
-                || store.Package(r.Package) is not { Account: true } p || users.ById(p.Owner) is not { } owner)
+                || store.Package(r.Package) is not { Account: true } p || users.ById(p.Owner) is not { LockedOut: false } owner)
                 return Results.NotFound(new { error = "Kein gewährter Zugang zu diesem Konto." });
             var principal = AsEmergency(Auth.Principal(owner, CookieAuthenticationDefaults.AuthenticationScheme), r.Id);
             await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal,

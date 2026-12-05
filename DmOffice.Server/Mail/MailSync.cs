@@ -781,12 +781,12 @@ public sealed class MailSync : BackgroundService
     /// jemand von Hand dorthin verschoben (beim Verschieben bleibt das Eingangsdatum).</summary>
     private static readonly TimeSpan JunkRecheckAge = TimeSpan.FromDays(2);
 
-    /// <summary>Nachprüfung: zurück in den Posteingang bei sicherem Absender oder Bewertung unter „unsicher“; ohne Bewertung bleibt sie in Junk.</summary>
-    public static bool BackFromJunk(bool trusted, double? score, double hamCutoff) => trusted || score < hamCutoff;
+    /// <summary>Nachprüfung: zurück in den Posteingang nur bei sicherem Absender; eine niedrige Bewertung allein genügt nicht.</summary>
+    public static bool BackFromJunk(bool trusted, double? score, double hamCutoff) => trusted;
 
     /// <summary>
     /// Kennung junkrecheck: Neue Mails, die der Mailanbieter gleich in Junk gelegt hat, nach den eigenen Regeln prüfen. Sicherer Absender
-    /// (Adressbuch, selbst angeschrieben, Liste sicherer Absender) oder Bewertung unter „unsicher“: zurück in den Posteingang, dort laufen
+    /// (Adressbuch oder selbst angeschrieben mit bestätigter Domain, Liste sicherer Absender): zurück in den Posteingang, dort laufen
     /// Spamfilter und Regeln wie bei jeder neuen Mail. Sonst bleibt sie in Junk (auf Wunsch als gelesen). Nicht nachgeprüft wird, was
     /// schon im Posteingang bearbeitet war (dmOffice oder jemand hat es nach Junk verschoben) oder älter ist.
     /// </summary>
@@ -836,7 +836,7 @@ public sealed class MailSync : BackgroundService
                 if (inbox == null) break;
                 await junk.MoveToAsync(uid, inbox, ct);
                 result.Back.Add(uid.Id);
-                _log.LogInformation("Junk nachprüfen {Account}: Mail zurück in den Posteingang ({Why})", LogNames.Of(space, account), trusted ? "sicherer Absender" : "Bewertung");
+                _log.LogInformation("Junk nachprüfen {Account}: Mail zurück in den Posteingang (sicherer Absender)", LogNames.Of(space, account));
             }
             else
             {

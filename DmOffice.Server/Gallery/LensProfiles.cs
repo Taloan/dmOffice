@@ -443,7 +443,7 @@ public static class LensProfiles
 
     private static void Admin(HttpContext http)
     {
-        if (!http.Space().User.IsAdmin) throw new UnauthorizedAccessException("Objektivprofile und Regeln kann nur ein Admin ändern.");
+        if (!http.Admin()) throw new UnauthorizedAccessException("Objektivprofile und Regeln kann nur ein Admin ändern.");
     }
 
     /// <summary>Einmessen: mit eigenen Profilen jede Person für sich, sonst nur Admins.</summary>
@@ -456,11 +456,15 @@ public static class LensProfiles
     private static async Task<byte[]> BodyAsync(HttpContext http, long max, CancellationToken ct)
     {
         if (http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = max;
-        using var ms = new MemoryStream();
-        await http.Request.Body.CopyToAsync(ms, ct);
-        if (ms.Length == 0) throw new ArgumentException("Die Datei ist leer.");
-        return ms.ToArray();
+        byte[] data;
+        try { data = await DmOffice.Core.ReadLimit.ReadAllAsync(http.Request.Body, max, ct, http.Request.ContentLength ?? 0); }
+        catch (DmOffice.Core.ReadLimit.TooLargeException) { throw new ArgumentException("Die Datei ist zu groß."); }
+        if (data.Length == 0) throw new ArgumentException("Die Datei ist leer.");
+        return data;
     }
+
+    /// <summary>Einmessen mit hochgeladenem Foto: höchstens zwei gleichzeitig (jedes bis 200 MB im Speicher).</summary>
+    private static readonly SemaphoreSlim Uploads = new(2);
 
     private const string NoEngine = "Dafür wird die Photo-Engine gebraucht - sie ist ausgeschaltet oder antwortet gerade nicht.";
 
@@ -645,7 +649,7 @@ public static class LensProfiles
             var user = http.Space().User.Id;
             if (!Features.On(Features.LensLib)) return Results.Ok(new
             {
-                profiles = Profiles().Select(Summary), rules = Rules(), autoNew = LensApply.AutoNewFor(http.Space()), admin = http.Space().User.IsAdmin, engine = PhotoEngine.Configured,
+                profiles = Profiles().Select(Summary), rules = Rules(), autoNew = LensApply.AutoNewFor(http.Space()), admin = http.Admin(), engine = PhotoEngine.Configured,
             });
             var own = LensOwn.Profiles(user);
             var rules = LensOwn.Rules(user);
@@ -656,7 +660,7 @@ public static class LensProfiles
                 names = Names(user, rules.Concat(adminRules).Select(r => r.Profile)),
                 count = own.Count + Profiles().Count + LensLibrary.Count,
                 autoNew = LensApply.AutoNewFor(http.Space()),
-                admin = http.Space().User.IsAdmin,
+                admin = http.Admin(),
                 engine = PhotoEngine.Configured,
             });
         });
@@ -666,7 +670,7 @@ public static class LensProfiles
         //     profiles = Profiles().Select(Summary),
         //     rules = Rules(),
         //     autoNew = LensApply.AutoNewFor(http.Space()),
-        //     admin = http.Space().User.IsAdmin,
+        //     admin = http.Admin(),
         //     engine = PhotoEngine.Configured,
         // }));
         // [/feature:lenslib]
@@ -684,13 +688,13 @@ public static class LensProfiles
         api.MapPut("/profiles/{id}", (string id, ProfileBody body, HttpContext http) =>
         {
             if (!Features.On(Features.LensLib)) { Admin(http); Rename(id, body.Name ?? ""); return Results.Ok(); }
-            RenameProfile(http.Space().User.Id, http.Space().User.IsAdmin, id, body.Name ?? "");
+            RenameProfile(http.Space().User.Id, http.Admin(), id, body.Name ?? "");
             return Results.Ok();
         });
         api.MapDelete("/profiles/{id}", (string id, HttpContext http) =>
         {
             if (!Features.On(Features.LensLib)) { Admin(http); return Results.Ok(new { rules = Delete(id) }); }
-            return Results.Ok(new { rules = DeleteProfiles(http.Space().User.Id, http.Space().User.IsAdmin, [id]) });
+            return Results.Ok(new { rules = DeleteProfiles(http.Space().User.Id, http.Admin(), [id]) });
         });
         // [feature:lenslib:else]
         // api.MapPost("/profiles", (ProfileBody body, HttpContext http) =>
@@ -811,7 +815,10 @@ public static class LensProfiles
         api.MapPut("/calibrate/detect", async (string? name, HttpContext http, CancellationToken ct) =>
         {
             Calibrator(http);
-            return await DetectAsync(http, await BodyAsync(http, 200L * 1024 * 1024, ct), name ?? "", ct);
+            if (!await Uploads.WaitAsync(TimeSpan.FromSeconds(60), ct))
+                return Results.Json(new { error = "Der Server ist gerade ausgelastet. Bitte gleich noch einmal versuchen." }, statusCode: 503);
+            try { return await DetectAsync(http, await BodyAsync(http, 200L * 1024 * 1024, ct), name ?? "", ct); }
+            finally { Uploads.Release(); }
         });
         // Einmessen 2: Verzeichnung aus den Ecken mehrerer Fotos einer Brennweite
         api.MapPost("/calibrate/fit", async (FitBody body, HttpContext http, CancellationToken ct) =>
@@ -842,7 +849,7 @@ public static class LensProfiles
         api.MapPost("/calibrate/save", (SaveFitBody body, HttpContext http) =>
         {
             // [feature:lenslib]
-            if (Features.On(Features.LensLib)) { SaveDistortion(http.Space().User.Id, http.Space().User.IsAdmin, body); return Results.Ok(); }
+            if (Features.On(Features.LensLib)) { SaveDistortion(http.Space().User.Id, http.Admin(), body); return Results.Ok(); }
             // [/feature:lenslib]
             Admin(http);
             SetDistortion(body.Profile, body.Focal, body.K);

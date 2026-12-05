@@ -918,6 +918,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const [favLocal, setFavLocal] = useState<Record<string, { at: number; on: boolean }>>({})
   const withFav = useCallback(<T extends Item>(list: T[]) => Object.keys(favLocal).length
     ? list.map(i => favLocal[i.path] && favLocal[i.path].on !== !!i.favorite ? { ...i, favorite: favLocal[i.path].on } : i) : list, [favLocal])
+  // Vorschau: Die Liste ist beim Öffnen festgehalten; den Favoriten-Stern trotzdem gleich nach dem Klick zeigen
+  const viewerShown = useMemo(() => viewer && { ...viewer, list: withFav(viewer.list) }, [viewer, withFav])
   // Abgelaufenes aufräumen (dann zeigt die Ansicht wieder den Stand vom Server)
   useEffect(() => {
     if (!gone.size && !Object.keys(favLocal).length) return
@@ -3995,7 +3997,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           }} />
       )}
       {viewer && (
-        <ViewerWithEdit viewer={viewer} startEdit={startEdit} onIndex={i => setViewer(v => v && { ...v, index: i })}
+        <ViewerWithEdit viewer={viewerShown ?? viewer} startEdit={startEdit} onIndex={i => setViewer(v => v && { ...v, index: i })}
           onSeen={i => { if (!isExt(i) && !isTresor(i.path)) api.post('/api/files/used', { path: i.path }).catch(() => {}) }}
           groupOf={grouping ? (i => groupOf(i)[1]) : undefined}
           onSaveToAblage={toAblage.available ? (i => toAblage.save([i])) : undefined}

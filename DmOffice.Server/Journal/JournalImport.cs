@@ -90,8 +90,7 @@ public static class JournalImport
             var json = zip.Entries.FirstOrDefault(e => !e.FullName.Contains('/') && e.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidDataException("Keine Einträge im Export.");
             List<Item> items;
-            using (var s = json.Open())
-                items = JsonSerializer.Deserialize<List<Item>>(s, new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [];
+            items = JsonSerializer.Deserialize<List<Item>>(Read(json, MaxListBytes), new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [];
             status.Total = items.Count;
             var media = zip.Entries.Where(e => e.FullName.StartsWith("media/", StringComparison.Ordinal) && e.Name.Length > 0)
                 .GroupBy(e => e.FullName.Split('/')[1]).ToDictionary(g => g.Key, g => g.ToList());
@@ -129,11 +128,22 @@ public static class JournalImport
     /// Eigener Export (JournalExport): tagebuch.json mit allem, Medien an den dort genannten Stellen. Schon vorhanden ist ein Eintrag,
     /// wenn er aus demselben Tagebuch stammt (gleiche Kennung) oder schon einmal importiert wurde (gleiche Herkunft).
     /// </summary>
+    /// <summary>Entpackt höchstens so viel: das ganze Tagebuch als eine Datei bzw. ein einzelner Eintrag.</summary>
+    private const long MaxListBytes = 100L * 1024 * 1024, MaxItemBytes = 8L * 1024 * 1024;
+
+    private static byte[] Read(ZipArchiveEntry entry, long max)
+    {
+        if (entry.Length > max) throw new InvalidDataException("Der Export enthält eine zu große Datei.");
+        using var s = entry.Open();
+        try { return DmOffice.Core.ReadLimit.ReadAll(s, max, entry.Length); }
+        catch (DmOffice.Core.ReadLimit.TooLargeException) { throw new InvalidDataException("Der Export enthält eine zu große Datei."); }
+    }
+
     private static void RunDmOffice(UserSpace space, Collection journal, ZipArchive zip, ZipArchiveEntry json, Status status, Activity.Job job)
     {
         var db = space.Db;
         JournalExport.Document? doc;
-        using (var s = json.Open()) doc = JsonSerializer.Deserialize<JournalExport.Document>(s, JournalExport.Json);
+        doc = JsonSerializer.Deserialize<JournalExport.Document>(Read(json, MaxListBytes), JournalExport.Json);
         if (doc?.Format != JournalExport.Format || doc.Entries == null) throw new InvalidDataException("Kein Tagebuch-Export von dmOffice.");
         status.Total = doc.Entries.Count;
         var existing = JournalStore.Entries(db, journal).ToList();
@@ -203,7 +213,7 @@ public static class JournalImport
             status.Done++;
             job.Progress(status.Done, status.Total);
             JourneyItem? item;
-            using (var s = entry.Open()) item = JsonSerializer.Deserialize<JourneyItem>(s, options);
+            item = JsonSerializer.Deserialize<JourneyItem>(Read(entry, MaxItemBytes), options);
             if (item == null || item.DateJournal <= 0) { status.Skipped++; continue; }
             var key = "journey:" + (item.Id ?? Path.GetFileNameWithoutExtension(entry.Name));
             if (known.Contains(key)) { status.Skipped++; continue; }

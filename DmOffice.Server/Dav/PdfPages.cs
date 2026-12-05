@@ -53,11 +53,14 @@ public static class PdfPages
 
         var gate = ctx.User.Identity?.IsAuthenticated == true ? Gate : PublicGate;
         await gate.WaitAsync(ctx.RequestAborted);
-        try { await Convert(ctx, next, wantCount, page); }
-        finally { gate.Release(); }
+        // Freigegeben, sobald die Umrechnung fertig ist - ein langsamer Leser hält die Vorschau der anderen nicht auf
+        var released = 0;
+        void Release() { if (Interlocked.Exchange(ref released, 1) == 0) gate.Release(); }
+        try { await Convert(ctx, next, wantCount, page, Release); }
+        finally { Release(); }
     });
 
-    private static async Task Convert(HttpContext ctx, Func<Task> next, bool wantCount, int page)
+    private static async Task Convert(HttpContext ctx, Func<Task> next, bool wantCount, int page, Action done)
     {
         var query = ctx.Request.Query;
         // Antwort des Download-Pfads auffangen statt senden
@@ -76,6 +79,7 @@ public static class PdfPages
             ctx.Response.ContentLength = null;
             ctx.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
             ctx.Response.ContentType = "application/json";
+            done();
             await ctx.Response.WriteAsJsonAsync(new { error = "Keine PDF oder zu groß für die Vorschau." }, ctx.RequestAborted);
             return;
         }
@@ -94,6 +98,7 @@ public static class PdfPages
         {
             ctx.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
             ctx.Response.ContentType = "application/json";
+            done();
             await ctx.Response.WriteAsJsonAsync(new { error = "Keine PDF oder zu groß für die Vorschau." }, ctx.RequestAborted);
             return;
         }
@@ -101,11 +106,15 @@ public static class PdfPages
         ctx.Response.Headers.CacheControl = "private, max-age=600";
         if (wantCount)
         {
-            await ctx.Response.WriteAsJsonAsync(new { count = Count(data) }, ctx.RequestAborted);
+            var count = Count(data);
+            done();
+            await ctx.Response.WriteAsJsonAsync(new { count }, ctx.RequestAborted);
             return;
         }
         var width = int.TryParse(query["width"], out var w) ? Math.Clamp(w, 200, 2000) : 1000;
-        if (Page(data, Math.Max(0, page), width) is not { } jpeg)
+        var jpeg = Page(data, Math.Max(0, page), width);
+        done();
+        if (jpeg == null)
         {
             ctx.Response.StatusCode = StatusCodes.Status404NotFound;
             return;

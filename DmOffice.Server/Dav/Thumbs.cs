@@ -160,7 +160,8 @@ public static class Thumbs
     {
         if (!original && !f.IsDir && f.FileId > 0 && KindOf(f.Name, f.Mime) == Kind.Image && PhotoEdits.Get(db, PhotoEdits.KeyOf(f)) is { } edit)
             return await PhotoEdits.ThumbAsync(db.UserId, PhotoEdits.KeyOf(f), edit, Stamp(f), size, IsRaw(f.Name),
-                () => GetOriginal(db, f, Large, ct), () => Task.FromResult(FileStore.Data(db, f.Path) ?? throw new KeyNotFoundException("Datei nicht gefunden.")), null, ct);
+                () => GetOriginal(db, f, Large, ct), () => f.Size > PhotoWork.MaxPhotoBytes(f.Name) ? throw new ArgumentException("Das Foto ist zu groß.")
+                    : Task.FromResult(FileStore.Data(db, f.Path) ?? throw new KeyNotFoundException("Datei nicht gefunden.")), null, ct);
         // [feature:editfull]
         // „Volle Auflösung“ gibt es nur für bearbeitete Fotos, sonst die große Vorschau
         if (size == PhotoEdits.Full) size = Large;

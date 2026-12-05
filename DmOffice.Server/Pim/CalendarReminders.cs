@@ -72,7 +72,8 @@ public static class CalendarReminders
         if (string.IsNullOrWhiteSpace(s)) return null;
         var m = Dur.Match(s.Trim());
         if (!m.Success || s.Trim().Length < 3) return null;
-        int N(int g) => m.Groups[g].Success ? int.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture) : 0;
+        // Jede Zifferngruppe hoechstens sieben Stellen: genug fuer jede sinnvolle Angabe, kein Ueberlauf.
+        long N(int g) => !m.Groups[g].Success ? 0 : m.Groups[g].Value.Length <= 7 ? long.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture) : long.MaxValue / 1_000_000;
         long min = N(2) * 7L * 1440 + N(3) * 1440L + N(4) * 60L + N(5) + N(6) / 60;
         if (min > int.MaxValue / 2) return null;
         return m.Groups[1].Value == "-" ? (int)min : -(int)min;

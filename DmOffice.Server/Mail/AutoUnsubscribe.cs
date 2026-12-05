@@ -1,4 +1,3 @@
-using MailKit;
 using System.Net;
 using System.Net.Sockets;
 using DmOffice.Core;
@@ -7,28 +6,39 @@ using MimeKit;
 namespace DmOffice.Mail;
 
 /// <summary>
-/// Automatisch abmelden (Features.AutoUnsubscribe, Smart Inbox): Wer eine Mail in den Junk-Ordner verschiebt, wird von der
-/// Verteilerliste des Absenders abgemeldet - wie bei Proton. Reihenfolge: One-Click (RFC 8058), sonst eine Mail an die
-/// mailto-Adresse, sonst ruft der Server den Abmeldelink selbst auf. Dann ist offen, ob die Seite noch eine Bestätigung will.
-/// Jeder Versuch steht in einer Liste je Person (Einstellungen → Smart Inbox). Nur Adressen im Internet: Geprüft wird beim
-/// Verbinden selbst, auch nach Weiterleitungen und gegen DNS-Tricks.
+/// Automatisch abmelden (Features.AutoUnsubscribe, Smart Inbox): Wer einen Newsletter in den Junk-Ordner verschiebt, wird von der
+/// Verteilerliste abgemeldet. Abmeldekopfzeilen kann jeder in seine Mail schreiben, auch ein Betrüger - jede Abmeldung bestätigt
+/// ihm die Adresse. Deshalb nur, wenn alles zutrifft (<see cref="Eligible"/>):
+///   1. aus dem Posteingang verschoben (was schon als Junk ankommt, zählt nie),
+///   2. Abmeldung mit einem Klick (RFC 8058),
+///   3. Absenderdomain vom eigenen Mailserver bestätigt,
+///   4. die Phishing-Prüfung findet nichts,
+///   5. vom selben Absender schon länger Post, die nicht im Junk oder Papierkorb liegt.
+/// Mails zu einem Auftrag zählen nie als Newsletter (<see cref="Unsubscribe.Offer"/>).
+/// Der einzige Weg ist der POST nach RFC 8058: keine Mail vom eigenen Konto, kein Aufruf des Links.
+/// Jeder Versuch steht in einer Liste je Benutzer (Einstellungen → Smart Inbox). Nur Adressen im Internet: Geprüft wird beim
+/// Verbinden selbst, auch gegen DNS-Tricks.
 /// </summary>
 public static class AutoUnsubscribe
 {
     public const string LogKey = "mail.autounsub.log";
     private const int MaxLog = 200;
+    /// <summary>So viele frühere Mails desselben Absenders, die älteste so alt, machen ihn zum Newsletter.</summary>
+    internal const int EarlierMails = 3;
+    internal static readonly TimeSpan KnownFor = TimeSpan.FromDays(30);
     /// <summary>Dieselbe Liste wird so lange nicht noch einmal abgemeldet.</summary>
     private static readonly TimeSpan Again = TimeSpan.FromDays(30);
     public const string Done = "done", Unconfirmed = "unconfirmed", Failed = "failed";
 
-    /// <param name="How">oneclick, mail oder link</param>
+    /// <param name="How">oneclick; ältere Einträge auch mail oder link</param>
     public sealed record Entry(DateTime At, string Account, string Sender, string? Subject, string? List, string Result, string? How);
 
     private static readonly object LogLock = new();
 
-    private static SocketsHttpHandler Handler(bool redirects) => new()
+    // One-Click ohne Weiterleitung (RFC 8058)
+    private static readonly HttpClient Post = new(new SocketsHttpHandler
     {
-        AllowAutoRedirect = redirects, MaxAutomaticRedirections = 5, UseCookies = false,
+        AllowAutoRedirect = false, UseCookies = false,
         ConnectCallback = async (ctx, ct) =>
         {
             var addrs = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct);
@@ -37,19 +47,10 @@ public static class AutoUnsubscribe
             try { await socket.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), ct); return new NetworkStream(socket, ownsSocket: true); }
             catch { socket.Dispose(); throw; }
         },
-    };
-
-    // One-Click ohne Weiterleitung (RFC 8058), der Link mit - Abmeldeseiten leiten fast immer weiter
-    private static readonly HttpClient Post = new(Handler(false)) { Timeout = TimeSpan.FromSeconds(20) };
-    private static readonly HttpClient Get = new(Handler(true)) { Timeout = TimeSpan.FromSeconds(20) };
-
-    static AutoUnsubscribe()
-    {
-        Get.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; dmOffice/2)");
-    }
+    }) { Timeout = TimeSpan.FromSeconds(20) };
 
     /// <summary>Zum Testen: statt ins Netz zu gehen.</summary>
-    internal static Func<Unsubscribe.Info, MailAccount, CancellationToken, Task<(string Result, string? How)>>? Attempt { get; set; }
+    internal static Func<Unsubscribe.Info, CancellationToken, Task<(string Result, string? How)>>? Attempt { get; set; }
 
     public static List<Entry> Log(UserDb db) => db.GetJson<List<Entry>>(LogKey);
 
@@ -64,6 +65,31 @@ public static class AutoUnsubscribe
     internal static bool Recently(UserDb db, string key, DateTime now) =>
         key.Length > 0 && Log(db).Any(e => e.List == key && e.Result != Failed && now - e.At < Again);
 
+    /// <summary>Die Kriterien oben. <paramref name="folder"/> ist der Ordner, aus dem verschoben wird, <paramref name="moving"/> die
+    /// dabei verschobenen Mails - sie zählen nicht als frühere Post.</summary>
+    internal static bool Eligible(UserSpace space, MailAccount account, MimeMessage m, Unsubscribe.Info info,
+        string folder, IReadOnlyCollection<uint> moving, DateTime now)
+    {
+        if (MailStore.Folder(space.Db, account.Id, folder)?.Special != "inbox") return false;
+        if (!info.OneClick) return false;
+        if (!PhishCheck.SenderVerified(m, account)) return false;
+        if (!KnownSince(space.Db, account.Id, m, folder, moving, now)) return false;
+        return PhishCheck.Clean(space, account, m);
+    }
+
+    private static bool KnownSince(UserDb db, string account, MimeMessage m, string folder, IReadOnlyCollection<uint> moving, DateTime now)
+    {
+        if (m.From.Mailboxes.FirstOrDefault()?.Address is not { Length: > 0 } from) return false;
+        var skip = MailStore.Folders(db, account).Where(f => f.Special is "junk" or "trash" or "sent" or "drafts").Select(f => f.Path).ToHashSet();
+        var earlier = db.Query("SELECT folder, uid, message_id, date FROM mail WHERE account=$a AND from_addr=$f COLLATE NOCASE",
+                r => (Folder: r.GetString(0), Uid: (uint)r.GetInt64(1), Id: r.IsDBNull(2) ? null : r.GetString(2), Date: r.GetInt64(3)),
+                ("$a", account), ("$f", from))
+            .Where(x => !skip.Contains(x.Folder) && !(x.Folder == folder && moving.Contains(x.Uid))
+                && (x.Id == null || x.Id.Trim('<', '>') != m.MessageId?.Trim('<', '>')))
+            .GroupBy(x => x.Id ?? $"{x.Folder}|{x.Uid}").Select(g => g.Min(x => x.Date)).ToList();
+        return earlier.Count >= EarlierMails && earlier.Min() <= new DateTimeOffset(now - KnownFor).ToUnixTimeMilliseconds();
+    }
+
     private static void Add(UserDb db, Entry e)
     {
         lock (LogLock)
@@ -77,11 +103,12 @@ public static class AutoUnsubscribe
     }
 
     /// <summary>Nach dem Verschieben in den Junk-Ordner: im Hintergrund abmelden, das Verschieben wartet nicht darauf.</summary>
-    public static Task? Trigger(UserSpace space, MailAccount account, MimeMessage m)
+    public static Task? Trigger(UserSpace space, MailAccount account, MimeMessage m, string folder, IReadOnlyCollection<uint> moving)
     {
-        if (!On(space, account) || Unsubscribe.Of(m) is not { } info) return null;
+        if (!On(space, account) || Unsubscribe.Offer(m) is not { } info) return null;
         var key = ListKey(m);
         var now = DateTime.UtcNow;
+        if (!Eligible(space, account, m, info, folder, moving, now)) return null;
         Entry entry;
         lock (LogLock)
         {
@@ -93,42 +120,24 @@ public static class AutoUnsubscribe
         return Task.Run(async () =>
         {
             (string Result, string? How) r;
-            try { r = await (Attempt ?? RunAsync)(info, account, CancellationToken.None); }
+            try { r = await (Attempt ?? RunAsync)(info, CancellationToken.None); }
             catch (Exception) { r = (Failed, null); }
             Add(space.Db, entry with { Result = r.Result, How = r.How });
         });
     }
 
-    private static async Task<(string Result, string? How)> RunAsync(Unsubscribe.Info info, MailAccount account, CancellationToken ct)
+    private static async Task<(string Result, string? How)> RunAsync(Unsubscribe.Info info, CancellationToken ct)
     {
-        if (info.OneClick && info.Url != null)
-            try
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, info.Url)
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, info.Url)
-                {
-                    Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("List-Unsubscribe", "One-Click")]),
-                };
-                using var res = await Post.SendAsync(req, ct);
-                if (res.IsSuccessStatusCode) return (Done, "oneclick");
-            }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException) { }
-        if (info.Mailto != null)
-            try
-            {
-                using var smtp = await ImapPool.SmtpAsync(account, ct);
-                await smtp.SendAsync(Unsubscribe.MailFor(account, info.Mailto), ct);
-                await smtp.DisconnectAsync(true, ct);
-                return (Done, "mail");
-            }
-            catch (Exception e) when (e is not OperationCanceledException) { }
-        if (info.Url != null && Uri.TryCreate(info.Url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
-            try
-            {
-                using var res = await Get.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-                // Die Seite ist geöffnet; ob sie noch einen Klick auf „Bestätigen“ erwartet, lässt sich nicht erkennen
-                if (res.IsSuccessStatusCode) return (Unconfirmed, "link");
-            }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
+                Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("List-Unsubscribe", "One-Click")]),
+            };
+            using var res = await Post.SendAsync(req, ct);
+            if (res.IsSuccessStatusCode) return (Done, "oneclick");
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException) { }
         return (Failed, null);
     }
 }

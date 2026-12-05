@@ -114,8 +114,8 @@ public static class Auth
         // Notfallsitzung (Version 2): gilt nur, solange der Notfallzugang gewaehrt ist - Zuruecknehmen wirft sie sofort hinaus
         var emergency = p?.FindFirstValue(DmOffice.Emergency.EmergencyApi.SessionClaim);
         var sid = p == null ? null : CookieSessions.Of(p);
-        // Gesperrtes Konto (Verwaltung): keine Sitzung mehr; der gewährte Notfallzugang bleibt (eine andere Person, vom Besitzer bestimmt)
-        if (u == null || (u.LockedOut && emergency == null) || (p!.FindFirstValue(StampClaim) ?? "") != u.Stamp
+        // Gesperrtes Konto (Verwaltung): keine Sitzung mehr, auch keine Notfallsitzung
+        if (u == null || u.LockedOut || (p!.FindFirstValue(StampClaim) ?? "") != u.Stamp
             || (sid != null && !CookieSessions.Valid(ctx.HttpContext, u.Id, sid))
             || (emergency != null && !ctx.HttpContext.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().MayEnter(emergency, u.Id)))
         {
@@ -160,11 +160,16 @@ public static class Auth
             _lastFailurePrune = DateTime.UtcNow;
             // Nur Abgeklungenes: sonst setzte ein Angreifer mit vielen Adressen die Zähler aller Namen zurück
             foreach (var (k, v) in Failures.ToArray())
-                if (v.Until < DateTime.UtcNow && DateTime.UtcNow - v.Last > FailuresForget) Failures.TryRemove(k, out _);
+                if (v.Until < DateTime.UtcNow && DateTime.UtcNow - v.Last > FailuresForget)
+                    Failures.TryRemove(new KeyValuePair<string, (int, DateTime, DateTime)>(k, v));
         }
         var now = DateTime.UtcNow;
-        var count = (Failures.TryGetValue(key, out var f) && now - f.Last <= FailuresForget ? f.Count : 0) + 1;
-        Failures[key] = (count, count >= 5 ? now.AddMinutes(Math.Min(30, count)) : DateTime.MinValue, now);
+        var (count, _, _) = Failures.AddOrUpdate(key, (1, DateTime.MinValue, now), (_, previous) =>
+        {
+            var last = previous.Last > now ? previous.Last : now;
+            var next = now - previous.Last <= FailuresForget ? previous.Count + 1 : 1;
+            return (next, next >= 5 ? last.AddMinutes(Math.Min(30, next)) : DateTime.MinValue, last);
+        });
         if (count == 5) Log?.LogWarning("Zu viele Fehlversuche von {Key} ({Why}) - fuer {Minutes} Minuten gesperrt", key, why ?? "Anmeldung", Math.Min(30, count));
     }
 
@@ -318,10 +323,11 @@ public static class Auth
     public static void SucceededLogin(string ip, string nameKey)
     {
         Failures.TryRemove(nameKey, out _);
-        if (Failures.TryGetValue(ip, out var f) && f.Until <= DateTime.UtcNow)
+        while (Failures.TryGetValue(ip, out var f) && f.Until <= DateTime.UtcNow)
         {
-            if (f.Count <= 1) Failures.TryRemove(ip, out _);
-            else Failures[ip] = (f.Count - 1, f.Until, f.Last);
+            if (f.Count <= 1
+                ? Failures.TryRemove(new KeyValuePair<string, (int, DateTime, DateTime)>(ip, f))
+                : Failures.TryUpdate(ip, (f.Count - 1, f.Until, f.Last), f)) break;
         }
     }
 

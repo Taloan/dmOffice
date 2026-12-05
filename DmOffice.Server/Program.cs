@@ -78,7 +78,7 @@ builder.Services.AddSingleton<DmOffice.GateKeeper.GateKeeperLists>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DmOffice.GateKeeper.GateKeeperLists>());
 builder.Services.AddSingleton<DmOffice.GateKeeper.GateKeeperStats>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DmOffice.GateKeeper.GateKeeperStats>());
-builder.Services.AddHttpClient("gatekeeper").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false, AutomaticDecompression = System.Net.DecompressionMethods.All });
+builder.Services.AddHttpClient("gatekeeper").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = System.Net.DecompressionMethods.All });
 // [/feature:gatekeeper]
 builder.Services.AddSingleton<LinkIndex>();
 builder.Services.AddSingleton<DmOffice.Mail.ForwardConfirmIndex>();
