@@ -16,7 +16,9 @@ if [ "$(id -u)" = "0" ] && [ "${DMOFFICE_RUN_AS_ROOT:-0}" != "1" ]; then
     echo "dmOffice: übergebe $DATA an den Benutzer app ($APP_UID) - einmalig, kann bei vielen Dateien etwas dauern"
     chown -R "$APP_UID:$APP_GID" "$DATA"
   fi
-  exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --init-groups --no-new-privs dotnet /app/DmOffice.Server.dll "$@"
+  # Zusatzgruppen aus /etc/passwd nur, wenn die Kennung im Image angelegt ist (1654); fremde Kennungen wie 99 laufen nur mit ihrer Gruppe
+  if getent passwd "$APP_UID" >/dev/null 2>&1; then GROUPS_OPT=--init-groups; else GROUPS_OPT=--clear-groups; fi
+  exec setpriv --reuid="$APP_UID" --regid="$APP_GID" "$GROUPS_OPT" --no-new-privs dotnet /app/DmOffice.Server.dll "$@"
 fi
 
 exec dotnet /app/DmOffice.Server.dll "$@"
