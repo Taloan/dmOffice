@@ -4,7 +4,7 @@ import { ReactNode } from 'react'
 import { Message } from '../api'
 import { useDmsFiled } from '../dms/MailToDms'
 import { t } from '../i18n'
-import { PgpBarView, pgpIntent, usePgpSignature } from './Pgp'
+import { PgpBarView, pgpIntent, PgpState } from './Pgp'
 
 const useStyles = makeStyles({
   area: { display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 },
@@ -44,9 +44,8 @@ function Check({ label, icon, color, count, children }: { label: string; icon: R
  * Prüfbereich oben rechts im Kopf einer Mail (Kennung mailtrackers): kleine Symbole statt Leisten über dem Text -
  * Signatur, Tracker-Schutz, im DMS abgelegt. Einzelheiten per Klick. Warnungen (Phishing, Junk, Spam) bleiben Leisten.
  */
-export function CheckArea({ message }: { message: Message }) {
+export function CheckArea({ message, pgp }: { message: Message; pgp: PgpState }) {
   const s = useStyles()
-  const pgp = usePgpSignature(message)
   const intent = message.pgp ? pgpIntent(pgp, message.from?.address) : null
   const filed = useDmsFiled(message.account, message.messageId)
   const tr = message.trackers

@@ -25,6 +25,8 @@ export const sourceText = (s: string) => ({
 export const owner = (k: KnownKey) => k.userIds.join(', ') || k.emails.join(', ') || t('(ohne Adresse)')
 
 const expired = (k: KnownKey) => !!k.expires && new Date(k.expires).getTime() < Date.now()
+/** Weder abgelaufen noch zurückgezogen */
+export const keyUsable = (k: KnownKey) => !expired(k) && !k.revoked
 const keyUrl = (k: KnownKey) => `/api/mail/pgp/keys/${k.fingerprint}`
 
 const useStyles = makeStyles({
@@ -56,6 +58,7 @@ export function PgpKeyDialog({ k, onClose, onChanged }: { k: KnownKey; onClose: 
     setBusy(true)
     try {
       await api.post(`${keyUrl(k)}/${confirmed ? 'confirm' : 'unconfirm'}`)
+      loadKeys().catch(() => { /* letzter Stand bleibt */ })
       onChanged()
       onClose()
     } catch (e) { fail(e); setBusy(false) }
@@ -95,6 +98,16 @@ export function PgpKeyDialog({ k, onClose, onChanged }: { k: KnownKey; onClose: 
 
 /** Zuletzt geladene Schlüssel: Der nächste Kontakt zeigt seine sofort, ohne dass die Ansicht springt */
 let lastKeys: KnownKey[] = []
+const listeners = new Set<(l: KnownKey[]) => void>()
+const loadKeys = () => api.get<KnownKey[]>('/api/mail/pgp/keys').then(l => { lastKeys = l; listeners.forEach(f => f(l)); return l })
+
+/** Alle bekannten Schlüssel: sofort der letzte Stand, neu geladen bei anderem key und nach jedem Bestätigen */
+export function useKnownKeys(key: string) {
+  const [keys, setKeys] = useState(lastKeys)
+  useEffect(() => { listeners.add(setKeys); return () => { listeners.delete(setKeys) } }, [])
+  useEffect(() => { loadKeys().catch(() => { /* letzter Stand bleibt */ }) }, [key])
+  return keys
+}
 
 /**
  * Die Schlüssel eines Kontakts (über seine Adressen): ansehen, bestätigen, exportieren, löschen, importieren.
@@ -107,7 +120,7 @@ export function ContactKeys({ emails, wrap }: { emails: string[]; wrap?: (conten
   const [shown, setShown] = useState<KnownKey | null>(null)
   const [importing, setImporting] = useState(false)
   const menu = useContextMenu<KnownKey>()
-  const load = () => api.get<KnownKey[]>('/api/mail/pgp/keys').then(l => { lastKeys = l; setKeys(l); return l })
+  const load = () => loadKeys().then(l => { setKeys(l); return l })
   useEffect(() => { load().catch(() => { /* ohne Liste bleibt die Zeile leer */ }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const addresses = emails.map(e => e.trim().toLowerCase()).filter(Boolean)
   const belongs = (k: KnownKey) => k.emails.some(e => addresses.includes(e.toLowerCase()))

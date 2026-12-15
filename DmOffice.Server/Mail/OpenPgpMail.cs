@@ -14,6 +14,13 @@ namespace DmOffice.Mail;
 /// </summary>
 public static class OpenPgpMail
 {
+    // MimeKit 5 liest „multipart/signed“ erst nach dieser Anmeldung als signierte Mail, vorher als gewöhnliche Mail ohne
+    // Signatur. Beim Laden des Programms, damit es vor der ersten gelesenen Mail geschieht (Server, Desktop, Tests).
+#pragma warning disable CA2255
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Register() => CryptographyModule.Initialize();
+#pragma warning restore CA2255
+
     /// <summary>
     /// Ergebnis der Prüfung. State: valid (Signatur stimmt, Schlüssel bestätigt und passt zum Absender), unconfirmed
     /// (stimmt, Schlüssel aber nur aus einer Mail), mismatch (stimmt, aber der Schlüssel gehört nicht zur Absenderadresse),

@@ -1,6 +1,6 @@
 import { Button, Link, MessageBar, MessageBarActions, MessageBarBody, Tooltip } from '@fluentui/react-components'
 import { LockClosed20Regular, LockOpen20Regular } from '@fluentui/react-icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, featureOn, Message } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
@@ -68,16 +68,24 @@ function bar(sig: PgpSignature, from?: string): { intent: 'success' | 'info' | '
 }
 
 /** Signatur einer Mail laden (Kopf der Lese-Ansicht und Prüfbereich teilen sich den Stand) */
-export function usePgpSignature(message: Message) {
+export function usePgpSignature(message: Message | null) {
   const [sig, setSig] = useState<PgpSignature | null>(null)
   const [keyAdded, setKeyAdded] = useState(false)
-  const url = (lookup?: boolean) => `/api/mail/${encodeURIComponent(message.account)}/signature?folder=${encodeURIComponent(message.folder)}&uid=${message.uid}${lookup ? '&lookup=true' : ''}`
-  const load = (lookup?: boolean) => api.get<{ signature: PgpSignature | null; keyAdded: boolean }>(url(lookup))
-    .then(r => { setSig(r.signature); setKeyAdded(r.keyAdded) })
+  const key = message?.pgp ? `${message.account}/${message.folder}/${message.uid}` : ''
+  const now = useRef(key)
+  now.current = key
+  const url = (m: Message, lookup?: boolean) => `/api/mail/${encodeURIComponent(m.account)}/signature?folder=${encodeURIComponent(m.folder)}&uid=${m.uid}${lookup ? '&lookup=true' : ''}`
+  const load = async (lookup?: boolean) => {
+    if (!message?.pgp) return
+    const r = await api.get<{ signature: PgpSignature | null; keyAdded: boolean }>(url(message, lookup))
+    // Antwort zu einer Mail, die nicht mehr angezeigt wird: nicht der jetzigen zuordnen
+    if (now.current !== key) return
+    setSig(r.signature); setKeyAdded(r.keyAdded)
+  }
   useEffect(() => {
     setSig(null); setKeyAdded(false)
-    if (message.pgp) load().catch(() => { })
-  }, [message.account, message.folder, message.uid]) // eslint-disable-line react-hooks/exhaustive-deps
+    load().catch(() => { })
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   return { sig, keyAdded, load }
 }
 export type PgpState = ReturnType<typeof usePgpSignature>
@@ -86,11 +94,6 @@ export type PgpState = ReturnType<typeof usePgpSignature>
 export const pgpIntent = (state: PgpState, from?: string) => state.sig ? bar(state.sig, from).intent : state.keyAdded ? 'info' : null
 
 /** Balken über dem Inhalt einer signierten Mail; bei Mails, die nur einen Schlüssel mitbringen, ein kurzer Hinweis */
-export function PgpBar({ message, className }: { message: Message; className?: string }) {
-  const state = usePgpSignature(message)
-  return <PgpBarView message={message} state={state} className={className} />
-}
-
 export function PgpBarView({ message, state, className }: { message: Message; state: PgpState; className?: string }) {
   const { fail, notify } = useApp()
   const { sig, keyAdded, load } = state

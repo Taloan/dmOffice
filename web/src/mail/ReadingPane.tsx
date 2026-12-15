@@ -18,7 +18,7 @@ import { AliasHint } from './CatchallFolders'
 import { InviteCard } from './InviteCard'
 import { PhishBar, phishWarns } from './PhishBar'
 import { checkTrust, TrustCheck } from './TrustOffer'
-import { PgpBar } from './Pgp'
+import { PgpBarView, usePgpSignature } from './Pgp'
 import { CheckArea } from './CheckArea'
 import { SpamWhy } from './SpamWhy'
 import { SmartCard } from './SmartCard'
@@ -34,6 +34,7 @@ import { attItem, pdfNoticeSeen, rememberPdfNotice, shownAtts, useAttActions } f
 import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
 import { AttChips } from './AttChips' // [feature:attpreview]
 import { darkTextOnly, darkTextStyle, withoutImportantColor } from './darkText' // [feature:maildarktext]
+import { SenderKey } from './SenderKey'
 import { inPopup, pimMenus, useSenderMenu } from './SenderMenu'
 import { useBodyMenu } from './BodyMenu'
 import type { At } from '../shell/context'
@@ -171,6 +172,7 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
   const [showAllTo, setShowAllTo] = useState(false)
   const frame = useRef<HTMLIFrameElement>(null)
   const pim = pimMenus()
+  const pgp = usePgpSignature(message)
   const who = useSenderMenu({ onWriteTo, onSenderMails, canPlan: !inPopup() })
   const body = useBodyMenu({
     frame, subject: message?.subject ?? '', junk: featureOn('junklock') && !!message?.junk, canPlan: !inPopup(),
@@ -361,7 +363,7 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
         {/* Prüfbereich rechts neben dem Betreff (mailtrackers): Signatur, Tracker-Schutz, DMS als Symbole statt Leisten */}
         {checks && !column ? <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
           <div className={s.subject} style={{ flex: 1, minWidth: 0 }}>{message.subject || t('(ohne Betreff)')}</div>
-          <CheckArea message={message} />
+          <CheckArea message={message} pgp={pgp} />
         </div> : <div className={s.subject}>{message.subject || t('(ohne Betreff)')}</div>}
         {item.keywords?.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><CategoryChips keywords={item.keywords} onRemove={onRemoveCategory} /></div>}
         <div className={s.sender}>
@@ -369,7 +371,7 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
             ? <Avatar name={message.from.name || message.from.address} size={40} color="colorful" {...who.props({ ...message.from, junk: junkLock })} aria-label={addrFull(message.from)} />
             : <Avatar name={message.from?.name || message.from?.address} size={40} color="colorful" />}
           <div className={s.meta}>
-            <Text weight="semibold">{message.from ? pim ? <span className={s.who} {...who.props({ ...message.from, junk: junkLock })}>{addrFull(message.from)}</span> : addrFull(message.from) : t('(ohne Absender)')}</Text>
+            <Text weight="semibold">{message.from && <SenderKey message={message} state={pgp} />}{message.from ? pim ? <span className={s.who} {...who.props({ ...message.from, junk: junkLock })}>{addrFull(message.from)}</span> : addrFull(message.from) : t('(ohne Absender)')}</Text>
             <span className={s.small}>
               {pim ? recipientLine(showAllTo ? recipients : recipients.slice(0, 4))
                 : t('An: {recipients}', { recipients: (showAllTo ? recipients : recipients.slice(0, 4)).map(addrFull).join('; ') })}
@@ -391,7 +393,7 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
         </MessageBar>
       )}
       {/* Phishing-Verdacht: Absenderpruefung, Linktext gegen Linkziel, aehnliche Domains, erstmaliger Absender */}
-      {message.pgp && !checks && <PgpBar message={message} className={s.bar} />}
+      {message.pgp && !checks && <PgpBarView message={message} state={pgp} className={s.bar} />}
       {message.phish && !safeDone && <PhishBar found={message.phish} className={s.bar} onJunk={message.junk ? undefined : () => onAct('junk')}
         onSafe={message.junk || !featureOn('phishtrust') || !onTrustOffer ? undefined : async () => {
           const k = itemKey
