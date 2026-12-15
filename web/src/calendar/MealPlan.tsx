@@ -1,7 +1,7 @@
 import {
   MenuDivider, MenuItem, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Text, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
-import { Add16Regular, ChevronLeft20Regular, ChevronRight20Regular, Book16Regular, Delete16Regular, Cart20Regular, Copy20Regular, Cut20Regular, ClipboardPaste20Regular, Open20Regular, Add20Regular, Delete20Regular } from '@fluentui/react-icons'
+import { Add16Regular, ChevronLeft20Regular, ChevronRight20Regular, Book16Regular, Book20Regular, Delete16Regular, Cart20Regular, Copy20Regular, Cut20Regular, ClipboardPaste20Regular, Open20Regular, Add20Regular, Delete20Regular } from '@fluentui/react-icons'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, CalEvent, Collection, featureOn, q } from '../api'
 import { ContextMenu, askConfirm, isTyping, useContextMenu } from '../shell/context'
@@ -15,6 +15,7 @@ import { RibbonButton, RibbonSlot } from '../shell/Ribbon'
 import { createPortal } from 'react-dom'
 import { undoAllOn } from '../shell/undo'
 import { EVENT_RESTORED, restoreEvent } from './EventDialog'
+import { fmtDay } from '../shell/hooks'
 
 /** Mahlzeiten: der Schluessel steht als Kategorie im Termin (sprachunabhaengig), die Uhrzeit nur fuer andere Kalenderprogramme. */
 const MEALS = [
@@ -66,13 +67,15 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
   const [events, setEvents] = useState<CalEvent[]>([])
   const [recipes, setRecipes] = useState<Recipe[]>([])
   const [slot, setSlot] = useState<Slot | null>(null)
-  const [shopping, setShopping] = useState(false)
+  // Rezepte, deren Zutaten auf die Einkaufsliste sollen: die der Woche oder ein einzelnes
+  const [shopping, setShopping] = useState<CalEvent[] | null>(null)
   // Eintrag auf einen anderen Tag oder eine andere Mahlzeit ziehen
   const [drag, setDrag] = useState<CalEvent | null>(null)
   const [over, setOver] = useState<string | null>(null)
   // Kopieren, Ausschneiden, Einfügen (Kennung calclip): Menü per Rechtsklick, Strg+C/X/V über dem Eintrag bzw. Feld unter der Maus
   const clipOn = featureOn('calclip')
   const clip = useEventClip()
+  const menuOn = clipOn || featureOn('pimmenus')
   type Ctx = { kind: 'entry'; e: CalEvent; day: Date; meal: (typeof MEALS)[number] } | { kind: 'cell'; day: Date; meal: (typeof MEALS)[number] }
   const cm = useContextMenu<Ctx>()
   const hover = useRef<Ctx | null>(null)
@@ -161,7 +164,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
   const menu = () => {
     const x = cm.ctx?.data
     if (!x) return null
-    const paste = clip && canWrite && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteInto(x.day, x.meal)}>{t('„{name}“ einfügen', { name: clip.ev.title || t('Termin') })}</MenuItem>
+    const paste = clipOn && clip && canWrite && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteInto(x.day, x.meal)}>{t('„{name}“ einfügen', { name: clip.ev.title || t('Termin') })}</MenuItem>
     if (x.kind === 'cell') return <>
       {canWrite && <MenuItem icon={<Add20Regular />} onClick={() => setSlot({ day: x.day, meal: x.meal.key })}>{t('Eintragen')}</MenuItem>}
       {paste}
@@ -169,9 +172,11 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
     const w = movable(x.e)
     return <>
       <MenuItem icon={<Open20Regular />} onClick={() => setSlot({ day: x.day, meal: x.meal.key, ev: x.e })}>{t('Öffnen')}</MenuItem>
-      <MenuDivider />
-      <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => setEventClip(x.e, false)}>{t('Kopieren')}</MenuItem>
-      {w && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => setEventClip(x.e, true)}>{t('Ausschneiden')}</MenuItem>}
+      {featureOn('pimmenus') && noteId(x.e) != null && <MenuItem icon={<Book20Regular />} onClick={() => { location.hash = `#/notes/${noteId(x.e)}` }}>{t('Rezept öffnen')}</MenuItem>}
+      {featureOn('pimmenus') && x.e.recipe && <MenuItem icon={<Cart20Regular />} onClick={() => setShopping([x.e])}>{t('Zutaten auf die Einkaufsliste')}</MenuItem>}
+      {clipOn && <MenuDivider />}
+      {clipOn && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => setEventClip(x.e, false)}>{t('Kopieren')}</MenuItem>}
+      {clipOn && w && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => setEventClip(x.e, true)}>{t('Ausschneiden')}</MenuItem>}
       {paste}
       {w && <><MenuDivider /><MenuItem icon={<Delete20Regular />} onClick={() => removeEntry(x.e)}>{t('Löschen')}</MenuItem></>}
     </>
@@ -187,7 +192,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
           {week.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} – {addDays(week, 6).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}
         </Text>
       </div>
-      {ribbonSlot && createPortal(<RibbonButton icon={<Cart20Regular />} label={t('Zutaten auf die Einkaufsliste')} disabled={!events.some(e => e.recipe)} onClick={() => setShopping(true)} />, ribbonSlot)}
+      {ribbonSlot && createPortal(<RibbonButton icon={<Cart20Regular />} label={t('Zutaten auf die Einkaufsliste')} disabled={!events.some(e => e.recipe)} onClick={() => setShopping(events.filter(e => e.recipe))} />, ribbonSlot)}
       {total === 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
           <Text className={s.hint}>{t('Es gibt noch keinen Kalender der Art „Essensplan“. Lege einen an und teile ihn mit deiner Familie – oder stelle bei einem vorhandenen Kalender die Art auf „Essensplan“.')}</Text>
@@ -201,7 +206,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
             {days.map(d => [
               <div key={'d' + d.toISOString()} className={`${s.day} ${sameDay(d, new Date()) ? s.today : ''}`}>
                 <div style={{ fontWeight: 600 }}>{d.toLocaleDateString(locale, { weekday: 'short' })}</div>
-                <div className={s.hint}>{d.toLocaleDateString(locale, { day: 'numeric', month: 'numeric' })}</div>
+                <div className={s.hint}>{fmtDay(d, false)}</div>
               </div>,
               ...MEALS.map(m => {
                 const here = events.filter(e => mealOf(e)?.key === m.key && sameDay(new Date(e.start), d))
@@ -210,12 +215,12 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
                     onDragOver={ev => { if (drag) { ev.preventDefault(); ev.dataTransfer.dropEffect = clipOn && ev.ctrlKey ? 'copy' : 'move'; setOver(d.toISOString() + m.key) } }}
                     onDragLeave={() => setOver(o => (o === d.toISOString() + m.key ? null : o))}
                     onDrop={ev => { ev.preventDefault(); const e = drag; setDrag(null); setOver(null); if (e) { if (clipOn && ev.ctrlKey && canWrite) copyEntry(e, d, m); else moveTo(e, d, m) } }}
-                    onContextMenu={clipOn ? ev => cm.open(ev, { kind: 'cell', day: d, meal: m }) : undefined}
+                    onContextMenu={menuOn && (canWrite || clipOn) ? ev => cm.open(ev, { kind: 'cell', day: d, meal: m }) : undefined}
                     onMouseEnter={() => { hover.current = { kind: 'cell', day: d, meal: m } }} onMouseLeave={() => { hover.current = null }}>
                     {here.map(e => (
                       <button key={e.id} className={s.entry} draggable={movable(e)} style={{ backgroundColor: colorOf(e.calendar) }}
                         onDragStart={ev => { ev.dataTransfer.effectAllowed = clipOn ? 'copyMove' : 'move'; ev.dataTransfer.setData('text/plain', e.title); setDrag(e) }}
-                        onContextMenu={clipOn ? ev => cm.open(ev, { kind: 'entry', e, day: d, meal: m }) : undefined}
+                        onContextMenu={menuOn ? ev => cm.open(ev, { kind: 'entry', e, day: d, meal: m }) : undefined}
                         onMouseEnter={() => { hover.current = { kind: 'entry', e, day: d, meal: m } }} onMouseLeave={() => { hover.current = { kind: 'cell', day: d, meal: m } }}
                         onDragEnd={() => { setDrag(null); setOver(null) }} title={cals.length > 1 ? `${e.title} · ${calOf(e.calendar)?.name ?? ''}` : e.title} onClick={() => setSlot({ day: d, meal: m.key, ev: e })}>
                         {e.recipe && <Book16Regular style={{ flexShrink: 0 }} />}
@@ -233,7 +238,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
         </>
       )}
       <ContextMenu at={cm.ctx?.at} onClose={cm.close}>{menu()}</ContextMenu>
-      {shopping && <ShoppingDialog events={events.filter(e => e.recipe)} onClose={() => setShopping(false)} />}
+      {shopping && <ShoppingDialog events={shopping} onClose={() => setShopping(null)} />}
       {slot && <MealDialog slot={slot} targets={writable} cal={slot.ev ? calOf(slot.ev.calendar) : undefined} recipes={recipes} noteId={slot.ev ? noteId(slot.ev) : undefined} onClose={changed => { setSlot(null); if (changed) load() }} />}
     </div>
   )

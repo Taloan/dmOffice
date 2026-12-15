@@ -5,7 +5,8 @@ import { usePrefs } from '../prefs'
 import { Hint, Section, SectionTabs } from './parts'
 
 /** Komfort im Dateibereich, je Person einstellbar - jeder arbeitet anders (Vorbild: Einstellungen guter Dateimanager). */
-export type FilesComfort = { perFolder?: boolean; collapse?: boolean; highlight?: boolean; dragOpen?: boolean; dragDelay?: number; addressBar?: boolean; commander?: boolean; dualTree?: 'shared' | 'own'; typeAhead?: boolean; tabs?: boolean }
+export type FilesComfort = { perFolder?: boolean; collapse?: boolean; highlight?: boolean; dragOpen?: boolean; dragDelay?: number; addressBar?: boolean; commander?: boolean; dualTree?: 'shared' | 'own'; typeAhead?: boolean; tabs?: boolean
+}
 
 /** Wirksame Werte: ohne Einstellung ist alles an, Verzögerung beim Ziehen eine Sekunde */
 export const comfortOf = (c: FilesComfort | undefined) => ({
@@ -16,6 +17,7 @@ export const comfortOf = (c: FilesComfort | undefined) => ({
   dualTree: c?.dualTree === 'own' ? 'own' as const : 'shared' as const,
   typeAhead: c?.typeAhead !== false,
   tabs: c?.tabs !== false,
+  // Seitenleiste nach Bereichen: nur einen Bereich gleichzeitig aufklappen (Vorgabe aktiviert)
 })
 
 /** Gibt es auf dieser Seite etwas einzustellen? (Nur mit den Schaltern der Version 2.2) */

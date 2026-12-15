@@ -6,11 +6,16 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
-import { AdminHeading } from './AdminHeading'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { useAdminDraft, useAdminSave } from './draft' // [feature:savemode]
+import { LinkedText } from '../shell/LinkedText'
 
-/** Spamlisten: Spamhaus-Zugangsschlüssel für den ganzen Server (kommt nie zurück in die Oberfläche) und gemeinsames Junk-Wissen. */
-export function SpamListsAdmin() {
+/**
+ * Spamlisten: Spamhaus-Zugangsschlüssel für den ganzen Server (kommt nie zurück in die Oberfläche) und gemeinsames Junk-Wissen.
+ * inSettings: im Reiter Spamlisten der Einstellungen - ohne Verweis auf diesen Reiter.
+ * onChanged: Schlüssel gespeichert oder entfernt (Listen neu laden).
+ */
+export function SpamListsAdmin({ inSettings, onChanged }: { inSettings?: boolean; onChanged?: () => void } = {}) {
   const { fail, notify } = useApp()
   const [hasKey, setHasKey] = useState<boolean | null>(null)
   const [key, setKey] = useState('')
@@ -26,7 +31,7 @@ export function SpamListsAdmin() {
   const drafting = useAdminSave({
     dirty: !!key.trim(),
     save: async () => {
-      try { const r = await api.put<{ hasKey: boolean }>('/api/admin/spamlists', { key: key.trim() }); setHasKey(r.hasKey); setKey(''); notify(t('Gespeichert')); return true }
+      try { const r = await api.put<{ hasKey: boolean }>('/api/admin/spamlists', { key: key.trim() }); setHasKey(r.hasKey); setKey(''); notify(t('Gespeichert')); onChanged?.(); return true }
       catch (e) { fail(e); return false }
     },
     discard: () => setKey(''),
@@ -45,6 +50,7 @@ export function SpamListsAdmin() {
       const r = await api.put<{ hasKey: boolean }>('/api/admin/spamlists', { key: value })
       setHasKey(r.hasKey); setKey('')
       notify(t('Gespeichert'))
+      onChanged?.()
     } catch (e) { fail(e) }
   }
   const share = async (on: boolean) => {
@@ -52,9 +58,9 @@ export function SpamListsAdmin() {
     try { const r = await api.put<{ sharedJunk: boolean }>('/api/admin/spamlists/shared', { on }); setShared(r.sharedJunk); notify(t('Gespeichert')) } catch (e) { fail(e) }
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 640 }}>
-      <AdminHeading>{t('Spamlisten')}</AdminHeading>
-      <Text>{t('Spamhaus beantwortet Anfragen über öffentliche DNS-Server nicht. Mit einem Zugangsschlüssel fragt dmOffice Spamhaus ZEN und DBL über den Data Query Service ab.')}</Text>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 640 }}>
+      <AdminHeading>{inSettings ? 'Spamhaus' : t('Spamlisten')}</AdminHeading>
+      <Text>{t('Die Listen von Spamhaus lassen sich nur mit einem Zugangsschlüssel abfragen.')}</Text>
       <Field label={t('Spamhaus-Zugangsschlüssel')} hint={hasKey ? t('Ein Schlüssel ist hinterlegt.') : t('Kein Schlüssel hinterlegt.')}>
         <Input type="password" value={key} onChange={(_, d) => setKey(d.value)} placeholder={hasKey ? '••••••••' : ''} autoComplete="off" />
       </Field>
@@ -67,10 +73,13 @@ export function SpamListsAdmin() {
         {!drafting && <Button appearance="primary" disabled={!key.trim()} onClick={() => save(key.trim())}>{t('Speichern')}</Button>}
         {hasKey && <Button onClick={() => save('')}>{t('Schlüssel entfernen')}</Button>}
       </div>}
-      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Welche Listen gefragt werden, stellt jeder Benutzer unter Einstellungen → E-Mail → Junk-E-Mail ein.')}</Text>
-      <AdminHeading>{t('Gemeinsames Junk-Wissen')}</AdminHeading>
-      <Text>{t('Klickt jemand auf diesem Server „Junk“, merkt sich dmOffice unlesbare Prüfsummen von Betreff, Absenderdomain, Links und Textabschnitten. Kommt dieselbe Mail (auch leicht verändert) bei anderen an, gilt sie dort ab einer Meldung als unsicher, ab zwei als Junk. Meldungen gelten 30 Tage; jeder kann in seinen Junk-Einstellungen aussteigen.')}</Text>
-      <Switch label={t('Gemeinsames Junk-Wissen einschalten')} checked={sharedShown} onChange={(_, d) => share(d.checked)} />
-    </div>
+      {!inSettings && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}><LinkedText text={
+        t('Welche Listen gefragt werden, kann jeder Benutzer in seinen [Einstellungen] festlegen.')} href="#/settings/junk/lists" /></Text>}
+      {/* Desktop hat nur einen Benutzer: kein gemeinsames Junk-Wissen */}
+      {<>
+      <AdminHeading hint={t('Von E-Mails, die ein Benutzer als Junk markiert, speichert dmOffice nur Prüfsummen. Jeder Benutzer kann die Teilnahme in seinen Einstellungen deaktivieren.')}>{t('Gemeinsames Junk-Wissen')}</AdminHeading>
+      <Switch label={t('Gemeinsames Junk-Wissen verwenden')} checked={sharedShown} onChange={(_, d) => share(d.checked)} />
+      </>}
+    </AdminCards>
   )
 }

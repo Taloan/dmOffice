@@ -97,7 +97,8 @@ public static class TresorFiles
 
         api.MapPost("/folder", (FolderBody body, HttpContext http) =>
         {
-            var (id, name) = Tresor.Db(http).Files.CreateFolder(body.Parent, body.Name);
+            var tf = Tresor.Db(http).Files;
+            var (id, name) = tf.CreateFolder(body.Parent, body.Name);
             return Results.Ok(new { id, name });
         });
 
@@ -146,7 +147,8 @@ public static class TresorFiles
 
         api.MapDelete("/{id:long}", (long id, HttpContext http) =>
         {
-            Tresor.Db(http).Files.Delete(id);
+            var tf = Tresor.Db(http).Files;
+            tf.Delete(id);
             UserStorage.Refresh(http.Space().Db);
             return Results.Ok();
         });

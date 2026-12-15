@@ -3,8 +3,10 @@ import { Search20Regular } from '@fluentui/react-icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, fmtSize, q } from '../api'
 import { locale, t } from '../i18n'
-import { ColDef, tableFrameLook, useGridColumns } from '../shell/GridColumns'
+import { ColDef, useGridColumns } from '../shell/GridColumns'
 import { useIsMobile } from '../shell/mobile'
+import { fmtIsoDay, fmtStamp } from '../shell/hooks'
+import { TableFrame } from '../shell/Table'
 
 /** Dokument aus dem DMS, wie die Liste es liefert (nur, was die Auswahl braucht) */
 interface Doc { id: number; title: string; originalName: string; docDate: string | null; imported: string; correspondent: string | null; size: number
@@ -17,10 +19,10 @@ const useStyles = makeStyles({
   surface: { width: 'min(900px, calc(100vw - 24px))', maxWidth: 'none', height: 'min(640px, calc(100vh - 48px))', display: 'flex', flexDirection: 'column' },
   body: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 },
   content: { display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minHeight: 0 },
-  table: { flex: 1, minHeight: 0, overflow: 'auto', ...tableFrameLook },
+  table: { flex: 1, minHeight: 0, overflow: 'auto' },
   row: { display: 'grid', alignItems: 'center', gap: '8px', padding: '4px 10px', borderBottom: `1px solid ${tokens.colorNeutralStroke3}`, minHeight: '32px', cursor: 'default',
     userSelect: 'none', ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover } },
-  head: { position: 'sticky', top: 0, zIndex: 1, backgroundColor: tokens.colorNeutralBackground2, fontWeight: tokens.fontWeightSemibold, ':hover': { backgroundColor: tokens.colorNeutralBackground2 } },
+  head: { position: 'sticky', top: 0, zIndex: 1, ':hover': { backgroundColor: tokens.colorNeutralBackground2 } },
   sel: { backgroundColor: tokens.colorNeutralBackground1Selected, ':hover': { backgroundColor: tokens.colorNeutralBackground1Selected } },
   cell: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   num: { textAlign: 'right' },
@@ -35,8 +37,8 @@ const COLS: Record<string, ColDef> = {
   size: { label: () => t('Größe'), width: 90, sort: 'size' },
 }
 
-const fmtDay = (d: string | null) => d ? new Date(d + 'T12:00:00').toLocaleDateString(locale) : ''
-const fmtImported = (d: string) => d ? new Date(d).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) : ''
+const fmtDay = (d: string | null) => fmtIsoDay(d)
+const fmtImported = (d: string) => fmtStamp(d)
 const fileName = (d: Doc) => (d.path ?? d.originalName).split('/').pop() || d.originalName
 
 /** Dokumente aus dem DMS anfügen (Kennung maildms): Suche über Titel, Text und Angaben, Tabelle wie im Explorer, mehrere ankreuzen.
@@ -85,9 +87,9 @@ export function DmsAttachDialog({ onPick, onClose }: { onPick: (items: DmsPicked
           <DialogContent className={s.content}>
             <Input autoFocus contentBefore={<Search20Regular />} placeholder={t('Suchen')} value={text} onChange={(_, d) => setText(d.value)}
               onKeyDown={e => { if (e.key === 'Enter' && sorted.length === 1) { e.preventDefault(); take(sorted) } }} />
-            <div className={s.table}>
+            <TableFrame className={s.table} empty={rows != null && sorted.length === 0 ? t('Keine passenden Dokumente.') : undefined}>
               {rows == null ? <Spinner size="small" style={{ margin: 16 }} /> : <>
-                {!mobile && <div className={`${s.row} ${s.head}`} style={{ gridTemplateColumns: grid.template, minWidth: 'max-content' }} onContextMenu={grid.openMenu}>
+                {!mobile && <div className={`dm-thead ${s.row} ${s.head}`} style={{ gridTemplateColumns: grid.template, minWidth: 'max-content' }} onContextMenu={grid.openMenu}>
                   <span />{grid.cells}
                 </div>}
                 {!mobile && grid.columnMenu}
@@ -102,9 +104,8 @@ export function DmsAttachDialog({ onPick, onClose }: { onPick: (items: DmsPicked
                     </> : grid.cols.map(c => { const v = cell(d, c.key); return <span key={c.key} className={s.cell} title={typeof v === 'string' ? v : undefined}>{v}</span> })}
                   </div>
                 ))}
-                {sorted.length === 0 && <Text className={s.muted} style={{ padding: 10 }}>{t('Keine passenden Dokumente.')}</Text>}
               </>}
-            </div>
+            </TableFrame>
           </DialogContent>
           <DialogActions>
             <Button onClick={onClose}>{t('Abbrechen')}</Button>

@@ -7,6 +7,10 @@ import { t, tError } from '../i18n'
 import { fmtDay, fmtTime } from '../shell/hooks'
 import { Hint, Section } from './parts'
 
+/** Hinweis auf fehlende Bausteine (Texterkennung) zeigen; in dmOffice Desktop fehlt der Teil ohne Hinweis. */
+let showMissing = () => true
+
+
 interface Status {
   enabled: boolean; ocr: boolean; ocrAvailable: boolean; ocrReason: string | null; ocrLanguages: string
   done: number; withText: number; byOcr: number; pending: number; errors: number; skipped: number; lastRun: string | null
@@ -52,14 +56,17 @@ export function TextIndexSection() {
   const last = st.lastRun ? new Date(st.lastRun) : null
   return (
     <Section title={t('Inhalte von Anhängen und Dateien')} last
-      hint={t('Dann findet die Suche Dokumente auch über ihren Inhalt – in den Anhängen deiner Mails, in Bildern und Anhängen deiner Notizen und in der Dateiablage. Gelesen wird nur auf diesem Server.')}>
+      hint={
+        t('Dann findet die Suche Dokumente auch über ihren Inhalt – in den Anhängen deiner Mails, in Bildern und Anhängen deiner Notizen und in der Dateiablage. Gelesen wird nur auf diesem Server.')}>
       <Switch label={t('Inhalte von Anhängen und Dateien durchsuchbar machen')} checked={st.enabled} disabled={busy}
         onChange={(_, d) => save(d.checked, d.checked && st.ocr)} />
+      {/* Desktop: ohne Texterkennung fehlt der Schalter (eingerichtet wird sie unter DMS → Texterkennung) */}
       <div className={s.sub}>
         <Switch label={t('Auch Texterkennung (OCR) für Bilder und gescannte PDFs')} checked={st.ocr && st.ocrAvailable}
           disabled={busy || !st.enabled || !st.ocrAvailable} onChange={(_, d) => save(true, d.checked)} />
         {!st.ocrAvailable
-          ? <Hint>{t('Auf diesem Server nicht verfügbar: {reason} Im Docker-Image von dmOffice ist Tesseract enthalten.', { reason: tError(st.ocrReason ?? '') })}</Hint>
+          ? showMissing() && <Hint>{
+            t('Auf diesem Server nicht verfügbar: {reason} Im Docker-Image von dmOffice ist Tesseract enthalten.', { reason: tError(st.ocrReason ?? '') })}</Hint>
           : <Hint>{t('Erkennt Text in Fotos und Scans (Deutsch und Englisch). Braucht deutlich mehr Rechenzeit als das Lesen von Textdateien – läuft im Hintergrund mit niedriger Priorität.')}</Hint>}
       </div>
       {st.enabled && <>

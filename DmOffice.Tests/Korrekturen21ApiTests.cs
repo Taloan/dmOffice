@@ -82,9 +82,14 @@ public class Korrekturen21ApiTests : IClassFixture<FilesServerFixture>
     public async Task Fehlende_Felder_ergeben_400_mit_Meldung()
     {
         var c = _fx.Client();
-        // Tresor löschen ohne Inhalt
-        var del = new HttpRequestMessage(HttpMethod.Delete, "/api/tresor/") { Content = Body("") };
-        var r = await c.SendAsync(del);
+        // [feature:tresorreset]
+        // Tresor neu einrichten ohne Inhalt
+        var r = await c.PostAsync("/api/tresor/reset", Body(""));
+        // [feature:tresorreset:else]
+        // // Tresor löschen ohne Inhalt
+        // var del = new HttpRequestMessage(HttpMethod.Delete, "/api/tresor/") { Content = Body("") };
+        // var r = await c.SendAsync(del);
+        // [/feature:tresorreset]
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
         Assert.Contains("error", await r.Content.ReadAsStringAsync());
 

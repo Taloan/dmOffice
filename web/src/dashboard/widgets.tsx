@@ -5,6 +5,7 @@ import { Button, Checkbox, Input, Spinner, Text, Tooltip, makeStyles, mergeClass
 import { ArrowRight16Regular, Checkmark16Regular, Dismiss16Regular, Send16Regular, Star16Filled } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
 import { api, fmtSize, q } from '../api'
+import { fmtIsoDay, fmtDayTime } from '../shell/hooks'
 import { featureOn } from '../api' // [feature:diaryrecallthumbs]
 import { useApp } from '../App'
 import { undoAllOn } from '../shell/undo'
@@ -21,6 +22,13 @@ import { MOODS, otdLabel } from '../journal/api'
 // [/feature:journal]
 import { UserAvatar } from '../chat/UserAvatar'
 import { Widget, dashboardApi, useWidgetData } from './api'
+import { useItemMenu } from './itemMenu'
+import { MenuDivider, MenuItem } from '@fluentui/react-components'
+import {
+  Book20Regular, CalendarAdd20Regular, CalendarLtr20Regular, Cart20Regular, Chat20Regular, Checkmark20Regular, Delete20Regular, Gift20Regular, Mail20Regular, MailRead20Regular, NoteAdd20Regular, Open20Regular, TaskListAdd20Regular,
+} from '@fluentui/react-icons'
+import { goPim, textToHtml, writeMail } from '../shell/pimLinks'
+import { noteText } from '../notes/noteText'
 
 /** Kopf eines Tages im Kalender-Widget: der Server liefert ihn deutsch, auf Englisch hier im Browser gebildet */
 const dayHead = (dd: { day: string; label: string; weekday: string }, today: string) => {
@@ -75,6 +83,7 @@ export const WIDGET_INFO: Record<string, { label: () => string; hint: () => stri
 
 const day = (iso: string) => new Date(iso + 'T12:00:00')
 const go = (hash: string) => { location.hash = hash }
+const mailLink = (m: { account: string; messageId: string | null }) => m.messageId ? `#/mail/open/${encodeURIComponent(m.account)}/${encodeURIComponent(m.messageId)}` : '#/mail'
 const isoToday = () => new Date().toLocaleDateString('sv-SE')
 
 function Head({ label, icon, onClick }: { label: string; icon?: React.ReactNode; onClick?: () => void }) {
@@ -118,6 +127,7 @@ interface EventsData {
 }
 export function EventsWidget({ w, big }: { w: Widget; big: boolean }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { fail } = useApp()
   const { data, error, reload } = useWidgetData<EventsData>('events', w.opts)
   if (!data) return <Loading error={error} />
@@ -126,8 +136,16 @@ export function EventsWidget({ w, big }: { w: Widget; big: boolean }) {
   const colorOf = (name: string | null) => data.calendars.find(c => c.name === name)?.color ?? tokens.colorBrandBackground
   const answer = async (id: number, key: string) => { try { await api.post(`/api/chat/messages/${id}/actions/${key}`); reload() } catch (e) { fail(e) } }
   const soon = (m: number | null) => m == null ? null : m < 60 ? t('in {n} Min.', { n: m }) : t('in {n} Std.', { n: Math.round(m / 60) })
+  const openEvent = (e: EventsData['days'][0]['items'][0], d: string) => go(e.uri ? `#/calendar/event/${encodeURIComponent(e.uri)}/${d}` : '#/calendar/' + d)
+  const eventItems = (e: EventsData['days'][0]['items'][0], d: string) => <>
+    {e.uri && <MenuItem icon={<Open20Regular />} onClick={() => openEvent(e, d)}>{t('Öffnen')}</MenuItem>}
+    <MenuItem icon={<CalendarLtr20Regular />} onClick={() => go('#/calendar/' + d)}>{t('Tag im Kalender anzeigen')}</MenuItem>
+    <MenuDivider />
+    <MenuItem icon={<TaskListAdd20Regular />} onClick={() => goPim('task', { title: e.title, due: d, dueAllDay: true })}>{t('Aufgabe erstellen')}</MenuItem>
+    <MenuItem icon={<NoteAdd20Regular />} onClick={() => goPim('note', { title: e.title, html: textToHtml(`${day(d).toLocaleDateString(locale, { dateStyle: 'full' })}${e.allDay ? '' : `, ${e.start}–${e.end}`}`) + '<p></p>' })}>{t('Notiz erstellen')}</MenuItem>
+  </>
   const Item = ({ e, d }: { e: EventsData['days'][0]['items'][0]; d: string }) => (
-    <div className={s.row} onClick={ev => { ev.stopPropagation(); go(e.uri ? `#/calendar/event/${encodeURIComponent(e.uri)}/${d}` : '#/calendar/' + d) }}>
+    <div className={s.row} onClick={ev => { ev.stopPropagation(); openEvent(e, d) }} onContextMenu={menu.on(() => eventItems(e, d))}>
       <div className={s.bar} style={{ background: colorOf(e.calendar), minHeight: 28 }} />
       <div style={{ minWidth: 0, flex: 1 }}>
         <div className={s.ell} style={{ fontWeight: 600, fontSize: 13 }} title={e.title}>{e.icon ? e.icon + ' ' : ''}{e.title}</div>
@@ -141,6 +159,7 @@ export function EventsWidget({ w, big }: { w: Widget; big: boolean }) {
   )
   return (
     <div className={s.col} style={{ height: '100%' }}>
+      {menu.node}
       <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', cursor: 'pointer' }} onClick={() => go('#/calendar/' + first.day)}>
         <div style={{ textAlign: 'center', minWidth: 54 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: tokens.colorPaletteRedForeground1, textTransform: 'uppercase' }}>{d0.toLocaleDateString(locale, { weekday: 'short' })}</div>
@@ -173,6 +192,7 @@ export function EventsWidget({ w, big }: { w: Widget; big: boolean }) {
 
 export function MealsWidget({ w }: { w: Widget }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { fail, notify } = useApp()
   const { data, error } = useWidgetData<{ days: { day: string; label: string; weekday: string; items: { title: string; meal: string | null; calendar: number; uri: string; recipe: string | null }[] }[]; plans: { id: number; name: string }[] }>('meals', w.opts, 300_000)
   if (!data) return <Loading error={error} />
@@ -190,6 +210,7 @@ export function MealsWidget({ w }: { w: Widget }) {
   }
   return (
     <div className={s.col} style={{ height: '100%' }}>
+      {menu.node}
       <Head label={t('Essensplan')} onClick={() => go('#/calendar/' + data.days[0].day)} />
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(data.days.length, 4)}, minmax(0, 1fr))`, gap: 8, flex: 1 }}>
         {data.days.slice(0, 8).map(d => (
@@ -197,7 +218,11 @@ export function MealsWidget({ w }: { w: Widget }) {
             <div className={s.mut} style={{ fontSize: 11, fontWeight: 600 }}>{d.weekday} <span style={{ fontWeight: 400 }}>{day(d.day).getDate()}.</span></div>
             {d.items.length === 0 ? <Text size={200} className={s.mut} style={{ cursor: 'pointer' }} onClick={() => go('#/calendar/' + d.day)}>{t('Noch nichts geplant')}</Text>
               : d.items.map((m, i) => (
-                <div key={i} style={{ fontSize: 13, marginTop: 2 }}>
+                <div key={i} style={{ fontSize: 13, marginTop: 2 }} onContextMenu={menu.on(() => <>
+                  <MenuItem icon={<CalendarLtr20Regular />} onClick={() => go('#/calendar/' + d.day)}>{t('Tag im Kalender anzeigen')}</MenuItem>
+                  {m.recipe && <MenuItem icon={<Open20Regular />} onClick={() => go('#/notes/' + m.recipe)}>{t('Rezept öffnen')}</MenuItem>}
+                  {m.recipe && <MenuItem icon={<Cart20Regular />} onClick={() => toShop(m.recipe!)}>{t('Zutaten auf die Einkaufsliste')}</MenuItem>}
+                </>)}>
                   <div className={s.ell} style={{ cursor: 'pointer' }} title={m.title} onClick={() => go('#/calendar/' + d.day)}>{m.meal ? <span className={s.mut}>{m.meal.slice(0, 1)}: </span> : null}{m.title}</div>
                   {m.recipe && <div style={{ display: 'flex', gap: 6 }}>
                     <Button size="small" appearance="transparent" style={{ padding: 0, minWidth: 0, fontSize: 11 }} onClick={() => go('#/notes/' + m.recipe)}>{t('Rezept öffnen')}</Button>
@@ -222,6 +247,7 @@ interface TasksData {
 }
 export function TasksWidget({ w, big }: { w: Widget; big: boolean }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { fail, undoable } = useApp()
   const { data, error, reload } = useWidgetData<TasksData>('tasks', w.opts)
   const [text, setText] = useState('')
@@ -242,10 +268,22 @@ export function TasksWidget({ w, big }: { w: Widget; big: boolean }) {
     const when = nd ? taskDue(nd) : { due: isoToday(), dueAllDay: true }
     try { await api.post('/api/pim/tasks', { list: w.opts?.lists && (w.opts.lists as number[])[0] != null ? (w.opts.lists as number[])[0] : data.defaultList, title: nd?.title || raw, ...when, priority: 0, completed: false }); setText(''); reload() } catch (e) { fail(e) }
   }
+  const taskItems = (x: TasksData['items'][0]) => {
+    const start = new Date(`${x.due.slice(0, 10)}T${x.time ?? '09:00'}`)
+    const valid = !isNaN(start.getTime())
+    return <>
+      <MenuItem icon={<Open20Regular />} onClick={() => go('#/tasks/' + x.list)}>{t('Liste öffnen')}</MenuItem>
+      <MenuItem icon={<Checkmark20Regular />} onClick={() => done(x)}>{t('Als erledigt markieren')}</MenuItem>
+      <MenuDivider />
+      <MenuItem icon={<CalendarAdd20Regular />} onClick={() => goPim('event', { title: x.title, ...(valid ? { start, end: new Date(start.getTime() + 3600000), allDay: false } : {}) })}>{t('Termin dafür planen')}</MenuItem>
+      <MenuItem icon={<NoteAdd20Regular />} onClick={() => goPim('note', { title: x.title, html: '<p></p>' })}>{t('Notiz erstellen')}</MenuItem>
+    </>
+  }
   const all = [...data.items.map(x => ({ k: 't' as const, x })), ...data.followUps.map(x => ({ k: 'm' as const, x }))]
   const count = data.items.filter(x => x.due <= isoToday()).length + data.followUps.filter(x => x.due <= isoToday()).length
   return (
     <div className={s.col} style={{ height: '100%' }}>
+      {menu.node}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', cursor: 'pointer' }} onClick={() => go('#/tasks')}>
         <div style={{ width: 30, height: 30, borderRadius: '50%', background: tokens.colorBrandBackground, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Checkmark16Regular style={{ color: tokens.colorNeutralForegroundOnBrand }} /></div>
         <span style={{ fontSize: 30, fontWeight: 600, lineHeight: 1 }}>{count}</span>
@@ -254,13 +292,16 @@ export function TasksWidget({ w, big }: { w: Widget; big: boolean }) {
       <div className={s.scroll}>
         {all.length === 0 && <Empty text={t('Nichts fällig.')} />}
         {all.slice(0, big ? 12 : 4).map(e => e.k === 't' ? (
-          <label key={e.x.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '3px 0' }}>
+          <label key={e.x.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '3px 0' }} onContextMenu={menu.on(() => taskItems(e.x))}>
             <Checkbox checked={false} onChange={() => done(e.x)} aria-label={e.x.title} />
             <span className={s.ell} style={{ flex: 1, cursor: 'pointer' }} onClick={ev => { ev.preventDefault(); go('#/tasks/' + e.x.list) }}>{e.x.title}</span>
             <span className={s.mut} style={{ fontSize: 11, flexShrink: 0, color: e.x.overdue ? tokens.colorPaletteRedForeground1 : undefined }}>{e.x.overdue ? t('überfällig') : e.x.time ?? (e.x.due === isoToday() ? '' : e.x.when)}</span>
           </label>
         ) : (
-          <div key={e.x.account + e.x.uid} className={s.row} style={{ fontSize: 13 }} onClick={() => go(e.x.messageId ? `#/mail/open/${encodeURIComponent(e.x.account)}/${encodeURIComponent(e.x.messageId)}` : '#/mail')}>
+          <div key={e.x.account + e.x.uid} className={s.row} style={{ fontSize: 13 }} onClick={() => go(mailLink(e.x))} onContextMenu={menu.on(() => <>
+            <MenuItem icon={<Open20Regular />} onClick={() => go(mailLink(e.x))}>{t('Öffnen')}</MenuItem>
+            <MenuItem icon={<TaskListAdd20Regular />} onClick={() => goPim('task', { title: e.x.subject, due: e.x.due.slice(0, 10), dueAllDay: true })}>{t('Aufgabe erstellen')}</MenuItem>
+          </>)}>
             <span className={s.mut} style={{ fontSize: 11 }}>✉</span>
             <span className={s.ell} style={{ flex: 1 }}>{e.x.subject}<span className={s.mut}> · {e.x.from}</span></span>
             <span className={s.mut} style={{ fontSize: 11, flexShrink: 0, color: e.x.overdue ? tokens.colorPaletteRedForeground1 : undefined }}>{t('Wiedervorlage')}</span>
@@ -277,12 +318,14 @@ export function TasksWidget({ w, big }: { w: Widget; big: boolean }) {
 
 export function ShoppingWidget({ w }: { w: Widget }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { fail } = useApp()
   const { data, error, reload } = useWidgetData<{ list: number | null; name?: string; items: { id: string; uri: string; text: string; section: string | null }[]; lists: { id: number; name: string }[] }>('shopping', w.opts)
   const [text, setText] = useState('')
   if (!data) return <Loading error={error} />
   if (data.list == null) return <Blank label={w.title || t('Einkaufsliste')} text={t('Keine Einkaufsliste.')} to="#/tasks" />
   const check = async (uri: string) => { try { await dashboardApi.taskDone(data.list!, uri, true); reload() } catch (e) { fail(e) } }
+  const remove = async (uri: string) => { try { await api.del(`/api/pim/tasks/${data.list}/${encodeURIComponent(uri)}`); reload() } catch (e) { fail(e) } }
   const add = async () => {
     const raw = text.trim(); if (!raw) return
     const p = parseItem(raw)
@@ -292,13 +335,19 @@ export function ShoppingWidget({ w }: { w: Widget }) {
   for (const it of data.items) { const g = groups.find(x => x.section === it.section); if (g) g.items.push(it); else groups.push({ section: it.section, items: [it] }) }
   return (
     <div className={s.col} style={{ height: '100%' }}>
+      {menu.node}
       <Head label={data.name ?? t('Einkaufsliste')} onClick={() => go('#/tasks/' + data.list)} />
       <div className={s.scroll}>
         {data.items.length === 0 && <Empty text={t('Alles eingekauft.')} />}
         {groups.map(g => (
           <div key={g.section ?? ''}>
             {g.section && groups.length > 1 && <div className={s.mut} style={{ fontSize: 11, fontWeight: 600, marginTop: 4 }}>{g.section}</div>}
-            {g.items.map(it => <label key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '2px 0' }}><Checkbox checked={false} onChange={() => check(it.uri)} aria-label={it.text} /><span className={s.ell}>{it.text}</span></label>)}
+            {g.items.map(it => <label key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '2px 0' }} onContextMenu={menu.on(() => <>
+              <MenuItem icon={<Checkmark20Regular />} onClick={() => check(it.uri)}>{t('Als erledigt markieren')}</MenuItem>
+              <MenuItem icon={<Open20Regular />} onClick={() => go('#/tasks/' + data.list)}>{t('Liste öffnen')}</MenuItem>
+              <MenuDivider />
+              <MenuItem icon={<Delete20Regular />} onClick={() => remove(it.uri)}>{t('Löschen')}</MenuItem>
+            </>)}><Checkbox checked={false} onChange={() => check(it.uri)} aria-label={it.text} /><span className={s.ell}>{it.text}</span></label>)}
           </div>
         ))}
       </div>
@@ -311,20 +360,29 @@ export function ShoppingWidget({ w }: { w: Widget }) {
 
 export function MailWidget({ w, big }: { w: Widget; big: boolean }) {
   const s = useWidgetStyles()
-  const { fail } = useApp()
+  const menu = useItemMenu()
+  const { fail, notify } = useApp()
   const { data, error, reload } = useWidgetData<{ unread: number; items: { account: string; folder: string; uid: number; messageId: string | null; subject: string; from: string | null; date: string; preview: string }[]; accounts: { id: string; name: string }[] }>('mail', w.opts)
   if (!data) return <Loading error={error} />
-  if (data.accounts.length === 0) return <Blank label={w.title || t('E-Mail')} text={t('Kein Mailkonto eingerichtet.')} to="#/settings/mail" />
+  if (data.accounts.length === 0) return <Blank label={w.title || t('E-Mail')} text={t('Kein Mailkonto eingerichtet.')} to="#/settings/accounts" />
   const mode = (w.opts?.mode as string) ?? 'all'
   const read = async (m: typeof data.items[0]) => { try { await api.post(`/api/mail/${encodeURIComponent(m.account)}/flags`, { folder: m.folder, uids: [m.uid], seen: true }); reload() } catch (e) { fail(e) } }
+  const toNote = async (m: typeof data.items[0]) => { try { await api.post(`/api/mail/${encodeURIComponent(m.account)}/to-note`, { folder: m.folder, uid: m.uid, attachments: true }); notify(t('Als Notiz gespeichert')) } catch (e) { fail(e) } }
   return (
     <div className={s.col} style={{ height: '100%' }}>
+      {menu.node}
       <Head label={w.title || (mode === 'focused' ? t('E-Mail') + ' · ' + t('Nur Relevante') : t('E-Mail'))} onClick={() => go('#/mail')} />
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}><span className={s.big}>{data.unread}</span><span className={s.mut} style={{ fontSize: 12 }}>{mode === 'focused' ? t('relevant ungelesen') : t('ungelesen')}</span></div>
       <div className={s.scroll}>
         {data.items.length === 0 && <Empty text={t('Nichts Ungelesenes.')} />}
         {data.items.slice(0, big ? 8 : 3).map(m => (
-          <div key={m.account + m.uid} className={s.row} style={{ alignItems: 'flex-start' }} onClick={() => go(m.messageId ? `#/mail/open/${encodeURIComponent(m.account)}/${encodeURIComponent(m.messageId)}` : '#/mail')}>
+          <div key={m.account + m.uid} className={s.row} style={{ alignItems: 'flex-start' }} onClick={() => go(mailLink(m))} onContextMenu={menu.on(() => <>
+            <MenuItem icon={<Open20Regular />} onClick={() => go(mailLink(m))}>{t('Öffnen')}</MenuItem>
+            <MenuItem icon={<MailRead20Regular />} onClick={() => read(m)}>{t('Als gelesen markieren')}</MenuItem>
+            <MenuDivider />
+            <MenuItem icon={<TaskListAdd20Regular />} onClick={() => goPim('task', { title: m.subject, description: m.from ?? '' })}>{t('Aufgabe erstellen')}</MenuItem>
+            <MenuItem icon={<NoteAdd20Regular />} onClick={() => toNote(m)}>{t('Notiz erstellen')}</MenuItem>
+          </>)}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className={s.ell} style={{ fontSize: 13, fontWeight: 600 }}>{m.from}</div>
               <div className={mergeClasses(s.ell)} style={{ fontSize: 12 }}>{m.subject}</div>
@@ -472,6 +530,7 @@ export function NewsWidget({ w, big }: { w: Widget; big: boolean }) {
 interface JEntry { id: string; journal: number; uri: string; date: string; title: string | null; snippet: string; mood: number | null; weather: string | null; place: string | null; image: string | null; photos: number }
 export function JournalWidget({ w, big }: { w: Widget; big: boolean }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { fail, notify } = useApp()
   const { data, error, reload } = useWidgetData<{ today: JEntry[]; back: { label: string; day: string; entries: JEntry[] }[]; streak: number; journals: { id: number; name: string }[]; writeTo: number | null }>('journal', w.opts, 300_000)
   const [idx, setIdx] = useState(0)
@@ -496,10 +555,16 @@ export function JournalWidget({ w, big }: { w: Widget; big: boolean }) {
   const openEntry = (x: JEntry) => go('#/journal/' + x.date.slice(0, 10) + '/' + encodeURIComponent(x.id))
   // Ein Rückblick: „Heute vor …“ mit allen Rückblicken, dieser hervorgehoben
   const openBack = (x: JEntry) => go('#/journal/onthisday/' + encodeURIComponent(x.id))
+  const entryItems = (x: JEntry, show: () => void) => <>
+    <MenuItem icon={<Open20Regular />} onClick={show}>{t('Öffnen')}</MenuItem>
+    <MenuItem icon={<CalendarLtr20Regular />} onClick={() => go('#/calendar/' + x.date.slice(0, 10))}>{t('Tag im Kalender anzeigen')}</MenuItem>
+    <MenuItem icon={<Book20Regular />} onClick={() => go('#/journal')}>{t('Tagebuch')}</MenuItem>
+  </>
   return (
     <div style={{ display: 'flex', gap: 12, height: '100%', margin: -14 }}>
+      {menu.node}
       {e && img && (
-        <div className={s.photo} style={{ width: '42%', flexShrink: 0, borderRadius: 0 }} onClick={() => openBack(e)}>
+        <div className={s.photo} style={{ width: '42%', flexShrink: 0, borderRadius: 0 }} onClick={() => openBack(e)} onContextMenu={menu.on(() => entryItems(e, () => openBack(e)))}>
           <img className={s.img} src={'/api/journal/file?' + q({ journal: e.journal, path: img, size: 512 })} alt="" loading="lazy" />
           <span style={{ position: 'absolute', left: 8, bottom: 8, background: 'rgba(0,0,0,.55)', color: '#fff', borderRadius: 999, padding: '2px 8px', fontSize: 11 }}>{otdLabel(cur.label)}</span>
         </div>
@@ -507,14 +572,14 @@ export function JournalWidget({ w, big }: { w: Widget; big: boolean }) {
       <div className={s.col} style={{ padding: 14, paddingLeft: img ? 0 : 14 }}>
         <Head label={t('Tagebuch') + (groups.length ? ' · ' + t('Rückblick') : '')} onClick={() => go('#/journal')} />
         {e ? <>
-          <div style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer' }} className={s.ell} onClick={() => openBack(e)}>{e.title || otdLabel(cur.label)}</div>
+          <div style={{ fontSize: 14, fontWeight: 600, cursor: 'pointer' }} className={s.ell} onClick={() => openBack(e)} onContextMenu={menu.on(() => entryItems(e, () => openBack(e)))}>{e.title || otdLabel(cur.label)}</div>
           <div className={s.mut} style={{ fontSize: 12, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: big ? 5 : 2, WebkitBoxOrient: 'vertical' }}>{e.snippet}</div>
           {!img && <span className={s.mut} style={{ fontSize: 11 }}>{otdLabel(cur.label)}{e.mood ? ' · ' + MOODS.find(m => m.value === e.mood)?.emoji : ''}</span>}
         </> : <Empty text={data.today.length ? '' : t('Kein Rückblick – an diesem Tag gab es noch keinen Eintrag.')} />}
         <div style={{ flex: 1 }} />
         {groups.length > 1 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{groups.slice(0, 5).map((g, i) => <span key={g.day} className={mergeClasses(s.chip, i === idx && s.chipOn)} onClick={() => setIdx(i)}>{otdLabel(g.label)}</span>)}</div>}
         {data.today.length > 0
-          ? <Text size={200} className={s.mut} style={{ cursor: 'pointer' }} onClick={() => openEntry(data.today[0])}>{t('Heute')}: {data.today[0].title || data.today[0].snippet.slice(0, 50)}{data.streak > 1 ? ` · ${t('{n} Tage in Folge', { n: data.streak })}` : ''}</Text>
+          ? <Text size={200} className={s.mut} style={{ cursor: 'pointer' }} onClick={() => openEntry(data.today[0])} onContextMenu={menu.on(() => entryItems(data.today[0], () => openEntry(data.today[0])))}>{t('Heute')}: {data.today[0].title || data.today[0].snippet.slice(0, 50)}{data.streak > 1 ? ` · ${t('{n} Tage in Folge', { n: data.streak })}` : ''}</Text>
           : data.writeTo != null && <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Text size={200} className={s.mut}>{t('Heute schreiben')}:</Text>{MOODS.map(m => <span key={m.value} style={{ cursor: 'pointer', fontSize: 18 }} title={t('Wie geht es dir?')} onClick={() => write(m.value)}>{m.emoji}</span>)}</div>}
       </div>
     </div>
@@ -560,10 +625,21 @@ export function PhotosWidget({ w, big }: { w: Widget; big: boolean }) {
 
 export function NotesWidget({ w, big }: { w: Widget; big: boolean }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { fail, notify } = useApp()
   const { data, error, reload } = useWidgetData<{ items: { id: number; title: string; snippet: string; modified: string; important: boolean; color: string | null }[]; favorites: number }>('notes', w.opts)
   const [text, setText] = useState('')
   if (!data) return <Loading error={error} />
+  const withText = async (id: number, use: (n: { title: string; text: string }) => void) => { try { use(await noteText(id)) } catch (e) { fail(e) } }
+  const noteItems = (id: number) => <>
+    <MenuItem icon={<Open20Regular />} onClick={() => go('#/notes/' + id)}>{t('Öffnen')}</MenuItem>
+    {id > 0 && <>
+      <MenuDivider />
+      <MenuItem icon={<CalendarAdd20Regular />} onClick={() => withText(id, n => goPim('event', { title: n.title, description: n.text.slice(0, 8000) }))}>{t('Termin erstellen')}</MenuItem>
+      <MenuItem icon={<TaskListAdd20Regular />} onClick={() => withText(id, n => goPim('task', { title: n.title, description: n.text.slice(0, 8000) }))}>{t('Aufgabe erstellen')}</MenuItem>
+      <MenuItem icon={<Mail20Regular />} onClick={() => withText(id, n => writeMail([], n.title, textToHtml(n.text)))}>{t('Per E-Mail senden')}</MenuItem>
+    </>}
+  </>
   const add = async () => {
     const raw = text.trim(); if (!raw) return
     try {
@@ -574,13 +650,14 @@ export function NotesWidget({ w, big }: { w: Widget; big: boolean }) {
   }
   return (
     <div className={s.col} style={{ height: '100%' }}>
+      {menu.node}
       <Head label={t('Notizen') + (data.favorites ? ' · ' + t('Favoriten oben') : '')} onClick={() => go('#/notes')} />
       <div className={s.scroll} style={{ display: 'grid', gridTemplateColumns: w.size === 3 ? 'repeat(2, minmax(0, 1fr))' : '1fr', gap: 6, alignContent: 'start' }}>
         {data.items.length === 0 && <Empty text={t('Keine Notizen.')} />}
         {data.items.slice(0, big ? 8 : 4).map(n => (
-          <div key={n.id} style={{ background: n.important ? tokens.colorPaletteMarigoldBackground2 : tokens.colorNeutralBackground3, borderRadius: 10, padding: '8px 10px', cursor: 'pointer', minWidth: 0 }} onClick={() => go('#/notes/' + n.id)}>
+          <div key={n.id} style={{ background: n.important ? tokens.colorPaletteMarigoldBackground2 : tokens.colorNeutralBackground3, borderRadius: 10, padding: '8px 10px', cursor: 'pointer', minWidth: 0 }} onClick={() => go('#/notes/' + n.id)} onContextMenu={menu.on(() => noteItems(n.id))}>
             <div className={s.ell} style={{ fontSize: 13, fontWeight: 600 }}>{n.important && <Star16Filled style={{ color: '#E8A33D', verticalAlign: -2, marginRight: 4 }} />}{n.title}</div>
-            <div className={mergeClasses(s.mut, s.ell)} style={{ fontSize: 11 }}>{n.snippet || new Date(n.modified).toLocaleDateString(locale)}</div>
+            <div className={mergeClasses(s.mut, s.ell)} style={{ fontSize: 11 }}>{n.snippet || fmtIsoDay(n.modified)}</div>
           </div>
         ))}
       </div>
@@ -642,6 +719,7 @@ export function FilesWidget({ w, big }: { w: Widget; big: boolean }) {
 
 export function BirthdaysWidget({ w, big }: { w: Widget; big: boolean }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { fail, notify } = useApp()
   const { data, error } = useWidgetData<{ items: { name: string; day: string; inDays: number; age: number | null; contact: string | null; email: string | null; chatWith: string | null }[] }>('birthdays', w.opts, 600_000)
   if (!data) return <Loading error={error} />
@@ -661,11 +739,19 @@ export function BirthdaysWidget({ w, big }: { w: Widget; big: boolean }) {
   }
   return (
     <div className={s.col} style={{ height: '100%' }}>
+      {menu.node}
       <Head label={t('Geburtstage')} onClick={() => go('#/contacts')} />
       <div className={s.scroll}>
         {data.items.length === 0 && <Empty text={t('Keine Geburtstage in den nächsten {n} Tagen.', { n: days })} />}
         {data.items.slice(0, big ? 8 : 3).map((b, i) => (
-          <div key={i} style={{ padding: '3px 0' }}>
+          <div key={i} style={{ padding: '3px 0' }} onContextMenu={menu.on(() => <>
+            {b.chatWith && <MenuItem icon={<Chat20Regular />} onClick={() => chat(b.chatWith!)}>{t('Glückwunsch im Chat')}</MenuItem>}
+            {b.email && <MenuItem icon={<Mail20Regular />} onClick={() => mail(b.email!)}>{t('Glückwunsch per Mail')}</MenuItem>}
+            {b.inDays > 0 && <MenuItem icon={<Gift20Regular />} onClick={() => gift(b.name, b.day)}>{t('Geschenk besorgen')}</MenuItem>}
+            <MenuDivider />
+            <MenuItem icon={<CalendarAdd20Regular />} onClick={() => goPim('event', { title: b.name, start: day(b.day), end: day(b.day), allDay: true, ...(b.email ? { attendees: [{ email: b.email, name: b.name }] } : {}) })}>{t('Termin planen')}</MenuItem>
+            <MenuItem icon={<CalendarLtr20Regular />} onClick={() => go('#/calendar/' + b.day)}>{t('Tag im Kalender anzeigen')}</MenuItem>
+          </>)}>
             <div style={{ fontSize: 13, fontWeight: 600 }} className={s.ell}>🎂 {b.name}</div>
             <div className={s.mut} style={{ fontSize: 11, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <span>{when(b.inDays)}{b.age ? ' · ' + t('wird {n}', { n: b.age }) : ''}</span>
@@ -684,11 +770,16 @@ export function BirthdaysWidget({ w, big }: { w: Widget; big: boolean }) {
 
 export function CountdownWidget({ w }: { w: Widget }) {
   const s = useWidgetStyles()
+  const menu = useItemMenu()
   const { data, error } = useWidgetData<{ found: boolean; word: string; title?: string; day?: string; days?: number; calendar?: string | null }>('countdown', w.opts, 600_000)
   if (!data) return <Loading error={error} />
   if (!data.found) return <div className={s.col}><Head label={t('Countdown')} /><Empty text={t('Kein passender Termin.')} /></div>
   return (
-    <div className={s.col} style={{ height: '100%', cursor: 'pointer', justifyContent: 'center', textAlign: 'center' }} onClick={() => go('#/calendar/' + data.day)}>
+    <div className={s.col} style={{ height: '100%', cursor: 'pointer', justifyContent: 'center', textAlign: 'center' }} onClick={() => go('#/calendar/' + data.day)} onContextMenu={menu.on(() => <>
+      <MenuItem icon={<CalendarLtr20Regular />} onClick={() => go('#/calendar/' + data.day)}>{t('Tag im Kalender anzeigen')}</MenuItem>
+      <MenuItem icon={<TaskListAdd20Regular />} onClick={() => goPim('task', { title: data.title ?? '', due: data.day, dueAllDay: true })}>{t('Aufgabe erstellen')}</MenuItem>
+    </>)}>
+      {menu.node}
       <div style={{ fontSize: 44, fontWeight: 600, lineHeight: 1 }}>{data.days}</div>
       <div style={{ fontSize: 13, fontWeight: 600 }}>{data.days === 1 ? t('Morgen!') : t('Noch {n} Tage', { n: data.days! })}</div>
       <div className={mergeClasses(s.mut, s.ell)} style={{ fontSize: 12 }}>{data.title} · {day(data.day!).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}</div>
@@ -734,7 +825,7 @@ export function SystemWidget({ w }: { w: Widget }) {
   const s = useWidgetStyles()
   const { data, error } = useWidgetData<{ version: string; storage: { on: boolean; mode: string; target: string; running: boolean; lastRun: string | null; lastError: string | null; pending: number; notHome: number }; backup: { enabled: boolean; lastRun: string | null; lastError: string | null; blocked: string | null; own: boolean }; volume: { total: number; free: number } | null; profile: { at: string | null; current: boolean } }>('system', w.opts, 300_000)
   if (!data) return <Loading error={error} />
-  const ago = (iso: string | null) => iso ? new Date(iso).toLocaleString(locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : t('nie')
+  const ago = (iso: string | null) => iso ? fmtDayTime(new Date(iso), false, false) : t('nie')
   const red = tokens.colorPaletteRedForeground1, yellow = tokens.colorPaletteMarigoldForeground1, green = tokens.colorPaletteGreenForeground1
   const old = (iso: string | null, h: number) => !iso || Date.now() - new Date(iso).getTime() > h * 3600_000
   const Row = ({ color, label, value }: { color: string; label: string; value: string }) => <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}><span style={{ width: 10, height: 10, borderRadius: 5, background: color, flexShrink: 0 }} /><span style={{ flex: 1 }}>{label}</span><span className={s.mut} style={{ fontSize: 12 }}>{value}</span></div>

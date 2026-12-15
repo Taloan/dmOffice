@@ -1,12 +1,19 @@
 import {
   MessageBar, MessageBarBody,
-  Button, Combobox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Option, Spinner, Text, Tooltip, tokens,
+  Button, Combobox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Option, Spinner, Text, Tooltip, makeStyles, tokens,
 } from '@fluentui/react-components'
 import { Dismiss20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
 import { api, Collection } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
+
+const useStyles = makeStyles({
+  // Wer Zugriff hat, als eigenes Feld
+  field: entryFieldLook,
+  row: { display: 'flex', alignItems: 'center', gap: '8px' },
+})
 
 // Die drei Stufen: show = nur ansehen, read = ansehen und Kopie behalten, write = gemeinsam bearbeiten
 export type Right = 'none' | 'show' | 'read' | 'write'
@@ -41,6 +48,7 @@ export function usePeople(initial: Record<string, Right>) {
  * auch bei vielen Benutzern auf dem Server übersichtlich. Gleich in allen Freigabe-Dialogen.
  */
 export function PeopleList({ state, intro, addAs = 'read' }: { state: ReturnType<typeof usePeople>; intro: string; addAs?: Right }) {
+  const s = useStyles()
   const { people, rights, setRights } = state
   const [query, setQuery] = useState('')
   const label = rightLabel()
@@ -72,8 +80,8 @@ export function PeopleList({ state, intro, addAs = 'read' }: { state: ReturnType
         <Text weight="semibold">{t('Zugriff haben')}</Text>
         {withAccess.length === 0
           ? <Text style={{ color: tokens.colorNeutralForeground3 }}>{t('Noch niemand. Oben kannst du einen Benutzer hinzufügen.')}</Text>
-          : withAccess.map(p => (
-            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          : <div className={s.field}>{withAccess.map(p => (
+            <div key={p.id} className={s.row}>
               <Text style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.login}>{p.displayName} ({p.login})</Text>
               <Dropdown style={{ minWidth: 210 }} listbox={{ style: { minWidth: 280 } }} value={label[rights[p.id]]} selectedOptions={[rights[p.id]]}
                 aria-label={t('Zugriff für {name}', { name: p.displayName })}
@@ -91,7 +99,7 @@ export function PeopleList({ state, intro, addAs = 'read' }: { state: ReturnType
                 <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={() => setRights(r => ({ ...r, [p.id]: 'none' }))} />
               </Tooltip>
             </div>
-          ))}
+          ))}</div>}
       </>}
     </>
   )

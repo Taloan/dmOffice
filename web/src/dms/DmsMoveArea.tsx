@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, q } from '../api'
 import { useApp } from '../App'
 import { lang, t } from '../i18n'
-import { Doc, Mount, Profile } from './model'
+import { Doc, Mount, Profile, ownStore } from './model'
 
 /**
  * In den Tresor verschieben bzw. aus dem Tresor holen: Ziel-Ablageprofil wählen (vorbelegt mit dem Standard dieses Ziels) und sehen,
@@ -25,7 +25,7 @@ export function MoveAreaDialog({ docs, toTresor, onClose, onMoved }: { docs: Doc
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const where = (p: Profile) => [
-    p.target === 'tresor' ? t('Tresor') : p.target === 'external' ? mounts.find(m => m.id === p.mount)?.name ?? t('Externer Ordner') : t('Dateiablage'),
+    p.target === 'tresor' ? t('Tresor') : p.target === 'external' ? mounts.find(m => m.id === p.mount)?.name ?? t('Externer Ordner') : ownStore(),
     ...(p.folder ? p.folder.split('/') : []), p.folders || '…',
   ].join(' › ')
   const chosen = profiles?.find(p => p.id === pick) ?? null

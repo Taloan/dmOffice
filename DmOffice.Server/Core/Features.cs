@@ -48,10 +48,44 @@ public static class Features
     public const string MailAiReply = "mailaireply"; // [feature:mailaireply]
     public const string DmsTresorPlace = "dmstresorplace"; // [feature:dmstresorplace]
     public const string Journal = "journal"; // [feature:journal]
+    /// <summary>Kalender und Aufgaben für Plugins (IPim, Ereignisse, Liste beanspruchen, ISharing, Meldungen, Abwesenheit).</summary>
+    public const string PimExt = "pimext"; // [feature:pimext]
+    public const string Household = "household"; // [feature:household]
+    public const string HouseholdDouble = "hhdouble"; // [feature:hhdouble]
+    public const string HouseholdItems = "hhitems"; // [feature:hhitems]
+    /// <summary>Haushalt-Ordner: Belege unter Household/Receipts (statt Receipts), Ordner Household unter Dateien ausblendbar.</summary>
+    public const string HouseholdFolder = "hhfolder"; // [feature:hhfolder]
+    public const string HouseholdAiAdmin = "hhaiadmin"; // [feature:hhaiadmin]
+    public const string HouseholdItemsAi = "hhitemsai"; // [feature:hhitemsai]
+    public const string EmergencyGrant = "emergrant"; // [feature:emergrant]
+    public const string EmergencyAlarm = "emeralarm"; // [feature:emeralarm]
     public const string JunkLock = "junklock"; // [feature:junklock]
+    // [feature:phish23]
+    /// <summary>Betrugsprüfung 2.3: Behörde oder Marke im Absendernamen, Kurzlinks, Lockangebot mit Frist, versteckter Fülltext (Mail/PhishCheck.cs).</summary>
+    public const string Phish23 = "phish23";
+    // [/feature:phish23]
+    public const string PukkiEnglish = "pukkien"; // [feature:pukkien]
+    public const string DmsReclass = "dmsreclass"; // [feature:dmsreclass]
+    public const string TresorReset = "tresorreset"; // [feature:tresorreset]
+    public const string JournalBookFull = "journalbookfull"; // [feature:journalbookfull]
+    // [feature:journalnav]
+    /// <summary>Tagebuch: linke Spalte mit Tagebüchern, Schlagwörtern, Stimmung, Orten und gespeicherten Suchen (/api/journal/facets, Filter „place“).</summary>
+    public const string JournalNav = "journalnav";
+    // [/feature:journalnav]
+    public const string MailSource = "mailsource"; // [feature:mailsource]
+    public const string AttPreview = "attpreview"; // [feature:attpreview]
+    public const string MailDarkText = "maildarktext"; // [feature:maildarktext]
+    public const string ExportMore = "exportmore"; // [feature:exportmore]
     public const string GateKeeper = "gatekeeper"; // [feature:gatekeeper]
+    public const string Headlines = "headlines"; // [feature:headlines]
+    // [feature:headviews]
+    /// <summary>Kennung headviews (2.3): Schlagzeilen zusätzlich als Kacheln, Große Zeilen und Nach Themen (web/src/headlines/HeadlineViews.tsx), Rubrik aus dem Feed.</summary>
+    public const string HeadViews = "headviews";
+    // [/feature:headviews]
     public const string DiaryRecallThumbs = "diaryrecallthumbs"; // [feature:diaryrecallthumbs]
     public const string GkStats = "gkstats"; // [feature:gkstats]
+    public const string ShareChat = "sharechat"; // [feature:sharechat]
+    public const string PhotoDbFirst = "photodbfirst"; // [feature:photodbfirst]
     public const string ProxyConfirm = "proxyconfirm"; // [feature:proxyconfirm]
     public const string SftpTrust = "sftptrust"; // [feature:sftptrust]
     public const string PublicUrl = "publicurl"; // [feature:publicurl]
@@ -66,7 +100,30 @@ public static class Features
     public static readonly string[] Modules = [
         Journal, // [feature:journal]
         Audio, Dms,
+        Household, // [feature:household]
+        Headlines, // [feature:headlines]
+        Emergency, // [feature:modgroups]
     ];
+
+    /// <summary>
+    /// Bereiche, die ein Profil ausblenden kann. Sie stehen nicht in features.json (chat mit 2.0)
+    /// und gelten darum auf jedem Server; Web und App fragen sie wie andere Kennungen ab.
+    /// </summary>
+    public const string Extender = "extender", Backup = "backup", UserAdmin = "usermgmt", Sharing = "sharing", SecurityCenter = "securitycenter",
+        PublicLinks = "publiclinks", ServerMounts = "servermounts", Chat = "chat", MobileApp = "mobileapp",
+        FileArea = "filearea", ServerUpdates = "serverupdates";
+    public const string GalleryNav = "gallerynav"; // [feature:gallerynav]
+
+
+    // [feature:modgroups]
+    /// <summary>Kennung modgroups (2.3): Verwaltung → Module (Standard/Business/Community); der Notfallzugang wird schaltbar.</summary>
+    public const string ModGroups = "modgroups";
+    /// <summary>Hauptschalter, die es in dieser Version gibt (der Notfallzugang nur mit modgroups). Mit modgroups sind
+    /// Audiothek und Tagebuch immer aktiv (nichts einzustellen, kein Grund zum Abschalten).</summary>
+    public static bool Switchable(string id) => Modules.Contains(id) && (InRelease(ModGroups)
+        ? id is not (Audio or Journal)
+        : id != Emergency);
+    // [/feature:modgroups]
 
     /// <summary>Angezeigte Version: die höchste, deren Funktionen alle freigeschaltet sind (Testserver mit DMOFFICE_FEATURES
     /// zeigen so 2.1 statt 2.0). Steht vor _off, weil Load beides setzt.</summary>
@@ -94,7 +151,7 @@ public static class Features
     /// sie in <see cref="Off"/> stehen - darum meldet der Server sie immer als aus. Auf v2 leer; tools/release-strip.mjs trägt
     /// beim Release-Schnitt die entfernten Kennungen ein.
     /// </summary>
-    internal static readonly string[] NotIncluded = ["faces", "helpdesk", "pluginreq", "vereinpdf", "finbook", "vereinkasse", "coach", "finance", "finfiling", "zugferd", "finaccounts", "finassets", "einvoice", "finbankimport", "finbooking", "fints", "mailnudge", "navgroups", "fintsdebit", "webrich", "webimg", "webfetch", "webwp", "webpreview", "webmenu", "webblog", "webredirect", "webnav", "websearch", "webseo", "weblang", "webfonts", "webform", "webhero", "webanchor", "websearchicon", "webdblclick", "webcode", "webpreviewkeep", "webpreviewtoggle", "webaddsort", "webtagsplit", "webimguse", "webmenulang", "webleaveask", "webconsent", "webstage", "webhosts", "hdnoticket", "hdlook", "hdembed", "hdsuggest", "webhelpdesk", "mailownaccounts", "mailserver", "projects", "household", "hhdouble", "mailpw", "webspace", "webstyle", "realtabs", "sharechat", "helpdeskoauth", "hdinline", "hdlist", "hdformlang", "eurexport", "fincustomers", "finetag", "finiban", "finrecfrom"];
+    internal static readonly string[] NotIncluded = ["faces", "helpdesk", "pluginreq", "license", "vereinpdf", "finbook", "vereinkasse", "coach", "finance", "finfiling", "zugferd", "finaccounts", "finassets", "einvoice", "finbankimport", "finbooking", "fints", "mailnudge", "fintsdebit", "webrich", "webimg", "webfetch", "webwp", "webpreview", "webmenu", "webblog", "webredirect", "webnav", "websearch", "webseo", "weblang", "webfonts", "webform", "webstats", "webhero", "webanchor", "websearchicon", "webdblclick", "webcode", "webpreviewkeep", "webpreviewtoggle", "webaddsort", "webtagsplit", "webimguse", "webmenulang", "webleaveask", "webconsent", "webstage", "webhosts", "webdownload", "webhuman", "webupdate", "hdnoticket", "hdlook", "hdembed", "hdsuggest", "hdlayout", "hdeditlayout", "webhelpdesk", "hdnavbadge", "mailownaccounts", "mailserver", "projects", "mailpw", "mailadminadd", "webspace", "webstyle", "fixedsender", "sanctum", "sanctumweblock", "dmdrive", "drivegallery", "driveshots", "drivevaultopen", "drivewebedit", "dmsinternal", "galexclset", "galexclctx", "folderbm", "drivejournal", "driveprefetch", "retouch", "filtercompact", "cropfocal", "hhseries", "navareas", "navaccordion", "placesearch", "editpreview", "galexplorer", "rawstack", "junksource", "galleryzoombar", "proxystrict", "ribbonfolder", "filecmds", "mailsigdefault", "journalswipe", "helpdeskoauth", "hdinline", "hdlist", "hdformlang", "eurexport", "fincustomers", "finetag", "finiban", "finrecfrom"];
 
     /// <summary>Die nicht freigeschalteten, ausgeschalteten oder nicht enthaltenen Kennungen (für Web und App).</summary>
     public static IReadOnlyCollection<string> Off => _off.Union(_modulesOff).Union(NotIncluded).ToList();
@@ -106,7 +163,11 @@ public static class Features
     internal static void Set(IEnumerable<string> off) => _off = off.ToHashSet();
 
     /// <summary>Vom Admin ausgeschaltete Module übernehmen (unbekannte Kennungen zählen nicht).</summary>
-    internal static void SetModulesOff(IEnumerable<string>? ids) => _modulesOff = (ids ?? []).Where(Modules.Contains).ToHashSet();
+    // [feature:modgroups]
+    internal static void SetModulesOff(IEnumerable<string>? ids) => _modulesOff = (ids ?? []).Where(Switchable).ToHashSet();
+    // [feature:modgroups:else]
+    // internal static void SetModulesOff(IEnumerable<string>? ids) => _modulesOff = (ids ?? []).Where(Modules.Contains).ToHashSet();
+    // [/feature:modgroups]
 
     private static HashSet<string> Load()
     {
@@ -123,6 +184,7 @@ public static class Features
         ShownExtra = extra;
         // Demo-Server: einiges ist dort immer aus (Tresor, Importprofile)
         if (Demo.Enabled) off.UnionWith(Demo.FeaturesOff);
+        // dmOffice Desktop: Einzelplatz ohne Bereiche für mehrere Benutzer, Server-Betrieb und Plugins
         return off;
     }
 
@@ -162,7 +224,15 @@ public static class Features
     private static readonly (Regex Path, string Id)[] Paths =
     [
         (new(@"^/api/journal(/|$)", RegexOptions.IgnoreCase), Journal), // [feature:journal]
+        (new(@"^/api/household/(\d+/)?inventory(/|$)", RegexOptions.IgnoreCase), HouseholdItems), // [feature:hhitems]
+        (new(@"^/api/household/\d+/inventory/(items/\d+/)?recognize(/|$)", RegexOptions.IgnoreCase), HouseholdItemsAi), // [feature:hhitemsai]
+        // [feature:hhaiadmin]
+        (new(@"^/api/admin/household(/|$)", RegexOptions.IgnoreCase), HouseholdAiAdmin),
+        (new(@"^/api/admin/household(/|$)", RegexOptions.IgnoreCase), Household),
+        // [/feature:hhaiadmin]
+        (new(@"^/api/household(/|$)", RegexOptions.IgnoreCase), Household), // [feature:household]
         (new(@"^/api/(admin/)?gatekeeper(/|$)", RegexOptions.IgnoreCase), GateKeeper), // [feature:gatekeeper]
+        (new(@"^/api/headlines(/|$)", RegexOptions.IgnoreCase), Headlines), // [feature:headlines]
         (new(@"^/api/admin/security/proxies(/|$)", RegexOptions.IgnoreCase), ProxyConfirm), // [feature:proxyconfirm]
         (new(@"^/api/admin/public-url(/|$)", RegexOptions.IgnoreCase), PublicUrl), // [feature:publicurl]
         (new(@"^/api/(sftp|auth/restore)/(host-key|trust-host)$", RegexOptions.IgnoreCase), SftpTrust), // [feature:sftptrust]
@@ -212,13 +282,41 @@ public static class Features
         (new(@"^/api/pim/tasks/\d+/[^/]+/restore$", RegexOptions.IgnoreCase), TaskClip),
         // Office: nur die Editor-Anbindung - Öffnen und Herunterladen in den Dateien bleibt
         (new(@"^/(api/office|wopi|onlyoffice)(/|$)", RegexOptions.IgnoreCase), Office),
+        // Bereiche, die nur ein Profil ausblendet (dmOffice Desktop); auf Servern gelten diese Kennungen immer
+        (new(@"^/api/admin/storage/(test|sync|forget-other|restore|mode)$", RegexOptions.IgnoreCase), Extender),
+        (new(@"^/api/admin/storage/(backup|files-backup|backups|profile|former)(/|$)", RegexOptions.IgnoreCase), Backup),
+        (new(@"^/api/admin/users/[^/]+/(lock|unlock|reset-2fa)$", RegexOptions.IgnoreCase), UserAdmin),
+        (new(@"^/api/files/(shares|shared)(/|$)", RegexOptions.IgnoreCase), Sharing),
+        (new(@"^/api/pim/shares(/|$)", RegexOptions.IgnoreCase), Sharing),
+        (new(@"^/api/notes/((shared|shares|single-shared)(/|$)|\d+/shares$)", RegexOptions.IgnoreCase), Sharing),
+        (new(@"^/api/files/links(/|$)", RegexOptions.IgnoreCase), PublicLinks),
+        (new(@"^/api/(public|public-album)/", RegexOptions.IgnoreCase), PublicLinks),
+        (new(@"^/api/gallery/albums/\d+/links(/|$)", RegexOptions.IgnoreCase), PublicLinks),
+        (new(@"^/api/admin/security(/|$)", RegexOptions.IgnoreCase), SecurityCenter),
+        (new(@"^/api/admin/external/server(/|$)", RegexOptions.IgnoreCase), ServerMounts),
+        (new(@"^/api/admin/update(/|$)", RegexOptions.IgnoreCase), ServerUpdates),
+        (new(@"^/api/app/", RegexOptions.IgnoreCase), MobileApp),
+    ];
+
+    /// <summary>
+    /// Wie <see cref="Paths"/>, aber nur für eine Methode: Lesen bleibt, Ändern ist mit der Kennung aus. Server-Mounts:
+    /// Ohne die Kennung (dmOffice Desktop) zeigt die Verwaltung die Liste nicht; ändern lässt sie sich dann auch nicht über die API.
+    /// </summary>
+    private static readonly (string Method, Regex Path, string Id)[] MethodPaths =
+    [
+        ("PUT", new(@"^/api/admin/external/?$", RegexOptions.IgnoreCase), ServerMounts),
     ];
 
     /// <summary>Kennung, zu der ein Pfad der API gehört (oder null) - die erste passende.</summary>
     internal static string? OfPath(string path) => Paths.FirstOrDefault(p => p.Path.IsMatch(path)).Id;
 
-    /// <summary>Gehört der Pfad zu einer Kennung, die aus ist?</summary>
-    internal static bool Blocked(string path) => Paths.Any(p => !On(p.Id) && p.Path.IsMatch(path));
+    /// <summary>Gehört der Pfad (mit der Methode, falls angegeben) zu einer Kennung, die aus ist?</summary>
+    internal static bool Blocked(string path, string? method = null)
+    {
+        return Paths.Any(p => !On(p.Id) && p.Path.IsMatch(path))
+            || (method != null && MethodPaths.Any(p => !On(p.Id) && string.Equals(p.Method, method, StringComparison.OrdinalIgnoreCase) && p.Path.IsMatch(path)));
+    }
+
 
     public static void Use(WebApplication app)
     {
@@ -228,7 +326,7 @@ public static class Features
         config.Changed += () => SetModulesOff(config.Current.ModulesOff);
         app.Use(async (ctx, next) =>
         {
-            if ((_off.Count > 0 || _modulesOff.Count > 0) && Blocked(ctx.Request.Path.Value ?? ""))
+            if ((_off.Count > 0 || _modulesOff.Count > 0) && Blocked(ctx.Request.Path.Value ?? "", ctx.Request.Method))
             {
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;

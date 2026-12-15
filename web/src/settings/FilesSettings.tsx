@@ -1,3 +1,4 @@
+import { AdminCards, AdminHeading } from '../admin/AdminHeading'
 import { DeleteDismiss20Regular, History20Regular } from '@fluentui/react-icons'
 import { Button, Field, Select, Text, makeStyles, tokens } from '@fluentui/react-components'
 import { Fragment, useEffect, useState } from 'react'
@@ -163,8 +164,8 @@ export function FilesVersionSettings() {
   if (!data) return null
   const st = data.settings, l = data.limits
   return (
-    <div className={s.page}>
-      <Text>{t('Beim Überschreiben einer Datei bleibt der alte Stand als Version erhalten und lässt sich wiederherstellen. Das kostet Speicherplatz.')}</Text>
+    <AdminCards className={s.page}>
+      <AdminHeading first hint={t('Beim Überschreiben einer Datei bleibt der alte Stand als Version erhalten und lässt sich wiederherstellen. Das kostet Speicherplatz.')}>{t('Versionen')}</AdminHeading>
       <div className={s.row}>
         <Field label={t('Art')}>
           <Select value={st.versionsMode} onChange={(_, d) => save({ versionsMode: d.value as FileSettings['versionsMode'] })}>
@@ -190,7 +191,7 @@ export function FilesVersionSettings() {
         <Hint>{t('Aus den letzten 24 Stunden bleibt eine Version je Stunde, aus den letzten 30 Tagen eine je Tag, danach eine je Woche.')}</Hint>
       )}
       {st.versionsMode !== 'off' && <Hint>{t('Ist die Speichergrenze erreicht, fallen die ältesten Versionen zuerst weg. Änderungen gelten sofort.')}</Hint>}
-    </div>
+    </AdminCards>
   )
 }
 
@@ -214,8 +215,8 @@ export function FilesTrashSettings() {
     try { await api.post('/api/files/trash/empty'); notify(t('Papierkorb geleert')); loadTrash() } catch (e) { fail(e) }
   }
   return (
-    <div className={s.page}>
-      <Text>{t('Gelöschte Dateien und Ordner lassen sich aus dem Papierkorb zurückholen, bis er geleert wird.')}</Text>
+    <AdminCards className={s.page}>
+      <AdminHeading first hint={t('Gelöschte Dateien und Ordner lassen sich aus dem Papierkorb zurückholen, bis er geleert wird.')}>{t('Papierkorb')}</AdminHeading>
       {trash && (items.length === 0
         ? <Text className={s.muted}>{t('Der Papierkorb ist leer.')}</Text>
         : <div className={s.stats}>
@@ -236,7 +237,7 @@ export function FilesTrashSettings() {
         <Choice label={t('Speichergrenze')} value={st.trashMb} steps={sizeSteps} max={l.trashMb} text={mbText} onChange={v => save({ trashMb: v })} />
       </div>
       <Hint>{t('Ist die Grenze erreicht, wird das am längsten Gelöschte zuerst endgültig entfernt.')}</Hint>
-    </div>
+    </AdminCards>
   )
 }
 
@@ -246,14 +247,14 @@ export function FilesLinkSettings() {
   if (!data) return null
   const st = data.settings, l = data.limits
   return (
-    <div className={s.page}>
-      <Text>{t('Vorgaben für neue Links im Teilen-Dialog – dort lassen sie sich je Link ändern.')}</Text>
+    <AdminCards className={s.page}>
+      <AdminHeading first hint={t('Vorgaben für neue Links im Teilen-Dialog – dort lassen sie sich je Link ändern.')}>{t('Vorgaben für Freigabelinks')}</AdminHeading>
       <div className={s.row}>
         <Choice label={t('Läuft ab nach Abrufen')} value={st.linkMaxDownloads} steps={[1, 3, 5, 10, 25, 50, 100, 0]} max={l.linkMaxDownloads}
           text={n => n === 0 ? t('unbegrenzt') : String(n)} onChange={v => save({ linkMaxDownloads: v })} />
         <Choice label={t('Läuft ab nach')} value={st.linkDays} steps={[1, 7, 14, 30, 90, 365, 0]} max={l.linkDays}
           text={d => daysText(d, t('kein Ablaufdatum'))} onChange={v => save({ linkDays: v })} />
       </div>
-    </div>
+    </AdminCards>
   )
 }

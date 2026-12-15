@@ -64,10 +64,52 @@ public static class JournalStore
     /// <summary>Alle Einträge eines Tagebuchs (unsortiert); kaputte Objekte fallen weg.</summary>
     public static IEnumerable<JournalEntry> Entries(UserDb db, Collection journal) => Entries(new PimJournal(db, journal));
 
-    public static IEnumerable<JournalEntry> Entries(IJournalBox box)
+    public static IEnumerable<JournalEntry> Entries(IJournalBox box) => box is PimJournal pim ? Cached(pim.Db, pim.Coll.Id) : Parse(box.Objects());
+
+    private static IEnumerable<JournalEntry> Parse(List<DavObject> objects)
     {
-        foreach (var o in box.Objects())
+        foreach (var o in objects)
             if (Read(o) is { } e) yield return e;
+    }
+
+    /// <summary>
+    /// Gelesene Einträge je Tagebuch der Benutzerdatenbank, gültig solange sich der Stand (synctoken) der Sammlung nicht ändert -
+    /// jede Änderung an einem Eintrag zählt ihn hoch. Das Tagebuch fragt beim Öffnen Liste, Tagebücher, Schlagwörter und linke
+    /// Spalte gleichzeitig ab: so liest und bereinigt nur eine Anfrage alle Einträge, die anderen warten auf dasselbe Ergebnis.
+    /// Tagebücher im Tresor nie (anderer Speicher); unbenutzte Stände fallen nach <see cref="CacheKeep"/> weg.
+    /// </summary>
+    private sealed class CacheSlot(long token, Func<List<JournalEntry>> load)
+    {
+        public readonly long Token = token;
+        public readonly Lazy<List<JournalEntry>> List = new(load, LazyThreadSafetyMode.ExecutionAndPublication);
+        public long Used = DateTime.UtcNow.Ticks;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(UserDb Db, long Coll), CacheSlot> Cache = new();
+    private static readonly TimeSpan CacheKeep = TimeSpan.FromMinutes(10);
+    private static long _cachePruned = DateTime.UtcNow.Ticks;
+
+    private static List<JournalEntry> Cached(UserDb db, long coll)
+    {
+        var now = DateTime.UtcNow.Ticks;
+        if (now - Interlocked.Read(ref _cachePruned) > TimeSpan.TicksPerMinute)
+        {
+            Interlocked.Exchange(ref _cachePruned, now);
+            foreach (var old in Cache.Where(x => now - Interlocked.Read(ref x.Value.Used) > CacheKeep.Ticks).ToList()) Cache.TryRemove(old);
+        }
+        // Erst der Stand, dann die Einträge: was danach gelesen wird, ist mindestens so neu wie dieser Stand
+        var token = db.Query("SELECT synctoken FROM collections WHERE id=$c", r => r.GetInt64(0), ("$c", coll)).FirstOrDefault();
+        var key = (db, coll);
+        CacheSlot Fresh() => new(token, () => [.. Parse(PimStore.Objects(db, coll))]);
+        var slot = Cache.AddOrUpdate(key, _ => Fresh(), (_, old) => old.Token == token ? old : Fresh());
+        Interlocked.Exchange(ref slot.Used, now);
+        try { return slot.List.Value; }
+        catch
+        {
+            // Lazy merkt sich die Ausnahme - beim nächsten Mal neu lesen
+            Cache.TryRemove(new KeyValuePair<(UserDb, long), CacheSlot>(key, slot));
+            throw;
+        }
     }
 
     public static JournalEntry? Read(DavObject o)
@@ -254,6 +296,8 @@ public interface IJournalBox
 /// <summary>Tagebuch als Sammlung in der Benutzerdatenbank.</summary>
 public sealed class PimJournal(UserDb db, Collection coll) : IJournalBox
 {
+    internal UserDb Db => db;
+    internal Collection Coll => coll;
     public List<DavObject> Objects() => PimStore.Objects(db, coll.Id);
     public DavObject? Object(string uri) => PimStore.Object(db, coll.Id, uri);
     public void Put(string uri, string data, string? ifMatch) => PimStore.Put(db, coll, uri, data, ifMatch: ifMatch);

@@ -94,15 +94,32 @@ public static class PukkiBriefing
             if (!res.IsSuccessStatusCode) return c.Items ?? [];
             var items = Parse(await res.Content.ReadAsStringAsync(ct), name);
             Cache[url] = (DateTime.UtcNow, items);
+            Trim();
             return items;
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Xml.XmlException or InvalidOperationException) { return c.Items ?? []; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Xml.XmlException or InvalidOperationException
+            or RegexMatchTimeoutException) { return c.Items ?? []; }
     }
 
-    /// <summary>Überschriften und Links aus RSS (item) oder Atom (entry).</summary>
+    /// <summary>Höchstens so viele Feeds im Zwischenspeicher (alle Benutzer zusammen); Abgelaufene zuerst, dann die ältesten.</summary>
+    internal const int MaxCached = 300;
+
+    private static void Trim()
+    {
+        if (Cache.Count <= MaxCached) return;
+        foreach (var k in Cache.Where(kv => DateTime.UtcNow - kv.Value.At > CacheFor).Select(kv => kv.Key).ToList()) Cache.TryRemove(k, out _);
+        if (Cache.Count > MaxCached)
+            foreach (var k in Cache.OrderBy(kv => kv.Value.At).Take(Cache.Count - MaxCached).Select(kv => kv.Key).ToList()) Cache.TryRemove(k, out _);
+    }
+
+    private static readonly TimeSpan RxTimeout = TimeSpan.FromSeconds(1);
+    /// <summary>Mehr Schlagzeilen je Feed braucht der Überblick nie (höchstens 15 werden gezeigt).</summary>
+    private const int MaxItems = 300;
+
+    /// <summary>Überschriften und Links aus RSS (item) oder Atom (entry). Ohne DTD, Tiefe begrenzt.</summary>
     internal static List<Headline> Parse(string xml, string source)
     {
-        var doc = XDocument.Parse(xml);
+        var doc = XmlDepth.Load(xml, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Ignore, XmlResolver = null, MaxCharactersFromEntities = 1024 });
         string? Text(XElement e, string local) => e.Elements().FirstOrDefault(x => x.Name.LocalName == local)?.Value;
         DateTime? When(string? s) => DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d
             : DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var o) ? o.UtcDateTime : null;
@@ -114,12 +131,13 @@ public static class PukkiBriefing
                 : (e.Elements().Where(x => x.Name.LocalName == "link").FirstOrDefault(x => (string?)x.Attribute("rel") is null or "alternate") ?? e.Elements().FirstOrDefault(x => x.Name.LocalName == "link"))?.Attribute("href")?.Value;
             if (string.IsNullOrEmpty(title) || link == null || !link.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
             list.Add(new Headline(title, link, When(Text(e, "pubDate") ?? Text(e, "updated") ?? Text(e, "published") ?? Text(e, "date")), source));
+            if (list.Count >= MaxItems) break;
         }
         return list;
     }
 
     private static string Clean(string? s) =>
-        s == null ? "" : Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(s, "<[^>]+>", "")), @"\s+", " ").Trim();
+        s == null ? "" : Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(s, "<[^>]+>", "", RegexOptions.None, RxTimeout)), @"\s+", " ", RegexOptions.None, RxTimeout).Trim();
 
     private static string[] Words(string? s) => (s ?? "").Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(w => w.Length > 1).ToArray();
 

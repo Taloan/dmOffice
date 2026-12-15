@@ -1,0 +1,41 @@
+// Verwaltung: Module (Standard), (Business), (Community) (Kennung modgroups, admin/ModuleGroups.tsx)
+export const modgroups: Record<string, string> = {
+  'modgroup|Standard': 'Standard',
+  'Business': 'Business',
+  'Community': 'Community',
+  'Module (Standard)': 'Modules (Standard)',
+  'Module (Business)': 'Modules (Business)',
+  'Module (Community)': 'Modules (Community)',
+  'Modul (Standard)': 'Module (Standard)',
+  'Modul (Business)': 'Module (Business)',
+  'Modul (Community)': 'Module (Community)',
+  'Module (Standard) werden mit dem Server geliefert. Ein aktiviertes Modul steht allen Benutzern zur Verfügung. Ist ein Modul deaktiviert, fehlt es in Web und App, und seine Hintergrundarbeit ruht; gespeicherte Inhalte bleiben erhalten.':
+    'Modules (Standard) come with the server. An activated module is available to all users. When a module is deactivated, it is missing in the web and the app, and its background work pauses; stored content is kept.',
+  'Module (Business) stammen von dmOffice und tragen das Siegel. Sie dürfen als eigener Serverdienst laufen. Ist ein solches Modul deaktiviert, bleiben seine Daten erhalten.':
+    'Modules (Business) come from dmOffice and carry its seal. They may run as a separate server service. When such a module is deactivated, its data is kept.',
+  'Module (Community) kann jeder entwickeln. Sie laufen mit den Rechten des Benutzers in Web und App, ohne eigenen Serverdienst.':
+    'Anyone can develop Modules (Community). They run with the user\'s rights in the web and the app, without a separate server service.',
+  'Hier erscheinen die mitgelieferten Module (Community), zum Beispiel ein Markdown-Viewer.': 'The included Modules (Community) appear here, for example a Markdown viewer.',
+  'Musik und Hörbücher aus deinen Ordnern hören, mit Wiedergabelisten und Merkpunkten.': 'Listen to music and audiobooks from your folders, with playlists and bookmarks.',
+  'Ernährung und Bewegung festhalten, Mahlzeiten per Foto erfassen.': 'Track nutrition and exercise, log meals by photo.',
+  'Dokumentenmanagementsystem: Dokumente scannen, Text erkennen, nach Korrespondent und Typ ablegen.': 'Document management system: scan documents, recognize text, file them by correspondent and type.',
+  'Konten, Belege, Rechnungen und Buchhaltung bis zur EÜR.': 'Accounts, receipts, invoices and bookkeeping up to the cash-basis profit statement.',
+  'Kasse, Verträge und Inventar des Haushalts.': 'Household cash, contracts and inventory.',
+  'Anfragen als Tickets bearbeiten, mit Wissen und Textbausteinen.': 'Handle requests as tickets, with knowledge articles and text snippets.',
+  'Aufgaben und Abläufe gemeinsam planen.': 'Plan tasks and workflows together.',
+  'Nachrichten zu deinen Themen sammeln und aussortieren.': 'Collect and sort news on your topics.',
+  'Tageseinträge mit Stimmung, Ort, Wetter und Bildern.': 'Daily entries with mood, place, weather and pictures.',
+  'Fotos und Videos ansehen, ordnen und bearbeiten.': 'View, organize and edit photos and videos.',
+  'Vertrauenspersonen erhalten im Notfall Zugriff auf Freigegebenes.': 'Trusted persons get access to shared items in an emergency.',
+  'Dateien ablegen, teilen und auf Geräten synchronisieren.': 'Store, share and sync files across devices.',
+  'Texte, Tabellen und Präsentationen im Browser bearbeiten.': 'Edit documents, spreadsheets and presentations in the browser.',
+  'Voraussetzungen: {list}': 'Requirements: {list}',
+  'Aktiviert': 'Activated',
+  'Deaktiviert': 'Deactivated',
+  'Immer aktiv': 'Always active',
+  'Deaktivieren?': 'Deactivate?',
+  'Deaktiviert wird: {list}. Ein deaktiviertes Modul fehlt in Web und App für alle Benutzer, und seine Hintergrundarbeit ruht. Gespeicherte Inhalte bleiben erhalten.':
+    'Will be deactivated: {list}. A deactivated module is missing in the web and the app for all users, and its background work pauses. Stored content is kept.',
+  '{name} deaktiviert': '{name} deactivated',
+  'Die Leiste der Apps ändert sich nach dem Neuladen der Seite.': 'The app bar changes after reloading the page.',
+}

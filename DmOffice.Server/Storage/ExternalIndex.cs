@@ -258,7 +258,7 @@ END;");
     public long Scan(ExternalFolderDef f, CancellationToken ct = default, Action<long>? progress = null)
     {
         var local = ServerMounts.IsFolder(f);
-        var root = local ? Path.GetFullPath(f.Path).TrimEnd(Path.DirectorySeparatorChar) : "";
+        var root = local ? FolderDriver.RootOf(f.Path) : "";
         using var conn = Open();
         if (local && !Directory.Exists(root))
         {
@@ -403,7 +403,7 @@ END;");
     public void RefreshDir(ExternalFolderDef f, string rel, CancellationToken ct = default)
     {
         var local = ServerMounts.IsFolder(f);
-        var root = local ? Path.GetFullPath(f.Path).TrimEnd(Path.DirectorySeparatorChar) : "";
+        var root = local ? FolderDriver.RootOf(f.Path) : "";
         var include = f.Include.Count > 0 ? new HashSet<string>(f.Include, StringComparer.Ordinal) : null;
         if (rel.Length > 0 && include != null && !include.Contains(rel.Split('/')[0])) return;
         using var conn = Open();
@@ -417,7 +417,7 @@ END;");
             if (local)
             {
                 var full = dir.Length == 0 ? root : Path.GetFullPath(Path.Combine(root, dir.Replace('/', Path.DirectorySeparatorChar)));
-                if (full != root && !full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
+                if (!FolderDriver.Inside(full, root)) continue;
                 if (!Directory.Exists(full)) continue;
             }
             var listed = ApplyDir(conn, f, ListDir(root, driver, dir, ct), dir, include, 0);
@@ -483,12 +483,12 @@ END;");
         }
         else
         {
-            var root = Path.GetFullPath(f.Path).TrimEnd(Path.DirectorySeparatorChar);
+            var root = FolderDriver.RootOf(f.Path);
             var full = Path.GetFullPath(Path.Combine(root, p.Path.Replace('/', Path.DirectorySeparatorChar)));
             try
             {
                 // Nie außerhalb des Mounts lesen (auch nicht über einen Verweis, der inzwischen dorthin zeigt)
-                if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) || new FileInfo(full).LinkTarget != null)
+                if (full == root || !FolderDriver.Inside(full, root) || new FileInfo(full).LinkTarget != null)
                     result = Extracted.Skip("Verknüpfung");
                 else result = TextExtract.Extract(File.ReadAllBytes(full), p.Name, null, f.Groups.Contains(ExternalFolderDef.GroupImages) && Ocr.Available, limits, ct);
             }

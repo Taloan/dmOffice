@@ -5,6 +5,7 @@ import { featureOn } from '../api'
 import { t } from '../i18n'
 import { isTyping } from './context'
 import { useIsMobile } from './mobile'
+import { fmtTime } from './hooks'
 
 /**
  * Einheitliches Rückgängig (Kennung undoall): Jede Aktion meldet sich mit Text und Rückgängig-Funktion an (pushUndo).
@@ -110,7 +111,7 @@ export function UndoHost({ notify, fail }: { notify: (title: string) => void; fa
   if (!bar && !menu) return null
   const shownStep = bar ?? list[list.length - 1]
   if (!shownStep) return null
-  const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time = (at: number) => fmtTime(new Date(at))
   return (
     <Portal>
       <div className={s.bar} role="status" onMouseEnter={() => hold(true)} onMouseLeave={() => hold(false)} style={{ bottom: mobile ? 'calc(env(safe-area-inset-bottom, 0px) + 76px)' : 'calc(env(safe-area-inset-bottom, 0px) + 16px)' }}>

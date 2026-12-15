@@ -3,7 +3,7 @@ import { CheckmarkCircle16Regular, ErrorCircle16Regular, Pulse20Regular, Clock16
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn, fmtSize } from '../api'
 import { locale, t, tDetail, tError } from '../i18n'
-import { usePoll } from './hooks'
+import { usePoll, fmtStamp } from './hooks'
 
 export interface ActivityItem {
   id: string
@@ -101,6 +101,7 @@ function nameOf(id: string): string {
     case 'audio-relink': return t('Audiothek-Ordner abgleichen')
     case 'photo-write': return t('Bearbeitete Fotos speichern')
     case 'photo-auto': return t('Fotos automatisch verbessern')
+    case 'photo-info': return t('Foto-Angaben in Dateien schreiben') // [feature:photodbfirst]
     case 'db-health': return t('Datenbanken prüfen')
     case 'data-export': return t('Datenexport')
     case 'dms': return t('DMS: Dokumente verarbeiten')
@@ -112,7 +113,7 @@ function nameOf(id: string): string {
 function describe(i: ActivityItem): string {
   const parts: string[] = []
   if (i.hold === 'paused') parts.push(i.state === 'running' ? t('hält an') : t('job|angehalten'))
-  else if (i.hold === 'skipped') parts.push(t('übersprungen bis {when}', { when: new Date(i.holdUntil!).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) }))
+  else if (i.hold === 'skipped') parts.push(t('übersprungen bis {when}', { when: fmtStamp(i.holdUntil!) }))
   else if (i.state === 'running') parts.push(t('läuft'))
   else if (i.state === 'waiting') parts.push(t('wartet'))
   if (i.detail) parts.push(tDetail(i.detail))
@@ -126,6 +127,15 @@ function describe(i: ActivityItem): string {
   }
   if (i.id === 'thumbs' && i.completed > 0) parts.push(t('{n} erzeugt seit dem Start', { n: n(i.completed) }))
   return parts.join(' · ')
+}
+
+/** Überschrift der aufklappbaren Liste unter einem Eintrag. */
+function reportTitle(i: ActivityItem): string {
+  const count = n(i.report?.length ?? 0)
+  // [feature:photodbfirst]
+  if (i.id === 'photo-info') return t('Außerhalb von dmOffice geändert ({n})', { n: count })
+  // [/feature:photodbfirst]
+  return t('Entfernte Dateien ({n})', { n: count })
 }
 
 /** Anhalten, fortsetzen, überspringen, abbrechen (jobcontrol) - nur für steuerbare Jobs. */
@@ -182,9 +192,9 @@ function Row({ item, onChanged }: { item: ActivityItem; onChanged?: () => void }
         {/* [/feature:photoexport] */}
         {!!item.report?.length && <details className={s.sub}>
           {/* [feature:photoexport] */}
-          <summary>{item.id === 'photo-export' ? t('Fehler ({n})', { n: n(item.report.length) }) : t('Entfernte Dateien ({n})', { n: n(item.report.length) })}</summary>
+          <summary>{item.id === 'photo-export' ? t('Fehler ({n})', { n: n(item.report.length) }) : reportTitle(item)}</summary>
           {/* [feature:photoexport:else] */}
-          {/* <summary>{t('Entfernte Dateien ({n})', { n: n(item.report.length) })}</summary> */}
+          {/* <summary>{reportTitle(item)}</summary> */}
           {/* [/feature:photoexport] */}
           {item.report.map(p => <div key={p}>{p}</div>)}
         </details>}

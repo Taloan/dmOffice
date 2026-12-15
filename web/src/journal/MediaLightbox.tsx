@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import { t } from '../i18n'
 import { fileUrl, isVideo, Media, thumbUrl } from './api'
 import { useHistoryClose } from '../shell/mobile'
+import { fmtStamp } from '../shell/hooks'
 
 const useStyles = makeStyles({
   surface: { maxWidth: '96vw', width: '96vw', height: '92vh', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' },
@@ -47,7 +48,7 @@ export function MediaLightbox({ journal, journals, items, index, onIndex, onClos
           {index < items.length - 1 && <Button className={s.nav} style={{ right: 4 }} appearance="subtle" icon={<ChevronRight24Regular />} aria-label={t('Nächstes')} onClick={() => go(1)} />}
         </div>
         <div className={s.foot}>
-          <Text size={200}>{m.taken ? new Date(m.taken).toLocaleString() : m.path.split('/').pop()}</Text>
+          <Text size={200}>{m.taken ? fmtStamp(m.taken) : m.path.split('/').pop()}</Text>
           {items.length > 1 && <Text size={200}>{index + 1} / {items.length}</Text>}
           <div style={{ flex: 1 }} />
           {onEntry && <Button size="small" onClick={() => onEntry(index)}>{t('Zum Eintrag')}</Button>}

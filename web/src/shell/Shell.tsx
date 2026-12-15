@@ -1,14 +1,17 @@
 import {
   Button,
+  Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Select, // [feature:navgroups]
   Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Spinner, Text, Tooltip,
   makeStyles, mergeClasses, tokens, CounterBadge,
 } from '@fluentui/react-components'
 import {
   bundleIcon,
+  HomeMoney24Filled, HomeMoney24Regular, // [feature:household]
+  News24Filled, News24Regular, // [feature:headlines]
   Grid24Filled, Grid24Regular, Mail24Filled, Mail24Regular, CalendarLtr24Filled, CalendarLtr24Regular, People24Filled, People24Regular,
   TaskListSquareLtr24Filled, TaskListSquareLtr24Regular, Note24Filled, Note24Regular, Folder24Filled, Folder24Regular, Image24Filled, Image24Regular,
   BookOpen24Filled, BookOpen24Regular, // [feature:journal]
-  Settings24Regular, Settings24Filled, ShieldPersonRegular, ShieldPersonFilled, SignOut20Regular, LockClosed20Regular, WeatherMoon20Regular,
+  Settings24Regular, Settings24Filled, ShieldPersonRegular, ShieldPersonFilled, SignOut20Regular, LockClosed20Regular, LockOpen20Regular, WeatherMoon20Regular,
   LineHorizontal120Regular, Delete20Regular,
   ArrowSync20Regular, CloudOff20Regular, PuzzlePiece24Filled, PuzzlePiece24Regular, MoreHorizontal24Regular, Chat24Filled, Chat24Regular, MusicNote224Filled, MusicNote224Regular, DocumentBulletList24Filled, DocumentBulletList24Regular,
 } from '@fluentui/react-icons'
@@ -17,16 +20,19 @@ import { ZoneHint } from './ZoneHint'
 import { adjustInbox, pendingNow, type Shown, usePendingVersion } from '../mail/pending'
 import { shownInbox, statusSeen, usePreloadVersion } from '../mail/preload'
 import { loadPlugins, pluginViews } from '../plugins/registry'
+import { moduleRename } from '../plugins/registry' // [feature:modgroups]
 import { e2eForget } from '../e2e'
 import { forgetLocalData } from '../localData'
 import { api, demoMode, featureOn, setUnlockHandler } from '../api'
 import { useApp } from '../App'
 import { t, tError } from '../i18n'
 import { brandLogo, storedTheme, storeTheme, ThemeChoice } from '../theme'
-import { REACHABLE_RECHECK, usePoll, useReachable, useVersion } from './hooks'
+import { REACHABLE_RECHECK, usePoll, useReachable, useVersion, versionText } from './hooks'
 import { useMailPush } from '../mail/mailPush' // [feature:mailpush]
 import { StorageInfo } from './StorageInfo'
 import { EmergencyBadge } from './EmergencyBadge'
+import { PlaceMenu, PlaceSlot } from './PlaceMenu' // [feature:moduleplaces]
+import { ModulePlace } from './ModulePlace' // [feature:modulename]
 import { HelpMenu } from './Help'
 import { copyText } from './browser'
 import { Notifier } from './Notifier'
@@ -36,10 +42,12 @@ import { ColorMenu } from './context' // [feature:navcolors]
 import { navPalette, navShade, setNavColor } from './navcolors' // [feature:navcolors]
 import { useIsDark } from '../theme' // [feature:navcolors]
 import { fitRail, fullOrder, insertSep, isSep, moveEntry, railLayout, removeSep } from './railsep'
+import { NavGroupButton } from './NavGroup' // [feature:navgroups]
+import { isGroup, move as moveNav, moveGroup, NavEntry, NavGroup, rename as renameNav, setIcon, resolve as resolveNav, ungroup, Zone } from './navgroups' // [feature:navgroups]
 import { ActivityButton } from './Activity'
 import { useIsMobile } from './mobile'
 import { installDialogBehaviour } from './dialogs'
-import { closeTresor, requestTresorOpen, TRESOR_EVENT, useTresor } from '../tresor/tresor'
+import { closeTresor, OPEN_COLOR, requestTresorOpen, TRESOR_EVENT, useTresor } from '../tresor/tresor'
 import { ChatNotifier, useChatStatus } from '../chat/ChatNotifier'
 import { SendToChatHost } from '../chat/SendToChat'
 import { UserAvatar } from '../chat/UserAvatar'
@@ -71,6 +79,8 @@ const JournalView = lazy(load(() => import('../journal/JournalView')))
 const FilesView = lazy(load(() => import('../files/FilesView')))
 const AudioView = lazy(load(() => import('../audio/AudioView')))
 const DmsView = lazy(load(() => import('../dms/DmsView')))
+const HouseholdView = lazy(load(() => import('../household/HouseholdView'))) // [feature:household]
+const HeadlinesView = lazy(load(() => import('../headlines/HeadlinesView'))) // [feature:headlines]
 const SettingsView = lazy(load(() => import('../settings/SettingsView')))
 const AdminView = lazy(load(() => import('../admin/AdminView')))
 
@@ -104,11 +114,15 @@ const FilesIcon = bundleIcon(Folder24Filled, Folder24Regular)
 const GalleryIcon = bundleIcon(Image24Filled, Image24Regular)
 const AudioIcon = bundleIcon(MusicNote224Filled, MusicNote224Regular)
 const DmsIcon = bundleIcon(DocumentBulletList24Filled, DocumentBulletList24Regular)
+const HouseholdIcon = bundleIcon(HomeMoney24Filled, HomeMoney24Regular) // [feature:household]
+const HeadlinesIcon = bundleIcon(News24Filled, News24Regular) // [feature:headlines]
 const SettingsIcon = bundleIcon(Settings24Filled, Settings24Regular)
 const AdminIcon = bundleIcon(ShieldPersonFilled, ShieldPersonRegular)
 const PluginIcon = bundleIcon(PuzzlePiece24Filled, PuzzlePiece24Regular)
 
 export type Module = 'dashboard' | 'mail' | 'chat' | 'calendar' | 'contacts' | 'tasks' | 'notes' | 'journal' | 'coach' | 'gallery' | 'audio' | 'dms' | 'files' | 'settings' | 'admin'
+  | 'household' // [feature:household]
+  | 'headlines' // [feature:headlines]
 
 const modules: { key: Module; label: string; icon: any }[] = [
   { key: 'dashboard', label: t('Übersicht'), icon: DashboardIcon },
@@ -118,12 +132,18 @@ const modules: { key: Module; label: string; icon: any }[] = [
   { key: 'contacts', label: t('Kontakte'), icon: PeopleIcon },
   { key: 'tasks', label: t('Aufgaben'), icon: TaskIcon },
   { key: 'notes', label: t('Notizen'), icon: NoteIcon },
+  { key: 'household', label: t('household|Haushalt'), icon: HouseholdIcon }, // [feature:household]
+  { key: 'headlines', label: t('Schlagzeilen'), icon: HeadlinesIcon }, // [feature:headlines]
   // [feature:journal]
   { key: 'journal', label: t('Tagebuch'), icon: JournalIcon },
   // [/feature:journal]
   { key: 'gallery', label: t('Galerie'), icon: GalleryIcon },
   { key: 'audio', label: t('Audiothek'), icon: AudioIcon },
-  { key: 'dms', label: 'DMS', icon: DmsIcon },
+  // [feature:modgroups]
+  { key: 'dms', label: t('DMS'), icon: DmsIcon },
+  // [feature:modgroups:else]
+  // { key: 'dms', label: 'DMS', icon: DmsIcon },
+  // [/feature:modgroups]
   { key: 'files', label: t('Dateien'), icon: FilesIcon },
 ]
 
@@ -133,7 +153,11 @@ function addPluginAreas(): boolean {
   let added = false
   for (const v of pluginViews()) {
     if (modules.some(m => m.key === v.id) || ['settings', 'admin'].includes(v.id)) continue
-    modules.push({ key: v.id as Module, label: v.label, icon: v.icon ?? PluginIcon })
+    // [feature:modgroups]
+    modules.push({ key: v.id as Module, label: (v.id === v.plugin && moduleRename(v.plugin)) || v.label, icon: v.icon ?? PluginIcon })
+    // [feature:modgroups:else]
+    // modules.push({ key: v.id as Module, label: v.label, icon: v.icon ?? PluginIcon })
+    // [/feature:modgroups]
     pluginComponents.set(v.id, v.component)
     added = true
   }
@@ -147,7 +171,9 @@ const useStyles = makeStyles({
     height: '48px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: '8px', padding: '0 12px',
     backgroundColor: tokens.colorNeutralBackground3, color: tokens.colorNeutralForeground1,
   },
-  brand: { display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '16px', minWidth: '220px' },
+  brand: { display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '16px' },
+  // Kennung modulename: geöffneter Bereich in der Kopfzeile, immer an derselben Stelle
+  place: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '16px', fontWeight: 600 }, // [feature:modulename]
   release: { fontWeight: 400, fontSize: '13px', color: tokens.colorNeutralForeground2, whiteSpace: 'nowrap', cursor: 'pointer' },
   spacer: { flex: 1 },
   // Bereiche in der linken Leiste: füllen den Platz über Verwaltung und Einstellungen, der Rest steht hinter „…“
@@ -183,7 +209,6 @@ const useStyles = makeStyles({
   // Für Hilfsprogramme: benennt die Seite, ohne Platz zu brauchen
   pageName: { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap', margin: 0 },
   // Handy: Kopfzeile ohne feste Markenbreite, Bereiche als Leiste unten, Inhalt ohne Rahmen
-  brandMobile: { minWidth: 'auto' },
   bodyMobile: { flexDirection: 'column' },
   railMobile: {
     // Mehr Bereiche als Platz: Leiste wischen, statt die ganze Seite breiter zu machen (dann liefen auch Dialoge und Menüs aus dem Bild)
@@ -198,8 +223,10 @@ const useStyles = makeStyles({
 })
 
 /** Release-Liste und Hauptschalter der Verwaltung: Bereiche, die nicht freigeschaltet oder ausgeschaltet sein können. */
-const moduleFeature: Partial<Record<Module, string>> = { tasks: 'tasks', notes: 'notes', gallery: 'gallery', audio: 'audio', dms: 'dms',
+const moduleFeature: Partial<Record<Module, string>> = { files: 'filearea', chat: 'chat', tasks: 'tasks', notes: 'notes', gallery: 'gallery', audio: 'audio', dms: 'dms',
   journal: 'journal', // [feature:journal]
+  household: 'household', // [feature:household]
+  headlines: 'headlines', // [feature:headlines]
 }
 const moduleOn = (m: Module) => !moduleFeature[m] || featureOn(moduleFeature[m]!)
 
@@ -209,6 +236,7 @@ const hashBelongs = (hash: string, m: Module) => hash.replace(/^#\/?/, '').split
 function currentModule(): Module {
   // Alte Links auf die Galerie in den Dateien (#/files/:photos) führen ins eigene Modul
   const h = (/^#\/?files\/:photos/.test(location.hash) ? 'gallery' : location.hash.replace(/^#\/?/, '').split('/')[0]) as Module
+  // Ablage über dmOffice Cloud: nur im Programm dmOffice Desktop
   return [...modules.map(m => m.key).filter(moduleOn), 'settings', 'admin'].includes(h) ? h : 'dashboard'
 }
 
@@ -236,10 +264,20 @@ export function Shell() {
   const colorsOn = featureOn('navcolors')
   const dark = useIsDark()
   const navTint = (k: string): string | undefined => { const c = colorsOn ? prefs.navColors?.[k] : undefined; return c ? navShade(c, dark) : undefined }
+  const colorMenu = (ev: React.MouseEvent, key: string) => railMenu.open(ev, { kind: 'color', key }) // [feature:navgroups]
   // [feature:navcolors:else]
   // const colorsOn = false
   // const navTint = (_k: string): string | undefined => undefined
   // [/feature:navcolors]
+  // [feature:navgroups]
+  // Gruppen in der Leiste (Kennung navgroups, ab 2.3): was gerade gezogen wird, wohin es fiele, und welche Gruppe gerade benannt wird
+  const [dragNav, setDragNav] = useState<{ kind: 'mod' | 'group'; id: string } | null>(null)
+  const [dropNav, setDropNav] = useState<{ target: string; zone: Zone } | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [placeSlot, setPlaceSlot] = useState<HTMLSpanElement | null>(null) // [feature:moduleplaces]
+  const [renameText, setRenameText] = useState('')
+  const [renameIcon, setRenameIcon] = useState('')
+  // [/feature:navgroups]
   // Plugins (Kennung plugins): nach dem Laden die Leiste neu aufbauen; danach gilt eine gemerkte Adresse eines Plugin-Bereichs
   const [pluginTick, setPluginTick] = useState(0)
   useEffect(() => {
@@ -303,7 +341,8 @@ export function Shell() {
     window.addEventListener(TRESOR_EVENT, on)
     return () => window.removeEventListener(TRESOR_EVENT, on)
   }, [])
-  const dmsInbox = usePoll(() => !moduleOn('dms') ? Promise.resolve({ count: 0 }) : api.get<{ count: number }>('/api/dms/inbox-count'), 60000, 'dmoffice:dmsstatus')?.count ?? 0
+  const dmsStatus = usePoll(() => !moduleOn('dms') ? Promise.resolve({ count: 0 }) : api.get<{ count: number }>('/api/dms/inbox-count'), 60000, 'dmoffice:dmsstatus')
+  const dmsInbox = dmsStatus?.count ?? 0
 
   useEffect(() => { sessionStorage.removeItem('dmoffice.reloaded') }, [])
   useEffect(() => {
@@ -379,9 +418,11 @@ export function Shell() {
   const syncing = status ? Object.values<any>(status.accounts).some(a => a.running) : false
   const reachable = useReachable()
   const version = useVersion()
+  // Verwaltung erreichbar (Leiste, Menü auf dem Handy)
+  let adminReach = me.isAdmin
   // Klick auf die Versionsnummer: Version und Build in die Zwischenablage
   const copyVersion = () => {
-    const text = `v${version.release}${version.extra.length ? ' + ' + version.extra.join(', ') : ''}${version.build ? ` (${t('Build')} ${version.build})` : ''}`
+    const text = versionText(version, t('Build'))
     copyText(text).then(ok => ok && notify(t('Version kopiert'), text))
   }
   // Ohne Mailkonto kein Mail-Bereich (Konten legt man in den Einstellungen an); solange der Stand fehlt, bleibt er sichtbar
@@ -402,10 +443,24 @@ export function Shell() {
     api.put('/api/settings/general', { theme: choice }).catch(() => {})
   }
   const logout = async () => {
+    // Web-Push-Abo dieses Browsers kündigen, sonst zeigt der Browser dem nächsten Benutzer weiter Absender und Betreff
+    try {
+      const sub = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration('/').then(reg => reg?.pushManager?.getSubscription() ?? null) : null
+      if (sub) {
+        await api.post('/api/push/web/unsubscribe', { endpoint: sub.endpoint }).catch(() => {})
+        await sub.unsubscribe()
+      }
+    } catch { /* ohne Push-Manager */ }
     e2eForget()
-    const r = await api.post<{ redirect?: string | null }>('/api/auth/logout').catch(() => null)
+    // Ein fehlgeschlagener Versuch (Netz, Server) läuft einmal erneut; danach bleibt die Oberfläche stehen und meldet den Fehler,
+    // statt ein Abmelden vorzutäuschen, während das Cookie auf dem Server weiter gilt
+    const post = () => api.post<{ redirect?: string | null }>('/api/auth/logout')
+    let r: { redirect?: string | null } | null = null
+    let error: unknown = null
+    try { r = await post() } catch { try { r = await post() } catch (e) { error = e } }
     // Reste des Benutzers auf einem geteilten Rechner entfernen: Einstellungen, zuletzt geoeffnete Ordner usw.
     forgetLocalData()
+    if (error) { notify(t('Abmelden ist fehlgeschlagen'), t('Die Anmeldung ist auf dem Server noch gültig. Ein erneuter Versuch ist über „Abmelden“ möglich.'), 'error'); return }
     // Über OIDC angemeldet: auch beim Anbieter abmelden, der leitet danach zur Anmeldeseite zurück
     if (r?.redirect) { location.href = r.redirect; return }
     location.hash = ''
@@ -413,11 +468,61 @@ export function Shell() {
   }
 
   // Bereiche in der Leiste links
-  const railModules = ordered.filter(m => ((m.key !== 'files' && m.key !== 'gallery' && m.key !== 'dms') || me.files !== false) && (m.key !== 'mail' || hasMail) && (m.key !== 'audio' || !!me.audio) && moduleOn(m.key))
+  const railModules = ordered.filter(m => (m.key !== 'mail' || hasMail) && (m.key !== 'audio' || !!me.audio) && moduleOn(m.key))
+  const titleMenuModules = [...railModules.map(({ key, label }) => ({ key, label })), { key: 'settings' as const, label: t('Einstellungen') }, ...(me.isAdmin ? [{ key: 'admin' as const, label: t('Verwaltung') }] : [])] // [feature:moduleplaces]
   const modByKey = new Map<string, (typeof modules)[number]>(railModules.map(m => [m.key, m]))
-  const navCount = (k: string) => k === 'mail' ? mailUnread : k === 'chat' ? (chatStatus?.unread ?? 0) : k === 'dms' ? dmsInbox : 0
-  const sepOn = featureOn('railsep')
-  const railEntries = sepOn ? railLayout(prefs.moduleOrder, railModules.map(m => m.key)) : railModules.map(m => m.key)
+  const navCount = (k: string) => k === 'mail' ? mailUnread : k === 'chat' ? (chatStatus?.unread ?? 0) : k === 'dms' ? dmsInbox
+    : 0
+  // [feature:navgroups]
+  // ---- Gruppen in der Leiste (Kennung navgroups, ab 2.3)
+  const groupsOn = featureOn('navgroups')
+  // Trenner (railsep) nur in der Leiste ohne Gruppen
+  const sepOn = featureOn('railsep') && !groupsOn
+  const railEntries: NavEntry[] = groupsOn ? resolveNav(prefs.navLayout, railModules.map(m => m.key), () => true)
+    : sepOn ? railLayout(prefs.moduleOrder, railModules.map(m => m.key)) : railModules.map(m => m.key)
+  const groupName = (g: NavGroup) => g.name ?? (g.id === 'office' ? t('Office') : g.id === 'personal' ? t('Persönlich') : t('Gruppe'))
+  const saveNav = (layout: NavEntry[]) => updatePrefs({ navLayout: layout })
+  /** Wohin fiele ein Symbol: oben/unten bzw. links/rechts (before/after) oder auf die Mitte (onto) */
+  const zoneOf = (e: React.DragEvent, zones: Zone[], axis: 'x' | 'y'): Zone => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const f = axis === 'y' ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width
+    if (zones.includes('onto') && f > 0.28 && f < 0.72) return 'onto'
+    return f < 0.5 ? 'before' : 'after'
+  }
+  const dropNavTo = (target: string, zone: Zone) => {
+    const d = dragNav
+    setDragNav(null); setDropNav(null)
+    if (!d) return
+    if (d.kind === 'group') { saveNav(moveGroup(railEntries, d.id, target, zone === 'onto' ? 'after' : zone)); return }
+    const r = moveNav(railEntries, d.id, target, zone)
+    saveNav(r.layout)
+    if (r.created) { setRenaming(r.created); setRenameText(''); setRenameIcon('') }
+  }
+  /** Eigenschaften für die Hülle eines Eintrags: ziehen und als Ziel dienen (nur am Rechner) */
+  const wrapProps = (target: string, kind: 'mod' | 'group', id: string, zones: Zone[], axis: 'x' | 'y'): React.HTMLAttributes<HTMLDivElement> => mobile || !groupsOn ? {} : ({
+    draggable: true,
+    onDragStart: e => { e.stopPropagation(); setDragNav({ kind, id }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-dmoffice-module', id) },
+    onDragOver: e => {
+      if (!dragNav || (dragNav.kind === 'group' && axis === 'x')) return
+      e.preventDefault(); e.stopPropagation()
+      const zone = zoneOf(e, dragNav.kind === 'group' ? zones.filter(z => z !== 'onto') : zones, axis)
+      setDropNav(d => d?.target === target && d.zone === zone ? d : { target, zone })
+    },
+    onDrop: e => { if (!dragNav || (dragNav.kind === 'group' && axis === 'x')) return; e.preventDefault(); e.stopPropagation(); dropNavTo(target, zoneOf(e, dragNav.kind === 'group' ? zones.filter(z => z !== 'onto') : zones, axis)) },
+    onDragEnd: () => { setDragNav(null); setDropNav(null) },
+  })
+  const dropStyle = (target: string, _zones: Zone[], axis: 'x' | 'y'): React.CSSProperties | undefined => {
+    if (!dragNav || dropNav?.target !== target) return undefined
+    const c = tokens.colorBrandStroke1
+    if (dropNav.zone === 'onto') return { outline: `2px solid ${c}`, outlineOffset: '-2px', borderRadius: tokens.borderRadiusLarge }
+    const before = dropNav.zone === 'before'
+    return { boxShadow: axis === 'y' ? `0 ${before ? '-' : ''}3px 0 ${c}` : `${before ? '-' : ''}3px 0 0 ${c}` }
+  }
+  const saveRename = () => { if (renaming) saveNav(setIcon(renameNav(railEntries, renaming, renameText), renaming, renameIcon)); setRenaming(null) }
+  // [feature:navgroups:else]
+  // const sepOn = featureOn('railsep')
+  // const railEntries = sepOn ? railLayout(prefs.moduleOrder, railModules.map(m => m.key)) : railModules.map(m => m.key)
+  // [/feature:navgroups]
   // ---- Trenner in der Leiste (Kennung railsep): einfügen, löschen; gespeichert in moduleOrder
   const railOrder = () => fullOrder(prefs.moduleOrder, ordered.map(m => m.key))
   const addSep = (after: string | null) => updatePrefs({ moduleOrder: insertSep(railOrder(), after) })
@@ -441,19 +546,26 @@ export function Shell() {
       <ChatNotifier status={chatStatus} active={module === 'chat'} />
       <SendToChatHost />
       <header className={mergeClasses(s.top, 'dm-titlebar')}>
-        <div className={mergeClasses(s.brand, mobile && s.brandMobile)}>
+        <div className={mergeClasses(s.brand, 'dm-brand')}>
           <img src={brandLogo(prefs.accent)} width={22} height={22} alt="" />
           <span className="dm-brand-name">dmOffice</span>
-          {version.release && (
-            <Tooltip content={version.build ? `${t('Build')} ${version.build} – ${t('Klick kopiert die Version')}` : t('Klick kopiert die Version')} relationship="description">
-              <span className={s.release} role="button" tabIndex={0} onClick={copyVersion}
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') copyVersion() }}
-                title={version.extra.length ? t('Zusätzlich freigeschaltet: {list}', { list: version.extra.join(', ') }) : undefined}>v{version.release}{version.extra.length ? '+' : ''}</span>
-            </Tooltip>
-          )}
         </div>
+        {/* [feature:modulename] */}
+        {featureOn('modulename') && <ModulePlace className={s.place} area={module === 'settings' ? t('Einstellungen') : module === 'admin' ? t('Verwaltung') : modules.find(m => m.key === module)?.label ?? ''}
+          />}
+        {/* [/feature:modulename] */}
+        {/* [feature:moduleplaces] */}
+        {featureOn('modulename') && featureOn('moduleplaces') && (module === 'files' || module === 'calendar') && <span ref={setPlaceSlot} className={mergeClasses(s.place, 'dm-place-slot')} />}
+        {featureOn('modulename') && featureOn('moduleplaces') && module !== 'calendar' && module !== 'files' &&
+          <span className={mergeClasses(s.place, 'dm-place-slot')}><PlaceMenu area="modules" user={me.id} current={module}
+            title={t('Module')} caption={<ModulePlace className={s.place} area={titleMenuModules.find(m => m.key === module)?.label ?? modules.find(m => m.key === module)?.label ?? t('Module')}
+          />}
+            shortcuts={[]} choices={titleMenuModules.map(m => m.key)} label={id => titleMenuModules.find(m => m.key === id)?.label}
+            open={id => { const target = titleMenuModules.find(m => m.key === id); if (target && target.key !== module) go(target.key) }} /></span>}
+        {/* [/feature:moduleplaces] */}
         <div className={s.spacer} />
-        <EmergencyBadge onLogout={logout} />
+        {/* Notfallzugang ausgeschaltet (z. B. dmOffice Desktop): keine Abfrage im Takt, die nur „nicht gefunden“ liefert */}
+        {featureOn('emergency') && <EmergencyBadge onLogout={logout} />}
         {/* Demo: das Schild mittig in der Kopfzeile läge über der Speicheranzeige */}
         {!demoMode.on && <StorageInfo mobile={mobile} />}
         <Tooltip content={!reachable ? t('Server nicht erreichbar') : syncing ? t('Wird synchronisiert …') : t('Jetzt synchronisieren')} relationship="label">
@@ -477,7 +589,39 @@ export function Shell() {
             </MenuList>
           </MenuPopover>
         </Menu>
+        {/* Tresor offen: grünes Schloss, solange der Server den Schlüssel hält (auch wenn er auf einem anderen Gerät geöffnet wurde) */}
+        {/* [feature:vaultlock] */}
+        {featureOn('vault') && featureOn('vaultlock') && tresor?.exists && (() => {
+          const isOpen = !!(tresor.open || tresor.openAnywhere)
+          const tip = isOpen ? t('Tresor entsperrt: Der Server kann die Inhalte entschlüsseln') : t('Tresor gesperrt')
+          return (
+            <Menu>
+              <MenuTrigger disableButtonEnhancement>
+                <Tooltip content={tip} relationship="label">
+                  <Button appearance="transparent" className={s.topButton}
+                    icon={isOpen ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />} />
+                </Tooltip>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  <MenuItem disabled>{tip}</MenuItem>
+                  {isOpen
+                    ? <MenuItem icon={<LockClosed20Regular />} onClick={() => closeTresor().then(() => notify(t('Tresor gesperrt'))).catch(() => {})}>{t('Tresor sperren')}</MenuItem>
+                    : <MenuItem icon={<LockOpen20Regular />} onClick={() => { void requestTresorOpen() }}>{t('Tresor entsperren …')}</MenuItem>}
+                </MenuList>
+              </MenuPopover>
+            </Menu>
+          )
+        })()}
+        {/* [/feature:vaultlock] */}
         <HelpMenu className={s.topButton} release={version.release} build={version.build} extra={version.extra} />
+        {version.release && (
+          <Tooltip content={version.build ? `${t('Build')} ${version.build} – ${t('Klick kopiert die Version')}` : t('Klick kopiert die Version')} relationship="description">
+            <span className={s.release} role="button" tabIndex={0} onClick={copyVersion}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') copyVersion() }}
+              title={version.extra.length ? t('Zusätzlich freigeschaltet: {list}', { list: version.extra.join(', ') }) : undefined}>v{version.release}{version.extra.length ? '+' : ''}</span>
+          </Tooltip>
+        )}
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <Button appearance="transparent" className={s.topButton} aria-label={t('Konto')}>
@@ -490,8 +634,8 @@ export function Shell() {
               <MenuItem disabled><Text weight="semibold">{me.displayName}</Text> <Text size={200}>({me.login})</Text></MenuItem>
               <MenuDivider />
               <MenuItem icon={<Settings24Regular />} onClick={() => go('settings')}>{t('Einstellungen')}</MenuItem>
-              {mobile && me.isAdmin && <MenuItem icon={<ShieldPersonRegular />} onClick={() => go('admin')}>{t('Verwaltung')}</MenuItem>}
-              {tresor?.open && featureOn('vault') && <MenuItem icon={<LockClosed20Regular />} onClick={() => closeTresor().then(() => notify(t('Tresor geschlossen'))).catch(() => {})}>{t('Tresor schließen')}</MenuItem>}
+              {mobile && adminReach && <MenuItem icon={<ShieldPersonRegular />} onClick={() => go('admin')}>{t('Verwaltung')}</MenuItem>}
+              {tresor?.open && featureOn('vault') && <MenuItem icon={<LockClosed20Regular />} onClick={() => closeTresor().then(() => notify(t('Tresor gesperrt'))).catch(() => {})}>{t('Tresor sperren')}</MenuItem>}
               <MenuItem icon={<SignOut20Regular />} onClick={logout}>{t('Abmelden')}</MenuItem>
             </MenuList>
           </MenuPopover>
@@ -500,14 +644,20 @@ export function Shell() {
       <div className={mergeClasses(s.body, mobile && s.bodyMobile)}>
         {/* Audiothek: laufender Titel - auf dem Handy über der Leiste mit den Bereichen */}
         {mobile && me.audio && <PlayerBar mobile />}
-        <nav ref={railNav} className={mergeClasses(s.rail, mobile && s.railMobile)} onScroll={mobile ? railEdges : undefined}
+        <nav ref={railNav} className={mergeClasses(s.rail, mobile && s.railMobile, 'dm-rail')} onScroll={mobile ? railEdges : undefined}
+          onDragOver={groupsOn && !mobile ? (ev => { if (dragNav) ev.preventDefault() }) : undefined} // Gruppen: auf freier Fläche ablegen = einzeln ans Ende // [feature:navgroups]
+          onDrop={groupsOn && !mobile ? (ev => { if (dragNav) { ev.preventDefault(); dropNavTo('end', 'after') } }) : undefined} // [feature:navgroups]
           // Trenner (railsep): Rechtsklick auf freie Fläche; was ein Eintrag (Bereich, Trenner, Lesezeichen) schon behandelt hat, nicht
           onContextMenu={sepOn ? (ev => { if (!ev.defaultPrevented) railMenu.open(ev, { kind: 'end' }) }) : undefined}
           style={mobile && (railFade.l || railFade.r) ? (m => ({ maskImage: m, WebkitMaskImage: m }))(
             `linear-gradient(to right, ${railFade.l ? 'transparent 0, #000 32px' : '#000 0'}, ${railFade.r ? '#000 calc(100% - 32px), transparent 100%' : '#000 100%'})`) : undefined}>
           {/* Bereiche: auf dem PC nur so viele, wie Platz haben - Verwaltung und Einstellungen bleiben unten stehen */}
           {(() => {
-            const toKeys = (e: string) => [e]
+            // [feature:navgroups]
+            const toKeys = (e: NavEntry) => isGroup(e) ? e.items : [e]
+            // [feature:navgroups:else]
+            // const toKeys = (e: string) => [e]
+            // [/feature:navgroups]
             // Mit Gruppen zählen die Einträge der Leiste (ein Eintrag je Gruppe), sonst die Bereiche
             const entries = railEntries
             // Trenner (railsep) brauchen weniger Höhe als ein Bereich: nach Pixeln aufteilen
@@ -529,9 +679,29 @@ export function Shell() {
               </>
             )
             const buttons = visible.map(e => {
+              // [feature:navgroups]
+              // Gruppe: Schaltfläche mit kleinen Symbolen, ein Klick öffnet das Fenster mit allen
+              if (isGroup(e)) {
+                const items = e.items.map(k => modByKey.get(k)).filter((m): m is (typeof modules)[number] => !!m)
+                  .map(m => ({ key: m.key as string, label: m.label, icon: m.icon as React.ComponentType, count: count(m.key) }))
+                return <NavGroupButton key={'g:' + e.id} group={e} name={groupName(e)} items={items} activeKey={module} count={items.reduce((n, i) => n + i.count, 0)}
+                  buttonClass={mergeClasses(s.railButton, mobile && s.railButtonMobile, items.some(i => i.key === module) && s.railActive, items.some(i => i.key === module) && mobile && s.railActiveMobile, s.tinted)}
+                  badgeClass={s.badge} mobile={mobile} onOpen={k => go(k as Module)}
+                  onRename={() => { setRenaming(e.id); setRenameText(e.name ?? ''); setRenameIcon(e.icon ?? '') }} onUngroup={() => saveNav(ungroup(railEntries, e.id))}
+                  dragProps={() => wrapProps('g:' + e.id, 'group', e.id, ['before', 'after', 'onto'], 'y')}
+                  tileDragProps={k => wrapProps(k, 'mod', k, ['before', 'after'], 'x')} dropStyle={dropStyle}
+                  tint={colorsOn ? navTint : undefined} onMenu={colorsOn ? colorMenu : undefined} // [feature:navcolors]
+                />
+              }
+              // [/feature:navgroups]
               if (sepOn && isSep(e)) return sepEl(e)
               const m = modByKey.get(e)!
-              const wrap = null
+              // [feature:navgroups]
+              const wrap = groupsOn ? <div style={{ position: 'relative', ...dropStyle(m.key, ['before', 'after', 'onto'], 'y') }} {...wrapProps(m.key, 'mod', m.key, ['before', 'after', 'onto'], 'y')}
+                onContextMenu={colorsOn ? (ev => railMenu.open(ev, { kind: 'color', key: m.key })) : undefined}>{railBtn(m)}</div> : null
+              // [feature:navgroups:else]
+              // const wrap = null
+              // [/feature:navgroups]
               return (
             <Tooltip key={m.key} content={m.label} relationship="label" positioning={mobile ? 'above' : 'after'}>
               {/* Zaehler neben dem Knopf, nicht darin - sonst wird der Knopf breiter als die Leiste */}
@@ -550,7 +720,17 @@ export function Shell() {
               return <MenuItem key={k} icon={<span style={{ display: 'inline-flex', color: navTint(k) }}><m.icon /></span>} onClick={() => go(m.key)} secondaryContent={count(k) > 0 ? String(count(k)) : undefined}
                 style={k === module ? { fontWeight: 600 } : undefined}>{m.label}</MenuItem>
             }
-            const restEntry = restItem
+            // [feature:navgroups]
+            // Gruppe im Überlauf: Untermenü mit ihren Bereichen
+            const restEntry = (e: NavEntry) => isGroup(e)
+              ? <Menu key={'g:' + e.id} positioning="after-top">
+                  <MenuTrigger disableButtonEnhancement><MenuItem>{groupName(e)}</MenuItem></MenuTrigger>
+                  <MenuPopover><MenuList>{e.items.filter(k => modByKey.has(k)).map(restItem)}</MenuList></MenuPopover>
+                </Menu>
+              : restItem(e)
+            // [feature:navgroups:else]
+            // const restEntry = restItem
+            // [/feature:navgroups]
             const more = rest.length > 0 && (
               <Menu positioning="after-bottom">
                 <MenuTrigger disableButtonEnhancement>
@@ -577,7 +757,7 @@ export function Shell() {
               onDrop={sepOn ? (ev => { if (dragMod && !ev.defaultPrevented) { ev.preventDefault(); moveModule(dragMod, null); setDragMod(null) } }) : undefined}>
               {buttons}{more}{!overflow && <Bookmarks />}</div>
           })()}
-          {me.isAdmin && !mobile && (
+          {adminReach && !mobile && (
             <Tooltip content={t('Verwaltung')} relationship="label" positioning="after">
               <Button appearance="subtle" className={mergeClasses(s.railButton, module === 'admin' && s.railActive, s.tinted)} style={{ color: navTint('admin') }}
                 onContextMenu={colorsOn ? (ev => railMenu.open(ev, { kind: 'color', key: 'admin' })) : undefined} icon={<AdminIcon />} onClick={() => go('admin')} aria-label={t('Verwaltung')} aria-current={module === 'admin' ? 'page' : undefined} />
@@ -607,13 +787,42 @@ export function Shell() {
                 : null}
         </ContextMenu>}
         <ZoneHint />
+        {/* [feature:navgroups] */}
+        {/* Gruppe benennen (nach dem Bilden einer Gruppe und über „Umbenennen“) */}
+        <Dialog open={renaming != null} onOpenChange={(_, d) => { if (!d.open) setRenaming(null) }}>
+          <DialogSurface style={{ maxWidth: 380 }}>
+            <DialogBody>
+              <DialogTitle>{t('Gruppe benennen')}</DialogTitle>
+              <DialogContent>
+                <Field label={t('Name')} hint={t('Leer: Standardname')}>
+                  <Input autoFocus value={renameText} onChange={(_, d) => setRenameText(d.value)} maxLength={40} onKeyDown={e => { if (e.key === 'Enter') saveRename() }} />
+                </Field>
+                <Field label={t('Symbol der Gruppe')} style={{ marginTop: 8 }}>
+                  <Select value={renameIcon} onChange={(_, d) => setRenameIcon(d.value)}>
+                    <option value="">{t('Vorschau (bis zu 4 kleine Symbole)')}</option>
+                    {(railEntries.find((e): e is NavGroup => isGroup(e) && e.id === renaming)?.items ?? []).map(k => <option key={k} value={k}>{t('Nur das Symbol von')} {modByKey.get(k)?.label ?? k}</option>)}
+                  </Select>
+                </Field>
+              </DialogContent>
+              <DialogActions>
+                <Button appearance="primary" onClick={saveRename}>{t('Speichern')}</Button>
+                <Button onClick={() => setRenaming(null)}>{t('Abbrechen')}</Button>
+              </DialogActions>
+            </DialogBody>
+          </DialogSurface>
+        </Dialog>
+        {/* [/feature:navgroups] */}
+        {/* [feature:moduleplaces] */}
+        <PlaceSlot.Provider value={{ area: module, node: placeSlot }}>
+        {/* [/feature:moduleplaces] */}
         <main className={mergeClasses(s.main, mobile && s.mainMobile)}>
-          <h1 className={s.pageName}>{module === 'settings' ? t('Einstellungen') : module === 'admin' ? t('Verwaltung') : modules.find(m => m.key === module)?.label}</h1>
+          <h1 className={s.pageName}>{module === 'settings' ? t('Einstellungen') : module === 'admin' ? t('Verwaltung') :
+            modules.find(m => m.key === module)?.label}</h1>
           {/* Jeder geöffnete Bereich bleibt; der aktive ist sichtbar, die anderen ausgeblendet (Stand bleibt erhalten) */}
           {([
             ['dashboard', () => <DashboardView />],
             ['mail', () => <MailView status={status} />],
-            ['chat', () => <ChatView />],
+            ['chat', () => moduleOn('chat') && <ChatView />],
             ['calendar', () => <CalendarView />],
             ['contacts', () => <ContactsView />],
             ['tasks', () => moduleOn('tasks') && <TasksView />],
@@ -621,10 +830,12 @@ export function Shell() {
             // [feature:journal]
             ['journal', () => moduleOn('journal') && <JournalView />],
             // [/feature:journal]
-            ['gallery', () => me.files === false ? <NotAvailable text={t('Die Dateiablage ist für dein Konto nicht aktiviert.')} /> : moduleOn('gallery') && <FilesView key="gallery" gallery />],
-            ['files', () => me.files === false ? <NotAvailable text={t('Die Dateiablage ist für dein Konto nicht aktiviert.')} /> : <FilesView key="files" />],
+            ['gallery', () => moduleOn('gallery') && <FilesView key="gallery" gallery />],
+            ['files', () => <FilesView key="files" />],
             ['audio', () => me.audio ? <AudioView /> : <NotAvailable text={t('Die Audiothek ist für dein Konto nicht aktiviert.')} />],
-            ['dms', () => me.files === false ? <NotAvailable text={t('Die Dateiablage ist für dein Konto nicht aktiviert.')} /> : moduleOn('dms') && <DmsView />],
+            ['dms', () => moduleOn('dms') && <DmsView />],
+            ['household', () => moduleOn('household') && <HouseholdView />], // [feature:household]
+            ['headlines', () => moduleOn('headlines') && <HeadlinesView />], // [feature:headlines]
             ['settings', () => <SettingsView />],
             ['admin', () => me.isAdmin ? <AdminView /> : <NotAvailable text={t('Die Verwaltung ist nur für Admins.')} />],
             ...[...pluginComponents].map(([id, View]) => [id, () => <View />]),
@@ -636,6 +847,9 @@ export function Shell() {
             </div>
           ))}
         </main>
+        {/* [feature:moduleplaces] */}
+        </PlaceSlot.Provider>
+        {/* [/feature:moduleplaces] */}
       </div>
       {!mobile && me.audio && <PlayerBar mobile={false} />}
     </div>

@@ -112,6 +112,8 @@ public static class PimApi
             if (DmOffice.Journal.TresorJournals.Is(id)) throw new ArgumentException("Tagebücher im Tresor können nicht geteilt werden.");
             // [/feature:journal]
             var c = PimStore.Find(space.Db, id) ?? throw new KeyNotFoundException();
+            // Listen, die ein Modul beansprucht (Projekte), gibt das Modul selbst frei
+            if (http.RequestServices.GetRequiredService<DmOffice.Plugins.ListClaims>().Claimer(space.User.Id, id) is { } claim) throw new ArgumentException(claim.ShareHint.De); // [feature:pimext]
             var members = body.Members.Where(m => m != space.User.Id && users.ById(m) != null).ToList();
             shares.Set(space.User.Id, id, members, body.ReadOnly, body.ShowOnly);
             return Results.Ok();
@@ -157,6 +159,7 @@ public static class PimApi
             CalendarKinds.Remove(db, id);
             CalendarReminders.Remove(db, id);
             http.RequestServices.GetRequiredService<ShareStore>().Forget(http.Space().User.Id, id);
+            DmOffice.Plugins.PimEvents.Deleted(http.Space(), id); // [feature:pimext]
             return Results.Ok();
         });
 
@@ -259,6 +262,8 @@ public static class PimApi
                 var obj = PimStore.Object(from.Space.Db, src.Id, uri) ?? throw new KeyNotFoundException();
                 PimStore.Put(to.Space.Db, PimStore.Find(to.Space.Db, to.Collection) ?? throw new KeyNotFoundException(), uri, obj.Data, zone: to.Space.Zone);
                 PimStore.Delete(from.Space.Db, src, uri);
+                DmOffice.Plugins.PimEvents.Changed(from.Space, from.Collection, uri); // [feature:pimext]
+                DmOffice.Plugins.PimEvents.Changed(to.Space, to.Collection, uri); // [feature:pimext]
                 return to.PublicId + "/" + uri;
             }
             return (to ?? from).PublicId + "/" + uri;
@@ -441,6 +446,7 @@ public static class PimApi
         {
             var r = SharedLists.Resolve(http, calendar).Writable();
             PimStore.Put(r.Space.Db, PimStore.Find(r.Space.Db, r.Collection) ?? throw new KeyNotFoundException(), uri, body.Data, zone: r.Space.Zone);
+            DmOffice.Plugins.PimEvents.Changed(r.Space, r.Collection, uri); // [feature:pimext]
             return Results.Ok();
         });
 
@@ -488,6 +494,15 @@ public static class PimApi
             if (to != null && to.Space == from.Space) body.MoveTo = to.Collection;
             // Zuweisen (Version 2): nur an jemanden, der die Liste sieht; wer neu zugewiesen wird, erfaehrt es von Pukki
             string? before = null;
+            // [feature:pimext]
+            // Beanspruchte Listen (Projekte): Zuständig darf auch ein Platzhalter ohne Person sein („fn:Elektrik“)
+            if (body.Assignee is { Length: > 0 } fnWho && DmOffice.Sdk.PimAssignee.IsPlaceholder(fnWho)
+                && http.RequestServices.GetRequiredService<DmOffice.Plugins.ListClaims>().Of((to ?? from).Space.User.Id, (to ?? from).Collection) != null)
+            {
+                if (body.Uri != null) before = CalendarModel.Tasks(from.Space, [from.Collection]).FirstOrDefault(t => t.Uri == body.Uri)?.Assignee;
+            }
+            else
+            // [/feature:pimext]
             if (body.Assignee is { Length: > 0 } who)
             {
                 if (SharedLists.People(http.RequestServices, to ?? from).All(u => u.Id != who)) throw new ArgumentException("Dieser Benutzer hat keinen Zugriff auf die Liste.");
@@ -495,7 +510,11 @@ public static class PimApi
             }
             var id = CalendarModel.SaveTask(from.Space, body);
             var uri = id[(id.IndexOf('/') + 1)..];
-            if (body.Assignee is { Length: > 0 } assignee && assignee != before && assignee != http.Space().User.Id)
+            // [feature:pimext]
+            if (body.Assignee is { Length: > 0 } assignee && assignee != before && assignee != http.Space().User.Id && !DmOffice.Sdk.PimAssignee.IsPlaceholder(assignee))
+            // [feature:pimext:else]
+            // if (body.Assignee is { Length: > 0 } assignee && assignee != before && assignee != http.Space().User.Id)
+            // [/feature:pimext]
             {
                 var listOwner = to ?? from;
                 DmOffice.Chat.Pukki.TaskAssigned(http.RequestServices, http.Space().User.Id, assignee, listOwner.Space.User.Id, listOwner.Collection, uri, body.Title,
@@ -508,6 +527,8 @@ public static class PimApi
                 var obj = PimStore.Object(from.Space.Db, src.Id, uri) ?? throw new KeyNotFoundException();
                 PimStore.Put(to.Space.Db, PimStore.Find(to.Space.Db, to.Collection) ?? throw new KeyNotFoundException(), uri, obj.Data, zone: to.Space.Zone);
                 PimStore.Delete(from.Space.Db, src, uri);
+                DmOffice.Plugins.PimEvents.Changed(to.Space, to.Collection, uri); // [feature:pimext]
+                DmOffice.Plugins.PimEvents.Changed(from.Space, from.Collection, uri); // [feature:pimext]
                 return to.PublicId + "/" + uri;
             }
             var target = to ?? from;
@@ -520,6 +541,7 @@ public static class PimApi
             // Für „Rückgängig“ direkt nach dem Löschen (Kennung taskclip): der Stand von vorher
             var before = Features.On(Features.TaskClip) ? PimStore.Object(r.Space.Db, r.Collection, uri)?.Data : null;
             PimStore.Delete(r.Space.Db, PimStore.Find(r.Space.Db, r.Collection) ?? throw new KeyNotFoundException(), uri);
+            DmOffice.Plugins.PimEvents.Changed(r.Space, r.Collection, uri); // [feature:pimext]
             return Features.On(Features.TaskClip) ? Results.Ok(new { undo = before }) : Results.Ok();
         });
 
@@ -527,6 +549,7 @@ public static class PimApi
         {
             var r = SharedLists.Resolve(http, list).Writable();
             PimStore.Put(r.Space.Db, PimStore.Find(r.Space.Db, r.Collection) ?? throw new KeyNotFoundException(), uri, body.Data, zone: r.Space.Zone);
+            DmOffice.Plugins.PimEvents.Changed(r.Space, r.Collection, uri); // [feature:pimext]
             return Results.Ok();
         });
 
@@ -594,7 +617,9 @@ public static class PimApi
             if (body.Apply) r.Writable();
             if (PimStore.Find(r.Space.Db, r.Collection) == null) throw new KeyNotFoundException();
             if (body.Text.Length > 5_000_000) return Results.BadRequest();
-            var items = ListImport.Parse(body.Text);
+            List<ListImport.Item> items;
+            try { items = ListImport.Parse(body.Text); }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return Results.BadRequest(new { error = "Der Text lässt sich nicht auswerten." }); }
             var fresh = body.Apply ? ListImport.Apply(r.Space.Db, r.Collection, items) : ListImport.CountNew(r.Space.Db, r.Collection, items);
             return Results.Ok(new { found = items.Count, added = fresh, sample = items.Take(8).Select(x => x.Name) });
         });
@@ -625,6 +650,7 @@ public static class PimApi
                 PimStore.Delete(space.Db, coll, task.Uri);
                 n++;
             }
+            if (n > 0) DmOffice.Plugins.PimEvents.Changed(space, r.Collection); // [feature:pimext]
             return Results.Ok(new { count = n });
         });
 
@@ -636,6 +662,15 @@ public static class PimApi
             PimStore.EnsureDefaults(space.Db);
             var ids = Ids(books) ?? PimStore.Collections(space.Db, PimStore.AddressBook).Select(c => c.Id).ToList();
             return ContactModel.All(space, ids);
+        });
+
+        // Kontakt zu einer Mailadresse (Menü am Absender): null, wenn es keinen gibt
+        api.MapGet("/contacts/by-address", (string address, HttpContext http) =>
+        {
+            var space = http.Space();
+            PimStore.EnsureDefaults(space.Db);
+            var ids = PimStore.Collections(space.Db, PimStore.AddressBook).Select(c => c.Id).ToList();
+            return Results.Ok(new { contact = ContactModel.ByAddress(space, ids, address) });
         });
 
         api.MapGet("/contacts/{book:long}/{uri}", (long book, string uri, HttpContext http) =>

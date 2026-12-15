@@ -26,7 +26,13 @@ export function ZoneHint() {
   const { prefs, update } = usePrefs()
   const device = Intl.DateTimeFormat().resolvedOptions().timeZone
   const [account, setAccount] = useState<string | null>(null)
-  useEffect(() => { api.get<{ timeZone?: string }>('/api/settings/').then(x => setAccount(x.timeZone ?? null)).catch(() => {}) }, [])
+  useEffect(() => {
+    const load = () => { api.get<{ timeZone?: string }>('/api/settings/').then(x => setAccount(x.timeZone ?? null)).catch(() => {}) }
+    load()
+    // Zeitzone in den Einstellungen geändert: Hinweis gleich nachziehen
+    window.addEventListener('dmoffice:generalsettings', load)
+    return () => window.removeEventListener('dmoffice:generalsettings', load)
+  }, [])
   if (!account || !device) return null
   const key = `${device}|${account}`
   let same = true

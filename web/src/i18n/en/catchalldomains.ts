@@ -7,11 +7,10 @@ export const catchalldomains: Record<string, string> = {
   'angelegt · vernichten nach {n} T.': 'set up · destroy after {n} d',
   'angelegt · Papierkorb nach {n} T.': 'set up · trash after {n} d',
   'angelegt': 'set up',
-  'Voraussetzung: Beim Hoster der Domain werden alle Adressen (Catch-all) an ein Postfach weitergeleitet, das dmOffice abruft. Jede Domain gehört zu genau einem Postfach; was für eine Domain gilt, gilt für alle ihre Aliase. Abweichungen für einzelne Aliase über Mailregeln.': 'Requirement: the domain’s host forwards all addresses (catch-all) to a mailbox that dmOffice fetches. Each domain belongs to exactly one mailbox; what applies to a domain applies to all its aliases. Exceptions for single aliases via mail rules.',
   'Domain': 'Domain',
   'Alias suchen (alle Domains) …': 'Search alias (all domains) …',
   'Kein Alias gefunden.': 'No alias found.',
-  'Noch keine Domain. Mit „+ Domain“ eintragen.': 'No domain yet. Add one with “+ Domain”.',
+  'Noch keine Domain vorhanden. Mit „Neue Domain“ kann eine eingetragen werden.': 'No domain yet. “New domain” adds one.',
   'Domain entfernen …': 'Remove domain …',
   'Aliase ({n})': 'Aliases ({n})',
   'Postfach, das die Mails abholt': 'Mailbox that fetches the mail',
@@ -41,4 +40,5 @@ export const catchalldomains: Record<string, string> = {
   'Für diese Domain immer so': 'Always for this domain',
   'Mit {a} senden': 'Send with {a}',
   'Neue Domain': 'New domain',
+  'Beim Hoster der Domain werden alle Adressen (Catch-all) an ein Postfach weitergeleitet, das dmOffice abruft. Jede Domain gehört zu genau einem Postfach; was für eine Domain gilt, gilt für alle ihre Aliase. Abweichungen für einzelne Aliase lassen sich über Mailregeln festlegen.': 'At the domain’s host, all addresses (catch-all) are forwarded to a mailbox that dmOffice retrieves. Each domain belongs to exactly one mailbox; what applies to a domain applies to all its aliases. Deviations for individual aliases can be set via mail rules.',
 }

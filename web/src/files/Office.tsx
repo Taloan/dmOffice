@@ -35,16 +35,22 @@ export function useOffice(): OfficeConfig | null {
   useEffect(() => {
     // Modul Office ausgeschaltet (Verwaltung): kein Editor
     if (!featureOn('office')) { setCfg({ enabled: false }); return }
-    cached ??= api.get<OfficeConfig>('/api/office/config').catch(() => ({ enabled: false }))
     let live = true
-    cached.then(c => { if (live) setCfg(c) })
-    return () => { live = false }
+    const load = () => {
+      cached ??= api.get<OfficeConfig>('/api/office/config').catch(() => ({ enabled: false }))
+      cached.then(c => { if (live) setCfg(c) })
+    }
+    load()
+    // In der Verwaltung geändert: offene Bereiche fragen neu
+    window.addEventListener(OFFICE_CHANGED, load)
+    return () => { live = false; window.removeEventListener(OFFICE_CHANGED, load) }
   }, [])
   return cfg
 }
 
-/** Nach einer Aenderung in der Verwaltung neu fragen. */
-export function forgetOffice() { cached = null }
+const OFFICE_CHANGED = 'dmoffice:office'
+/** Nach einer Aenderung in der Verwaltung neu fragen (auch in schon offenen Bereichen). */
+export function forgetOffice() { cached = null; window.dispatchEvent(new Event(OFFICE_CHANGED)) }
 
 /** 'edit', 'view' oder null - je nach Endung und was der Office-Server kann. */
 export function officeMode(i: { name: string; isDir: boolean }, cfg: OfficeConfig | null): 'edit' | 'view' | null {

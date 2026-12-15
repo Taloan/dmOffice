@@ -7,6 +7,7 @@ import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import type { Item } from './common'
+import { CardHint } from '../admin/AdminHeading'
 
 // ---- Was gerade gesichert wird: Zwischensymbol auf den Kacheln, bis die Kopie in der Ablage ist ----
 let saving = new Set<string>()
@@ -128,6 +129,11 @@ export function useSaveToAblage() {
 }
 
 /** Einstellungen › Galerie › In Ablage sichern. */
+// [feature:boxdepth]
+const narrow = () => (featureOn('boxdepth') ? undefined : 560)
+// [feature:boxdepth:else]
+// const narrow = () => 560
+// [/feature:boxdepth]
 export function SaveToAblageSettings() {
   const { fail, notify } = useApp()
   const [s, setS] = useState<SaveSettings | null>(null)
@@ -138,8 +144,9 @@ export function SaveToAblageSettings() {
     setS(next)
     try { setS(await api.put<SaveSettings>('/api/gallery/save/settings', next)); notify(t('Gespeichert')) } catch (e) { fail(e) }
   }
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 560 }}>
-    <Text>{t('Fotos und Videos aus externen Galerie-Ordnern lassen sich in der Galerie markieren und mit „In Ablage sichern“ in deine Ablage kopieren. Die Originale bleiben unverändert.')}</Text>
+  return <div className="dm-card dm-card-section" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: narrow() }}>
+    <Text size={400} weight="semibold" className="dm-card-title">{t('Zielordner in der Ablage')}</Text>
+    <CardHint>{t('Fotos und Videos aus externen Galerie-Ordnern lassen sich in der Galerie markieren und mit „In Ablage sichern“ in deine Ablage kopieren. Die Originale bleiben unverändert.')}</CardHint>
     <Field label={t('Zielordner')} hint={t('In deiner Ablage')}>
       <div style={{ display: 'flex', gap: 6, maxWidth: 360 }}>
         <Input value={s.folder} onChange={(_, d) => setS({ ...s, folder: d.value })} onBlur={() => store(s)} style={{ flex: 1 }} />

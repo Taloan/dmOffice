@@ -1,5 +1,6 @@
 import type { Collection } from '../api'
-import { locale, t, tError } from '../i18n'
+import { t, tError } from '../i18n'
+import { fmtStamp } from '../shell/hooks'
 
 /** Microsoft-Konten, mit denen Sammlungen verbunden sind - je Konto ein Abschnitt in der Seitenleiste. */
 export function graphAccounts(collections: Collection[]): { account: string; email: string; name: string }[] {
@@ -14,6 +15,6 @@ export function graphTitle(c: Collection): string {
   const g = c.graph
   if (!g) return c.name
   if (g.lastError) return t('Microsoft-Abgleich fehlgeschlagen: {error}', { error: tError(g.lastError) })
-  const when = g.lastSync ? new Date(g.lastSync).toLocaleString(locale) : '–'
+  const when = fmtStamp(g.lastSync) || '–'
   return t('Mit Microsoft abgeglichen: {when}', { when }) + (g.pending > 0 ? ' · ' + t('{n} Änderungen warten', { n: g.pending }) : '')
 }

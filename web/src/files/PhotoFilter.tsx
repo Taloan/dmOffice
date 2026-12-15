@@ -2,6 +2,7 @@ import { Button, makeStyles, mergeClasses, Menu, MenuItem, MenuList, MenuPopover
 import { ChevronDown16Regular, Dismiss16Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { locale, t } from '../i18n'
+import { fmtDay, fmtTime } from '../shell/hooks'
 
 /** Aufnahmedaten eines Fotos oder Videos (Server: FileMeta) - key ist der Pfad (Galerie) oder der Name (ein Ordner). */
 export interface Meta {
@@ -57,7 +58,7 @@ export const TILE_INFOS: Record<string, { label: () => string; value: (i: Named,
   name: { label: () => t('Dateiname'), value: i => [i.name] },
   taken: { label: () => t('Datum und Uhrzeit'), value: (i, m) => {
     const d = new Date(m?.taken ?? i.modified)
-    return [d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' }), d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })]
+    return [fmtDay(d), fmtTime(d)]
   } },
   exposure: { label: () => t('Belichtung, ISO, Blende'), value: (_, m) => !m ? [''] : [
     // ISO kurz als „i600“ (Vorgabe) - die Zeile ist schmal
@@ -322,7 +323,8 @@ export function PhotoQuickBar({ value, onChange, inline }: { value?: QuickFilter
 }
 
 /** Setter-Leiste unten: Markierung, Sterne, Farbe (und Löschen) für die gewählten Fotos. */
-export function PhotoSetBar({ count, onPick, onRating, onLabel, onDelete }: {
+export function PhotoSetBar({ count, onPick, onRating, onLabel, onDelete,
+}: {
   count: number; onPick: (p: number) => void; onRating: (r: number) => void; onLabel: (l: string) => void; onDelete?: () => void
 }) {
   const s = useQuick()

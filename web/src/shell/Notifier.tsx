@@ -34,11 +34,11 @@ export function Notifier({ status }: { status: any }) {
   const prefsRef = useRef(prefs)
   prefsRef.current = prefs
 
-  const show = (title: string, body: string, onClick?: () => void) => {
+  const show = (title: string, body: string, onClick?: () => void, desktop = true) => {
     const p = prefsRef.current
     notify(title, body, 'info')
     if ((p.notifySound ?? true)) beep()
-    if ((p.notifyDesktop ?? true) && desktopPossible() && Notification.permission === 'granted' && document.hidden) {
+    if (desktop && (p.notifyDesktop ?? true) && desktopPossible() && Notification.permission === 'granted' && document.hidden) {
       const n = new Notification(title, { body, icon: '/icon-128.png', tag: title + body })
       n.onclick = () => { window.focus(); onClick?.(); n.close() }
     }
@@ -50,8 +50,9 @@ export function Notifier({ status }: { status: any }) {
     const now: Record<string, number> = Object.fromEntries(Object.entries<any>(status.accounts).map(([id, a]) => [id, a.unread ?? 0]))
     const before = lastUnread.current
     lastUnread.current = now
-    if (!before || !(prefsRef.current.notifyMail ?? true)) return
+    const enabled = prefsRef.current.notifyMail ?? true
     for (const [account, count] of Object.entries(now)) {
+      if (!before || !enabled) continue
       if (count <= (before[account] ?? count)) continue
       api.get(`/api/mail/${account}/folders`).then(async (folders: any[]) => {
         const inbox = folders.find(f => f.special === 'inbox')

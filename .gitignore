@@ -27,3 +27,6 @@ plugins/*/web/entry.js
 .env
 .env.*
 !.env.example
+
+# Bau-Zwischenstand von tsc
+*.tsbuildinfo

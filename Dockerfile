@@ -18,10 +18,12 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:de4fe90a98845d75910b9769662465c84d
 WORKDIR /src
 COPY vendor/Notizi.Core/Notizi.Core.csproj vendor/Notizi.Core/
 COPY DmOffice.Sdk/DmOffice.Sdk.csproj DmOffice.Sdk/
+COPY DmOffice.Cryptomator/DmOffice.Cryptomator.csproj DmOffice.Cryptomator/
 COPY DmOffice.Server/DmOffice.Server.csproj DmOffice.Server/
 RUN dotnet restore DmOffice.Server/DmOffice.Server.csproj
 COPY vendor/ vendor/
 COPY DmOffice.Sdk/ DmOffice.Sdk/
+COPY DmOffice.Cryptomator/ DmOffice.Cryptomator/
 COPY DmOffice.Server/ DmOffice.Server/
 COPY --from=web /DmOffice.Server/wwwroot DmOffice.Server/wwwroot
 # ohne Debugsymbole: keine Dateipfade des Bau-Rechners im Image.
@@ -90,10 +92,10 @@ ENV ASPNETCORE_URLS=http://+:8080 \
     TZ=Europe/Berlin
 # Start ohne Root-Rechte (docker-entrypoint.sh): übergibt /data einmalig dem Benutzer app und startet dmOffice als dieser
 COPY docker-entrypoint.sh /usr/local/bin/dmoffice-start
-RUN sed -i 's/$//' /usr/local/bin/dmoffice-start && chmod 755 /usr/local/bin/dmoffice-start
+RUN sed -i 's/\r$//' /usr/local/bin/dmoffice-start && chmod 755 /usr/local/bin/dmoffice-start
 # Dateien aus dem Core-Backup holen: docker exec dmoffice restore … (docker-restore.sh)
 COPY docker-restore.sh /usr/local/bin/restore
-RUN sed -i 's/$//' /usr/local/bin/restore && chmod 755 /usr/local/bin/restore
+RUN sed -i 's/\r$//' /usr/local/bin/restore && chmod 755 /usr/local/bin/restore
 VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/dmoffice-start"]

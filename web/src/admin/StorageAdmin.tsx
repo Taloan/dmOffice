@@ -1,6 +1,7 @@
-import { Button, Input, Link, MessageBar, MessageBarBody, MessageBarTitle, ProgressBar, Switch, Text, tokens } from '@fluentui/react-components'
+import { Button, Input, Link, MessageBar, MessageBarBody, ProgressBar, Switch, Text, tokens } from '@fluentui/react-components'
 import { useEffect, useState } from 'react'
 import { api, featureOn, fmtSize } from '../api'
+import { fmtStamp } from '../shell/hooks'
 import { isSftp } from '../files/SftpFields' // [feature:sftptrust]
 import { ensureSftpTrust } from '../files/SftpTrust' // [feature:sftptrust]
 import { FormerTargets } from './FormerTargets'
@@ -290,8 +291,8 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
       {shows('target') && <FormerTargets purposes={['storage']} />}
       {tabbed && shows('overview') && mainBox}
       {shows('overview') && <>
-      <MessageBar intent="info" layout="multiline" icon={null}><MessageBarBody>
-        <MessageBarTitle>{t('Storage Extender – Mehr Platz für Dateien')}</MessageBarTitle>
+      <div className="dm-card dm-card-section">
+        <Text weight="semibold" className="dm-card-title">{t('Storage Extender – Mehr Platz für Dateien')}</Text>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
           {ext
             ? <div>{t('Mit dem Storage Extender erweitert dmOffice die interne Dateiablage um einen externen Speicherort, beispielsweise ein NAS, eine Storage Box oder einen Object Storage. Dateien werden dort verschlüsselt gespeichert. Insgesamt stehen der lokale Speicherpool und die Grenze des Storage Extender zur Verfügung.')}</div>
@@ -301,10 +302,10 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
               <div>{t('Ist der Storage Extender aktiviert, bestimmt sein Speicherplatz, wie viele Dateien insgesamt gespeichert werden können. Der lokale Speicherpool wird nicht hinzugerechnet. Der Storage Extender eignet sich daher vor allem, wenn er deutlich mehr Speicherplatz bietet als das lokale Speichervolumen.')}</div>
             </>}
         </div>
-      </MessageBarBody></MessageBar>
+      </div>
       </>}
-      {shows('target') && <>
-      {!tabbed && <AdminHeading>{t('Ziel')}</AdminHeading>}
+      {shows('target') && <div className="dm-card dm-card-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <AdminHeading card>{t('Ziel')}</AdminHeading>
       {/* [feature:adminclean] */}
       {tabbed && <TargetForm target={target} onTarget={x => { setTested(false); setTarget(x) }} v={f} onChange={set} hasSecret={st.hasSecret} hasWebDavPassword={st.hasWebDavPassword} kindLocked={away > 0} onTest={test} busy={busy} tested={tested} />}
       {tabbed && target === 's3' && st.hasSecret && <RibbonActions><RibbonButton icon={<Delete20Regular />} disabled={away > 0} label={t('Schlüssel löschen')} onClick={() => save(false, '')} /></RibbonActions>}
@@ -316,12 +317,12 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
       </div>}
       {!tabbed && tested && <MessageBar intent="success"><MessageBarBody>{t('Verbindung geprüft: dmOffice kann dort schreiben, lesen und löschen.')}</MessageBarBody></MessageBar>}
       {away > 0 && <Text size={200} style={muted}>{t('Art und Schlüssel lassen sich nicht ändern, solange Dateien nur im Storage Extender vollständig liegen. Beim Speichern neuer Verbindungsdaten prüft dmOffice, ob dort alle diese Dateien vorhanden sind. Fehlen Dateien, werden die neuen Verbindungsdaten nicht übernommen.')}</Text>}
-      </>}
+      </div>}
       {shows('overview') && <>
       {!tabbed && <AdminHeading>{t('Speicherplatz')}</AdminHeading>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
         {/* Lokaler Speicherpool */}
-        <div style={{ ...column, gridRow: cache ? 'span 5' : 'span 4' }}>
+        <div className="dm-card dm-card-own" style={{ ...column, gridRow: cache ? 'span 5' : 'span 4' }}>
           <Text weight="semibold" size={400}>{t('Lokaler Speicherpool')}</Text>
           {cache ? <Bar label={t('{used} von {limit} belegt', { used: fmtSize(used), limit: fmtSize(limit) })} whole={limit}
             parts={[{ bytes: used - clean, color: COLORS.files }, { bytes: clean, color: COLORS.clear }]} /> : null}
@@ -350,7 +351,7 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
             {cache && (cache.waiting ?? 0) > 0 ? ' · ' + t('Noch nicht verarbeitet: {size} (wird erst danach geräumt)', { size: fmtSize(cache.waiting ?? 0) }) : ''}</Text>
         </div>
         {/* Storage Extender */}
-        <div style={{ ...column, gridRow: cache ? 'span 5' : 'span 4' }}>
+        <div className="dm-card dm-card-own" style={{ ...column, gridRow: cache ? 'span 5' : 'span 4' }}>
           {/* Zustand in der Überschriftenzeile: ohne Balken haben beide Karten eine Zeile weniger */}
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 8 }}>
             <Text weight="semibold" size={400}>{t('Storage Extender')}</Text>
@@ -386,7 +387,7 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
       </div>
 
       {/* Insgesamt: gleich aufgebaut, mit Übernehmen darunter */}
-      <div style={{ ...column, display: 'flex', flexDirection: 'column', gap: 10, marginTop: 2 }}>
+      <div className="dm-card dm-card-own" style={{ ...column, display: 'flex', flexDirection: 'column', gap: 10, marginTop: 2 }}>
         <Text weight="semibold" size={400}>{t('Insgesamt')}</Text>
         {cache && capKnown && <Bar label={t('{used} von {limit} belegt', { used: fmtSize(allBytes), limit: fmtSize(limit + (cap ?? 0)) })} whole={limit + (cap ?? 0)} parts={[{ bytes: allBytes, color: COLORS.files }]} />}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
@@ -416,8 +417,11 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
         : comesBack ? <MessageBar intent="success" layout="multiline"><MessageBarBody>{t('Mit diesen Werten passen alle Dateien in den lokalen Speicherpool. dmOffice lädt die fehlenden Dateien automatisch nach.')}</MessageBarBody></MessageBar>
         : null)}
       </>}
-      {shows('usage') && <>
+      {shows('usage') && <div className="dm-card dm-card-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <AdminHeading card>{t('Belegung')}</AdminHeading>
       {s.lowSpace && <MessageBar intent="warning"><MessageBarBody>{t('Auf dem lokalen Speichervolumen ist nur noch der frei zu lassende Speicherplatz verfügbar, es sind {free} frei. Neue Dateien werden abgelehnt, solange sich der lokale Speicherpool nicht weiter bereinigen lässt.', { free: fmtSize(vol?.free ?? 0) })}</MessageBarBody></MessageBar>}
+
+      {tabbed && !st.mirror && <Text size={200} style={muted}>{t('Die Einstellung „Storage Extender verwenden“ ist deaktiviert.')}</Text>}
 
       {/* Stand des Abgleichs */}
       {st.mirror && <>
@@ -430,7 +434,7 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
           <ProgressBar thickness="medium" />
         </> : null}
         {s.pending > 0 && <Text size={200}>{t('{n} noch offen', { n: s.pending })}</Text>}
-        {s.lastRun && <Text size={200} style={muted}>{t('Zuletzt abgeglichen: {when} · Die Zahlen stammen vom letzten Abgleich.', { when: new Date(s.lastRun).toLocaleString(locale) })}</Text>}
+        {s.lastRun && <Text size={200} style={muted}>{t('Zuletzt abgeglichen: {when} · Die Zahlen stammen vom letzten Abgleich.', { when: fmtStamp(s.lastRun) })}</Text>}
         {s.restore && !s.restore.running && s.restore.finished && s.restore.missing > 0 && (
           <Text size={200}>{t('Zurückgeholt: {restored} von {missing}', { restored: s.restore.restored, missing: s.restore.missing })}
             {s.restore.notThere + s.restore.failed > 0 ? ' · ' + t('{n} waren auch dort nicht zu finden oder kaputt', { n: s.restore.notThere + s.restore.failed }) : ''}</Text>
@@ -439,7 +443,7 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
         {s.restore?.error && <MessageBar intent="warning"><MessageBarBody>{s.restore.error}</MessageBarBody></MessageBar>}
       </>}
 
-      {s.otherServer && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Am selben Ort speichert noch ein anderer dmOffice-Server (zuletzt {when}). Solange löscht dmOffice dort nichts. Jeder Server braucht einen eigenen Ordner.', { when: new Date(s.otherServer).toLocaleString() })}{!tabbed && <div style={{ marginTop: 6 }}><Button size="small" onClick={forgetOther}>{t('Das war dieser Server vor einem Umzug')}</Button></div>}</MessageBarBody></MessageBar>}
+      {s.otherServer && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Am selben Ort speichert noch ein anderer dmOffice-Server (zuletzt {when}). Solange löscht dmOffice dort nichts. Jeder Server braucht einen eigenen Ordner.', { when: fmtStamp(s.otherServer) })}{!tabbed && <div style={{ marginTop: 6 }}><Button size="small" onClick={forgetOther}>{t('Das war dieser Server vor einem Umzug')}</Button></div>}</MessageBarBody></MessageBar>}
       {/* [feature:adminclean] */}
       {tabbed && s.otherServer && <RibbonActions><RibbonButton icon={<ArrowSync20Regular />} label={t('Das war dieser Server vor einem Umzug')} onClick={forgetOther} /></RibbonActions>}
       {/* [/feature:adminclean] */}
@@ -450,7 +454,7 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
       {st.mirror && <Text size={200} style={muted}>{away > 0
         ? t('Einige Dateien liegen nur im Storage Extender. Er lässt sich erst ausschalten, wenn alle Dateien auch im lokalen Speicherpool liegen. Bei genügend Speicherplatz lädt dmOffice sie automatisch nach.')
         : t('Alle Dateien liegen auch im lokalen Speicherpool.')}</Text>}
-      </>}
+      </div>}
     </div>
   )
 }

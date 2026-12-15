@@ -32,9 +32,11 @@ interface Props {
   folders: Record<string, Folder[]>
   /** Inhalt einer aufgeklappten Mail (Lesebereich ohne eigene Bildlaufleiste) */
   render: (m: MailItem) => ReactNode
+  /** Rechtsklick auf die Zeile einer Mail: Menü zum Absender */
+  onSender?: (e: React.MouseEvent, m: MailItem) => void
 }
 
-export function ConversationPane({ head, items, folders, render }: Props) {
+export function ConversationPane({ head, items, folders, render, onSender }: Props) {
   const s = useStyles()
   // Aufgeklappt: die gewählte, die neueste und die ungelesenen
   const [open, setOpen] = useState<Set<number>>(new Set())
@@ -54,7 +56,8 @@ export function ConversationPane({ head, items, folders, render }: Props) {
         const who = addrText(m.from) || m.from?.address || '?'
         return (
           <div key={m.id} className={mergeClasses(s.card, m.id === head.id && s.current)}>
-            <button type="button" className={s.bar} aria-expanded={isOpen} onClick={() => toggle(m.id)}>
+            <button type="button" className={s.bar} aria-expanded={isOpen} onClick={() => toggle(m.id)}
+              onContextMenu={onSender && m.from?.address ? e => onSender(e, m) : undefined}>
               {isOpen ? <ChevronDown16Regular /> : <ChevronRight16Regular />}
               <Avatar name={who} size={24} color="colorful" />
               <span className={mergeClasses(s.who, !m.seen && s.unread)}>{who}</span>

@@ -1,4 +1,5 @@
 import { askConfirm } from './shell/context'
+import { fmtStamp } from './shell/hooks'
 import {
   Button, Field, FluentProvider, Input, MessageBar, MessageBarActions, MessageBarBody, Spinner, Textarea, Title2, Text, makeStyles, mergeClasses, tokens,
   Toaster, useId, useToastController, Toast, ToastTitle, ToastBody, Link as FluentLink,
@@ -18,6 +19,7 @@ import { useIsMobile } from './shell/mobile'
 import { UpdateGate, UpdateState } from './admin/UpdatePanel'
 import { e2eForget } from './e2e'
 import { UndoHost, pushUndo, undoAllOn } from './shell/undo'
+import { PageMenu } from './shell/PageMenu'
 import { processHandle } from './linkhandler'
 import { isSftp } from './files/SftpFields' // [feature:sftptrust]
 import { ensureSftpTrust } from './files/SftpTrust' // [feature:sftptrust]
@@ -60,6 +62,7 @@ export function App() {
   const th = featureOn('darkswap') ? themesFor(currentPrefs.accent, !!currentPrefs.darkSwap, currentPrefs.darkLight) : themesFor(currentPrefs.accent)
   setActiveThemes(th)
   useEffect(() => applyBrand(currentPrefs.accent), [currentPrefs.accent])
+  useEffect(() => { document.documentElement.classList.toggle('dm-dark', dark) }, [dark]) // [feature:realtabs]
   return (
     <FluentProvider theme={dark ? th.dark : th.light} style={{ height: '100%' }}>
       <Root />
@@ -79,6 +82,9 @@ function Root() {
     api.get<{ setupNeeded: boolean; loggedIn: boolean; user: Me | null; demo?: { login: string; password: string } | null; featuresOff?: string[]; oidc?: string | null; oidcOnly?: boolean; publicUrl?: string | null }>('/api/auth/state')
       .then(s => {
         demoMode.on = !!s.demo; features.off = new Set(s.featuresOff ?? []); server.publicUrl = s.publicUrl ?? null
+        document.documentElement.classList.toggle('dm-realtabs', featureOn('realtabs')) // [feature:realtabs]
+        document.documentElement.classList.toggle('dm-dialogdepth', featureOn('dialogdepth')) // [feature:dialogdepth]
+    document.documentElement.classList.toggle('dm-boxdepth', featureOn('boxdepth')) // [feature:boxdepth]
         setState(s)
       }).catch(() => setState({ setupNeeded: false, loggedIn: false, user: null }))
   }, [])
@@ -155,6 +161,7 @@ function Root() {
       {/* Höchstens vier Meldungen übereinander; weitere warten, bis eine verschwindet */}
       <Toaster toasterId={toasterId} position="bottom-end" limit={4} />
       <UpdateBar />
+      <PageMenu notify={notify} />
       {/* Schild mittig in der Titelleiste - ein eigener Streifen machte die Seite höher als das Fenster */}
       {state.demo && state.loggedIn && <div style={{ position: 'fixed', top: 6, left: '50%', transform: 'translateX(-50%)', zIndex: 1000, pointerEvents: 'none', maxWidth: '60vw',
         whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: tokens.fontSizeBase100, padding: '1px 10px', borderRadius: 999,
@@ -187,12 +194,14 @@ function Center({ children }: { children: React.ReactNode }) {
   return <div className={s.center}>{children}</div>
 }
 
+const brandName = 'dmOffice'
+
 function Logo() {
   const s = useStyles()
   return (
     <div className={s.logo}>
       <img src={brandLogo(currentPrefs.accent)} width={36} height={36} alt="" />
-      <Title2>dmOffice</Title2>
+      <Title2>{brandName}</Title2>
     </div>
   )
 }
@@ -312,6 +321,7 @@ function Setup({ onDone, needCode }: { onDone: () => void; needCode?: boolean })
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [restore, setRestore] = useState(false)
+  const codeFromHome = false
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -324,19 +334,19 @@ function Setup({ onDone, needCode }: { onDone: () => void; needCode?: boolean })
     }
   }
 
-  if (restore) return <RestoreFromS3 needCode={needCode} onBack={() => setRestore(false)} />
+  if (restore) return <RestoreFromS3 needCode={needCode} presetCode={codeFromHome ? code : undefined} onBack={() => setRestore(false)} />
   return (
     <Center>
       <form className={s.card} onSubmit={submit}>
         <Logo />
         <Text>{t('Erster Start: Lege das Verwaltungskonto an. Weitere Benutzer kommen danach unter Verwaltung dazu.')}</Text>
-        {needCode && (
+        {needCode && !codeFromHome && (
           <Field label={t('Einrichtungscode')} hint={t('Steht im Server-Protokoll (docker logs).')}>
             <Input value={code} onChange={(_, d) => setCode(d.value)} autoFocus />
           </Field>
         )}
         <Field label={t('Anmeldename')} hint={t('a–z, 0–9, Punkt, Bindestrich')}>
-          <Input value={login} onChange={(_, d) => setLogin(d.value)} autoFocus={!needCode} />
+          <Input value={login} onChange={(_, d) => setLogin(d.value)} autoFocus={!needCode || codeFromHome} />
         </Field>
         <Field label={t('Anzeigename')}><Input value={displayName} onChange={(_, d) => setDisplayName(d.value)} /></Field>
         <Field label={t('Passwort')} hint={t('mindestens 8 Zeichen')}><Input type="password" value={password} onChange={(_, d) => setPassword(d.value)} /></Field>
@@ -354,9 +364,9 @@ function Setup({ onDone, needCode }: { onDone: () => void; needCode?: boolean })
  * Ersteinrichtung: alles aus einer S3-Sicherung zurueckholen. Braucht denselben Hauptschluessel (DMOFFICE_MASTER_KEY)
  * wie das alte System. Danach startet der Server neu und holt die Dateiinhalte im Hintergrund.
  */
-function RestoreFromS3({ needCode, onBack }: { needCode?: boolean; onBack: () => void }) {
+function RestoreFromS3({ needCode, presetCode, onBack }: { needCode?: boolean; presetCode?: string; onBack: () => void }) {
   const s = useStyles()
-  const [f, setF] = useState({ code: '', target: 's3', endpoint: '', region: '', bucket: '', prefix: 'dmoffice', accessKey: '', secretKey: '', webDavUrl: '', webDavUser: '', webDavPassword: '', folder: '' })
+  const [f, setF] = useState({ code: presetCode ?? '', target: 's3', endpoint: '', region: '', bucket: '', prefix: 'dmoffice', accessKey: '', secretKey: '', webDavUrl: '', webDavUser: '', webDavPassword: '', folder: '' })
   const [stands, setStands] = useState<{ name: string; created: string; bytes: number }[] | null>(null)
   const [pick, setPick] = useState('')
   const [busy, setBusy] = useState(false)
@@ -416,7 +426,7 @@ function RestoreFromS3({ needCode, onBack }: { needCode?: boolean; onBack: () =>
         <Logo />
         <Text weight="semibold">{t('Aus dem Core-Backup wiederherstellen')}</Text>
         <Text size={200}>{t('Nur mit demselben DMOFFICE_MASTER_KEY wie auf dem alten Server. Die Dateien holt dmOffice danach selbst.')}</Text>
-        {needCode && <Field label={t('Einrichtungscode')} hint={t('Steht im Server-Protokoll (docker logs).')}><Input value={f.code} onChange={set('code')} autoFocus /></Field>}
+        {needCode && !presetCode && <Field label={t('Einrichtungscode')} hint={t('Steht im Server-Protokoll (docker logs).')}><Input value={f.code} onChange={set('code')} autoFocus /></Field>}
         <Field label={t('Wiederherstellungsschlüssel (optional)')}>
           <Textarea value={profile} onChange={(_, d) => { setProfile(d.value); setFilled(false) }} rows={2} style={{ fontFamily: 'Consolas, monospace' }} />
         </Field>
@@ -457,7 +467,7 @@ function RestoreFromS3({ needCode, onBack }: { needCode?: boolean; onBack: () =>
         {stands && (stands.length === 0 ? <Text>{t('Dort liegt kein Core-Backup.')}</Text> : (
           <Field label={t('backup|Stand')}>
             <Select value={pick} onChange={(_, d) => setPick(d.value)}>
-              {stands.map(x => <option key={x.name} value={x.name}>{new Date(x.created).toLocaleString()} · {fmtSize(x.bytes)}</option>)}
+              {stands.map(x => <option key={x.name} value={x.name}>{fmtStamp(x.created)} · {fmtSize(x.bytes)}</option>)}
             </Select>
           </Field>
         ))}

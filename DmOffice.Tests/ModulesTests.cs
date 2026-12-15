@@ -27,23 +27,23 @@ public class ModulesTests : IClassFixture<ChatFixture>
             Features.Set([]);
             config.Update(s => s.ModulesOff = []);
             // [feature:journal]
-            Assert.NotEqual(HttpStatusCode.NotFound, (await c.GetAsync("/api/journal/journals")).StatusCode);
+            Assert.NotEqual(HttpStatusCode.NotFound, (await c.GetAsync("/api/dms/inbox-count")).StatusCode);
             // [feature:journal:else]
             // Assert.NotEqual(HttpStatusCode.NotFound, (await c.GetAsync("/api/audio/tracks")).StatusCode);
             // [/feature:journal]
 
             // Ausschalten über die Verwaltung
             // [feature:journal]
-            var put = await c.PutAsJsonAsync("/api/admin/modules", new { id = "journal", on = false });
+            var put = await c.PutAsJsonAsync("/api/admin/modules", new { id = "dms", on = false });
             // [feature:journal:else]
             // var put = await c.PutAsJsonAsync("/api/admin/modules", new { id = "audio", on = false });
             // [/feature:journal]
             Assert.Equal(HttpStatusCode.OK, put.StatusCode);
             // [feature:journal]
-            Assert.False(Features.On(Features.Journal));
-            Assert.Equal(new[] { "journal" }, config.Current.ModulesOff);
-            Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/journal/journals")).StatusCode);
-            Assert.Contains("journal", JsonDocument.Parse(await c.GetStringAsync("/api/auth/state")).RootElement.GetProperty("featuresOff").EnumerateArray().Select(x => x.GetString()));
+            Assert.False(Features.On(Features.Dms));
+            Assert.Equal(new[] { "dms" }, config.Current.ModulesOff);
+            Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/dms/inbox-count")).StatusCode);
+            Assert.Contains("dms", JsonDocument.Parse(await c.GetStringAsync("/api/auth/state")).RootElement.GetProperty("featuresOff").EnumerateArray().Select(x => x.GetString()));
             // [feature:journal:else]
             // Assert.False(Features.On(Features.Audio));
             // Assert.Equal(new[] { "audio" }, config.Current.ModulesOff);
@@ -52,20 +52,24 @@ public class ModulesTests : IClassFixture<ChatFixture>
             // [/feature:journal]
             var list = await c.GetFromJsonAsync<JsonElement>("/api/admin/modules");
             // [feature:journal]
-            var journal = list.EnumerateArray().Single(m => m.GetProperty("id").GetString() == "journal");
-            Assert.False(journal.GetProperty("on").GetBoolean());
-            Assert.True(journal.GetProperty("released").GetBoolean());
+            var dms = list.EnumerateArray().Single(m => m.GetProperty("id").GetString() == "dms");
+            Assert.False(dms.GetProperty("on").GetBoolean());
+            Assert.True(dms.GetProperty("released").GetBoolean());
             // [feature:journal:else]
             // var audio = list.EnumerateArray().Single(m => m.GetProperty("id").GetString() == "audio");
             // Assert.False(audio.GetProperty("on").GetBoolean());
             // Assert.True(audio.GetProperty("released").GetBoolean());
             // [/feature:journal]
-            Assert.Equal(Features.Modules.Length, list.GetArrayLength());
+            // [feature:modgroups]
+            Assert.Equal(Features.Modules.Count(Features.Switchable), list.GetArrayLength());
+            // [feature:modgroups:else]
+            // Assert.Equal(Features.Modules.Length, list.GetArrayLength());
+            // [/feature:modgroups]
 
             // Nur die Verwaltung schaltet
             // [feature:journal]
-            Assert.NotEqual(HttpStatusCode.OK, (await _fx.As("cleo").PutAsJsonAsync("/api/admin/modules", new { id = "journal", on = true })).StatusCode);
-            Assert.False(Features.On(Features.Journal));
+            Assert.NotEqual(HttpStatusCode.OK, (await _fx.As("cleo").PutAsJsonAsync("/api/admin/modules", new { id = "dms", on = true })).StatusCode);
+            Assert.False(Features.On(Features.Dms));
             // [feature:journal:else]
             // Assert.NotEqual(HttpStatusCode.OK, (await _fx.As("cleo").PutAsJsonAsync("/api/admin/modules", new { id = "audio", on = true })).StatusCode);
             // Assert.False(Features.On(Features.Audio));
@@ -77,10 +81,10 @@ public class ModulesTests : IClassFixture<ChatFixture>
 
             // Wieder an
             // [feature:journal]
-            Assert.Equal(HttpStatusCode.OK, (await c.PutAsJsonAsync("/api/admin/modules", new { id = "journal", on = true })).StatusCode);
-            Assert.True(Features.On(Features.Journal));
-            Assert.NotEqual(HttpStatusCode.NotFound, (await c.GetAsync("/api/journal/journals")).StatusCode);
-            Assert.DoesNotContain("journal", await c.GetStringAsync("/api/auth/state"));
+            Assert.Equal(HttpStatusCode.OK, (await c.PutAsJsonAsync("/api/admin/modules", new { id = "dms", on = true })).StatusCode);
+            Assert.True(Features.On(Features.Dms));
+            Assert.NotEqual(HttpStatusCode.NotFound, (await c.GetAsync("/api/dms/inbox-count")).StatusCode);
+            Assert.DoesNotContain("dms", JsonDocument.Parse(await c.GetStringAsync("/api/auth/state")).RootElement.GetProperty("featuresOff").EnumerateArray().Select(x => x.GetString()));
             // [feature:journal:else]
             // Assert.Equal(HttpStatusCode.OK, (await c.PutAsJsonAsync("/api/admin/modules", new { id = "audio", on = true })).StatusCode);
             // Assert.True(Features.On(Features.Audio));

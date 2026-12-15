@@ -20,6 +20,9 @@ import { CatchallSection, isCatchallFolder, useCatchall } from './CatchallFolder
 import { mailAccountType } from './dragTypes'
 import { warm } from './preload'
 import { askConfirm, askText } from '../shell/context'
+import { ToggleButton } from '@fluentui/react-components' // [feature:mailfavgroup]
+import { TextBulletListLtr16Regular, TextBulletListTree16Regular } from '@fluentui/react-icons' // [feature:mailfavgroup]
+import { COLLECTIVE, favAccountCount, favoriteGroups, moveGroup, neighborInGroup } from './favGroups' // [feature:mailfavgroup]
 
 const useStyles = makeStyles({
   root: { flex: 1, overflowY: 'auto', padding: '8px 6px' },
@@ -45,6 +48,13 @@ const useStyles = makeStyles({
   icon: { color: tokens.colorNeutralForeground2, display: 'inline-flex' },
   head: { fontWeight: 600, color: tokens.colorNeutralForeground2 },
   swatches: { display: 'grid', gridTemplateColumns: 'repeat(5, 24px)', gap: '6px', padding: '8px' },
+  // Favoriten nach Postfach (Kennung mailfavgroup): Zwischenkopf je Postfach, ziehbar
+  groupHead: {
+    display: 'flex', alignItems: 'center', height: '24px', paddingLeft: '8px', paddingRight: '8px', fontSize: '12px', fontWeight: 600,
+    color: tokens.colorNeutralForeground3, cursor: 'grab', userSelect: 'none', borderRadius: tokens.borderRadiusMedium,
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  },
+  groupToggle: { minWidth: '24px', height: '22px', padding: 0 },
   swatch: { width: '24px', height: '24px', borderRadius: '50%', border: `1px solid ${tokens.colorNeutralStroke1}`, cursor: 'pointer', padding: 0 },
 })
 
@@ -270,15 +280,22 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
     update({ favorites: list })
   }
   const shiftFavorite = (k: string, by: -1 | 1) => {
+    // Nach Postfach: nur innerhalb der eigenen Gruppe; die gemeinsame Liste ändert sich entsprechend
+    if (grouped) { const n = neighborInGroup(favVisible, k, by); if (n) placeFavorite(k, n, by > 0); return } // [feature:mailfavgroup]
     const i = favorites.indexOf(k), j = i + by
     if (i < 0 || j < 0 || j >= favorites.length) return
     const list = [...favorites];
     [list[i], list[j]] = [list[j], list[i]]
     update({ favorites: list })
   }
+  const canShift = (k: string, by: -1 | 1) => {
+    if (grouped) return neighborInGroup(favVisible, k, by) !== null // [feature:mailfavgroup]
+    const i = favorites.indexOf(k)
+    return by < 0 ? i > 0 : i >= 0 && i < favorites.length - 1
+  }
 
   // Gezogener Ordner - waehrend des Ziehens gibt der Browser die Daten nicht heraus, nur beim Ablegen
-  const dragged = useRef<{ account: string; path: string; fav: boolean } | null>(null)
+  const dragged = useRef<{ account: string; path: string; fav: boolean; group?: boolean } | null>(null)
   const [insert, setInsert] = useState<{ rowKey: string; after: boolean } | null>(null)
 
   const openInTab = (account: string, f: Folder) =>
@@ -315,7 +332,8 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
           const d = dragged.current
           if (d && e.dataTransfer.types.includes('application/x-dmoffice-folder')) {
             // Umsortieren: nur Favorit zu Favorit, oder Ordner zu Geschwisterordner; Standardordner bleiben fest
-            const ok = d.fav ? !!opts.fav
+            // Nach Postfach gruppiert: Favoriten nur innerhalb ihres Postfachs
+            const ok = d.fav ? !!opts.fav && (!grouped || d.account === account)
               : !opts.fav && !f.special && d.account === account && siblingsOf(account, d.path).some(n => n.folder.path === f.path)
             if (!ok) return
             e.preventDefault()
@@ -354,7 +372,7 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
         <span className={s.icon} style={color ? { color } : undefined}><FolderIcon special={f.special} /></span>
         <span className={s.name}>
           {folderLabel(f)}
-          {opts.fav && accounts.length > 1 && <span className={s.sub}>{accounts.find(a => a.id === account)?.name}</span>}
+          {opts.fav && accounts.length > 1 && !grouped && <span className={s.sub}>{accounts.find(a => a.id === account)?.name}</span>}
         </span>
         {counter(account, f)}
       </div>
@@ -375,6 +393,19 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
   const uniFav = featureOn('unifiedfav')
   const unifiedUnread = inboxes.reduce((n, f) => n + (f.unread || 0), 0)
   const unifiedActive = selection?.folder === UNIFIED
+  // Sichtbare Favoriten in der gemeinsamen Reihenfolge (Ordner, die es nicht mehr gibt, fallen weg)
+  const favVisible = favorites.filter(k => {
+    if (k === UNIFIED_FAV) return uniFav && unifiedShown
+    const [account, ...rest] = k.split('|')
+    return !!folders[account]?.some(x => x.path === rest.join('|'))
+  })
+  // [feature:mailfavgroup]
+  // Umschalten Liste / Nach Postfach immer, sobald ein Postfach-Favorit da ist (auch bei nur einem Postfach)
+  const favGroupable = featureOn('mailfavgroup') && favAccountCount(favVisible) > 0
+  const grouped = favGroupable && prefs.favGroup === 'account'
+  // [feature:mailfavgroup:else]
+  // const grouped = false
+  // [/feature:mailfavgroup]
   // Bündig mit den Überschriften (Favoriten, Konten): das Symbol steht dort, wo bei ihnen der Pfeil steht
   // Als Favorit (Kennung „unifiedfav“): eine Zeile unter den Favoriten, wie ein Ordner einzurücken, umzusortieren und zu entfernen
   const unifiedEl = (fav: boolean) => {
@@ -391,7 +422,7 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
         onDragEnd={fav ? () => { dragged.current = null; setInsert(null) } : undefined}
         onDragOver={fav ? e => {
           const d = dragged.current
-          if (!d?.fav || !e.dataTransfer.types.includes('application/x-dmoffice-folder')) return
+          if (!d?.fav || (grouped && d.account !== '*') || !e.dataTransfer.types.includes('application/x-dmoffice-folder')) return
           e.preventDefault()
           const r = e.currentTarget.getBoundingClientRect()
           setInsert({ rowKey, after: e.clientY > r.top + r.height / 2 })
@@ -414,15 +445,60 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
     return fav ? el : <div className="dm-fsec" style={{ marginBottom: 10 }}>{el}</div>
   }
 
-  const favoriteRows = favorites.map(k => {
-    if (k === UNIFIED_FAV) return uniFav && unifiedShown ? unifiedEl(true) : null
+  const favRow = (k: string) => {
+    if (k === UNIFIED_FAV) return unifiedEl(true)
     const [account, ...rest] = k.split('|')
     const f = folders[account]?.find(x => x.path === rest.join('|'))
     return f ? row(account, f, 0, { fav: true }) : null
-  }).filter(Boolean)
+  }
+  let favoriteRows: ReactNode = favVisible.map(favRow)
+  // [feature:mailfavgroup]
+  // Nach Postfach: Sammel-Favoriten oben ohne Kopf, dann je Postfach ein Kopf und seine Favoriten.
+  // Köpfe lassen sich ziehen; die Reihenfolge der Postfächer steht in favGroupOrder.
+  if (grouped) {
+    const groups = favoriteGroups(favVisible, prefs.favGroupOrder)
+    const order = groups.map(g => g.account).filter(a => a !== COLLECTIVE)
+    favoriteRows = groups.map(g => {
+      if (g.account === COLLECTIVE) return g.keys.map(favRow)
+      const a = accounts.find(x => x.id === g.account)
+      const blockKey = 'favgroup:' + g.account
+      return (
+        <div key={blockKey}
+          className={mergeClasses(insert?.rowKey === blockKey && (insert.after ? s.lineAfter : s.lineBefore))}
+          onDragOver={e => {
+            const d = dragged.current
+            if (!d?.group || d.account === g.account) return
+            e.preventDefault()
+            const r = e.currentTarget.getBoundingClientRect()
+            setInsert({ rowKey: blockKey, after: e.clientY > r.top + r.height / 2 })
+          }}
+          onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setInsert(x => (x?.rowKey === blockKey ? null : x)) }}
+          onDrop={e => {
+            const d = dragged.current
+            if (!d?.group) return
+            e.preventDefault()
+            if (d.account !== g.account) update({ favGroupOrder: moveGroup(order, d.account, g.account, insert?.rowKey === blockKey && insert.after) })
+            dragged.current = null
+            setInsert(null)
+          }}>
+          <div className={mergeClasses('dm-fgroup', s.groupHead)} title={a?.email} draggable
+            onDragStart={e => {
+              dragged.current = { account: g.account, path: '', fav: false, group: true }
+              e.dataTransfer.setData('application/x-dmoffice-favgroup', g.account)
+              e.dataTransfer.effectAllowed = 'move'
+            }}
+            onDragEnd={() => { dragged.current = null; setInsert(null) }}>
+            {a?.name || a?.email || g.account}
+          </div>
+          {g.keys.map(favRow)}
+        </div>
+      )
+    })
+  }
+  // [/feature:mailfavgroup]
 
   const pinFav = prefs.pinFavorites ?? true
-  const favShown = (prefs.showFavorites ?? true) && favoriteRows.length > 0
+  const favShown = (prefs.showFavorites ?? true) && favVisible.length > 0
   const unifiedInFav = favShown && favorites.includes(UNIFIED_FAV) && uniFav
   const cornerAt: 'fav' | 'unified' | 'account' | 'none' = !corner ? 'none' : pinFav && favShown ? 'fav' : unifiedShown && !unifiedInFav ? 'unified' : accounts.length ? 'account' : 'none'
   const cornerSlot = <span onClick={e => e.stopPropagation()} style={{ display: 'flex', marginLeft: 'auto' }}>{corner}</span>
@@ -431,6 +507,20 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
       <div className={mergeClasses('dm-fhead', s.account)} onClick={() => toggle('favorites')}>
         {closed.favorites ? <ChevronRight16Regular /> : <ChevronDown16Regular />}
         <Text weight="semibold" style={{ flex: 1 }}>{t('Favoriten')}</Text>
+        {/* [feature:mailfavgroup] */}
+        {favGroupable && (
+          <span style={{ display: 'flex', gap: 2 }} onClick={e => e.stopPropagation()}>
+            <Tooltip content={t('Liste')} relationship="label">
+              <ToggleButton className={s.groupToggle} size="small" appearance="subtle" checked={!grouped}
+                icon={<TextBulletListLtr16Regular />} onClick={() => update({ favGroup: 'list' })} />
+            </Tooltip>
+            <Tooltip content={t('Nach Postfach')} relationship="label">
+              <ToggleButton className={s.groupToggle} size="small" appearance="subtle" checked={grouped}
+                icon={<TextBulletListTree16Regular />} onClick={() => update({ favGroup: 'account' })} />
+            </Tooltip>
+          </span>
+        )}
+        {/* [/feature:mailfavgroup] */}
         {cornerAt === 'fav' && cornerSlot}
       </div>
       {!closed.favorites && favoriteRows}
@@ -482,8 +572,8 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
                 {favorites.includes(UNIFIED_FAV) ? t('Aus Favoriten entfernen') : t('Zu Favoriten hinzufügen')}
               </MenuItem>
               {uniMenu.fav && <MenuDivider />}
-              {uniMenu.fav && <MenuItem icon={<ArrowUp20Regular />} disabled={favorites.indexOf(UNIFIED_FAV) <= 0} onClick={() => shiftFavorite(UNIFIED_FAV, -1)}>{t('In Favoriten nach oben')}</MenuItem>}
-              {uniMenu.fav && <MenuItem icon={<ArrowDown20Regular />} disabled={favorites.indexOf(UNIFIED_FAV) >= favorites.length - 1} onClick={() => shiftFavorite(UNIFIED_FAV, 1)}>{t('In Favoriten nach unten')}</MenuItem>}
+              {uniMenu.fav && <MenuItem icon={<ArrowUp20Regular />} disabled={!canShift(UNIFIED_FAV, -1)} onClick={() => shiftFavorite(UNIFIED_FAV, -1)}>{t('In Favoriten nach oben')}</MenuItem>}
+              {uniMenu.fav && <MenuItem icon={<ArrowDown20Regular />} disabled={!canShift(UNIFIED_FAV, 1)} onClick={() => shiftFavorite(UNIFIED_FAV, 1)}>{t('In Favoriten nach unten')}</MenuItem>}
             </MenuList>
           </MenuPopover>
         </Menu>
@@ -542,8 +632,8 @@ export function FolderPane({ accounts, folders, selection, status, onSelect, onD
                   {mf.special === 'inbox' && !virtual &&
                     <MenuItem icon={<ArrowSync20Regular />} onClick={() => { reclassify(menu.account, mf); setMenu(null) }}>{t('Posteingang neu einordnen')}</MenuItem>}
                   <MenuDivider />
-                  {menu.fav && <MenuItem icon={<ArrowUp20Regular />} disabled={favorites.indexOf(mk) <= 0} onClick={() => shiftFavorite(mk, -1)}>{t('In Favoriten nach oben')}</MenuItem>}
-                  {menu.fav && <MenuItem icon={<ArrowDown20Regular />} disabled={favorites.indexOf(mk) >= favorites.length - 1} onClick={() => shiftFavorite(mk, 1)}>{t('In Favoriten nach unten')}</MenuItem>}
+                  {menu.fav && <MenuItem icon={<ArrowUp20Regular />} disabled={!canShift(mk, -1)} onClick={() => shiftFavorite(mk, -1)}>{t('In Favoriten nach oben')}</MenuItem>}
+                  {menu.fav && <MenuItem icon={<ArrowDown20Regular />} disabled={!canShift(mk, 1)} onClick={() => shiftFavorite(mk, 1)}>{t('In Favoriten nach unten')}</MenuItem>}
                   <MenuItem icon={<ArrowUp20Regular />} disabled={!!mf.special} onClick={() => shift(menu.account, mf, -1)}>{t('In Liste nach oben verschieben')}</MenuItem>
                   <MenuItem icon={<ArrowDown20Regular />} disabled={!!mf.special} onClick={() => shift(menu.account, mf, 1)}>{t('In Liste nach unten verschieben')}</MenuItem>
                   <MenuDivider />

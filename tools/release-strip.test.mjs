@@ -56,3 +56,9 @@ test('Fehler: nicht geschlossen, falsches Ende, else nicht auskommentiert', () =
 test('Zeilenende CRLF bleibt erhalten', () => {
   assert.equal(stripText('a\r\n// [feature:x]\r\nb\r\n// [/feature:x]\r\nc', S('x')).text, 'a\r\nc')
 })
+
+test('einzeiliger Marker: Beschreibung darüber fällt mit weg', () => {
+  const src = '/// <summary>a</summary>\nA;\n/// <summary>b</summary>\n/// mehr\nB; // [feature:x]\nC;'
+  assert.equal(stripText(src, S('x')).text, '/// <summary>a</summary>\nA;\nC;')
+  assert.equal(stripText(src, S()).text, src)
+})

@@ -1,11 +1,12 @@
 import { Button, Link, MessageBar, MessageBarActions, MessageBarBody, Tooltip } from '@fluentui/react-components'
 import { LockClosed20Regular, LockOpen20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
-import { api, Message } from '../api'
+import { api, featureOn, Message } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { copyText } from '../shell/browser'
 import { askConfirm } from '../shell/context'
+import { KnownKey, PgpKeyDialog } from './PgpKeys'
 
 // OpenPGP (Mail/OpenPgp*.cs, docs/openpgp-konzept.md): Signatur in der Lese-Ansicht, Signieren beim Verfassen
 
@@ -93,6 +94,7 @@ export function PgpBar({ message, className }: { message: Message; className?: s
 export function PgpBarView({ message, state, className }: { message: Message; state: PgpState; className?: string }) {
   const { fail, notify } = useApp()
   const { sig, keyAdded, load } = state
+  const [shown, setShown] = useState<KnownKey | null>(null)
   if (!sig) return keyAdded ? (
     <MessageBar intent="info" className={className} layout="singleline">
       <MessageBarBody>{t('Der OpenPGP-Schlüssel des Absenders wurde gespeichert (noch nicht bestätigt).')}</MessageBarBody>
@@ -100,8 +102,16 @@ export function PgpBarView({ message, state, className }: { message: Message; st
   ) : null
 
   const { intent, text } = bar(sig, message.from?.address)
+  /** Schlüssel mit allen Angaben zeigen (Kennung contactkeys); false: nicht gefunden */
+  const show = async () => {
+    if (!featureOn('contactkeys')) return false
+    const k = await api.get<KnownKey[]>('/api/mail/pgp/keys').then(l => l.find(x => x.fingerprint.toUpperCase() === sig.fingerprint?.toUpperCase())).catch(() => undefined)
+    if (k) setShown(k)
+    return !!k
+  }
   const confirm = async () => {
     if (!sig.fingerprint) return
+    if (await show()) return
     if (!await askConfirm(t('Schlüssel bestätigen'), t('Vergleiche den Fingerabdruck mit dem Absender: {fp}. Stimmt er überein?', { fp: fingerprintText(sig.fingerprint) }), t('Stimmt überein'))) return
     try { await api.post(`/api/mail/pgp/keys/${sig.fingerprint}/confirm`); await load() } catch (e) { fail(e) }
   }
@@ -114,8 +124,9 @@ export function PgpBarView({ message, state, className }: { message: Message; st
         {text}
         {sig.partial && <> {t('Nur ein Teil der Mail ist signiert.')}</>}
         {sig.fingerprint && <> <Tooltip content={t('Fingerabdruck: {fp}', { fp: fingerprintText(sig.fingerprint) })} relationship="description">
-          <Link inline onClick={async () => { if (await copyText(sig.fingerprint!)) notify(t('Fingerabdruck kopiert')) }}>{t('Fingerabdruck')}</Link>
+          <Link inline onClick={async () => { if (await show()) return; if (await copyText(sig.fingerprint!)) notify(t('Fingerabdruck kopiert')) }}>{t('Fingerabdruck')}</Link>
         </Tooltip></>}
+        {shown && <PgpKeyDialog k={shown} onClose={() => setShown(null)} onChanged={() => { load().catch(fail) }} />}
       </MessageBarBody>
       {(sig.state === 'unconfirmed' || (sig.state === 'unknown' && !sig.wkdTried)) && (
         <MessageBarActions>

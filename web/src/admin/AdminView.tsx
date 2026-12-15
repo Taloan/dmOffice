@@ -8,12 +8,12 @@ import { RibbonActions, RibbonButton, RibbonDivider, RibbonHeader, RibbonSlot, u
 import { pressable, useNavStyles } from '../shell/nav'
 import { SidePane, useIsMobile } from '../shell/mobile'
 import { Fragment, useEffect, useState, useRef } from 'react'
-import { useOnce } from '../shell/hooks'
+import { useOnce, fmtIsoDay } from '../shell/hooks'
 import { api, featureOn, fmtSize } from '../api'
 import { useApp } from '../App'
 import { SetupHints } from './SetupHints'
-import { t, lang, locale, tError } from '../i18n'
-import { AdminHeading } from './AdminHeading'
+import { t, lang, tError } from '../i18n'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { AdminCol, AdminTable, pickCol } from './AdminTable'
 import { forgetOffice } from '../files/Office'
 import { daysText, mbText } from '../settings/FilesSettings'
@@ -27,6 +27,7 @@ import { OidcAdmin } from './OidcAdmin'
 import { OidcUserDialog } from './OidcUserDialog'
 import { SecurityAdmin } from './SecurityAdmin'
 import { PublicUrlAdmin } from './PublicUrlAdmin' // [feature:publicurl]
+import { HouseholdAdmin } from './HouseholdAdmin' // [feature:hhaiadmin]
 import { EmergencyAdmin } from './EmergencyAdmin'
 import { StorageAdmin } from './StorageAdmin'
 import { BackupStrategy } from './BackupStrategy'
@@ -45,7 +46,12 @@ import { ArrowDownload20Regular, PlugConnected20Regular, Power20Regular, Save20R
 import { ADMIN_FORM_WIDTH, AdminPageHead, AdminPartCtx, useAdminPart, type AdminTabDef } from './AdminPage'
 import { UsersAdmin } from './UsersAdmin'
 import { useSetupOpen } from './SetupHints'
+import { LinkedText } from '../shell/LinkedText'
 const LensAdmin = lazy(() => import('./LensAdmin').then(m => ({ default: m.LensAdmin }))) // [feature:lenslib]
+import { AppHead, PhotoEngineAdmin, PluginInfo, useAdminApps } from './AppsAdmin' // [feature:adminapps]
+import { MOD_GROUPS, ModuleBadges, ModuleCards, modGroupOf } from './ModuleGroups' // [feature:modgroups]
+import { ADMIN_INDEX, adminWords, searchText } from './adminSearch' // [feature:adminapps]
+import { SearchBox } from '@fluentui/react-components' // [feature:adminapps]
 // [/feature:adminclean]
 
 const useStyles = makeStyles({
@@ -79,8 +85,6 @@ interface User {
   oidcLinked?: boolean; oidcExpected?: string | null; oidcInvite?: string | null; noOwnPassword?: boolean
   /** null: Vorgabe; 0: unbegrenzt */
   fileQuotaMb: number | null; fileQuota: number; files: number | null
-  /** Dateiablage abgeschaltet - notizi-Abgleich geht weiter */
-  filesOff: boolean
   /** Pukki darf fuer diesen Benutzer die KI fragen */
   aiAllowed?: boolean
   /** Gesperrt (Kennung userlock): keine Anmeldung, Hintergrundarbeit ruht, Daten bleiben */
@@ -139,21 +143,28 @@ export default function AdminView() {
   const [adding, setAdding] = useState(false)
   // Seite gemerkt fuer den naechsten Besuch; fruehere Reiter-Namen gelten weiter
   const clean = featureOn('adminclean') && featureOn('adminribbon') // [feature:adminclean]
+  // [feature:adminapps]
+  const appsOn = clean && featureOn('adminapps')
+  const appList = useAdminApps(appsOn)
+  // [/feature:adminapps]
+  const groupsOn = appsOn && featureOn('modgroups') // [feature:modgroups]
   const [tab, setTab] = useState<string>(() => { try { const v = localStorage.getItem('dmoffice.admin.tab') ?? 'users'; return v === 'files' ? 'quota' : v } catch { return 'users' } })
   // Vier Bereiche links; ihre Seiten oben als Reiter (früher alle Seiten untereinander - das Menü wurde zu lang)
   const groups: { key: string; label: string; icon: React.ReactNode; pages: [string, string][] }[] = [
-    { key: 'people', label: t('users|Benutzer'), icon: <People20Regular />, pages: [['users', t('users|Benutzer')], ...(featureOn('oidc') ? [['sso', t('Anmeldung (OIDC)')] as [string, string]] : [])] },
-    { key: 'space', label: t('Speicher'), icon: <Storage20Regular />, pages: [['quota', t('Kontingente und Grenzen')], ['storage', t('Storage Extender')], ['backup', t('Backup-Strategie')],
-      ['serverfolders', t('Server-Mounts')], ['external', t('Benutzer-Mounts')], ['plainbackup', t('Benutzer-Datenexport')]] },
+    { key: 'people', label: t('users|Benutzer'), icon: <People20Regular />, pages: [...(featureOn('usermgmt') ? [['users', t('users|Benutzer')] as [string, string]] : []), ...(featureOn('oidc') ? [['sso', t('Anmeldung (OIDC)')] as [string, string]] : [])] },
+    { key: 'space', label: t('Speicher'), icon: <Storage20Regular />, pages: [['quota', t('Kontingente und Grenzen')], ...(featureOn('extender') ? [['storage', t('Storage Extender')] as [string, string]] : []),
+      ...(featureOn('backup') ? [['backup', t('Backup-Strategie')] as [string, string]] : []),
+      ...(featureOn('servermounts') ? [['serverfolders', t('Server-Mounts')] as [string, string]] : []), ['external', t('Benutzer-Mounts')], ['plainbackup', t('Benutzer-Datenexport')]] },
     // Office, Coach und Bankzugang nur mit eingeschaltetem Modul (Hauptschalter: System → Module)
-    { key: 'services', label: t('Dienste'), icon: <AppsListDetail20Regular />, pages: [...(featureOn('office') ? [['office', t('Office im Browser')] as [string, string]] : []), ['chat', t('Chat')], ['mail', t('E-Mail')], ['ai', t('KI')],
+    { key: 'services', label: t('Dienste'), icon: <AppsListDetail20Regular />, pages: [...(featureOn('office') ? [['office', t('Office')] as [string, string]] : []), ...(featureOn('chat') ? [['chat', t('Chat')] as [string, string]] : []), ['mail', t('E-Mail')], ['ai', t('KI')],
+      ...(featureOn('household') && featureOn('hhaiadmin') ? [['household', t('household|Haushalt')] as [string, string]] : []), // [feature:hhaiadmin]
       ...(featureOn('emergency') ? [['emergency', t('Notfallzugang')] as [string, string]] : []),
       ...(featureOn('gatekeeper') ? [['gatekeeper', 'GateKeeper'] as [string, string]] : []), // [feature:gatekeeper]
       ] },
     // Plugins vor Module: welche Module es zum Einschalten gibt, hängt von den Plugins ab
     { key: 'system', label: t('System'), icon: <Settings20Regular />, pages: [...(featureOn('plugins') ? [['plugins', t('Plugins')] as [string, string]] : []), ['modules', t('Module')],
       ...(featureOn('publicurl') ? [['address', t('Öffentliche Adresse')] as [string, string]] : []), // [feature:publicurl]
-      ['security', t('Sicherheit')], ['log', t('Protokoll')], ['updates', t('Updates')], ['db', t('Datenbanken')]] },
+      ...(featureOn('securitycenter') ? [['security', t('Sicherheit')] as [string, string]] : []), ['log', t('Protokoll')], ['updates', t('Updates')], ['db', t('Datenbanken')]] },
   ]
   const allPages = groups.flatMap(g => g.pages)
   const group = groups.find(g => g.pages.some(p => p[0] === tab)) ?? groups[0]
@@ -199,7 +210,8 @@ export default function AdminView() {
   useEffect(() => { if (['backup', 'office', 'ai'].includes(tab)) setKept(k => k.includes(tab) ? k : [...k, tab]) }, [tab])
   const keptPage = (key: string, page: React.ReactNode) => (tab === key || kept.includes(key)) && <div style={{ display: tab === key ? 'contents' : 'none' }}>{page}</div>
 
-  const load = () => api.get<User[]>('/api/admin/users').then(setUsers).catch(fail)
+  // [feature:desktop] ohne Benutzerverwaltung (dmOffice Desktop) gibt es die Benutzerliste nicht
+  const load = () => featureOn('usermgmt') ? api.get<User[]>('/api/admin/users').then(setUsers).catch(fail) : Promise.resolve()
   const [defaultQuota, setDefaultQuota] = useState(0)
   useEffect(() => { if (status) setDefaultQuota(status.defaultFileQuotaMb ?? 0) }, [status])
   const saveDefaultQuota = async () => {
@@ -242,9 +254,6 @@ export default function AdminView() {
   }
   const toggleAdmin = async (u: User) => {
     try { await api.put(`/api/admin/users/${u.id}`, { isAdmin: !u.isAdmin }); load() } catch (e) { fail(e) }
-  }
-  const toggleFiles = async (u: User) => {
-    try { await api.put(`/api/admin/users/${u.id}`, { filesOff: !u.filesOff }); load() } catch (e) { fail(e) }
   }
   const toggleAi = async (u: User) => {
     try { await api.put(`/api/admin/users/${u.id}`, { aiAllowed: !u.aiAllowed }); load() } catch (e) { fail(e) }
@@ -293,11 +302,9 @@ export default function AdminView() {
       return ribbon ? v : <Button appearance="subtle" size="small" icon={<Edit16Regular />} disabled={!oidcOn} onClick={() => setOidcUser(u)} title={t('Anmeldung über OIDC')} style={{ justifyContent: 'flex-start' }}>{v}</Button>
     } } as AdminCol<User>] : []),
     { key: 'db', label: () => t('Datenbank'), width: 100, sort: u => u.size, render: u => fmtSize(u.size) },
-    { key: 'files', label: () => t('Dateiablage'), width: 100, sort: u => (u.filesOff ? 1 : 0), render: u => <Switch checked={!u.filesOff} onChange={() => toggleFiles(u)} aria-label={t('Dateiablage')}
-      title={u.filesOff ? t('Dateiablage aus – nur der notizi-Abgleich geht') : t('Dateiablage an')} /> },
-    // Erst mit eingerichteter KI (Verwaltung → KI); der Grund steht am Umschlag, ein gesperrter Schalter zeigt selbst keinen Tooltip
-    { key: 'ai', label: () => t('KI'), width: 70, sort: u => (u.aiAllowed ? 0 : 1), render: u => <span title={!status?.aiConfigured ? t('Erst unter „KI“ eine KI einrichten') : u.aiAllowed ? t('Darf die KI nutzen') : t('Ohne KI')}>
-      <Switch checked={!!u.aiAllowed && !!status?.aiConfigured} disabled={!status?.aiConfigured} onChange={() => toggleAi(u)} aria-label={t('KI')} /></span> },
+    // Nur mit eingerichteter KI (Verwaltung → KI); ohne KI fehlt die Spalte
+    ...(status?.aiConfigured ? [{ key: 'ai', label: () => t('KI'), width: 70, sort: (u: User) => (u.aiAllowed ? 0 : 1), render: (u: User) => <span title={u.aiAllowed ? t('Darf die KI nutzen') : t('Ohne KI')}>
+      <Switch checked={!!u.aiAllowed} onChange={() => toggleAi(u)} aria-label={t('KI')} /></span> } as AdminCol<User>] : []),
     { key: 'quota', label: () => t('Kontingent'), width: 190, sort: u => u.files ?? 0, render: u => (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 150 }}>
         {ribbon
@@ -308,7 +315,7 @@ export default function AdminView() {
         <Text size={100} style={{ color: tokens.colorNeutralForeground3, paddingLeft: 8 }}>{u.fileQuotaMb == null ? t('Vorgabe') : t('eigenes Kontingent')}</Text>
         {u.fileQuota > 0 && u.files != null && <ProgressBar value={Math.min(1, u.files / u.fileQuota)} thickness="medium" style={{ marginLeft: 8 }} color={u.files / u.fileQuota > 0.9 ? 'error' : u.files / u.fileQuota > 0.75 ? 'warning' : 'brand'} />}
       </div>) },
-    { key: 'created', label: () => t('Angelegt'), width: 110, sort: u => u.created, render: u => new Date(u.created).toLocaleDateString(locale) },
+    { key: 'created', label: () => t('Angelegt'), width: 110, sort: u => u.created, render: u => fmtIsoDay(u.created) },
     ...(ribbon ? [] : [{ key: 'actions', label: () => '', width: lockOn ? 170 : 130, fixed: true, render: (u: User) => <>
       <Button appearance="subtle" icon={<Key20Regular />} onClick={() => resetPassword(u)} title={t('Passwort setzen')} aria-label={t('Passwort setzen')} />
       {u.twoFactor && <Button appearance="subtle" icon={<ShieldDismiss20Regular />} onClick={() => reset2fa(u)} title={t('2FA zurücksetzen')} aria-label={t('2FA zurücksetzen')} />}
@@ -367,7 +374,7 @@ export default function AdminView() {
         <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Das Kontingent umfasst alles, was ein Benutzer belegt. Die Spalte „Datenbank“ zeigt nur die Größe seiner Datenbank.')}</Text>
       </div>}
       {/* Volle Höhe: die Seite rollt als Ganzes, die Tabelle schrumpft nicht auf wenige Zeilen */}
-      <div style={{ flexShrink: 0 }}><AdminTable id="users" cols={userCols} rows={users} rowKey={u => u.id} initialSort={{ col: 'login', desc: false }}
+      <div style={{ flexShrink: 0 }}><AdminTable id="users" empty={t('Keine Benutzer.')} cols={userCols} rows={users} rowKey={u => u.id} initialSort={{ col: 'login', desc: false }}
         onRowContextMenu={featureOn('ctxall') ? (e, u) => { if (ribbon) setPickedId(u.id); userMenu.open(e, u) } : undefined}
         onRowClick={ribbon ? u => setPickedId(u.id) : undefined} active={ribbon ? pickedId : undefined} /></div>
       {userMenu.ctx && (() => {
@@ -380,7 +387,6 @@ export default function AdminView() {
             {featureOn('oidc') && <MenuItem icon={<Edit20Regular />} disabled={!oidcOn} onClick={() => setOidcUser(u)}>{t('Anmeldung über OIDC')}</MenuItem>}
             <MenuDivider />
             <MenuItem icon={check(u.isAdmin)} disabled={u.id === me.id} onClick={() => toggleAdmin(u)}>{t('Admin')}</MenuItem>
-            <MenuItem icon={check(!u.filesOff)} onClick={() => toggleFiles(u)}>{t('Dateiablage')}</MenuItem>
             <MenuItem icon={check(!!u.aiAllowed && !!status?.aiConfigured)} disabled={!status?.aiConfigured} onClick={() => toggleAi(u)}>{t('KI')}</MenuItem>
             {u.twoFactor && <MenuItem icon={<ShieldDismiss20Regular />} onClick={() => reset2fa(u)}>{t('2FA zurücksetzen')}</MenuItem>}
             {u.id !== me.id && <>
@@ -425,6 +431,7 @@ export default function AdminView() {
       {tab === 'address' && featureOn('publicurl') && <PublicUrlAdmin />} {/* [feature:publicurl] */}
       {tab === 'security' && <SecurityAdmin />}
       {tab === 'security' && featureOn('clamav') && <VirusAdmin />}
+      {tab === 'household' && featureOn('household') && featureOn('hhaiadmin') && <HouseholdAdmin />} {/* [feature:hhaiadmin] */}
       {tab === 'emergency' && featureOn('emergency') && <EmergencyAdmin />}
       {tab === 'gatekeeper' && featureOn('gatekeeper') && <GateKeeperAdmin />} {/* [feature:gatekeeper] */}
       {tab === 'sso' && featureOn('oidc') && <OidcAdmin />}
@@ -436,55 +443,142 @@ export default function AdminView() {
   // (Entwurf: sessions/admin-umbau/ENTWURF.md). Frühere Seiten-Kennungen führen auf die neue Seite und ihren Reiter.
   const setupOpen = useSetupOpen()
   const [subs, setSubs] = useState<Record<string, string>>({})
+  const [find, setFind] = useState('') // [feature:adminapps]
+  // Verweis direkt auf Seite und Reiter (#/admin/mail/spam); frühere Seiten-Kennungen (#/admin/updates) gelten weiter.
+  // Danach steht wieder #/admin in der Adresse, sonst führte die Rückkehr in die Verwaltung erneut dorthin.
+  useEffect(() => {
+    if (!clean) return
+    const read = () => {
+      const m = /^#\/?admin\/([\w-]+)(?:\/([\w:-]+))?/.exec(location.hash)
+      if (!m) return
+      const [, key, part] = m
+      if (part) {
+        setSubs(o => ({ ...o, [key]: part }))
+        try { localStorage.setItem('dmoffice.admin.sub.' + key, part) } catch { /* egal */ }
+      }
+      show(key)
+      history.replaceState(history.state, '', '#/admin')
+    }
+    read()
+    window.addEventListener('hashchange', read)
+    return () => window.removeEventListener('hashchange', read)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   if (clean) {
+    // [feature:adminapps]
+    // [/feature:adminapps]
     const tabsOf = (page: string): AdminTabDef[] => {
       const x = (key: string, label: string, on = true) => (on ? [{ key, label }] : [])
+      // [feature:adminapps]
+      // Seite einer App: Reiter nur mit Inhalt; Plugins dazu ihre eigenen Seiten (etwa Zugriff) und Info
+      const app = appsOn ? appList.apps?.find(a => a.key === page) : undefined
+      if (app) {
+        const settings = (on: boolean) => x('settings', t('Einstellungen'), on)
+        switch (app.id) {
+          case 'household': return settings(featureOn('household') && featureOn('hhaiadmin')) // [feature:hhaiadmin]
+          case 'gallery': return settings(featureOn('lenslib') || !!appList.engine?.builtIn || !!appList.engine?.external)
+          case 'office': return settings(true)
+          case 'emergency': return settings(true)
+        }
+        if (app.plugin) return x('info', t('Info'))
+        return []
+      }
+      // [/feature:adminapps]
       switch (page) {
         case 'quota': return [...x('quota', t('Kontingente')), ...x('keep', t('Aufbewahrung'))]
         case 'storage': return [...x('overview', t('Übersicht')), ...x('target', t('Ziel')), ...x('usage', t('Belegung'))]
         case 'backup': return [...x('overview', t('Übersicht')), ...x('core', t('Core-Backup')), ...x('files', t('Files-Backup')), ...x('export', t('Benutzer-Datenexport'))]
-        case 'mounts': return [...x('server', t('Server-Mounts')), ...x('users', t('Benutzer-Mounts'))]
+        case 'mounts': return [...x('server', t('Server-Mounts'), featureOn('servermounts')), ...x('users', t('Benutzer-Mounts'))]
         case 'mail': return [
           ...x('spam', t('Spamlisten')), ...x('rules', t('Erkennungsregeln')),
+          // [feature:modgroups]
+          // Mit modgroups steht Mailadmin als Modul (Business) in der Leiste, nicht mehr unter E-Mail
+          ...(groupsOn ? [] : [
+          // [/feature:modgroups]
+          // [feature:modgroups]
+          ]),
+          // [/feature:modgroups]
         ]
         case 'apps': return [
-          ...x('office', t('Office im Browser'), featureOn('office')),
+          ...x('office', t('Office'), featureOn('office')),
+          ...x('household', t('household|Haushalt'), featureOn('household') && featureOn('hhaiadmin')), // [feature:hhaiadmin]
           ...x('emergency', t('Notfallzugang'), featureOn('emergency')),
           ...x('gallery', t('Galerie'), featureOn('lenslib')), // [feature:lenslib]
         ]
         case 'gatekeeper': return [...x('lists', t('Filterlisten')), ...x('settings', t('Einstellungen'))]
-        case 'ext': return [...x('modules', t('Module')), ...x('plugins', t('Plugins'), featureOn('plugins'))]
+        // [feature:adminapps]
+        // [feature:modgroups]
+        case 'ext': return groupsOn ? [] : [...x('modules', t('Module'), !appsOn), ...x('plugins', t('Plugins'), featureOn('plugins'))]
+        // [feature:modgroups:else]
+        // case 'ext': return [...x('modules', t('Module'), !appsOn), ...x('plugins', t('Plugins'), featureOn('plugins'))]
+        // [/feature:modgroups]
+        // [feature:adminapps:else]
+        // case 'ext': return [...x('modules', t('Module')), ...x('plugins', t('Plugins'), featureOn('plugins'))]
+        // [/feature:adminapps]
         case 'security': return [...x('overview', t('Übersicht')), ...x('blocks', t('Sperren und Erlaubt-Liste')), ...x('proxies', t('Reverse-Proxys')), ...x('events', t('Ereignisse')),
           ...x('virus', t('Virenprüfung'), featureOn('clamav')), ...x('abuse', 'AbuseIPDB'), ...x('settings', t('Einstellungen'))]
         case 'server': return [
           ...x('address', t('Öffentliche Adresse'), featureOn('publicurl')), // [feature:publicurl]
-          ...x('updates', t('Updates')), ...x('db', t('Datenbanken')), ...x('log', t('Protokoll'))]
+          ...x('updates', t('Updates'), featureOn('serverupdates')), ...x('db', t('Datenbanken')), ...x('log', t('Protokoll'))]
         default: return []
       }
     }
     const apps = tabsOf('apps')
-    const areas: { key: string; label: string; pages: { key: string; label: string; dot?: string }[] }[] = [
-      { key: 'people', label: t('users|Benutzer'), pages: [{ key: 'users', label: t('users|Benutzer') }, ...(featureOn('oidc') ? [{ key: 'sso', label: t('Anmeldung (OIDC)') }] : [])] },
-      { key: 'space', label: t('Speicher'), pages: [{ key: 'quota', label: t('Kontingente') }, { key: 'storage', label: t('Storage Extender') },
-        { key: 'backup', label: t('Backup'), dot: setupOpen.some(k => k === 'backup' || k === 'masterkey') || status?.oldKeyFile ? t('Einrichtung offen') : undefined }, { key: 'mounts', label: t('Mounts') }] },
-      { key: 'services', label: t('Dienste'), pages: [{ key: 'mail', label: t('E-Mail') }, { key: 'chat', label: t('Chat') }, { key: 'ai', label: t('KI') },
-        ...(apps.length ? [{ key: 'apps', label: t('Apps') }] : []),
+    // [feature:modgroups]
+    // Mit modgroups: Abschnitt „Module“ mit den Zwischenüberschriften Standard, Business und Community (öffnen die Kartenseite
+    // der Gruppe); darunter, eingerückt, nur die aktivierten Module
+    type NavPage = { key: string; label: string; dot?: string; title?: string; head?: number; inner?: boolean }
+    const modPages: NavPage[] = groupsOn && appList.apps ? MOD_GROUPS.filter(g => g.key === 'standard' || featureOn('plugins')).flatMap(g => {
+      const on = appList.apps!.filter(a => a.on && modGroupOf(a) === g.key)
+      return [{ key: g.page, label: g.short(), title: g.title(), head: on.length }, ...on.map(a => ({ key: a.key, label: a.label, inner: true }))]
+    }) : []
+    const areas: { key: string; label: string; pages: NavPage[] }[] = [
+    // [feature:modgroups:else]
+    // const areas: { key: string; label: string; pages: { key: string; label: string; dot?: string }[] }[] = [
+    // [/feature:modgroups]
+      { key: 'people', label: t('users|Benutzer'), pages: [...(featureOn('usermgmt') ? [{ key: 'users', label: t('users|Benutzer') }] : []), ...(featureOn('oidc') ? [{ key: 'sso', label: t('Anmeldung (OIDC)') }] : [])] },
+      { key: 'space', label: t('Speicher'), pages: [...(featureOn('usermgmt') ? [{ key: 'quota', label: t('Kontingente') }] : []), ...(featureOn('extender') ? [{ key: 'storage', label: t('Storage Extender') }] : []),
+        ...(featureOn('backup') ? [{ key: 'backup', label: t('Backup'), dot: setupOpen.some(k => k === 'backup' || k === 'masterkey') || status?.oldKeyFile ? t('Einrichtung offen') : undefined }] : []), ...(featureOn('servermounts') ? [{ key: 'mounts', label: t('Mounts') }] : [])] },
+      { key: 'services', label: t('Dienste'), pages: [{ key: 'mail', label: t('E-Mail') }, ...(featureOn('chat') ? [{ key: 'chat', label: t('Chat') }] : []), { key: 'ai', label: t('KI') },
+        // [feature:adminapps]
+        ...(apps.length && !appsOn ? [{ key: 'apps', label: t('Apps') }] : []),
+        // [feature:adminapps:else]
+        // ...(apps.length ? [{ key: 'apps', label: t('Apps') }] : []),
+        // [/feature:adminapps]
         ...(featureOn('gatekeeper') ? [{ key: 'gatekeeper', label: 'GateKeeper' }] : []), // [feature:gatekeeper]
       ] },
-      { key: 'system', label: t('System'), pages: [{ key: 'ext', label: t('Erweiterungen') },
-        { key: 'security', label: t('Sicherheit'), dot: setupOpen.includes('twofactor') ? t('Einrichtung offen') : undefined }, { key: 'server', label: t('Server') }] },
-    ]
+      // [feature:adminapps]
+      // [feature:modgroups]
+      ...(groupsOn ? (modPages.length ? [{ key: 'apps', label: t('Module'), pages: modPages }] : [])
+        : appsOn && appList.apps?.length ? [{ key: 'apps', label: t('Apps'), pages: appList.apps.map(a => ({ key: a.key, label: a.label })) }] : []),
+      // [feature:modgroups:else]
+      // ...(appsOn && appList.apps?.length ? [{ key: 'apps', label: t('Apps'), pages: appList.apps.map(a => ({ key: a.key, label: a.label })) }] : []),
+      // [/feature:modgroups]
+      // [/feature:adminapps]
+      { key: 'system', label: t('System'), pages: [...(tabsOf('ext').length ? [{ key: 'ext', label: t('Erweiterungen') }] : []),
+        ...(featureOn('securitycenter') ? [{ key: 'security', label: t('Sicherheit'), dot: setupOpen.includes('twofactor') ? t('Einrichtung offen') : undefined }] : []), { key: 'server', label: t('Server') }] },
+    ].filter(a => a.pages.length)
     const FORMER: Record<string, [string, string?]> = {
       files: ['quota', 'quota'], plainbackup: ['backup', 'export'], serverfolders: ['mounts', 'server'], external: ['mounts', 'users'],
       office: ['apps', 'office'], coach: ['apps', 'coach'], banking: ['apps', 'finance'], plugins: ['ext', 'plugins'], modules: ['ext', 'modules'],
       address: ['server', 'address'], log: ['server', 'log'], updates: ['server', 'updates'], db: ['server', 'db'],
+      household: ['apps', 'household'], // [feature:hhaiadmin]
       emergency: ['apps', 'emergency'],
     }
     const former = FORMER[tab]
-    const [page, forced] = former ?? [areas.some(a => a.pages.some(p => p.key === tab)) ? tab : 'users']
+    // [feature:adminapps]
+    // Solange die Liste der Apps lädt, bleibt die Seite einer App gewählt
+    const [page, forced] = former ?? [areas.some(a => a.pages.some(p => p.key === tab)) || (appsOn && tab.startsWith('app-') && !appList.apps) ? tab : featureOn('usermgmt') ? 'users' : areas[0]?.pages[0]?.key ?? 'users']
+    // [feature:adminapps:else]
+    // const [page, forced] = former ?? [areas.some(a => a.pages.some(p => p.key === tab)) ? tab : 'users']
+    // [/feature:adminapps]
     const area = areas.find(a => a.pages.some(p => p.key === page))
-    const title = area?.pages.find(p => p.key === page)?.label ?? t('users|Benutzer')
+    // [feature:modgroups]
+    const title = (() => { const p = area?.pages.find(p => p.key === page); return p?.title ?? p?.label })() ?? t('users|Benutzer')
+    // [feature:modgroups:else]
+    // const title = area?.pages.find(p => p.key === page)?.label ?? t('users|Benutzer')
+    // [/feature:modgroups]
     const tabs = tabsOf(page)
+    const curApp = appsOn ? appList.apps?.find(a => a.key === page) : undefined // [feature:adminapps]
     const stored = () => { try { return localStorage.getItem('dmoffice.admin.sub.' + page) } catch { return null } }
     const wanted = forced ?? subs[page] ?? stored()
     const sub = tabs.find(x => x.key === wanted)?.key ?? tabs[0]?.key ?? ''
@@ -502,10 +596,36 @@ export default function AdminView() {
       if (drafts?.dirty) { void drafts.leave().then(ok => { if (ok) show(key) }); return }
       show(key)
     }
-    // Reiter mit nur einem Abschnitt: dessen erste Zwischenüberschrift entfällt; Tabellen nutzen die volle Breite
-    const several = ['quota:keep', 'mail:spam', 'apps:finance', 'apps:helpdesk', 'apps:gallery', 'backup:core', 'security:blocks'].includes(page + ':' + sub)
-    const wide = page === 'users' || page === 'mounts' || ['apps:gallery', 'security:blocks', 'security:proxies', 'security:events', 'server:db', 'server:log', 'server:updates', 'gatekeeper:lists',
-      'mail:own', 'mail:rules', 'backup:export'].includes(page + ':' + sub) || sub.startsWith('p:')
+    // Tabellen nutzen die volle Breite
+    const wide = page === 'users' || page === 'mounts' || ['apps:gallery', 'apps:helpdesk', 'security:blocks', 'security:proxies', 'security:events', 'server:db', 'server:log', 'server:updates', 'gatekeeper:lists',
+      'mail:own', 'mail:rules', 'backup:export',
+      'app-gallery:settings', 'app-helpdesk:groups', 'app-helpdesk:signin', // [feature:adminapps]
+    ].includes(page + ':' + sub) || sub.startsWith('p:')
+    // [feature:adminapps]
+    // Suche: Seiten, Reiter, Kastenüberschriften und Begriffe aus den Hinweisen; nur, was es hier gibt
+    const term = appsOn ? find.trim().toLowerCase() : ''
+    const hits = term ? areas.flatMap(a => a.pages.flatMap(p => {
+      const idx = ADMIN_INDEX.filter(e => e.page === p.key && (!e.on || e.on()))
+      // [feature:modgroups]
+      const own = searchText([p.label, ...(p.title ? [p.title] : [])]) + ' ' + idx.filter(e => !e.sub).map(adminWords).join(' ')
+      const list = tabsOf(p.key).map(tb => ({ page: p.key, sub: tb.key as string | undefined, label: (p.title ?? p.label) + ' › ' + tb.label, area: a.label,
+      // [feature:modgroups:else]
+      // const own = searchText([p.label]) + ' ' + idx.filter(e => !e.sub).map(adminWords).join(' ')
+      // const list = tabsOf(p.key).map(tb => ({ page: p.key, sub: tb.key as string | undefined, label: p.label + ' › ' + tb.label, area: a.label,
+      // [/feature:modgroups]
+        text: searchText([tb.label]) + ' ' + idx.filter(e => e.sub === tb.key).map(adminWords).join(' ') })).filter(h => h.text.includes(term))
+      // [feature:modgroups]
+      return own.includes(term) && !list.length ? [{ page: p.key, sub: undefined as string | undefined, label: p.title ?? p.label, area: a.label, text: own }] : list
+      // [feature:modgroups:else]
+      // return own.includes(term) && !list.length ? [{ page: p.key, sub: undefined as string | undefined, label: p.label, area: a.label, text: own }] : list
+      // [/feature:modgroups]
+    })) : []
+    const openHit = (h: { page: string; sub?: string }) => {
+      const go = () => { location.hash = '#/admin/' + h.page + (h.sub ? '/' + h.sub : '') }
+      if (drafts?.dirty && !(h.page === page && h.sub === sub)) { void drafts.leave().then(ok => { if (ok) go() }); return }
+      go()
+    }
+    // [/feature:adminapps]
     const muted = { color: tokens.colorNeutralForeground3 }
     const body = <>
       {page === 'users' && <>
@@ -522,16 +642,19 @@ export default function AdminView() {
           <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!picked || picked.id === me.id} onClick={() => picked && setRemoveUser(picked)} />
         </RibbonActions>
         <UsersAdmin users={users} meId={me.id} picked={pickedId} onPick={setPickedId} defaultQuotaMb={status?.defaultFileQuotaMb ?? 0} aiConfigured={!!status?.aiConfigured}
-          onToggleAdmin={toggleAdmin} onToggleFiles={toggleFiles} onToggleAi={toggleAi}
+          onToggleAdmin={toggleAdmin} onToggleAi={toggleAi}
+          onPassword={resetPassword} onReset2fa={reset2fa}
+          onOidc={featureOn('oidc') && oidcOn ? setOidcUser : undefined}
+          onLock={lockOn ? lock : undefined} onUnlock={lockOn ? unlock : undefined}
           onQuota={async (u, mb) => { await saveQuota(u, mb); return true }} />
       </>}
       {page === 'sso' && featureOn('oidc') && <OidcAdmin />}
-      {page === 'quota' && sub === 'quota' && status && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <Text size={200} style={muted}>{t('Das Kontingent gilt für alle Benutzer ohne eigenes Kontingent und umfasst den gesamten Speicherplatz, den ein Benutzer belegt. 0 = unbegrenzt.')}</Text>
+      {page === 'quota' && sub === 'quota' && status && <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <AdminHeading first hint={t('Das Kontingent gilt für alle Benutzer ohne eigenes Kontingent und umfasst den gesamten Speicherplatz, den ein Benutzer belegt. 0 = unbegrenzt.')}>{t('Kontingent (Vorgabe)')}</AdminHeading>
         <Field label={t('Kontingent (Vorgabe)')}><SizeInput mb={defaultQuota} onChange={setDefaultQuota} /></Field>
         {!quotaDraft && <RibbonActions><RibbonButton primary icon={<Checkmark20Regular />} label={t('Übernehmen')} disabled={defaultQuota === status.defaultFileQuotaMb || Number.isNaN(defaultQuota)} onClick={saveDefaultQuota} /></RibbonActions>}
-        <Text size={200} style={muted}>{t('Ein eigenes Kontingent je Benutzer steht unter „Benutzer“ im Reiter „Speicher“.')}</Text>
-      </div>}
+        <Text size={200} style={muted}><LinkedText text={t('Ein eigenes Kontingent lässt sich je [Benutzer] festlegen.')} href="#/admin/users" /></Text>
+      </AdminCards>}
       {page === 'quota' && sub === 'keep' && status && <FileLimitsSettings initial={status.fileLimits} />}
       {page === 'storage' && <StorageAdmin onOpen={k => goPage(k)} />}
       {page === 'backup' && sub === 'overview' && <>
@@ -545,7 +668,7 @@ export default function AdminView() {
             {t('Der Umstieg auf DMOFFICE_MASTER_KEY ist erledigt. Die Datei master.key im Datenverzeichnis wird nur noch gebraucht, um Backups von vor dem Umstieg zurückzuspielen.')}
           </MessageBarBody></MessageBar>
           <RibbonActions>
-            <RibbonButton icon={<ArrowDownload20Regular />} label={t('master.key herunterladen')} onClick={() => { const a = document.createElement('a'); a.href = '/api/admin/old-master-key'; a.download = 'master.key'; a.click() }} />
+            <RibbonButton primary icon={<ArrowDownload20Regular />} label={t('master.key herunterladen')} onClick={() => { const a = document.createElement('a'); a.href = '/api/admin/old-master-key'; a.download = 'master.key'; a.click() }} />
             <RibbonButton icon={<Delete20Regular />} label={t('master.key löschen')} onClick={deleteOldKey} />
           </RibbonActions>
         </>}
@@ -555,17 +678,38 @@ export default function AdminView() {
       {page === 'mounts' && <ExternalAdmin key={sub} part={sub === 'users' ? 'users' : 'server'} />}
       {page === 'mail' && sub === 'spam' && <SpamListsAdmin />}
       {page === 'mail' && sub === 'rules' && <SpamRulesAdmin />}
+      {/* [feature:adminapps] */}
+      {/* [/feature:adminapps] */}
+      {/* [feature:adminapps] */}
+      {curApp && <>
+        {curApp.id === 'household' && sub === 'settings' && featureOn('household') && featureOn('hhaiadmin') && <HouseholdAdmin />} {/* [feature:hhaiadmin] */}
+        {curApp.id === 'gallery' && sub === 'settings' && <>
+          {appList.engine && (appList.engine.builtIn || appList.engine.external) && <PhotoEngineAdmin engine={appList.engine} onChanged={appList.reload} />}
+          {/* [feature:lenslib] */}
+          {featureOn('lenslib') && <Suspense fallback={null}><AdminCards>
+            <AdminHeading first>{t('Objektivprofile')}</AdminHeading>
+            <LensAdmin />
+          </AdminCards></Suspense>}
+          {/* [/feature:lenslib] */}
+        </>}
+        {curApp.id === 'office' && sub === 'settings' && <OfficeSettings />}
+        {curApp.id === 'emergency' && sub === 'settings' && <EmergencyAdmin />}
+        {curApp.plugin && sub === 'info' && <PluginInfo plugin={curApp.plugin} plugins={appList.plugins} />}
+      </>}
+      {/* [/feature:adminapps] */}
       {page === 'chat' && <ChatRightsAdmin />}
       {page === 'ai' && <AiAdmin />}
       {page === 'apps' && sub === 'office' && featureOn('office') && <OfficeSettings />}
+      {page === 'apps' && sub === 'household' && featureOn('household') && featureOn('hhaiadmin') && <HouseholdAdmin />} {/* [feature:hhaiadmin] */}
       {page === 'apps' && sub === 'emergency' && featureOn('emergency') && <EmergencyAdmin />}
       {/* [feature:lenslib] */}
-      {page === 'apps' && sub === 'gallery' && featureOn('lenslib') && <Suspense fallback={null}>
+      {page === 'apps' && sub === 'gallery' && featureOn('lenslib') && <Suspense fallback={null}><AdminCards>
         <AdminHeading first>{t('Objektivprofile')}</AdminHeading>
         <LensAdmin />
-      </Suspense>}
+      </AdminCards></Suspense>}
       {/* [/feature:lenslib] */}
       {page === 'gatekeeper' && featureOn('gatekeeper') && <GateKeeperAdmin />} {/* [feature:gatekeeper] */}
+      {groupsOn && MOD_GROUPS.map(g => page === g.page && <ModuleCards key={g.key} group={g.key} apps={appList.apps} plugins={appList.plugins} onChanged={appList.reload} />)} {/* [feature:modgroups] */}
       {page === 'ext' && sub === 'modules' && <ModulesAdmin />}
       {page === 'ext' && sub === 'plugins' && featureOn('plugins') && <PluginsAdmin />}
       {page === 'security' && sub === 'overview' && <SetupHints only={['twofactor']} />}
@@ -574,8 +718,7 @@ export default function AdminView() {
       {page === 'server' && sub === 'address' && featureOn('publicurl') && <PublicUrlAdmin />} {/* [feature:publicurl] */}
       {page === 'server' && sub === 'updates' && <UpdatePanel />}
       {page === 'server' && sub === 'db' && <>
-        <DbHealthAdmin />
-        {status && <Text size={200} style={muted}>{t('Datenverzeichnis: {dir}', { dir: status.dataDir })}</Text>}
+        <DbHealthAdmin dataDir={status?.dataDir} />
       </>}
       {page === 'server' && sub === 'log' && <LogAdmin />}
       {adding && <NewUser onClose={c => { setAdding(false); if (c) load() }} />}
@@ -592,19 +735,52 @@ export default function AdminView() {
         <div className={s.split}>
           <SidePane as="aside" className={mergeClasses(s.side, nv.pane)} open={mobile ? drawer : true} onClose={closeSide} width={{ key: 'admin.side', def: 240 }}>
             <Text size={500} weight="semibold" style={{ padding: '4px 10px 4px' }}>{t('Verwaltung')}</Text>
-            {areas.map(a => <Fragment key={a.key}>
+            {/* [feature:adminapps] */}
+            {appsOn && <SearchBox placeholder={t('Verwaltung durchsuchen')} value={find} onChange={(_, d) => setFind(d.value)} style={{ margin: '0 6px 8px' }} />}
+            {term && !hits.length && <Text style={{ padding: '4px 10px', color: tokens.colorNeutralForeground3 }}>{t('Nichts gefunden.')}</Text>}
+            {term && hits.map(h => <div key={h.page + ':' + (h.sub ?? '')} className={mergeClasses(nv.row, page === h.page && (!h.sub || sub === h.sub) && nv.active)} {...pressable(() => openHit(h))}
+              onClick={() => { openHit(h); if (mobile) closeSide() }}>
+              <div style={{ minWidth: 0 }}>
+                <div className={nv.name}>{h.label}</div>
+                <div style={{ fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3 }}>{h.area}</div>
+              </div>
+            </div>)}
+            {!term && areas.map(a => <Fragment key={a.key}>
+            {/* [feature:adminapps:else] */}
+            {/* {areas.map(a => <Fragment key={a.key}> */}
+            {/* [/feature:adminapps] */}
               <div className={nv.section}>{a.label}</div>
+              {/* [feature:modgroups] */}
+              {/* Einträge unter den Abschnitten eingerückt, Module unter ihrer Zwischenüberschrift eine Stufe weiter */}
               {a.pages.map(p => <div key={p.key} className={mergeClasses(nv.row, page === p.key && nv.active)} {...pressable(() => goPage(p.key))}
-                onClick={() => { goPage(p.key); if (mobile) closeSide() }}>
+                style={groupsOn ? (p.head !== undefined ? { paddingLeft: 16, minHeight: 26, fontSize: tokens.fontSizeBase200, color: page === p.key ? undefined : tokens.colorNeutralForeground3 } : { paddingLeft: p.inner ? 28 : 20 }) : undefined}
+                title={p.title} onClick={() => { goPage(p.key); if (mobile) closeSide() }}>
                 <span className={nv.name}>{p.label}</span>
+                {p.head !== undefined && <span className={nv.count}>{p.head}</span>}
+              {/* [feature:modgroups:else] */}
+              {/* {a.pages.map(p => <div key={p.key} className={mergeClasses(nv.row, page === p.key && nv.active)} {...pressable(() => goPage(p.key))} */}
+              {/*   onClick={() => { goPage(p.key); if (mobile) closeSide() }}> */}
+              {/*   <span className={nv.name}>{p.label}</span> */}
+              {/* [/feature:modgroups] */}
                 {p.dot && <span title={p.dot} aria-label={p.dot} style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: tokens.colorPaletteMarigoldBorderActive }} />}
               </div>)}
             </Fragment>)}
           </SidePane>
           <RibbonSlot.Provider value={slot}><AdminDraftProvider value={drafts}>
             <div key={rev} className={s.page}>
-              <AdminPageHead title={title} tabs={tabs} value={sub} onChange={pickSub} />
-              <AdminPartCtx.Provider value={{ part: sub || page, solo: !several }}>
+              {/* [feature:adminapps] */}
+              <AdminPageHead title={title} tabs={tabs} value={sub} onChange={pickSub}>
+                {/* [feature:modgroups] */}
+                {curApp && groupsOn && <div style={{ margin: '2px 0 4px' }}><ModuleBadges app={curApp} /></div>}
+                {curApp && !groupsOn && <AppHead key={curApp.key} app={curApp} plugins={appList.plugins} onChanged={appList.reload} />}
+                {/* [feature:modgroups:else] */}
+                {/* {curApp && <AppHead key={curApp.key} app={curApp} plugins={appList.plugins} onChanged={appList.reload} />} */}
+                {/* [/feature:modgroups] */}
+              </AdminPageHead>
+              {/* [feature:adminapps:else] */}
+              {/* <AdminPageHead title={title} tabs={tabs} value={sub} onChange={pickSub} /> */}
+              {/* [/feature:adminapps] */}
+              <AdminPartCtx.Provider value={{ part: sub || page }}>
                 <div key={page + ':' + sub} style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0, ...(wide ? {} : { maxWidth: ADMIN_FORM_WIDTH, width: '100%' }) }}>{body}</div>
               </AdminPartCtx.Provider>
             </div>
@@ -678,6 +854,7 @@ interface Limits { versionsDays: number; versionsMb: number; trashDays: number; 
 }
 
 /** Hoechstwerte, ueber die Benutzer unter Einstellungen -> Dateien nicht hinauskommen (0 = keine Vorgabe). */
+
 function FileLimitsSettings({ initial }: { initial?: Limits }) {
   const { fail, notify } = useApp()
   const [l, setL] = useState<Limits>(initial ?? {
@@ -707,8 +884,9 @@ function FileLimitsSettings({ initial }: { initial?: Limits }) {
   )
   const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12, maxWidth: 760 } as const
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <Text>{t('Höchstwerte für alle Benutzer. In ihren Einstellungen unter „Dateien“ können sie nur gleich viel oder weniger wählen; „unbegrenzt“ entfällt dann.')}</Text>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <AdminHeading first>{t('Aufbewahrung')}</AdminHeading>
+      <Text>{t('Höchstwerte für alle Benutzer. In ihren Einstellungen können Benutzer nur gleich viel oder weniger wählen; „unbegrenzt“ entfällt dann.')}</Text>
       <AdminHeading>{t('Frühere Versionen')}</AdminHeading>
       <div style={grid}>
         {pickField(t('Höchstens aufbewahren'), 'versionsDays', [7, 30, 90, 180, 365, 730], d => daysText(d, ''))}
@@ -732,10 +910,11 @@ function FileLimitsSettings({ initial }: { initial?: Limits }) {
       {/* [/feature:uploadlimit] */}
       <AdminHeading>{t('Herunterladen als ZIP')}</AdminHeading>
       <div style={grid}>
-        {pickField(t('Höchstens (Downloadkorb, „Tresor herunterladen“)'), 'zipMb', [1024, 2048, 5120, 10240, 20480], mbText)}
+        {pickField(
+          t('Höchstens (Downloadkorb, „Tresor herunterladen“)'), 'zipMb', [1024, 2048, 5120, 10240, 20480], mbText)}
       </div>
       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Gilt sofort, auch für bestehende Einstellungen; neue und geänderte Links halten sich an die Vorgaben.')}</Text>
-    </div>
+    </AdminCards>
   )
 }
 
@@ -773,7 +952,7 @@ function OfficeSettings() {
         jwtSecret: clearSecret ? '' : secret.trim() ? secret.trim() : undefined, jwtHeader: header.trim(),
       })
       forgetOffice()
-      notify(off ? t('Office im Browser abgeschaltet') : t('Office-Server gespeichert'))
+      notify(off ? t('Office deaktiviert') : t('Office-Server gespeichert'))
       await load()
     } catch (e: any) { setError(tError(e?.message || String(e))) }
     setBusy(false)
@@ -783,8 +962,8 @@ function OfficeSettings() {
   const product = st?.product === 'collabora' ? 'Collabora Online' : st?.product === 'onlyoffice' ? 'ONLYOFFICE (WOPI)'
     : st?.product === 'onlyoffice-docs' ? 'ONLYOFFICE Docs' : t('WOPI-Server')
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 720 }}>
-      <AdminHeading first={tabbed}>{t('Office im Browser')}</AdminHeading>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: ADMIN_FORM_WIDTH }}>
+      <AdminHeading first={tabbed}>{t('Office-Server')}</AdminHeading>
       <Text size={200}>
         {t('Word-, Excel- und PowerPoint-Dateien (auch ODF) in der Dateiablage bearbeiten, mit einem eigenen Office-Server: Collabora Online/CODE oder ONLYOFFICE Docs.')}{' '}
         <a href="https://github.com/Taloan/dmOffice/blob/master/docs/office.md" target="_blank" rel="noreferrer">{t('Anleitung (Unraid, Docker)')}</a>
@@ -835,13 +1014,13 @@ function OfficeSettings() {
       {/* ONLYOFFICE ohne gemeinsames Geheimnis: fester Platz unter den Einstellungen, bleibt stehen, bis eines gespeichert ist */}
       {featureOn('officejwthint') && st?.url && st.ok && st.native && !st.jwt && (
         <MessageBar intent="warning" layout="multiline" style={{ flexShrink: 0 }}><MessageBarBody>
-          {t('Mit einem JWT-Geheimnis nimmt ONLYOFFICE nur Anfragen von dmOffice an. Trag dafür unter „Fortgeschritten“ das JWT_SECRET des Document Servers ein.')}
+          {t('Mit einem JWT-Geheimnis nimmt ONLYOFFICE nur Anfragen von dmOffice an. Dafür muss das JWT_SECRET des Document Servers eingetragen sein.')}
           </MessageBarBody>
           {!advanced && <MessageBarActions><Button size="small" onClick={() => setAdvanced(true)}>{t('JWT-Geheimnis eintragen')}</Button></MessageBarActions>}
         </MessageBar>
       )}
       {/* [/feature:officejwthint] */}
-    </div>
+    </AdminCards>
   )
 }
 
@@ -939,7 +1118,7 @@ function NewUser({ onClose }: { onClose: (created: boolean) => void }) {
             <form className={s.form} onSubmit={e => { e.preventDefault(); save() }}>
               <Field label={t('Anmeldename')} hint={t('a–z, 0–9, Punkt, Bindestrich – erscheint auch in den DAV-Adressen')}><Input value={login} onChange={(_, d) => setLogin(d.value)} autoFocus /></Field>
               <Field label={t('Anzeigename')}><Input value={displayName} onChange={(_, d) => setDisplayName(d.value)} /></Field>
-              <Field label={t('Erstes Passwort')} hint={t('mindestens 8 Zeichen; ändert der Benutzer unter Einstellungen → Sicherheit')}><Input type={showPw ? 'text' : 'password'} value={password} autoComplete="new-password" onChange={(_, d) => setPassword(d.value)}
+              <Field label={t('Erstes Passwort')} hint={t('mindestens 8 Zeichen; der Benutzer kann es später selbst ändern')}><Input type={showPw ? 'text' : 'password'} value={password} autoComplete="new-password" onChange={(_, d) => setPassword(d.value)}
                 contentAfter={<Button appearance="transparent" size="small" icon={showPw ? <EyeOff20Regular /> : <Eye20Regular />} onClick={() => setShowPw(v => !v)}
                   aria-label={showPw ? t('Passwort verbergen') : t('Passwort anzeigen')} title={showPw ? t('Passwort verbergen') : t('Passwort anzeigen')} />} /></Field>
               <Switch label={t('Verwaltung erlaubt')} checked={isAdmin} onChange={(_, d) => setIsAdmin(d.checked)} />

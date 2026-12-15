@@ -4,6 +4,7 @@ import { api, fmtSize } from '../api'
 import { useApp } from '../App'
 import { locale, t } from '../i18n'
 import { askConfirm } from '../shell/context'
+import { fmtIsoDay } from '../shell/hooks'
 
 interface Run { busy: boolean; done: number; total: number; error: string | null; count: number | null; bytes: number | null }
 interface Former { id: string; purpose: 'storage' | 'backup' | 'files'; target: string; where: string; replaced: string; inUse: boolean; emptyPrefix: boolean; run: Run | null }
@@ -57,7 +58,7 @@ export function FormerTargets({ purposes }: { purposes: Former['purpose'][] }) {
     return <MessageBar key={f.id} intent={r?.error ? 'error' : 'warning'} layout="multiline">
       <MessageBarBody>
         <MessageBarTitle>{t('Alte Daten am bisherigen Ziel ({purpose})', { purpose: purposeLabel(f.purpose) })}</MessageBarTitle>
-        <div>{t('{where} – ersetzt am {date}.', { where: f.where, date: new Date(f.replaced).toLocaleDateString(locale) })}</div>
+        <div>{t('{where} – ersetzt am {date}.', { where: f.where, date: fmtIsoDay(f.replaced) })}</div>
         {f.inUse && <div>{t('Dieser Ort wird gerade wieder genutzt. Löschen ist deshalb nicht möglich.')}</div>}
         {r?.count != null && !r.busy && !r.error && r.bytes != null && <div>{t('Dort liegen {count} Dateien ({size}).', { count: r.count.toLocaleString(locale), size: fmtSize(r.bytes) })}</div>}
         {r?.busy && <div style={{ marginTop: 6 }}>

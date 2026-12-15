@@ -126,6 +126,14 @@ public static partial class Pukki
     /// <summary>Kennzeichen der KI am Ende einer Antwort, die ein fertiges Ergebnis ist: „[[REZEPT: Hefeteig]]“, „[[NOTIZ: Packliste]]“.</summary>
     private static readonly Regex KeepMark = new(@"\s*\[\[\s*(?<kind>NOTIZ|REZEPT)\s*:\s*(?<title>[^\]\n]{1,80})\]\]\s*", RegexOptions.IgnoreCase);
 
+    /// <summary>
+    /// Verlauf für die KI: eigene Nachrichten und frühere Antworten der KI. Pukkis eigene Antworten bleiben draußen - sie können
+    /// Werte aus dem Coach, Mail-Betreffe oder Tagesübersichten enthalten, die nicht an den KI-Anbieter gehen sollen.
+    /// </summary>
+    public static List<(bool FromUser, string Text)> AiHistory(IEnumerable<ChatMessage> messages) =>
+        messages.Where(m => !m.Deleted && !string.IsNullOrWhiteSpace(m.Text) && (m.Sender != Id || m.Mood == AiMood)).OrderBy(m => m.Id)
+            .Select(m => (m.Sender != Id, m.Text!)).ToList();
+
     /// <summary>Antwort der KI: das Kennzeichen kommt heraus und wird zum Knopf „Als Notiz speichern“ (Rezepte mit Schlagwort „recipe“).</summary>
     public static Reply AiReply(string text)
     {
@@ -200,6 +208,10 @@ public static partial class Pukki
             reply = DmOffice.Emergency.EmergencyService.DenyFromChat(services, space.User.Id, action.Data ?? "");
             chat.SetActions(message.Id, null);
         }
+        // [feature:emergrant]
+        // „Sofort gewähren“ braucht eine Bestätigung - Web und App fangen den Knopf selbst ab; hier nur der Hinweis, Knopf bleibt
+        else if (key == DmOffice.Emergency.EmergencyService.GrantKey) reply = DmOffice.Emergency.EmergencyService.GrantFromChatText;
+        // [/feature:emergrant]
         // Mails lesen erlauben (Ja/Nein unter der Bitte um Erlaubnis)
         else if (key is MailAllow or MailDeny) reply = MailPermission(chat, space, message, key, action);
         // Noch einmal erinnern (Knöpfe unter einer Erinnerung)

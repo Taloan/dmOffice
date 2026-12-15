@@ -66,7 +66,7 @@ public sealed class TresorSettings
 }
 
 /// <summary>Tresor geschlossen (auf diesem Gerät bzw. überall) - 423 { locked: "tresor" }.</summary>
-public sealed class TresorClosedException(string message = "Der Tresor ist geschlossen.") : Exception(message);
+public sealed class TresorClosedException(string message = "Der Tresor ist gesperrt.") : Exception(message);
 
 /// <summary>
 /// Tresor (docs/tresor-konzept.md, „Entscheidung 29.10.2026“): je Person eine eigene, verschlüsselte Datenbank samt Dateien. Ihr
@@ -317,7 +317,7 @@ public static class Tresor
     public static (string Id, string Secret) Remember(string userId, byte[] key, string kind, string? name)
     {
         if (kind == TresorWrap.Remember && Meta(userId)?.Settings.AutoClose != TresorSettings.Never)
-            throw new InvalidOperationException("Merken geht nur, wenn der Tresor nie automatisch schließt.");
+            throw new InvalidOperationException("Merken geht nur, wenn der Tresor nie automatisch gesperrt wird.");
         var secret = RandomNumberGenerator.GetBytes(32);
         var w = SecretWrap(kind, secret, key, name);
         Update(userId, m => m.Wraps.Add(w));
@@ -464,10 +464,12 @@ public static class Tresor
     {
         var vault = VaultOf(userId, key);
         if (vault == null) return new TresorDb(DbPath(userId), key, BlobDir(userId));
+        // Liegt noch eine Arbeitskopie da (Absturz), ist sie nie zurückgeschrieben worden: Markierung nicht überschreiben
+        var leftover = File.Exists(WorkDb(userId));
         var db = new TresorDb(PrepareWork(userId, vault), key, BlobDir(userId), _ => new DmOffice.CryptomatorTresorStorage(vault));
         if (vault.DirIdOf("/.dmoffice") != null && vault.CipherFileOf(DbInVault) != null) RememberInternal(userId, vault);
         // Stand der Arbeitskopie beim Öffnen: was danach geändert wird, geht beim Zurückschreiben in den Tresor
-        Flushed[userId] = LastWrite(userId);
+        Flushed[userId] = leftover ? DateTime.MinValue : LastWrite(userId);
         return db;
     }
 
@@ -718,7 +720,9 @@ public static class Tresor
     public static void Grant(HttpContext http, string userId, byte[] key, string? name)
     {
         var now = Now();
-        Keys.AddOrUpdate(userId, key, (_, old) => { if (!ReferenceEquals(old, key)) CryptographicOperations.ZeroMemory(old); return key; });
+        // Derselbe Schlüssel schon da: den vorhandenen behalten - andere Anfragen nutzen ihn womöglich gerade, nullen hieße
+        // dort mit Nullen weiterrechnen
+        Keys.AddOrUpdate(userId, key, (_, old) => CryptographicOperations.FixedTimeEquals(old, key) ? old : key);
         var device = Auth.DeviceOf(http);
         string access;
         if (device != null) access = "a:" + userId + ":" + device;
@@ -766,7 +770,9 @@ public static class Tresor
     public static TresorDb? DbOf(string userId)
     {
         if (!OpenAnywhere(userId) || !Keys.TryGetValue(userId, out var key) || Upgrading.ContainsKey(userId)) return null;
-        return Dbs.GetOrAdd(userId, id => Open(id, key));
+        if (Dbs.TryGetValue(userId, out var db)) return db;
+        // Nur einmal öffnen: GetOrAdd ruft Open bei gleichzeitigen Anfragen sonst mehrfach auf - über dieselbe Arbeitskopie
+        lock (Gate(userId + ":db")) return Dbs.GetOrAdd(userId, id => Open(id, key));
     }
 
     /// <summary>Schlüssel für Änderungen an den Hüllen (Passwort, Codes, Geräte) - nur mit offenem Tresor auf diesem Gerät.</summary>

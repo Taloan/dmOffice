@@ -389,20 +389,20 @@ public sealed class NotesDb : ISyncLocal
     }
 
     /// <summary>Frühere Versionen des Inhalts (Kennung notesversions), neueste zuerst.</summary>
-    public List<NoteVersions.Entry> Versions(long id) =>
-        NoteVersions.List(_db, (GetNote(id) ?? throw new KeyNotFoundException("Notiz nicht gefunden.")).SyncId);
+    public List<NoteVersions.Entry> Versions(long id, DateTime? since = null) =>
+        NoteVersions.List(_db, (GetNote(id) ?? throw new KeyNotFoundException("Notiz nicht gefunden.")).SyncId, since);
 
-    public NoteVersions.Version? Version(long id, long version) =>
-        NoteVersions.Get(_db, (GetNote(id) ?? throw new KeyNotFoundException("Notiz nicht gefunden.")).SyncId, version);
+    public NoteVersions.Version? Version(long id, long version, DateTime? since = null) =>
+        NoteVersions.Get(_db, (GetNote(id) ?? throw new KeyNotFoundException("Notiz nicht gefunden.")).SyncId, version, since);
 
     /// <summary>
     /// Eine frühere Version wiederherstellen: der jetzige Stand bleibt vorher als Version, dann gilt der Inhalt der Version
     /// (neue Revision, geht beim nächsten Abgleich hinaus). Anhänge, Titel, Farbe und Ordner bleiben, wie sie sind.
     /// </summary>
-    public bool RestoreVersion(long id, long version, NoteVersions.Source by)
+    public bool RestoreVersion(long id, long version, NoteVersions.Source by, DateTime? since = null)
     {
         var note = GetNote(id) ?? throw new KeyNotFoundException("Notiz nicht gefunden.");
-        var v = NoteVersions.Get(_db, note.SyncId, version);
+        var v = NoteVersions.Get(_db, note.SyncId, version, since);
         if (v == null) return false;
         if (v.Html == note.Html) return true;
         NoteVersions.KeepNow(_db, note.SyncId, new(note.Html, note.Plain, note.Title, note.Modified), DateTime.UtcNow);

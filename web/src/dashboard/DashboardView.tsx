@@ -18,8 +18,16 @@ import { albumsApi, AlbumInfo, loadAlbum, albumThumb } from '../files/Albums'
 import { Background, Device, Layout, Widget, WidgetType, dashboardApi, newId, dashCache } from './api'
 import { WIDGET_INFO, WidgetBody } from './widgets'
 import { Box, dims, firstFree, place, settle, withBoxes } from './placement'
-import { askConfirm } from '../shell/context'
+import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
+import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components'
+import { Delete20Regular, Open20Regular, ResizeLarge20Regular, Settings20Regular } from '@fluentui/react-icons'
 import { FilterSelect } from '../shell/FilterSelect'
+
+/** Kachel „System“ zeigt den Zustand der Verwaltung: nur, wo die Verwaltung erreichbar ist. */
+function systemShown(isAdmin: boolean | undefined) {
+  let ok = !!isAdmin
+  return ok
+}
 
 const useStyles = makeStyles({
   // flex: 1 - <main> ist eine Flex-Zeile, ohne wäre das Dashboard nur so breit wie sein Inhalt
@@ -55,6 +63,13 @@ const useStyles = makeStyles({
   mut: { color: tokens.colorNeutralForeground3 },
   hint: { display: 'flex', justifyContent: 'flex-end', gap: '8px', alignItems: 'center', padding: '0 4px 8px' },
 })
+
+/** Bereich, zu dem ein Widget gehört („Öffnen“ im Kontextmenü) */
+const AREA_OF: Partial<Record<WidgetType, string>> = {
+  events: '#/calendar', meals: '#/calendar', countdown: '#/calendar', tasks: '#/tasks', shopping: '#/tasks', mail: '#/mail', chat: '#/chat',
+  notes: '#/notes', files: '#/files', photos: '#/gallery', birthdays: '#/contacts',
+  journal: '#/journal', // [feature:journal]
+}
 
 const DRAG = 'application/x-dmoffice-widget'
 // Raster der breiten Ansicht: Mindestbreite einer Spalte, Höhe einer Reihe, Abstand
@@ -100,7 +115,9 @@ function StackBody({ w, editing }: { w: Widget; editing: boolean }) {
 
 export default function DashboardView() {
   const s = useStyles()
-  const { fail, notify, me } = useApp()
+  const { fail, notify, me, undoable } = useApp()
+  // Rechtsklick auf Kachel oder freie Fläche (Kennung pimmenus)
+  const cm = useContextMenu<string | null>()
   const mobile = useIsMobile()
   // Eigene Zusammenstellung für breite Bildschirme und fürs Handy
   const device: Device = mobile ? 'phone' : 'desktop'
@@ -176,7 +193,7 @@ export default function DashboardView() {
   const fitting = Math.max(1, Math.floor((width + GAP) / (COL_MIN + GAP)))
   const cols = layout?.cols && (width + GAP) / layout.cols - GAP >= COL_LEAST ? layout.cols : fitting
   // Breit: die angezeigten Stellen mitspeichern (auch die der neuen Widgets) und die Spaltenzahl dazu
-  const fix = (l: Layout): Layout => mobile || !width ? l : { ...l, cols, widgets: withBoxes(l.widgets, place(l.widgets.filter(w => w.type !== 'system' || me.isAdmin), cols)) }
+  const fix = (l: Layout): Layout => mobile || !width ? l : { ...l, cols, widgets: withBoxes(l.widgets, place(l.widgets.filter(w => w.type !== 'system' || systemShown(me.isAdmin)), cols)) }
   const finish = async () => { const l = layout && fix(layout); setBefore(null); if (l) try { setLayout(await dashboardApi.save(l, device)) } catch (e) { fail(e) } }
   const cancel = () => { if (before) setLayout(l => ({ ...before, background: l?.background ?? before.background })); setBefore(null); setSettings(null); setAdding(null) }
   const update = (id: string, fn: (w: Widget) => Widget) => patch(l => ({ ...l, widgets: l.widgets.map(w => w.id === id ? fn(w) : w.stack ? { ...w, stack: w.stack.map(x => x.id === id ? fn(x) : x) } : w) }))
@@ -201,7 +218,7 @@ export default function DashboardView() {
   })
   // Breit: an eine Stelle setzen (verschoben oder neue Größe) - was im Weg ist, rutscht nach unten
   const putAt = (id: string, size: Widget['size'], x: number, y: number) => patch(l => {
-    const shown = l.widgets.filter(w => w.type !== 'system' || me.isAdmin)
+    const shown = l.widgets.filter(w => w.type !== 'system' || systemShown(me.isAdmin))
     const { w, h } = dims(size)
     const ww = Math.min(w, cols)
     const at = { x: Math.max(0, Math.min(x, cols - ww)), y: Math.max(0, y), w: ww, h }
@@ -225,18 +242,48 @@ export default function DashboardView() {
 
   if (!layout) return <Spinner style={{ margin: 'auto' }} />
   const hasBg = !!bgUrl
-  const widgets = layout.widgets.filter(w => w.type !== 'system' || me.isAdmin)
+  const widgets = layout.widgets.filter(w => w.type !== 'system' || systemShown(me.isAdmin))
   const boxes = mobile ? null : place(widgets, cols)
   const posOf = (b: Box | undefined) => b ? { gridColumn: `${b.x + 1} / span ${b.w}`, gridRow: `${b.y + 1} / span ${b.h}` } : {}
   const bottom = boxes ? Math.max(0, ...[...boxes.values()].map(b => b.y + b.h)) : 0
   const addAt = boxes ? firstFree([...boxes.values()], 1, 1, cols) : null
+
+  const setSize = (w: Widget, n: Widget['size']) => { const b = boxes?.get(w.id); if (b) putAt(w.id, n, b.x, b.y); else update(w.id, x => ({ ...x, size: n })) }
+  // Aus dem Menü entfernt: gleich gespeichert, deshalb mit „Rückgängig“ (beim Anpassen gilt „Abbrechen“)
+  const removeFromMenu = (id: string) => {
+    const was = layout
+    remove(id)
+    if (!editing) undoable(t('Widget entfernt'), async () => { setLayout(await dashboardApi.save(was, device)) })
+  }
+  const ctxItems = (id: string | null) => {
+    const w = id == null ? undefined : widgets.find(x => x.id === id)
+    const area = w && AREA_OF[w.type]
+    return <>
+      {w && <>
+        {area && !editing && <MenuItem icon={<Open20Regular />} onClick={() => { location.hash = area }}>{t('Öffnen')}</MenuItem>}
+        {(w.type === 'stack' || Object.keys(SETTINGS[w.type] ?? {}).length > 0) && <MenuItem icon={<Settings20Regular />} onClick={() => setSettings(w)}>{t('Einstellungen …')}</MenuItem>}
+        <Menu checkedValues={{ size: [String(w.size)] }} onCheckedValueChange={(_, d) => { const n = Number(d.checkedItems[0]) as Widget['size']; cm.close(); if (n) setSize(w, n) }}>
+          <MenuTrigger disableButtonEnhancement><MenuItem icon={<ResizeLarge20Regular />}>{t('Größe')}</MenuItem></MenuTrigger>
+          <MenuPopover><MenuList>
+            {([[1, 'Klein'], [2, 'Mittel'], [4, 'widget|Hoch'], [3, 'Groß']] as const).map(([n, l]) => <MenuItemRadio key={n} name="size" value={String(n)}>{t(l)}</MenuItemRadio>)}
+          </MenuList></MenuPopover>
+        </Menu>
+        <MenuItem icon={<Delete20Regular />} onClick={() => removeFromMenu(w.id)}>{t('Widget entfernen')}</MenuItem>
+        <MenuDivider />
+      </>}
+      <MenuItem icon={<Add20Regular />} onClick={() => { startEdit(); setAdding({}) }}>{t('Widget hinzufügen')}</MenuItem>
+      {editing ? <MenuItem icon={<Checkmark20Regular />} onClick={finish}>{t('Fertig')}</MenuItem> : <MenuItem icon={<Edit20Regular />} onClick={startEdit}>{t('Anpassen')}</MenuItem>}
+      <MenuItem icon={<Image20Regular />} onClick={() => setBgDialog(true)}>{t('Hintergrund')}</MenuItem>
+      <MenuItem icon={<ArrowClockwise20Regular />} onClick={() => setTick(x => x + 1)}>{t('Aktualisieren')}</MenuItem>
+    </>
+  }
 
   const ribbon = (
     <RibbonHeader area="dashboard"
       start={<>
         <RibbonButton primary={editing} icon={editing ? <Checkmark20Regular /> : <Edit20Regular />} label={editing ? t('Fertig') : t('Anpassen')} onClick={() => editing ? finish() : startEdit()} />
         {editing && <RibbonButton icon={<Dismiss20Regular />} label={t('Abbrechen')} onClick={cancel} />}
-        <RibbonButton icon={<Add20Regular />} label={t('Widget hinzufügen')} onClick={() => { startEdit(); setAdding({}) }} />
+        <RibbonButton primary={!editing} icon={<Add20Regular />} label={t('Widget hinzufügen')} onClick={() => { startEdit(); setAdding({}) }} />
         <RibbonButton icon={<Image20Regular />} label={t('Hintergrund')} onClick={() => setBgDialog(true)} />
         <RibbonDivider />
         <RibbonButton icon={<ArrowClockwise20Regular />} label={t('Aktualisieren')} onClick={() => setTick(x => x + 1)} />
@@ -247,7 +294,12 @@ export default function DashboardView() {
   return (
     <div className={s.root}>
       {ribbon}
-      <div className={s.stage}>
+      <ContextMenu at={cm.ctx?.at} onClose={cm.close}>{cm.ctx && ctxItems(cm.ctx.data)}</ContextMenu>
+      <div className={s.stage} onContextMenu={e => {
+        // Eingabefelder behalten das Menü des Browsers, Links und markierter Text das gemeinsame (PageMenu)
+        if (!featureOn('pimmenus') || (e.target as HTMLElement).closest('input:not([type="checkbox"]), textarea, a[href]') || window.getSelection()?.toString()) return
+        cm.open(e, (e.target as HTMLElement).closest('[data-widget]')?.getAttribute('data-widget') ?? null)
+      }}>
         {bgUrl && <div className={s.bg} style={{ backgroundImage: `url("${bgUrl}")` }} />}
         {bgUrl && <div className={s.dim} style={{ background: `rgba(0,0,0,${layout.background.dim / 100})` }} />}
         <div className={s.scroll}>
@@ -275,7 +327,7 @@ export default function DashboardView() {
               const info = WIDGET_INFO[w.type]
               const hasSettings = w.type === 'stack' || Object.keys(SETTINGS[w.type] ?? {}).length > 0
               return (
-                <section key={w.id} className={mergeClasses(s.card, hasBg && s.glass, editing && s.editing, over?.id === w.id && (over.into ? s.overInto : over.after ? s.overAfter : s.overBefore))}
+                <section key={w.id} data-widget={w.id} className={mergeClasses(s.card, hasBg && s.glass, editing && s.editing, over?.id === w.id && (over.into ? s.overInto : over.after ? s.overAfter : s.overBefore))}
                   style={boxes ? posOf(boxes.get(w.id)) : spanOf(w.size, mobile)}
                   aria-label={w.title || info?.label()}
                   draggable={editing} onDragStart={e => {
@@ -303,7 +355,7 @@ export default function DashboardView() {
                   {editing && <>
                     <Tooltip content={t('Widget entfernen')} relationship="label"><Button className={s.del} aria-label={t('Widget entfernen')} icon={<Dismiss16Regular />} onClick={() => remove(w.id)} /></Tooltip>
                     <div className={s.sizes}>
-                      {([[1, 'S', 'Klein'], [2, 'M', 'Mittel'], [4, 'H', 'widget|Hoch'], [3, 'L', 'Groß']] as const).map(([n, k, l]) => <Button key={n} size="small" appearance="transparent" className={mergeClasses(s.sizeBtn, w.size === n && s.sizeOn)} title={t(l)} onClick={() => { const b = boxes?.get(w.id); if (b) putAt(w.id, n, b.x, b.y); else update(w.id, x => ({ ...x, size: n })) }}>{k}</Button>)}
+                      {([[1, 'S', 'Klein'], [2, 'M', 'Mittel'], [4, 'H', 'widget|Hoch'], [3, 'L', 'Groß']] as const).map(([n, k, l]) => <Button key={n} size="small" appearance="transparent" className={mergeClasses(s.sizeBtn, w.size === n && s.sizeOn)} title={t(l)} onClick={() => setSize(w, n)}>{k}</Button>)}
                     </div>
                     {hasSettings && <Button size="small" className={s.gear} icon={<Settings16Regular />} onClick={() => setSettings(w)}>{t('Einstellungen')}</Button>}
                   </>}
@@ -323,7 +375,7 @@ export default function DashboardView() {
           </div>
         </div>
       </div>
-      {adding && <AddDialog admin={me.isAdmin} into={adding.into} onPick={type => add(type, adding.into)} onClose={() => setAdding(null)} />}
+      {adding && <AddDialog admin={systemShown(me.isAdmin)} into={adding.into} onPick={type => add(type, adding.into)} onClose={() => setAdding(null)} />}
       {settings && <SettingsDialog w={settings} layout={layout} onSave={w => { update(w.id, () => w); setSettings(null) }} onClose={() => setSettings(null)}
         onAddToStack={() => { setSettings(null); setAdding({ into: settings.id }) }} onRemoveFromStack={id => update(settings.id, st => ({ ...st, stack: (st.stack ?? []).filter(x => x.id !== id) }))} />}
       {bgDialog && <BackgroundDialog bg={layout.background} onSave={async (b, file) => {
@@ -349,7 +401,7 @@ function AddDialog({ admin, into, onPick, onClose }: { admin: boolean; into?: st
   // Release-Liste und Hauptschalter: Tagebuch-Rückblick, Coach und Wasser, Aufgaben, Notizen, Fotos nur mit ihrem Bereich
   const released = (x: WidgetType) =>
     x === 'journal' ? featureOn('journal') : // [feature:journal]
-    x === 'tasks' || x === 'shopping' ? featureOn('tasks') : x === 'notes' ? featureOn('notes') : x === 'photos' ? featureOn('gallery') : true
+    x === 'tasks' || x === 'shopping' ? featureOn('tasks') : x === 'notes' ? featureOn('notes') : x === 'photos' ? featureOn('gallery') : x === 'chat' || x === 'pukki' ? featureOn('chat') : x === 'files' ? featureOn('filearea') : true
   const types = (Object.keys(WIDGET_INFO) as WidgetType[]).filter(x => (x !== 'system' || admin) && (x !== 'stack' || !into) && released(x))
     .filter(x => !query || WIDGET_INFO[x].label().toLowerCase().includes(query.toLowerCase()) || WIDGET_INFO[x].hint().toLowerCase().includes(query.toLowerCase()))
   return (

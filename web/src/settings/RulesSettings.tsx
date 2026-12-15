@@ -1,7 +1,8 @@
 import {
-  Button, Card, Checkbox, Dropdown, Field, Input, Option, Slider, Switch, Text, makeStyles, tokens, Badge, MessageBar, MessageBarBody,
+  Button, Card, Checkbox, Dropdown, Field, Input, Option, Slider, Switch, Text, makeStyles, mergeClasses, tokens, Badge, MessageBar, MessageBarBody,
   MenuItem, MenuDivider, Tab, TabList,
 } from '@fluentui/react-components'
+import { Box } from '../admin/AdminHeading'
 import { clearAll } from '../mail/messageCache'
 import { Add20Regular, Delete20Regular, ArrowUp20Regular, ArrowDown20Regular, Dismiss16Regular, Add16Regular, Play16Regular, ChevronDown20Regular, ChevronRight20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
@@ -11,12 +12,14 @@ import { CategoryDot, useCategories } from '../mail/Categories'
 import { RuleSource, sourceValue, takeRuleSource } from '../mail/ruleFromMail'
 import { newId } from '../shell/browser'
 import { FilterSelect } from '../shell/FilterSelect'
+import { EntryList } from '../shell/EntryList'
 import { t } from '../i18n'
 import { useAutoSave } from './autosave' // [feature:savemode]
 import { ArrowReset20Regular, BrainCircuit20Regular, Save20Regular } from '@fluentui/react-icons'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { Section, usePageTab } from './parts'
 import { ContextMenu, askConfirm, askPassword, askText, isTyping, useContextMenu } from '../shell/context'
+import { useHouseholds } from '../household/ToHousehold' // [feature:household]
 
 const useStyles = makeStyles({
   rule: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' },
@@ -37,6 +40,7 @@ const ops = [['contains', t('enthält')], ['notContains', t('enthält nicht')], 
 const actions = [['move', t('Verschieben nach')], ['copy', t('Kopieren nach')], ['forward', t('Weiterleiten an')], ['redirect', t('Umleiten an')], ['markRead', t('Als gelesen markieren')],
   ['flag', t('Kennzeichnen')], ['category', t('Kategorie zuweisen')], ['delete', t('Löschen (Papierkorb)')],
   ['trashAfter', t('In den Papierkorb nach … Tagen')], ['destroyAfter', t('Vernichten nach … Tagen')],
+  ['household', t('In den Haushalt')], // [feature:household]
   ['stop', t('Keine weiteren Regeln')]]
 const label = (list: string[][], k: string) => list.find(x => x[0] === k)?.[1] ?? k
 /** Kennung ruleforward: Ziele von Weiterleiten/Umleiten mit Stand der Bestätigung (GET /api/settings/forward-targets). */
@@ -64,6 +68,7 @@ export function RulesSettings() {
   const s = useStyles()
   const { fail, notify, me } = useApp()
   const categories = useCategories()
+  const households = useHouseholds() // [feature:household]
   const [rules, setRules] = useState<Rule[] | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [folders, setFolders] = useState<Record<string, Folder[]>>({})
@@ -87,6 +92,17 @@ export function RulesSettings() {
   const [targets, setTargets] = useState<Targets | null>(null)
   const loadTargets = () => { if (fwd) api.get<Targets>('/api/settings/forward-targets').then(setTargets).catch(() => {}) }
   useEffect(loadTargets, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Regeln von einem anderen PC übernommen (Desktop-Abgleich): ohne eigene Änderungen gleich anzeigen
+  const dirtyNow = useRef(false)
+  dirtyNow.current = dirty
+  useEffect(() => {
+    const on = () => {
+      if (dirtyNow.current) return
+      api.get<Rule[]>('/api/settings/rules').then(list => { if (!dirtyNow.current) { saved.current = list; setRules(list) } }).catch(() => {})
+    }
+    window.addEventListener('dmoffice:mailrules', on)
+    return () => window.removeEventListener('dmoffice:mailrules', on)
+  }, [])
 
   useEffect(() => {
     api.get<Rule[]>('/api/settings/rules').then(list => {
@@ -209,6 +225,9 @@ export function RulesSettings() {
     const cond = r.conditions.map(c => `${label(fields, c.field)} ${label(ops, c.op)} „${c.value}“`).join(r.match === 'all' ? t(' und ') : t(' oder '))
     const act = r.actions.map(a => {
       if (a.type === 'trashAfter' || a.type === 'destroyAfter') return label(actions, a.type).replace('…', a.value)
+      // [feature:household]
+      if (a.type === 'household') return `${label(actions, a.type)} ${households.find(h => String(h.id) === a.value)?.name ?? ''}`.trim()
+      // [/feature:household]
       const v = a.type === 'category' ? categories.find(c => c.key === a.value)?.name ?? '' : a.type === 'move' || a.type === 'copy' ? folderLabel(a.value) : a.value
       return v ? `${label(actions, a.type)} ${v}` : label(actions, a.type)
     }).join(' · ')
@@ -261,9 +280,7 @@ export function RulesSettings() {
 
   return (
     <>
-      <Text className={s.muted}>
-        {t('Regeln laufen auf dem Server für jede neue Mail im Posteingang – auch wenn kein Browser offen ist. Von oben nach unten; „Keine weiteren Regeln“ beendet. Für Mails, die schon da sind: „Jetzt ausführen“. Eine Regel aus einer Mail legst du in der Mail über Mehr → Regel erstellen an.')}
-      </Text>
+      <Box title={t('Regeln')} hint={t('Regeln laufen auf dem Server für jede neue Mail im Posteingang, auch wenn kein Browser geöffnet ist. Sie werden von oben nach unten angewendet; „Keine weiteren Regeln“ beendet die Abarbeitung. Mit „Jetzt ausführen“ lassen sich Regeln auch auf vorhandene Mails anwenden. Aus einer geöffneten Mail lässt sich über Mehr → Regel erstellen eine Regel anlegen.')}>{null}</Box>
       {tabbed && (
         <div className={s.tabs}>
           <TabList selectedValue={current} onTabSelect={(_, d) => setTab(d.value as string)}>
@@ -279,7 +296,7 @@ export function RulesSettings() {
       {shown.map(({ r, i }) => {
         const folderList = (r.accountId ? folders[r.accountId] : folders[accounts[0]?.id]) ?? []
         return (
-          <Card key={r.id} className={s.rule} ref={sources[r.id] ? fresh : undefined} onContextMenu={ctxall ? e => { if (!isTyping(e)) menu.open(e, i) } : undefined}>
+          <Card key={r.id} className={mergeClasses(s.rule, 'dm-card')} ref={sources[r.id] ? fresh : undefined} onContextMenu={ctxall ? e => { if (!isTyping(e)) menu.open(e, i) } : undefined}>
             <div className={s.head}>
               {tabbed && <Button appearance="subtle" icon={open.has(r.id) ? <ChevronDown20Regular /> : <ChevronRight20Regular />} onClick={() => setOpenOne(r.id, !open.has(r.id))}
                 aria-label={open.has(r.id) ? t('Zuklappen') : t('Aufklappen')} title={open.has(r.id) ? t('Zuklappen') : t('Aufklappen')} aria-expanded={open.has(r.id)} />}
@@ -330,6 +347,9 @@ export function RulesSettings() {
                 <div key={ai} className={s.line}>
                   <Dropdown style={{ minWidth: 200 }} value={label(actions, a.type)} selectedOptions={[a.type]} onOptionSelect={(_, d) => setA({ type: d.optionValue!, value: d.optionValue === 'trashAfter' ? '7' : d.optionValue === 'destroyAfter' ? '30' : '' })}>
                     {actions.filter(([k]) => (featureOn('mailexpiry') || (k !== 'trashAfter' && k !== 'destroyAfter')) && (fwd || k !== 'redirect' || a.type === 'redirect')
+                      // [feature:household]
+                      && (k !== 'household' || a.type === 'household' || (featureOn('household') && households.length > 0))
+                      // [/feature:household]
                     ).map(([k, l]) => <Option key={k} value={k}>{l}</Option>)}
                   </Dropdown>
                   {(a.type === 'move' || a.type === 'copy') && featureOn('filterpick') && (
@@ -352,6 +372,15 @@ export function RulesSettings() {
                       {categories.map(c => <Option key={c.key} value={c.key} text={c.name}><CategoryDot color={c.color} /> {c.name}</Option>)}
                     </Dropdown>
                   )}
+                  {/* [feature:household] */}
+                  {a.type === 'household' && <>
+                    <Dropdown style={{ minWidth: 240 }} value={households.find(h => String(h.id) === a.value)?.name ?? ''} selectedOptions={[a.value]}
+                      onOptionSelect={(_, d) => setA({ value: d.optionValue! })} placeholder={t('Haushalt wählen')}>
+                      {households.map(h => <Option key={h.id} value={String(h.id)}>{h.name}</Option>)}
+                    </Dropdown>
+                    <Text size={200} className={s.muted}>{t('Anhänge (Bilder, PDF) oder ohne sie der Mailtext kommen im Haushalt in der Inbox an; gebucht wird erst nach Prüfung.')}</Text>
+                  </>}
+                  {/* [/feature:household] */}
                   {(a.type === 'trashAfter' || a.type === 'destroyAfter') && <>
                     <Input type="number" min={1} max={3650} style={{ width: 90 }} value={a.value} aria-invalid={!!problem} onChange={(_, d) => setA({ value: d.value })} />
                     <Text size={200} className={s.muted}>{a.type === 'destroyAfter'
@@ -412,7 +441,8 @@ export function SpamSettings() {
   const [data, setData] = useState<any>(null)
   const load = () => api.get('/api/settings/spam').then(setData).catch(fail)
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  const [tab, tabBar] = usePageTab('junk', [['filter', t('Filter')], ['lists', t('Spamlisten')], ['images', t('Sichere Absender für Bilder')]])
+  const tabs: [string, string][] = [['filter', t('Filter')], ['lists', t('Spamlisten')], ['images', t('Sichere Absender für Bilder')]]
+  const [tab, tabBar] = usePageTab('junk', tabs)
   if (!data) return null
   const st = data.settings
   const save = async (p: any) => {
@@ -447,7 +477,7 @@ export function SpamSettings() {
       </div>
       {!ready && st.enabled && (
         <MessageBar intent="info">
-          <MessageBarBody>{t('Bewertet und verschoben wird erst ab je {n} gelernten Mails. Bis dahin bleibt alles im Posteingang – oder einmal aus den vorhandenen Ordnern lernen.', { n: st.minTrained })}</MessageBarBody>
+          <MessageBarBody>{t('Bewertet und verschoben wird erst ab je {n} gelernten Mails. Bis dahin bleibt alles im Posteingang. Alternativ kann der Filter einmal aus den vorhandenen Ordnern lernen.', { n: st.minTrained })}</MessageBarBody>
         </MessageBar>
       )}
       <Switch label={t('Kontakte und Empfänger gesendeter Mails sind sichere Absender')} checked={st.trustKnown ?? true} disabled={!st.enabled}
@@ -477,10 +507,10 @@ export function SpamSettings() {
           onChange={(_, d) => save({ junkRestoreUnread: d.checked })} />
       </>}
       {data.sharedJunk && <>
-        <Switch label={t('Beim gemeinsamen Junk-Wissen mitmachen')} checked={st.shareJunk ?? true} disabled={!st.enabled}
+        <Switch label={t('Am gemeinsamen Junk-Wissen teilnehmen')} checked={st.shareJunk ?? true} disabled={!st.enabled}
           onChange={(_, d) => save({ shareJunk: d.checked })} />
         <Text size={200} className={s.muted}>
-          {t('Klickt jemand auf diesem Server „Junk“, merkt sich dmOffice nur unlesbare Prüfsummen der Mail. Kommt dieselbe Mail bei anderen an, landet sie dort schneller in Junk. „Kein Junk“ nimmt die eigene Meldung zurück.')}
+          {t('Markiert ein Benutzer auf diesem Server eine E-Mail als Junk, speichert dmOffice davon ausschließlich Prüfsummen. Erhalten andere Benutzer dieselbe E-Mail, wird sie dort schneller als Junk erkannt. „Kein Junk“ nimmt die eigene Meldung zurück.')}
         </Text>
       </>}
       <Text size={200} className={s.muted}>{t('„Aus Ordnern lernen“: Junk-E-Mail als Junk, Posteingang und Gesendet als gut – nur Mails, die schon vollständig hier liegen.')}</Text>
@@ -495,8 +525,9 @@ export function SpamSettings() {
       </Section>
       </>}
       {tab === 'lists' && <Section title={t('Spamlisten')} last>
-      <Text className={s.muted}>{t('Öffentliche Sperrlisten bekannter Spam-Server und -Domains. Ein Treffer fließt in die Bewertung ein; gefragt wird nur nach Adresse und Domain.')}</Text>
-      {(data.lists as { id: string; name: string; kind: string; spamhaus: boolean }[]).map(l => {
+      <Text className={s.muted}>{t('Abgefragt werden nur Server und Domain des Absenders.')}</Text>
+      {/* Spamhaus antwortet nur mit dem Zugangsschlüssel aus der Verwaltung, ohne ihn bleiben die Listen ausgeblendet */}
+      {(data.lists as { id: string; name: string; kind: string; spamhaus: boolean }[]).filter(l => !l.spamhaus || data.spamhausKey).map(l => {
         const on = (st.lists ?? []).includes(l.id)
         const junk = (st.listsJunk ?? []).includes(l.id)
         return (
@@ -506,7 +537,6 @@ export function SpamSettings() {
               onChange={(_, d) => save({ lists: d.checked ? [...(st.lists ?? []), l.id] : (st.lists ?? []).filter((x: string) => x !== l.id), listsJunk: d.checked ? st.listsJunk ?? [] : (st.listsJunk ?? []).filter((x: string) => x !== l.id) })} />
             <Checkbox disabled={!st.enabled || !on} checked={on && junk} label={t('Treffer direkt in Junk')}
               onChange={(_, d) => save({ listsJunk: d.checked ? [...(st.listsJunk ?? []), l.id] : (st.listsJunk ?? []).filter((x: string) => x !== l.id) })} />
-            {l.spamhaus && on && !data.spamhausKey && <Text size={200} className={s.muted}>{t('Ohne Zugangsschlüssel in der Verwaltung oft ohne Antwort.')}</Text>}
           </div>
         )
       })}
@@ -522,27 +552,15 @@ const junkHours = (h: number) => h <= 0 ? t('Nie') : h === 6 ? t('Alle 6 Stunden
  * Liste von Absendern (Adresse oder @Domain) als Chips mit × - gleiche Bedienung für alle solchen Listen. Mit onAdd: Eingabefeld
  * und „Hinzufügen“ darüber; was man eintippt, filtert zugleich die Chips (lange Listen).
  */
-function SenderChips({ list, onRemove, onAdd, empty }: { list: string[]; onRemove: (entry: string) => void; onAdd?: (entry: string) => Promise<boolean>; empty?: string }) {
-  const s = useStyles()
+function SenderChips({ list, onRemove, onAdd, empty, label }: { list: string[]; onRemove: (entry: string) => void; onAdd?: (entry: string) => Promise<boolean>; empty?: string; label?: string }) {
   const [entry, setEntry] = useState('')
-  const q = entry.trim().toLowerCase()
-  const shown = q ? list.filter(e => e.toLowerCase().includes(q)) : list
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {onAdd && <form style={{ display: 'flex', gap: 8, maxWidth: 480 }} onSubmit={async e => { e.preventDefault(); if (await onAdd(entry.trim())) setEntry('') }}>
-        <Input style={{ flex: 1 }} placeholder={t('adresse@beispiel.de oder @beispiel.de')} value={entry} onChange={(_, d) => setEntry(d.value)} />
-        <Button type="submit" disabled={!entry.includes('@')}>{t('Hinzufügen')}</Button>
+    <EntryList label={label} entries={list} onRemove={onRemove} empty={empty} filter={onAdd ? entry : undefined}>
+      {onAdd && <form style={{ display: 'flex', gap: 8, flex: 1, minWidth: 0, flexWrap: 'wrap' }} onSubmit={async e => { e.preventDefault(); if (await onAdd(entry.trim())) setEntry('') }}>
+        <Input style={{ flex: '1 1 200px', minWidth: 0 }} placeholder={t('adresse@beispiel.de oder @beispiel.de')} value={entry} onChange={(_, d) => setEntry(d.value)} />
+        <Button type="submit" icon={<Add20Regular />} disabled={!entry.includes('@')}>{t('Hinzufügen')}</Button>
       </form>}
-      {list.length === 0 ? <Text size={200} className={s.muted}>{empty ?? t('Noch keine.')}</Text>
-        : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {shown.map(e => (
-            <Badge key={e} size="large" appearance="outline" shape="rounded">
-              {e}
-              <Button appearance="transparent" size="small" className={s.muted} aria-label={t('„{entry}“ entfernen', { entry: e })} onClick={() => onRemove(e)}>×</Button>
-            </Badge>
-          ))}
-        </div>}
-    </div>
+    </EntryList>
   )
 }
 
@@ -554,10 +572,10 @@ function SafeSenders({ list, onChange }: { list: string[]; onChange: () => void 
     try { await api.del(`/api/settings/spam/safe?entry=${encodeURIComponent(entry)}`); onChange() } catch (e) { fail(e) }
   }
   return (
-    <Field label={t('Selbst eingetragene sichere Absender')}
-      hint={t('Gelten nur, wenn der Mailserver bestätigt hat, dass die Mail wirklich vom Absender kommt – eine gefälschte Absenderadresse bekommt das Vertrauen nicht.')}>
-      <SenderChips list={list} onRemove={remove} />
-    </Field>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <SenderChips label={t('Selbst eingetragene sichere Absender')} list={list} onRemove={remove} />
+      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Gelten nur, wenn der Mailserver bestätigt hat, dass die Mail wirklich vom Absender kommt – eine gefälschte Absenderadresse bekommt das Vertrauen nicht.')}</Text>
+    </div>
   )
 }
 

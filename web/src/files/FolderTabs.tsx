@@ -28,10 +28,12 @@ const useStyles = makeStyles({
 /** Farbe externer Ordner (Seitenleiste und Tabs); Grün ist dem offenen Tresor vorbehalten */
 export const EXT_COLOR = tokens.colorPaletteBlueBorderActive
 
-export function FolderTabs({ labels, external, active, onPick, onClose, onNew }: {
+export function FolderTabs({ labels, external, icons, active, onPick, onClose, onNew }: {
   labels: string[]; active: number; onPick: (i: number) => void; onClose: (i: number) => void; onNew: () => void
   /** je Tab: externer Ordner (blau) */
   external?: boolean[]
+  /** je Tab: eigenes Symbol statt des Ordners (etwa ein anderer Bereich) */
+  icons?: (React.ReactNode | undefined)[]
 }) {
   const s = useStyles()
   return (
@@ -41,7 +43,7 @@ export function FolderTabs({ labels, external, active, onPick, onClose, onNew }:
           onClick={() => onPick(i)}
           onMouseDown={e => { if (e.button === 1) e.preventDefault() }}
           onAuxClick={e => { if (e.button === 1 && labels.length > 1) { e.preventDefault(); onClose(i) } }}>
-          <Folder16Regular style={{ flexShrink: 0, color: external?.[i] ? EXT_COLOR : undefined }} />
+          {icons?.[i] ?? <Folder16Regular style={{ flexShrink: 0, color: external?.[i] ? EXT_COLOR : undefined }} />}
           <span className={s.name}>{l}</span>
           {labels.length > 1 && <Button className={s.close} size="small" appearance="transparent" icon={<Dismiss12Regular />}
             aria-label={t('Tab schließen')} title={t('Tab schließen')} onClick={e => { e.stopPropagation(); onClose(i) }} />}

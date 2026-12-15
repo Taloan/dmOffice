@@ -18,7 +18,8 @@ public static class DmsArchive
     public static int MaxPages { get; set; } = 200;
     private static readonly TimeSpan PageTimeout = TimeSpan.FromMinutes(3);
 
-    private static readonly Lazy<string?> Gs = new(() => Ocr.Find("gs"));
+    // Windows (dmOffice Desktop): Ghostscript heißt dort gswin64c
+    private static readonly Lazy<string?> Gs = new(() => (OperatingSystem.IsWindows() ? Ocr.Find("gswin64c") : null) ?? Ocr.Find("gs"));
     private static readonly Lazy<string?> PdfUnite = new(() => Ocr.Find("pdfunite"));
 
     /// <summary>Farbprofil für die OutputIntent der PDF/A (Ghostscript bringt eines mit).</summary>
@@ -26,7 +27,15 @@ public static class DmsArchive
     {
         "/usr/share/color/icc/ghostscript/srgb.icc", "/usr/share/color/icc/ghostscript/default_rgb.icc",
         "/usr/share/ghostscript/iccprofiles/srgb.icc", "/usr/share/color/icc/sRGB.icc",
-    }.FirstOrDefault(File.Exists));
+    }.Concat(GsIcc()).FirstOrDefault(File.Exists));
+
+    /// <summary>Windows: Farbprofile liegen neben Ghostscript (&lt;gs&gt;\bin\..\iccprofiles).</summary>
+    private static IEnumerable<string> GsIcc()
+    {
+        if (!OperatingSystem.IsWindows() || Gs.Value is not { } gs || Path.GetDirectoryName(Path.GetDirectoryName(gs)) is not { } root) yield break;
+        yield return Path.Combine(root, "iccprofiles", "srgb.icc");
+        yield return Path.Combine(root, "iccprofiles", "default_rgb.icc");
+    }
 
     public static bool PdfAAvailable => Gs.Value != null && Icc.Value != null;
 
@@ -81,7 +90,7 @@ public static class DmsArchive
                 {
                     if (tools.Heif == null) return new(null, "", "HEIC lässt sich auf diesem Server nicht lesen.");
                     image = Path.Combine(dir, "in.jpg");
-                    var (code, _, err) = Ocr.Run(tools.Heif, [input, image], null, PageTimeout, ct);
+                    var (code, _, err) = Ocr.ConvertHeif(tools.Heif, data, input, image, dir, PageTimeout, ct);
                     if (code != 0 || !File.Exists(image)) return new(null, "", Ocr.UnreadableImage);
                 }
                 // Mehrseitiges TIFF erkennt tesseract selbst
@@ -101,7 +110,7 @@ public static class DmsArchive
 
             void Page(string image, string prefix)
             {
-                var env = new Dictionary<string, string> { ["OMP_THREAD_LIMIT"] = "1" };
+                var env = Ocr.TesseractEnv(tools);
                 // Unsichtbare Textschicht über dem Bild (pdf) und der Text dazu (txt) in einem Lauf
                 var (code, _, err) = Ocr.Run(tools.Tesseract!, [image, prefix, "-l", tools.Languages, "--psm", "3", "pdf", "txt"], env, PageTimeout, ct);
                 if (code != 0 || !File.Exists(prefix + ".pdf")) throw new InvalidOperationException("Tesseract: " + Short(err));

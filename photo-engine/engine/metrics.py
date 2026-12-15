@@ -14,11 +14,9 @@ import numpy as np
 from PIL import ExifTags, Image, ImageOps
 
 from . import rawio
+from .limits import open_image  # eigene Pixelgrenze statt Pillows Bomben-Schutz
 
 MAX_EDGE = 1600
-# Pillows „Dekompressionsbomben“-Schutz greift sonst schon bei Handy-Fotos mit 200 MP;
-# die Größengrenze für die Vollauflösung prüft jpegio.develop_jpeg selbst.
-Image.MAX_IMAGE_PIXELS = None
 
 _CASCADES: dict[str, cv2.CascadeClassifier] = {}
 
@@ -40,7 +38,7 @@ def load_image(data: bytes, max_edge: int = MAX_EDGE) -> tuple[np.ndarray, dict]
         exif["raw"] = True
         return np.asarray(im, dtype=np.uint8).copy(), exif
 
-    im = Image.open(io.BytesIO(data))
+    im = open_image(data)
     exif = read_exif(im)
     im.draft("RGB", (max_edge, max_edge))  # JPG verkleinert dekodieren: schnell, auch bei 200 MP
     im = ImageOps.exif_transpose(im).convert("RGB")
@@ -185,7 +183,7 @@ def color_metrics(rgb: np.ndarray) -> dict:
         else:
             frac_neutral = 0.0  # widersprüchlich → nicht verlässlich
 
-    skin = (hue > 20) & (hue < 65) & (C > 10) & (C < 45) & (L > 25) & (L < 90)
+    skin = _skin_mask(rgb, L, C, hue)
     warm = (hue > 30) & (hue < 90) & (C > 25)
     blue = (hue > -130) & (hue < -80) & (C > 12)
     green = (hue > 100) & (hue < 160) & (C > 12)
@@ -203,6 +201,35 @@ def color_metrics(rgb: np.ndarray) -> dict:
         "green_frac": float(green.mean()),
         "blue_top_frac": float(blue[: blue.shape[0] // 3].mean()),
     }
+
+
+def _skin_mask(rgb: np.ndarray, L: np.ndarray, C: np.ndarray, hue: np.ndarray) -> np.ndarray:
+    """Hauttöne. In dunklen Bildern (z. B. Gesicht vor hellem Fenster) liegt die Haut unter den
+    festen Helligkeitsgrenzen – dann auf einer vorläufig aufgehellten Fassung messen
+    (linear verstärkt: Farbton bleibt, Helligkeit und Buntheit wie nach der Korrektur)."""
+    med = float(np.median(L))
+    if med < 35:
+        lin = _srgb_lin(rgb)
+        gain = min(8.0, _lab_l_to_y(45.0) / max(_lab_l_to_y(med), 1e-4))
+        lab = cv2.cvtColor(np.clip(_lin_srgb(lin * np.float32(gain)), 0.0, 1.0).astype(np.float32), cv2.COLOR_RGB2Lab)
+        L, A, B = lab[..., 0], lab[..., 1], lab[..., 2]
+        C = np.sqrt(A * A + B * B)
+        hue = np.degrees(np.arctan2(B, A))
+    return (hue > 20) & (hue < 65) & (C > 10) & (C < 45) & (L > 25) & (L < 90)
+
+
+def _srgb_lin(rgb: np.ndarray) -> np.ndarray:
+    x = rgb.astype(np.float32) / 255.0
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def _lin_srgb(x: np.ndarray) -> np.ndarray:
+    x = np.clip(x, 0.0, 1.0)
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055).astype(np.float32)
+
+
+def _lab_l_to_y(l_star: float) -> float:
+    return ((l_star + 16) / 116) ** 3 if l_star > 8 else l_star / 903.3
 
 
 def texture_metrics(rgb: np.ndarray) -> dict:
@@ -270,15 +297,31 @@ def face_detector_status() -> str:
     return "none (Salienz-Fallback)"
 
 
+LARGE_FACE_EDGE = 640   # zweiter Durchgang für bildfüllende Gesichter
+LARGE_FACE_MIN = 0.12   # … davon zählen nur Gesichter ab diesem Anteil der kurzen Bildseite
+
+
 def _find_faces(rgb: np.ndarray) -> list[tuple]:
     h, w = rgb.shape[:2]
     with _FACE_LOCK:  # ein Detektor für alle Server-Threads → serialisieren
         det = _yunet(w, h)
         found = det.detect(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))[1] if det is not None else None
+        # YuNet ist auf kleine bis mittlere Gesichter trainiert: ein bildfüllendes Gesicht
+        # (Porträt aus der Nähe) erkennt es erst auf einer stark verkleinerten Fassung sicher.
+        large = None
+        f = LARGE_FACE_EDGE / max(h, w)
+        if det is not None and f < 0.8:
+            sw, sh = round(w * f), round(h * f)
+            small = cv2.resize(rgb, (sw, sh), interpolation=cv2.INTER_AREA)
+            det.setInputSize((sw, sh))
+            large = det.detect(cv2.cvtColor(small, cv2.COLOR_RGB2BGR))[1]
+            det.setInputSize((w, h))
     if det is not None:
-        if found is None:
-            return []
-        return [tuple(int(v) for v in f[:4]) for f in found]
+        faces = [tuple(int(v) for v in r[:4]) for r in (found if found is not None else [])]
+        for r in (large if large is not None else []):
+            if min(r[2], r[3]) >= LARGE_FACE_MIN * min(sw, sh):
+                faces.append(tuple(int(round(v / f)) for v in r[:4]))
+        return faces
 
     gray_eq = cv2.equalizeHist(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY))  # hilft bei Gegenlicht-Gesichtern
     min_side = max(24, int(min(h, w) * 0.04))

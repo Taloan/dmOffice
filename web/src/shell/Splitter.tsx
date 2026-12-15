@@ -88,8 +88,9 @@ const useRowStyles = makeStyles({
  * Höhe eines Bereichs (Liste über dem Lesebereich), mit der Maus verstellbar und gemerkt wie die Breite (prefs.paneWidths[key]).
  * Ohne gemerkten Wert: height undefined - es gilt die Vorgabe aus dem CSS (etwa 42 %). Doppelklick: zurück zur Vorgabe.
  * Die Leiste (handle) gehört direkt unter den Bereich; sie misst beim Ziehen dessen aktuelle Höhe.
+ * toggle: Doppelklick setzt statt der Vorgabe die Höhe, die toggle zur aktuellen liefert (etwa „Verlauf groß“ ↔ „Antwort groß“); title: Hinweis an der Leiste.
  */
-export function usePaneHeight(key: string, min = 120) {
+export function usePaneHeight(key: string, min = 120, toggle?: (current: number) => number, title?: string) {
   const { prefs, update } = usePrefs()
   const mobile = useIsMobile()
   const [live, setLive] = useState<number | null>(null)
@@ -103,20 +104,22 @@ export function usePaneHeight(key: string, min = 120) {
     update({ paneWidths: next })
   }
   const handle = () => mobile ? null : (
-    <RowSplitter clamp={clamp} onLive={setLive} onDone={h => { setLive(null); save(h) }} onReset={() => { setLive(null); save(null) }} />
+    <RowSplitter clamp={clamp} onLive={setLive} onDone={h => { setLive(null); save(h) }} onReset={() => { setLive(null); save(null) }} title={title}
+      onToggle={toggle && (h => { setLive(null); save(clamp(toggle(h))) })} />
   )
   return { height: mobile ? undefined : height, handle }
 }
 
-function RowSplitter({ clamp, onLive, onDone, onReset }: {
+function RowSplitter({ clamp, onLive, onDone, onReset, onToggle, title }: {
   clamp: (h: number) => number; onLive: (h: number) => void; onDone: (h: number) => void; onReset: () => void
+  onToggle?: (h: number) => void; title?: string
 }) {
   const s = useRowStyles()
   const drag = useRef<{ y: number; h: number; now: number } | null>(null)
   const [on, setOn] = useState(false)
   return (
     <div className={mergeClasses(s.split, on && s.active)} role="separator" aria-orientation="horizontal"
-      title={t('Höhe ziehen · Doppelklick: Vorgabe')}
+      title={title ?? t('Höhe ziehen · Doppelklick: Vorgabe')}
       onPointerDown={e => {
         if (e.button !== 0) return
         // Bereich darüber: die Leiste folgt ihm direkt
@@ -142,6 +145,9 @@ function RowSplitter({ clamp, onLive, onDone, onReset }: {
         document.body.style.userSelect = ''
         if (d && d.now !== d.h) onDone(d.now)
       }}
-      onDoubleClick={onReset} />
+      onDoubleClick={e => {
+        const above = e.currentTarget.previousElementSibling as HTMLElement | null
+        if (onToggle && above) onToggle(above.getBoundingClientRect().height); else onReset()
+      }} />
   )
 }

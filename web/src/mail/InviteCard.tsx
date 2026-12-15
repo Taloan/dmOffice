@@ -7,6 +7,10 @@ import { api, MailItem, q } from '../api'
 import { useApp } from '../App'
 import { fmtDay, fmtLong, fmtTime } from '../shell/hooks'
 import { locale, t } from '../i18n'
+import { MenuDivider, MenuItem } from '@fluentui/react-components'
+import { CalendarLtr20Regular, Location20Regular } from '@fluentui/react-icons'
+import { ContextMenu, useContextMenu } from '../shell/context'
+import { inPopup, pimMenus, useCopy } from './SenderMenu'
 
 /** Einladung aus der Mail (vom Server ausgewertet, iTIP). */
 interface Invite {
@@ -57,6 +61,8 @@ export function InviteCard({ item }: { item: MailItem }) {
   const [invite, setInvite] = useState<Invite | null>(null)
   const [busy, setBusy] = useState(false)
   const [send, setSend] = useState(true)
+  const menu = useContextMenu<null>()
+  const copy = useCopy()
 
   useEffect(() => {
     let alive = true
@@ -79,8 +85,24 @@ export function InviteCard({ item }: { item: MailItem }) {
   }
 
   const organizer = invite.organizerName || invite.organizerEmail
+  const canRespond = invite.method === 'REQUEST' && !invite.outdated && !invite.mine
+  const pick = (f: () => void) => () => { menu.close(); f() }
+  const hasMenu = canRespond || (!!invite.start && !inPopup()) || !!invite.location
+  const openDay = () => { location.hash = '#/calendar/' + (invite.allDay ? invite.start!.slice(0, 10) : new Date(invite.start!).toLocaleDateString('sv-SE')) }
   return (
-    <Card className={s.card} appearance="filled-alternative">
+    <Card className={s.card} appearance="filled-alternative" onContextMenu={pimMenus() && hasMenu ? e => menu.open(e, null) : undefined}>
+      {menu.ctx && (
+        <ContextMenu at={menu.ctx.at} onClose={menu.close}>
+          {canRespond && <>
+            <MenuItem icon={<CalendarCheckmark20Regular />} disabled={busy} onClick={pick(() => respond('accept'))}>{t('Zusagen')}</MenuItem>
+            <MenuItem icon={<CalendarQuestionMark20Regular />} disabled={busy} onClick={pick(() => respond('tentative'))}>{t('Mit Vorbehalt')}</MenuItem>
+            <MenuItem icon={<CalendarCancel20Regular />} disabled={busy} onClick={pick(() => respond('decline'))}>{t('Absagen')}</MenuItem>
+            {((invite.start && !inPopup()) || invite.location) && <MenuDivider />}
+          </>}
+          {invite.start && !inPopup() && <MenuItem icon={<CalendarLtr20Regular />} onClick={pick(openDay)}>{t('Tag im Kalender öffnen')}</MenuItem>}
+          {invite.location && <MenuItem icon={<Location20Regular />} onClick={pick(() => copy(invite.location!))}>{t('Ort kopieren')}</MenuItem>}
+        </ContextMenu>
+      )}
       <div className={s.head}>
         <CalendarLtr24Regular className={s.icon} />
         <div className={s.meta}>

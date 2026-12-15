@@ -42,23 +42,24 @@ public sealed class QuotaExceededException : Exception
 /// Papierkorb und Versionen zaehlen zum Speicher; wird es eng, weichen zuerst die aeltesten Versionen,
 /// dann die aeltesten Eintraege im Papierkorb (wie bei Nextcloud).
 /// </summary>
-public static class FileStore
+public static partial class FileStore
 {
+    /// <summary>Meldung, wenn ein Eintrag im Ordner fehlt (Explorer, anderes Programm).</summary>
+    internal static string GoneText(string path) => $"Gibt es nicht mehr – wohl außerhalb von dmOffice gelöscht oder verschoben: „{path.Split('/')[^1]}“";
+
     /// <summary>Grenze je Benutzer in Bytes (0 = unbegrenzt) - in Program.cs gesetzt.</summary>
     public static Func<string, long>? QuotaOf;
 
-    public static long Quota(UserDb db) => QuotaFor.TryGetValue(db.UserId, out var f) ? f() : QuotaOf?.Invoke(db.UserId) ?? 0;
+    public static long Quota(UserDb db)
+    {
+        return QuotaFor.TryGetValue(db.UserId, out var f) ? f() : QuotaOf?.Invoke(db.UserId) ?? 0;
+    }
 
     /// <summary>
     /// Tests: feste Grenze je Benutzer. QuotaOf ist global und wird beim Start jedes Testservers neu gesetzt - ein Test, der ihn
     /// umstellt, verlor sonst mitten im Lauf seine Grenze, wenn parallel ein anderer Testserver startete.
     /// </summary>
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Func<long>> QuotaFor = new();
-
-    /// <summary>Dateiablage fuer diesen Benutzer abgeschaltet - in Program.cs gesetzt.</summary>
-    public static Func<string, bool>? FilesOffOf;
-
-    public static bool FilesOff(UserDb db) => FilesOffOf?.Invoke(db.UserId) ?? false;
 
     /// <summary>Vorgabe: Papierkorb nach so vielen Tagen leeren (je Benutzer einstellbar, 0 = nie).</summary>
     public const int DefaultTrashDays = 30;
@@ -280,8 +281,10 @@ public static class FileStore
         : Convert.ToInt64(db.Scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE path GLOB $p", ("$p", Glob(f.Path) + "/*")) ?? 0L);
 
     /// <summary>Ganzer Inhalt im Speicher - nur fuer Kleines (notizi-Abgleich, Office-Vorlagen, Tests). Sonst <see cref="OpenRead"/>.</summary>
-    public static byte[]? Data(UserDb db, string path) =>
-        OpenContent(db, "files", "path=$p AND is_dir=0", ("$p", path)) is { } s ? ReadAll(s) : null;
+    public static byte[]? Data(UserDb db, string path)
+    {
+        return OpenContent(db, "files", "path=$p AND is_dir=0", ("$p", path)) is { } s ? ReadAll(s) : null;
+    }
 
     private static byte[] ReadAll(Stream stream)
     {
@@ -296,8 +299,10 @@ public static class FileStore
     /// <summary>Inhalt als Stream mit Laenge und Suchen - fuer grosse Dateien, Bereiche (Range) und ZIP, ohne die ganze
     /// Datei in den Speicher zu laden. Entschluesselt blockweise aus dem BlobStore; noch nicht ausgelagerte Inhalte
     /// kommen direkt aus der Datenbank (SQLite-Blob, der Stream haelt dann eine eigene Verbindung bis zum Schliessen).</summary>
-    public static Stream OpenRead(UserDb db, string path) =>
-        OpenContent(db, "files", "path=$p AND is_dir=0", ("$p", path)) ?? throw new KeyNotFoundException("Datei nicht gefunden.");
+    public static Stream OpenRead(UserDb db, string path)
+    {
+        return OpenContent(db, "files", "path=$p AND is_dir=0", ("$p", path)) ?? throw new KeyNotFoundException("Datei nicht gefunden.");
+    }
 
     /// <summary>Inhalt einer Zeile (Datei, Version): Blob, alter Inhalt in data oder leer; null, wenn es die Zeile nicht gibt.</summary>
     private static Stream? OpenContent(UserDb db, string table, string where, params (string, object?)[] args)
@@ -385,9 +390,13 @@ public static class FileStore
     }
 
     /// <summary>Einen schon geschriebenen Blob (UserDb.Blobs) als Inhalt eintragen - etwa erst herunterladen, dann den Ort waehlen.
-    /// Scheitert es, wird der Blob geloescht.</summary>
-    public static (string Etag, bool Created) PutBlob(UserDb db, string path, BlobInfo blob, string? mime) =>
-        Commit(db, path, blob, mime, null, null, null);
+    /// Scheitert es, wird der Blob geloescht - ausser bei <paramref name="ifMatch"/>, wenn die Datei inzwischen einen anderen Stand hat
+    /// (<see cref="Pim.PreconditionFailedException"/>): dann bleibt er erhalten, damit der Aufrufer ihn anderswo ablegen kann.</summary>
+    /// <param name="ifMatch">Erwarteter ETag der Datei; geprüft in derselben Schreibtransaktion wie das Eintragen.</param>
+    public static (string Etag, bool Created) PutBlob(UserDb db, string path, BlobInfo blob, string? mime, string? ifMatch = null)
+    {
+        return Commit(db, path, blob, mime, ifMatch, null, null, keepBlobOnConflict: ifMatch != null);
+    }
 
     /// <summary>Neue Datei unter freiem Namen (Hochladen ueber Freigabelink): ist der Name inzwischen belegt, kommt eine Nummer dran.
     /// Gibt den Pfad zurueck, unter dem sie liegt.</summary>
@@ -557,7 +566,7 @@ public static class FileStore
 
     /// <summary>Loescht in den Papierkorb - im notizi-Ordner endgueltig.</summary>
     /// <param name="trashId">Eintrag im Papierkorb, 0 wenn endgueltig geloescht oder nicht gefunden.</param>
-    public static bool Delete(UserDb db, string path, out long trashId)
+    public static bool Delete(UserDb db, string path, out long trashId, string? expectedEtag = null)
     {
         if (path.Length == 0) throw new ArgumentException("Die Wurzel bleibt.");
         GuardSystem(path, "löschen");
@@ -569,12 +578,21 @@ public static class FileStore
         var conn = w.Conn;
         var tx = w.Tx;
         if (!Exists(conn, path)) return false;
+        CheckMutationEtag(conn, path, expectedEtag);
         if (!InRoot(path, root) && !InRoot(path, SystemVault)) trashId = ToTrash(conn, path, root);
         UserDb.Exec(conn, "DELETE FROM files WHERE path=$p OR path GLOB $l", ("$p", path), ("$l", Glob(path) + "/*"));
         Touch(conn, Parent(path)!);
         tx.Commit();
         CollectBlobs(db);
         return true;
+    }
+
+    private static void CheckMutationEtag(SqliteConnection conn, string path, string? expectedEtag)
+    {
+        if (expectedEtag is null or "*") return;
+        var current = UserDb.Query(conn, "SELECT etag FROM files WHERE path=$p", r => r.GetString(0), ("$p", path)).Single();
+        if (!string.Equals(current.Trim('"'), expectedEtag.Trim('"'), StringComparison.Ordinal))
+            throw new Pim.PreconditionFailedException();
     }
 
     /// <summary>Kopiert den Eintrag samt Inhalt in den Papierkorb (ohne den notizi-Ordner darunter). Geloescht wird danach.</summary>
@@ -840,7 +858,7 @@ public static class FileStore
     /// Ein ersetztes Ziel kommt in den Papierkorb. Kopien eines Ordners ueber dem notizi-Ordner lassen diesen aus.</summary>
     public static bool MoveOrCopy(UserDb db, string from, string to, bool overwrite, bool copy) => MoveOrCopy(db, from, to, overwrite, copy, out _);
 
-    public static bool MoveOrCopy(UserDb db, string from, string to, bool overwrite, bool copy, out long replacedTrashId)
+    public static bool MoveOrCopy(UserDb db, string from, string to, bool overwrite, bool copy, out long replacedTrashId, string? expectedEtag = null)
     {
         replacedTrashId = 0;
         if (from.Length == 0 || to.Length == 0) throw new ArgumentException("Die Wurzel bleibt.");
@@ -861,6 +879,7 @@ public static class FileStore
         var conn = w.Conn;
         var tx = w.Tx;
         if (!Exists(conn, from)) throw new KeyNotFoundException();
+        CheckMutationEtag(conn, from, expectedEtag);
         var parent = Parent(to)!;
         if (UserDb.Query(conn, "SELECT is_dir FROM files WHERE path=$p", r => r.GetInt64(0), ("$p", parent)).FirstOrDefault(-1) != 1)
             throw new DavConflictException("Zielordner fehlt.");

@@ -15,6 +15,32 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
     public ExternalFoldersTests(FilesServerFixture fx) => _fx = fx;
 
     [Fact]
+    public async Task Ordner_ohne_Zeit_zeigt_kein_Datum_1970()
+    {
+        // Platzhalterordner (dmOffice Cloud) ohne eigene Zeit stehen auf 01.01.1970; die Liste gibt dann keine Zeit an
+        var config = _fx.Factory.Services.GetRequiredService<ServerConfig>();
+        var me = _fx.Factory.Services.GetRequiredService<UserStore>().ByLogin(FilesServerFixture.Login)!.Id;
+        var root = Directory.CreateTempSubdirectory("dmext-1970").FullName;
+        var before = config.Current.ExternalFolders;
+        try
+        {
+            config.Update(s => s.ExternalFolders = [new ExternalFolderDef { Id = "alt1970", Name = "Ablage", Path = root, Users = [me] }]);
+            var old = Directory.CreateDirectory(Path.Combine(root, "_BÜCHER"));
+            Directory.CreateDirectory(Path.Combine(root, "Ä_ö ü_Test"));
+            old.LastWriteTimeUtc = DateTime.UnixEpoch;
+            var items = (await _fx.Client().GetFromJsonAsync<System.Text.Json.JsonElement>("/api/files/external/list?mount=alt1970&path=&fresh=true"))
+                .GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("name").GetString()!, i => i.GetProperty("modified"));
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, items["_BÜCHER"].ValueKind);
+            Assert.True(items["Ä_ö ü_Test"].GetDateTime() > DateTime.UtcNow.AddHours(-1));
+        }
+        finally
+        {
+            config.Update(s => s.ExternalFolders = before);
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task Uebertragen_in_Galerie_Ordner_legt_Vorschau_gleich_an()
     {
         var config = _fx.Factory.Services.GetRequiredService<ServerConfig>();
@@ -48,7 +74,10 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
             // Verschoben: an der Quelle endgültig weg, nicht im Papierkorb (es liegt ja im Ziel)
             for (var i = 0; i < 50 && DmOffice.Dav.FileStore.Get(_fx.Db, name) != null; i++) await Task.Delay(100);
             Assert.Null(DmOffice.Dav.FileStore.Get(_fx.Db, name));
-            Assert.DoesNotContain(DmOffice.Dav.FileStore.Trash(_fx.Db), t => t.Path == name || t.Path.StartsWith(name + "/"));
+            // Die Quelle geht über den Papierkorb und wird dort gleich darauf entfernt: auf den zweiten Schritt warten
+            bool InTrash() => DmOffice.Dav.FileStore.Trash(_fx.Db).Any(t => t.Path == name || t.Path.StartsWith(name + "/"));
+            for (var i = 0; i < 50 && InTrash(); i++) await Task.Delay(100);
+            Assert.False(InTrash());
         }
         finally
         {
@@ -368,6 +397,31 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
             Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "mehr", paths = new[] { "a.txt" }, to = "Ziel" })).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "mehr", paths = new[] { "Ordner" }, to = "Ordner/Unter" })).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "mehr-lesen", paths = new[] { "a.txt" }, to = "Ordner" })).StatusCode);
+
+            // Namensgleichheit: Beide behalten, Überspringen, Ersetzen (Kopieren, Verschieben, Hochladen)
+            Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "mehr", paths = new[] { "a.txt" }, to = "Ziel", conflict = "rename" })).StatusCode);
+            Assert.True(File.Exists(Path.Combine(root, "Ziel", "a (2).txt")));
+            Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "mehr", paths = new[] { "a.txt" }, to = "Ziel", conflict = "skip" })).StatusCode);
+            Assert.False(File.Exists(Path.Combine(root, "Ziel", "a (3).txt")));
+            File.WriteAllText(Path.Combine(root, "Ziel", "a.txt"), "alt");
+            Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "mehr", paths = new[] { "a.txt" }, to = "Ziel", conflict = "replace" })).StatusCode);
+            Assert.Equal("A", File.ReadAllText(Path.Combine(root, "Ziel", "a.txt")));
+            // Ersetzen durch sich selbst: abgelehnt, die Quelle bleibt
+            Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "mehr", paths = new[] { "a.txt" }, to = "", conflict = "replace" })).StatusCode);
+            Assert.True(File.Exists(Path.Combine(root, "a.txt")));
+            Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsJsonAsync("/api/files/external/move", new { mount = "mehr", from = "Ziel/a (2).txt", to = "Ziel/a.txt" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/files/external/move", new { mount = "mehr", from = "Ziel/a (2).txt", to = "Ziel/a.txt", conflict = "rename" })).StatusCode);
+            Assert.True(File.Exists(Path.Combine(root, "Ziel", "a (3).txt")));
+            var ex = await (await c.PostAsJsonAsync("/api/files/external/exists", new { mount = "mehr", paths = new[] { "Ziel/a.txt", "Ziel/neu.txt" } })).Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            Assert.Equal(["Ziel/a.txt"], ex.GetProperty("existing").EnumerateArray().Select(x => x.GetString()).ToArray());
+            using (var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes("neu")), "file", "a.txt" } })
+                Assert.Equal(HttpStatusCode.OK, (await c.PostAsync("/api/files/external/upload?mount=mehr&path=Ziel&conflict=skip", form)).StatusCode);
+            Assert.Equal("A", File.ReadAllText(Path.Combine(root, "Ziel", "a.txt")));
+            using (var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes("neu")), "file", "a.txt" } })
+                Assert.Equal(HttpStatusCode.OK, (await c.PostAsync("/api/files/external/upload?mount=mehr&path=Ziel&conflict=rename", form)).StatusCode);
+            Assert.Equal("neu", File.ReadAllText(Path.Combine(root, "Ziel", "a (2).txt")));
+            File.Delete(Path.Combine(root, "Ziel", "a (2).txt"));
+            File.Delete(Path.Combine(root, "Ziel", "a (3).txt"));
 
             // Mehrere auf einmal löschen
             Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/files/external/delete", new { mount = "mehr", paths = new[] { "Ziel/a.txt", "Ziel/Ordner" } })).StatusCode);

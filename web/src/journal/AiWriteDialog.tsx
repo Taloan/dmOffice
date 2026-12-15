@@ -61,7 +61,7 @@ export function AiWriteDialog({ state, journal, date, mood, title, notes, place,
                   : shown.length === 1 ? t('Foto des Eintrags') : t('Fotos des Eintrags ({n})', { n: shown.length })} />}
             </div>
             <Text size={200} style={muted}>
-              {t('Datum, Stimmung, Titel und dein bisheriger Text gehen immer mit, dazu das Angehakte – an die KI, die in der Verwaltung eingerichtet ist.')}
+              {t('Datum, Stimmung, Titel und dein bisheriger Text gehen immer mit, dazu das Angehakte – an die eingerichtete KI.')}
               {o.news && !state.feeds ? ' ' + t('Schlagzeilen sucht die KI im Internet.') : ''}
             </Text>
             {busy && <Spinner size="small" label={t('Schreibt …')} />}

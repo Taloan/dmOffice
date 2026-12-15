@@ -6,8 +6,8 @@ namespace DmOffice.Dav;
 
 /// <summary>
 /// PDF-Seiten über Poppler (pdfinfo, pdftoppm) als eigener Prozess mit Speichergrenze und Zeitgrenze - ein Hänger oder Absturz
-/// an einer präparierten Datei trifft so nur das Werkzeug, nicht den Server. Nur unter Linux mit beiden Programmen (im Image);
-/// sonst (lokal unter Windows) null, dann rendert PDFium im Serverprozess.
+/// an einer präparierten Datei trifft so nur das Werkzeug, nicht den Server. Unter Linux (im Image) und Windows (dmOffice Desktop) mit beiden Programmen;
+/// sonst null, dann rendert PDFium im Serverprozess.
 /// </summary>
 public static partial class PdfTool
 {
@@ -21,7 +21,7 @@ public static partial class PdfTool
     /// <summary>Beide Programme da und eine kleine Probeseite klappt - sonst PDFium wie bisher.</summary>
     private static (string Info, string Render)? Detect()
     {
-        if (!OperatingSystem.IsLinux() || Ocr.Find("pdfinfo") is not { } i || Ocr.Find("pdftoppm") is not { } r) return null;
+        if (!(OperatingSystem.IsLinux() || OperatingSystem.IsWindows()) || Ocr.Find("pdfinfo") is not { } i || Ocr.Find("pdftoppm") is not { } r) return null;
         var probe = System.Text.Encoding.ASCII.GetBytes(
             "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
             "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");

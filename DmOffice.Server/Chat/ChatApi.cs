@@ -36,6 +36,33 @@ public static partial class ChatApi
     /// <summary>Ordner in der Dateiablage fuer Bilder und Dateien, die direkt im Chat hochgeladen werden.</summary>
     public const string UploadFolder = "Chat";
 
+    /// <summary>Antwort auf /api/chat/wait, auch über die gemeinsame Verbindung von dmOffice Desktop.</summary>
+    internal static async Task<object> WaitAnswerAsync(ChatStore chat, DmOffice.Mail.MailSync? sync, string me, long since, int? timeout, long? busy, long? mail,
+        CancellationToken ct)
+    {
+        var span = TimeSpan.FromSeconds(Math.Clamp(timeout ?? 25, 1, 50));
+        // [feature:mailpush]
+        // mail: Version des Mail-Bereichs (/api/mail/status) - wer sie mitschickt, wird auch geweckt, sobald sich dort etwas ändert
+        // (neue Mail per IDLE); ein Long-Poll für beides, der Browser hält je Server nur wenige Verbindungen offen
+        if (DmOffice.Mail.MailPush.On && mail is { } m && sync != null)
+        {
+            using var first = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var chatWait = chat.WaitAsync(me, since, span, first.Token, busy ?? -1);
+            var mailWait = sync.WaitAsync(me, m, span, first.Token);
+            var won = await Task.WhenAny(chatWait, mailWait);
+            // Ein Abgleich meldet mehrmals kurz hintereinander: kurz sammeln, dann eine Antwort
+            if (won == mailWait && !chatWait.IsCompleted) await Task.WhenAny(chatWait, Task.Delay(300, ct));
+            first.Cancel();
+            try { await Task.WhenAll(chatWait, mailWait); } catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); }
+            var mb = chat.Busy(me);
+            return new { seq = chat.Seq(me), busy = mb.Version, busyRooms = mb.Rooms, mail = sync.Version(me) };
+        }
+        // [/feature:mailpush]
+        var seq = await chat.WaitAsync(me, since, span, ct, busy ?? -1);
+        var b = chat.Busy(me);
+        return new { seq, busy = b.Version, busyRooms = b.Rooms };
+    }
+
     public static void Map(WebApplication app)
     {
         var api = app.MapGroup("/api/chat").RequireAuthorization();
@@ -54,31 +81,8 @@ public static partial class ChatApi
         // Long-Poll: kommt sofort zurueck, wenn es Neueres als since gibt, sonst spaetestens nach timeout Sekunden
         // busy: Stand von „denkt nach“ (Pukki fragt die KI) - wer ihn mitschickt, wird auch bei dessen Aenderung geweckt
         api.MapGet("/wait", async (long since, int? timeout, long? busy, HttpContext http, ChatStore chat, CancellationToken ct) =>
-        {
-            var me = Me(http);
-            var span = TimeSpan.FromSeconds(Math.Clamp(timeout ?? 25, 1, 50));
-            // [feature:mailpush]
-            // mail: Version des Mail-Bereichs (/api/mail/status) - wer sie mitschickt, wird auch geweckt, sobald sich dort etwas ändert
-            // (neue Mail per IDLE); ein Long-Poll für beides, der Browser hält je Server nur wenige Verbindungen offen
-            if (DmOffice.Mail.MailPush.On && long.TryParse(http.Request.Query["mail"], out var m)
-                && http.RequestServices.GetService<DmOffice.Mail.MailSync>() is { } sync)
-            {
-                using var first = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                var chatWait = chat.WaitAsync(me, since, span, first.Token, busy ?? -1);
-                var mailWait = sync.WaitAsync(me, m, span, first.Token);
-                var won = await Task.WhenAny(chatWait, mailWait);
-                // Ein Abgleich meldet mehrmals kurz hintereinander: kurz sammeln, dann eine Antwort
-                if (won == mailWait && !chatWait.IsCompleted) await Task.WhenAny(chatWait, Task.Delay(300, ct));
-                first.Cancel();
-                try { await Task.WhenAll(chatWait, mailWait); } catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); }
-                var mb = chat.Busy(me);
-                return Results.Ok(new { seq = chat.Seq(me), busy = mb.Version, busyRooms = mb.Rooms, mail = sync.Version(me) });
-            }
-            // [/feature:mailpush]
-            var seq = await chat.WaitAsync(me, since, span, ct, busy ?? -1);
-            var b = chat.Busy(me);
-            return Results.Ok(new { seq, busy = b.Version, busyRooms = b.Rooms });
-        });
+            Results.Ok(await WaitAnswerAsync(chat, http.RequestServices.GetService<DmOffice.Mail.MailSync>(), Me(http), since, timeout, busy,
+                long.TryParse(http.Request.Query["mail"], out var mail) ? mail : null, ct)));
 
         api.MapGet("/changes", (long? since, HttpContext http, ChatStore chat, UserStore users) =>
         {
@@ -209,6 +213,7 @@ public static partial class ChatApi
             var space = http.Space();
             var settings = ChatSettings.Of(space.Db);
             var rights = chat.Rights(space.User.Id);
+            if (body.Refs is { Count: > 0 }) NoRefsInEmergency(http);
             // Alben: immer nur zeigen
             var refs = (body.Refs ?? new()).Select(r => WithMode(Resolve(space, r),
                 r.Type == ChatRef.TypeAlbum ? ChatRef.Show : r.Mode ?? (r.Type is ChatRef.TypeFile or ChatRef.TypeFolder ? settings.FilesMode : settings.ItemsMode), settings, rights)).ToList();
@@ -223,9 +228,9 @@ public static partial class ChatApi
         api.MapPost("/rooms/{id:long}/upload", async (long id, string name, string? text, string? mode, long? replyTo, HttpRequest request, HttpContext http,
             ChatStore chat, UserStore users, CancellationToken ct) =>
         {
+            NoRefsInEmergency(http);
             var space = http.Space();
             chat.Room(space.User.Id, id);
-            if (FileStore.FilesOff(space.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
             var settings = ChatSettings.Of(space.Db);
             var file = SafeName(name);
             var mime = request.ContentType is { Length: > 0 } ct0 && !ct0.StartsWith("application/octet-stream") ? ct0.Split(';')[0].Trim() : DavServer.Mime(file);
@@ -238,9 +243,9 @@ public static partial class ChatApi
         // In Stuecken hochgeladen (/api/files/uploads, Version 2): fertig zusammensetzen und als Anhang verschicken
         api.MapPost("/uploads/{upload}/send", async (string upload, long room, string? text, string? mode, long? replyTo, HttpContext http, ChatStore chat, UserStore users, CancellationToken ct) =>
         {
+            NoRefsInEmergency(http);
             var space = http.Space();
             chat.Room(space.User.Id, room);
-            if (FileStore.FilesOff(space.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
             var session = FilesApi.RequireComplete(space.Db, upload);
             var settings = ChatSettings.Of(space.Db);
             var file = SafeName(session.Name);
@@ -259,7 +264,6 @@ public static partial class ChatApi
         {
             var space = http.Space();
             chat.Room(space.User.Id, id);
-            if (FileStore.FilesOff(space.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
             var file = SafeName(name);
             var mime = request.ContentType is { Length: > 0 } ct0 && !ct0.StartsWith("application/octet-stream") ? ct0.Split(';')[0].Trim() : DavServer.Mime(file);
             var f = await StoreUpload(space.Db, file, mime, request.Body, ct);
@@ -271,7 +275,6 @@ public static partial class ChatApi
         {
             var space = http.Space();
             chat.Room(space.User.Id, room);
-            if (FileStore.FilesOff(space.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
             var session = FilesApi.RequireComplete(space.Db, upload);
             var file = SafeName(session.Name);
             var mime = session.Mime is { Length: > 0 } m && !m.StartsWith("application/octet-stream") ? m.Split(';')[0].Trim() : DavServer.Mime(file);
@@ -289,6 +292,7 @@ public static partial class ChatApi
             var me = space.User.Id;
             var src = chat.Message(me, id);
             if (src.Deleted || src.Kind != ChatStore.KindText) throw new InvalidOperationException("Diese Nachricht lässt sich nicht weiterleiten.");
+            if (src.Refs.Count > 0) NoRefsInEmergency(http);
             if (body.Mode is not (null or ChatRef.Show or ChatRef.Send)) throw new ArgumentException("Ungültige Art.");
             var settings = ChatSettings.Of(space.Db);
             var rights = chat.Rights(me);
@@ -330,6 +334,8 @@ public static partial class ChatApi
             var space = http.Space();
             var me = space.User.Id;
             if (body.Mode is not (null or ChatRef.Show or ChatRef.Send)) throw new ArgumentException("Ungültige Art.");
+            // Zurückziehen geht auch im Notfallzugang, wieder freigeben oder die Art ändern nicht
+            if (body.Revoke != true || body.Mode != null) NoRefsInEmergency(http);
             var created = chat.Message(me, id).Created;
             var settings = ChatSettings.Of(space.Db);
             var rights = chat.Rights(me);
@@ -507,7 +513,6 @@ public static partial class ChatApi
             if (r.Type == ChatRef.TypeFile)
             {
                 var (owner, f) = OpenFile(http, chat, spaces, id, i);
-                if (FileStore.FilesOff(me.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
                 var dir = FileStore.Normalize(body.Folder ?? settings.SaveFolder);
                 FileStore.EnsureDir(me.Db, dir);
                 var target = FileStore.FreeName(me.Db, (dir.Length == 0 ? "" : dir + "/") + f.Name);
@@ -610,19 +615,27 @@ public static partial class ChatApi
     private static ChatRef FileRef(UserSpace space, FileEntry f) =>
         new(ChatRef.TypeFile, space.User.Id, f.Name, f.Mime is { Length: > 0 } m ? m : DavServer.Mime(f.Path), f.Size, FileId: f.FileId);
 
+    /// <summary>
+    /// Notfallsitzung: keine Anhänge und Verweise verschicken - sie gälten über das Zurücknehmen des Notfallzugangs hinaus
+    /// (ein Ordner-Verweis an sich selbst wäre ein dauerhafter Zugang zu den Dateien des Besitzers).
+    /// </summary>
+    private static void NoRefsInEmergency(HttpContext http)
+    {
+        if (http.User.FindFirst(DmOffice.Emergency.EmergencyApi.SessionClaim) != null)
+            throw new UnauthorizedAccessException("Im Notfallzugang lassen sich keine Anhänge verschicken.");
+    }
+
     /// <summary>Was der Absender anhaengt, muss ihm gehoeren.</summary>
     private static ChatRef Resolve(UserSpace space, RefInput r)
     {
         switch (r.Type)
         {
             case ChatRef.TypeFile:
-                if (FileStore.FilesOff(space.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
                 var f = (r.FileId is { } fid ? FileStore.ById(space.Db, fid) : null) ?? throw new KeyNotFoundException("Datei nicht gefunden.");
                 if (f.IsDir) throw new ArgumentException("Ordner mit type=folder verschicken.");
                 if (FileStore.IsVaultOrSync(space.Db, f.Path)) throw new KeyNotFoundException("Datei nicht gefunden.");
                 return FileRef(space, f);
             case ChatRef.TypeFolder:
-                if (FileStore.FilesOff(space.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
                 var dir = (r.FileId is { } did ? FileStore.ById(space.Db, did) : null) ?? throw new KeyNotFoundException("Ordner nicht gefunden.");
                 if (!dir.IsDir) throw new ArgumentException("Das ist kein Ordner.");
                 if (FileStore.IsSystem(space.Db, dir.Path)) throw new KeyNotFoundException("Ordner nicht gefunden.");
@@ -741,7 +754,12 @@ public static partial class ChatApi
         Mood = m.Mood == Pukki.AiMood ? null : m.Mood,
         ai = m.Mood == Pukki.AiMood,
         // Knöpfe (Pukki) - ihre Daten bleiben auf dem Server
-        actions = (m.Actions ?? []).Select(a => new { a.Key, a.Label }),
+        // [feature:emergrant]
+        // Außer bei „Sofort gewähren“: Web und App bestätigen selbst (Passwort, Fingerabdruck) und brauchen dafür die Anfrage
+        actions = (m.Actions ?? []).Select(a => new { a.Key, a.Label, data = a.Key == DmOffice.Emergency.EmergencyService.GrantKey ? a.Data : null }),
+        // [feature:emergrant:else]
+        // actions = (m.Actions ?? []).Select(a => new { a.Key, a.Label }),
+        // [/feature:emergrant]
         // mode: show|send; state: ok|expired|revoked (bei Weiterleitungen samt Original)
         refs = m.Refs.Select(r => (Ref: r, State: chat.RefState(r))).Select(x => new
         {

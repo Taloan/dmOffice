@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
 import { lang, t } from '../i18n'
-import { AdminHeading } from '../admin/AdminHeading'
+import { AdminHeading, AdminCards, ownCards } from '../admin/AdminHeading'
 import { useAdminDraft } from '../admin/draft'
 import { Hint } from './parts'
 
@@ -32,12 +32,13 @@ export function ModulePlugins() {
     try { await api.put(`/api/admin/plugins/${encodeURIComponent(p.key)}`, { on }); load() } catch (e) { fail(e) }
   }
   if (!list || list.length === 0) return null
-  return <>
+  return <AdminCards>
     <AdminHeading>{t('Plugins')}</AdminHeading>
     {list.map(p => <div key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <Switch checked={isOn(p)} disabled={!p.loaded} label={t('{name} aktiviert', { name: name(p) })} onChange={(_, d) => flip(p, d.checked)} />
       {!p.loaded && <Text size={200} style={{ color: tokens.colorPaletteRedForeground1 }}>{t('nicht geladen')}</Text>}
     </div>)}
     <Hint>{t('Gilt für alle Benutzer. Version, Siegel und Voraussetzungen stehen unter Plugins.')}</Hint>
-  </>
+  </AdminCards>
 }
+ownCards(ModulePlugins)

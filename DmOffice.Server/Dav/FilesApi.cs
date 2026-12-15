@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using DmOffice.Core;
 using DmOffice.Search;
@@ -154,6 +155,19 @@ public static partial class FilesApi
         var loc = write ? Loc(http, path).Writable() : Loc(http, path);
         var f = FileStore.Get(loc.Db, loc.Path) ?? throw new KeyNotFoundException("Datei nicht gefunden.");
         return (loc.Db, PhotoEdits.KeyOf(f));
+    }
+
+    /// <summary>
+    /// Eigene Bearbeitung gespeichert oder entfernt: Galerie-Listen gleich neu bauen statt nach der Schonfrist (Grace) - sonst fehlte
+    /// das Kennzeichen „Bearbeitet“, bis die Galerie das nächste Mal nachlädt (besonders nach schnellem Zuschneiden).
+    /// </summary>
+    private static void EditShown(HttpContext http, UserDb db)
+    {
+        foreach (var user in new[] { http.Space().User.Id, db.UserId }.Distinct())
+        {
+            DmOffice.Gallery.GalleryTimeline.Forget(user);
+            DmOffice.Gallery.GalleryList.Forget(user);
+        }
     }
 
     // [feature:lenslib]
@@ -339,15 +353,29 @@ public static partial class FilesApi
     };
 
     /// <summary>Eintraege eines Ordners, wie der Benutzer sie sieht.</summary>
-    /// <summary>Eigene Ordner, die unter Dateien nicht erscheinen (Zielordner von DMS-Ablageprofilen) - gesetzt vom DMS.
-    /// Nur ausgeblendet: Der Ordner selbst bleibt erreichbar, auch über WebDAV.</summary>
-    public static Func<UserSpace, IReadOnlyCollection<string>>? HiddenFolders { get; set; }
+    /// <summary>Eigene Ordner, die unter Dateien nicht erscheinen, je Bereich (DMS: Zielordner von Ablageprofilen; Haushalt: Ordner Household).
+    /// Nur ausgeblendet: Der Ordner selbst bleibt für seinen Bereich über die Ablage erreichbar.</summary>
+    public static ConcurrentDictionary<string, Func<UserSpace, IReadOnlyCollection<string>>> HiddenFolders { get; } = new();
+
+
+    // [feature:hhfolder]
+    /// <summary>Liegt der Pfad in einem ausgeblendeten Ordner eines Bereichs, der auch in Suche und „Zuletzt verwendet“ fehlt (Haushalt: Ordner Household)?</summary>
+    private static Func<string, bool> SystemHidden(UserSpace space)
+    {
+        var dirs = HiddenFolders.TryGetValue("household", out var f) ? f(space) : [];
+        return dirs.Count == 0 ? _ => false : path => dirs.Any(h => FileStore.InRoot(path, h));
+    }
+
+    /// <summary>Ordner, die die Galerie weglässt: die Foto-Ausnahmen des Benutzers und fest die Systemordner der Bereiche (Haushalt: Ordner Household).</summary>
+    public static IReadOnlyList<string> GalleryExcludes(UserSpace space) =>
+        HiddenFolders.TryGetValue("household", out var f) && f(space) is { Count: > 0 } dirs ? [.. space.Settings.PhotoExcludes, .. dirs] : space.Settings.PhotoExcludes;
+    // [/feature:hhfolder]
 
     private static IEnumerable<object> List(HttpContext http, FileLoc loc)
     {
         if (loc.Virtual) return SharedFiles.Mounts(http).Select(m => Item(SharedFiles.MountEntry(m), null, m));
         var marks = MarksOf(http, loc);
-        var hidden = loc.Shared ? [] : HiddenFolders?.Invoke(http.Space()) ?? [];
+        var hidden = loc.Shared ? [] : HiddenFolders.Values.SelectMany(f => f(http.Space())).ToList();
         var items = FileStore.Children(loc.Db, loc.Path).Where(f => !loc.Protected(f.Path) && !(!loc.Shared && SharedFiles.Hidden(http, f.Path))
                 && !(f.IsDir && hidden.Contains(f.Path, StringComparer.OrdinalIgnoreCase)))
             .Select(f => Item(loc.Show(f), marks));
@@ -500,11 +528,6 @@ public static partial class FilesApi
         var api = app.MapGroup("/api/files").RequireAuthorization();
         // Version 2: Hochladen in Stuecken (fortsetzbar, ohne Groessengrenze je Datei)
         MapChunked(api);
-        // Vom Admin abgeschaltet: der ganze Bereich (der notizi-Abgleich laeuft ueber WebDAV weiter)
-        api.AddEndpointFilter(async (ctx, next) =>
-            FileStore.FilesOff(ctx.HttpContext.Space().Db)
-                ? Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403)
-                : await next(ctx));
         // Archive wie Ordner öffnen und ZIPs ändern (ArchiveApi.cs)
         MapArchive(api);
 
@@ -517,6 +540,7 @@ public static partial class FilesApi
             var loc = Loc(http, path);
             var dir = Entry(http, loc);
             if (!dir.IsDir) throw new ArgumentException("Kein Ordner.");
+            const bool cmv = true;
             return new
             {
                 path = loc.Show(loc.Path),
@@ -534,11 +558,11 @@ public static partial class FilesApi
                 showOnly = loc.ShowOnly,
                 items = List(http, loc),
                 // Eigene Cryptomator-Tresore (Ordner mit vault.cryptomator): darunter und ob dieser Ordner selbst einer ist
-                vaults = loc.Shared || loc.Virtual ? [] : FileStore.Children(loc.Db, loc.Path).Where(f => f.IsDir && CryptomatorPaths.IsVault(loc.Db, f.Path)).Select(f => f.Path).ToArray(),
+                vaults = !cmv || loc.Shared || loc.Virtual ? [] : FileStore.Children(loc.Db, loc.Path).Where(f => f.IsDir && CryptomatorPaths.IsVault(loc.Db, f.Path)).Select(f => f.Path).ToArray(),
                 // … und welche davon gerade offen sind (zum Schließen im Kontextmenü)
-                openVaults = loc.Shared || loc.Virtual ? [] : FileStore.Children(loc.Db, loc.Path)
+                openVaults = !cmv || loc.Shared || loc.Virtual ? [] : FileStore.Children(loc.Db, loc.Path)
                     .Where(f => f.IsDir && CryptomatorPaths.IsVault(loc.Db, f.Path) && CryptomatorPaths.IsUnlocked(http, f.Path)).Select(f => f.Path).ToArray(),
-                vault = !loc.Shared && !loc.Virtual && loc.Path.Length > 0 && CryptomatorPaths.IsVault(loc.Db, loc.Path)
+                vault = cmv && !loc.Shared && !loc.Virtual && loc.Path.Length > 0 && CryptomatorPaths.IsVault(loc.Db, loc.Path)
                     ? new { unlocked = CryptomatorPaths.IsUnlocked(http, loc.Path) } : null,
             };
         });
@@ -724,6 +748,7 @@ public static partial class FilesApi
                 var entry = tdb.Files.Find(tresorId) ?? throw new KeyNotFoundException("Diese Datei gibt es im Tresor nicht.");
                 if (entry.Size > MaxPhoto(entry.Name)) throw new ArgumentException("Das Foto ist zu groß.");
                 var result = await EditAsync(tdb.Files.ReadAll(tresorId), body, log, ct, IsRaw(entry.Name), http.Space().User.Id);
+                TresorPaths.Changeable(http, tdb.Files.PathOf(tresorId) ?? "");
                 return Results.Ok(new { path = TresorFiles.PathPrefix + await TresorFiles.SaveEditedAsync(tdb.Files, tresorId, result, body.Overwrite, ct) });
             }
             if (body.Path.StartsWith("ext:", StringComparison.Ordinal))
@@ -784,6 +809,7 @@ public static partial class FilesApi
             // [feature:lenscorr:else]
             // PhotoEdits.Set(db, key, new PhotoEdits.Edit(body.Rotate, body.Crop, body.Adjust, body.Origin is "engine" or "ai" ? body.Origin : "hand", 0));
             // [/feature:lenscorr]
+            EditShown(http, db);
             var edit = PhotoEdits.Get(db, key);
             return Results.Ok(new { edit, fingerprint = edit == null ? null : PhotoEdits.Fingerprint(edit) });
         });
@@ -791,6 +817,7 @@ public static partial class FilesApi
         {
             var (db, key) = EditKey(http, config, path, write: true);
             PhotoEdits.Clear(db, key);
+            EditShown(http, db);
             return Results.Ok();
         });
 
@@ -997,17 +1024,28 @@ public static partial class FilesApi
         {
             var under = Loc(http, path);
             // Ansicht Fotos: ausgeschlossene Ordner (Cover-Bilder der Musik, App-Daten ...) weglassen
-            var excluded = photos == true ? http.Space().Settings.PhotoExcludes : [];
+            // [feature:hhfolder]
+            var excluded = photos == true ? GalleryExcludes(http.Space()) : [];
+            // [feature:hhfolder:else]
+            // var excluded = photos == true ? http.Space().Settings.PhotoExcludes : [];
+            // [/feature:hhfolder]
             var areas = under.Virtual || under.Path.Length == 0 && !under.Shared
                 ? SharedFiles.Mounts(http).Select(m => new FileLoc(m.Owner, m.Dir.Path, m)).ToList() : [];
             if (!under.Virtual) areas.Insert(0, under);
             // Nach Art (Ansicht Fotos): alle Bilder bis zu einer grossen Grenze, sonst die ersten Treffer
             var limit = string.IsNullOrEmpty(type) ? 500 : 5000;
             bool OfType(FileEntry f) => string.IsNullOrEmpty(type) || FileKinds.Of(f) == type || type == "media" && FileKinds.Of(f) is "image" or "video";
+            // [feature:hhfolder]
+            var sysHidden = SystemHidden(http.Space());
+            // [/feature:hhfolder]
             var named = areas.SelectMany(a =>
             {
                 var marks = MarksOf(http, a);
-                return FileStore.Search(a.Db, a.Path, q ?? "", limit, f => !a.Protected(f.Path) && !(!a.Shared && SharedFiles.Under(http, f.Path)) && OfType(f))
+                // [feature:hhfolder]
+                return FileStore.Search(a.Db, a.Path, q ?? "", limit, f => !a.Protected(f.Path) && !(!a.Shared && (SharedFiles.Under(http, f.Path) || sysHidden(f.Path))) && OfType(f))
+                // [feature:hhfolder:else]
+                // return FileStore.Search(a.Db, a.Path, q ?? "", limit, f => !a.Protected(f.Path) && !(!a.Shared && SharedFiles.Under(http, f.Path)) && OfType(f))
+                // [/feature:hhfolder]
                     .Select(a.Show).Where(f => excluded.Count == 0 || !FileKinds.UnderAny(excluded, f.Path))
                     .Select(f => (File: f, Marks: marks));
             }).Take(limit).ToList();
@@ -1022,6 +1060,7 @@ public static partial class FilesApi
                     if (items.Count >= limit) break;
                     var inside = own.Path.Length == 0 || f.Path.StartsWith(own.Path + "/", StringComparison.Ordinal);
                     if (f.IsDir || !inside || own.Protected(f.Path) || SharedFiles.Under(http, f.Path) || !OfType(f)) continue;
+                    if (sysHidden(f.Path)) continue; // [feature:hhfolder]
                     if (excluded.Count > 0 && FileKinds.UnderAny(excluded, f.Path)) continue;
                     var shown = own.Show(f);
                     if (seen.Add(shown.Path)) items.Add(Item(shown, marks));
@@ -1037,6 +1076,7 @@ public static partial class FilesApi
                     foreach (var h in TextIndex.SearchFiles(a.Space, q, a.Path, 100))
                     {
                         if (a.Protected(h.Path) || !a.Shared && SharedFiles.Under(http, h.Path)) continue;
+                        if (!a.Shared && sysHidden(h.Path)) continue; // [feature:hhfolder]
                         if (FileStore.Get(a.Db, h.Path) is not { IsDir: false } f || !OfType(f)) continue;
                         var shown = a.Show(f);
                         if (seen.Add(shown.Path)) items.Add(Item(shown, marks, snippet: h.Snippet));
@@ -1088,7 +1128,12 @@ public static partial class FilesApi
             var db = http.Space().Db;
             var marks = MarksOf(http, new FileLoc(http.Space(), "", null));
             var since = Features.On(Features.RecentClear) ? http.Space().Settings.RecentClearedAt : null;
-            return new { items = FileStore.Recent(db, since: since).Where(x => !Protected(http, x.File.Path)).Select(x => new { item = Item(x.File, marks), used = x.Used }) };
+            // [feature:hhfolder]
+            var sysHidden = SystemHidden(http.Space());
+            return new { items = FileStore.Recent(db, since: since).Where(x => !Protected(http, x.File.Path) && !sysHidden(x.File.Path)).Select(x => new { item = Item(x.File, marks), used = x.Used }) };
+            // [feature:hhfolder:else]
+            // return new { items = FileStore.Recent(db, since: since).Where(x => !Protected(http, x.File.Path)).Select(x => new { item = Item(x.File, marks), used = x.Used }) };
+            // [/feature:hhfolder]
         });
         // „Zuletzt verwendet“ leeren (Rechtsklick auf den Eintrag)
         api.MapDelete("/recent", (HttpContext http) =>

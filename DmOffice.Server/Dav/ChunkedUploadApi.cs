@@ -187,6 +187,8 @@ public static partial class FilesApi
     /// <summary>Ein Teil: nur genau dort, wo der Server steht - so geht nichts doppelt, und ein Wiederholen nach Abbruch ist harmlos.</summary>
     public static async Task<IResult> PutChunk(UserDb db, string id, string? link, long offset, Stream body, CancellationToken ct)
     {
+        // Sperre nur für bestehende Sitzungen anlegen - sonst wüchse das Wörterbuch mit jeder erfundenen Kennung
+        if (GetSession(db, id, link) == null) return SessionGone;
         var gate = SessionLocks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);
         try

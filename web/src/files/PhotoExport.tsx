@@ -7,6 +7,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { api, fmtSize, q } from '../api'
 import { useApp } from '../App'
 import { lang, t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
 import { PatternField } from './ImportProfiles'
 
 const FolderPicker = lazy(() => import('./FilesView').then(m => ({ default: m.FolderPicker })))
@@ -62,9 +63,10 @@ const useStyles = makeStyles({
   status: { minHeight: '64px', display: 'flex', flexDirection: 'column', gap: '2px', borderTop: `1px solid ${tokens.colorNeutralStroke2}`, paddingTop: '8px' },
   warn: { color: tokens.colorPaletteDarkOrangeForeground1 },
   err: { color: tokens.colorPaletteRedForeground1 },
-  preset: { display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  preset: { display: 'flex', alignItems: 'center', gap: '8px' },
   presetName: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  list: { maxHeight: '220px', overflowY: 'auto' },
+  // Vorgaben als eigenes Feld, je Vorgabe eine Zeile; lange Listen scrollen im Feld
+  list: { ...entryFieldLook, maxHeight: '220px', overflowY: 'auto', '& > *': { ...entryFieldLook['& > *'], flexShrink: 0 } },
 })
 
 /**
@@ -236,14 +238,14 @@ export function PhotoExportDialog({ ids, onClose }: { ids: string[]; onClose: ()
                 <Button disabled={!presetName.trim()} onClick={savePreset}>{t('Speichern')}</Button>
               </div>
               {settings.presets.length > 15 && <Input placeholder={t('Vorgaben filtern')} value={filter} onChange={(_, d) => setFilter(d.value)} />}
-              <div className={s.list}>
+              {presets.length > 0 && <div className={s.list}>
                 {presets.map(p => <div key={p.name} className={s.preset}>
                   <span className={s.presetName}>{p.name}</span>
                   <Button size="small" onClick={() => { setO({ ...settings.defaults, ...p.options }); setTab('format'); notify(t('Vorgabe „{name}“ übernommen.', { name: p.name })) }}>{t('Übernehmen')}</Button>
                   <Button size="small" appearance="subtle" icon={<Delete20Regular />} aria-label={t('Löschen')} title={t('Löschen')} onClick={() => removePreset(p.name)} />
                 </div>)}
-                {settings.presets.length === 0 && <Text className={s.muted}>{t('Noch keine Vorgaben.')}</Text>}
-              </div>
+              </div>}
+              {settings.presets.length === 0 && <Text className={s.muted}>{t('Noch keine Vorgaben.')}</Text>}
             </div>}
 
             <div className={s.status}>

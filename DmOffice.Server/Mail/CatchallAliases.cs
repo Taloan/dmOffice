@@ -124,31 +124,40 @@ public static partial class CatchallAliases
 
     /// <summary>Der Catchall-Alias, an den eine Mail ging (klein), oder null. Erst die Kopfzeilen mit dem eigentlichen Empfänger
     /// (nach einer Weiterleitung steht dort oft noch die ursprüngliche Adresse), dann An/Cc, zuletzt „Received … for“.</summary>
-    public static string? Find(IReadOnlyCollection<string> domains, IEnumerable<(string Name, string Value)> headers, IEnumerable<string?> toCc)
+    public static string? Find(IReadOnlyCollection<string> domains, IEnumerable<(string Name, string Value)> headers, IEnumerable<string?> toCc, string? mailbox = null)
     {
         if (domains.Count == 0) return null;
         var list = headers.ToList();
+        var primary = mailbox == null ? null : Normalize(mailbox);
+        string? fallback = null;
+        bool Prefer(string address)
+        {
+            if (!Matches(domains, address)) return false;
+            if (address != primary) return true;
+            fallback = address;
+            return false;
+        }
         foreach (var name in Envelope)
             foreach (var (n, v) in list)
                 if (n.Equals(name, StringComparison.OrdinalIgnoreCase))
                     foreach (var a in Addresses(v))
-                        if (Matches(domains, a)) return a;
+                        if (Prefer(a)) return a;
         foreach (var a in toCc)
-            if (a != null && Normalize(a) is { } x && Matches(domains, x)) return x;
+            if (a != null && Normalize(a) is { } x && Prefer(x)) return x;
         foreach (var (n, v) in list)
             if (n.Equals("Received", StringComparison.OrdinalIgnoreCase))
                 foreach (Match m in ReceivedForRx().Matches(v))
-                    if (Normalize(m.Groups[1].Value) is { } x && Matches(domains, x)) return x;
-        return null;
+                    if (Normalize(m.Groups[1].Value) is { } x && Prefer(x)) return x;
+        return fallback;
     }
 
     /// <param name="account">Postfach, in dem die Mail liegt: nur dessen Domains (null: alle Domains)</param>
-    public static string? Of(Config c, MimeMessage m, string? account = null) =>
-        Find(DomainsOf(c, account), m.Headers.Select(h => (h.Field, h.Value)), m.To.Mailboxes.Concat(m.Cc.Mailboxes).Select(x => x.Address));
+    public static string? Of(Config c, MimeMessage m, string? account = null, string? mailbox = null) =>
+        Find(DomainsOf(c, account), m.Headers.Select(h => (h.Field, h.Value)), m.To.Mailboxes.Concat(m.Cc.Mailboxes).Select(x => x.Address), mailbox);
 
-    public static string? Of(Config c, IMessageSummary s, string? account = null) =>
+    public static string? Of(Config c, IMessageSummary s, string? account = null, string? mailbox = null) =>
         Find(DomainsOf(c, account), s.Headers?.Select(h => (h.Field, h.Value)) ?? [],
-            (s.Envelope?.To.Mailboxes ?? []).Concat(s.Envelope?.Cc.Mailboxes ?? []).Select(x => x.Address));
+            (s.Envelope?.To.Mailboxes ?? []).Concat(s.Envelope?.Cc.Mailboxes ?? []).Select(x => x.Address), mailbox);
 
     /// <summary>Domains eines Postfachs (null: alle).</summary>
     public static IReadOnlyCollection<string> DomainsOf(Config c, string? account) =>
@@ -180,32 +189,34 @@ public static partial class CatchallAliases
         domains.Contains(PhishCheck.Ascii(address[(address.LastIndexOf('@') + 1)..]) ?? "");
 
     /// <summary>Beim Abholen: Mails des Postfachs ihrem Catchall-Alias zuordnen (auch unbekannte Adressen, zum Übernehmen).</summary>
-    public static void Record(UserDb db, Config c, IEnumerable<IMessageSummary> summaries, string? account = null)
+    public static void Record(UserDb db, Config c, IEnumerable<IMessageSummary> summaries, string? account = null, string? mailbox = null)
     {
         foreach (var s in summaries)
-            if (Of(c, s, account) is { } alias)
+            if (Of(c, s, account, mailbox) is { } alias)
             {
                 var from = s.Envelope?.From.Mailboxes.FirstOrDefault();
-                Hit(db, c, alias, s.Envelope?.MessageId, from?.Address, from?.Name, s.Envelope?.Date ?? s.InternalDate ?? DateTimeOffset.UtcNow);
+                Hit(db, c, alias, s.Envelope?.MessageId, from?.Address, from?.Name, s.Envelope?.Date ?? s.InternalDate ?? DateTimeOffset.UtcNow, mailbox);
             }
     }
 
     /// <summary>Eine Mail an eine Adresse der Domain merken (Message-ID einmal). Unbekannte kommen nicht von selbst in die Liste -
     /// sonst legte Spam an erfundene Adressen Aliase und Ordner an; man übernimmt sie mit einem Klick (Create).</summary>
-    public static void Hit(UserDb db, Config c, string alias, string? messageId, string? fromAddr, string? fromName, DateTimeOffset at)
+    public static void Hit(UserDb db, Config c, string alias, string? messageId, string? fromAddr, string? fromName, DateTimeOffset at, string? mailbox = null)
     {
         Ensure(db);
         if (string.IsNullOrEmpty(messageId)) return;
-        db.Exec("INSERT INTO mail_alias_hit(message_id, alias, from_addr, from_name, at) VALUES($m, $a, $fa, $fn, $t) ON CONFLICT(message_id) DO NOTHING",
+        db.Exec(@"INSERT INTO mail_alias_hit(message_id, alias, from_addr, from_name, at) VALUES($m, $a, $fa, $fn, $t)
+            ON CONFLICT(message_id) DO UPDATE SET alias=excluded.alias
+            WHERE mail_alias_hit.alias=$mailbox AND excluded.alias<>$mailbox",
             ("$m", messageId), ("$a", alias), ("$fa", fromAddr?.ToLowerInvariant()), ("$fn", string.IsNullOrEmpty(fromName) ? null : fromName),
-            ("$t", at.ToUnixTimeMilliseconds()));
+            ("$t", at.ToUnixTimeMilliseconds()), ("$mailbox", mailbox == null ? null : Normalize(mailbox)));
     }
 
     /// <summary>Beim Einstufen einer neuen Mail: gesperrter Catchall-Alias (oder unbekannte bei „Junk“)? Dann wohin.</summary>
     public static Verdict? Judge(UserDb db, MailAccount account, MimeMessage m)
     {
         var c = Load(db);
-        if (!ActiveFor(c, account.Id) || Of(c, m, account.Id) is not { } alias) return null;
+        if (!ActiveFor(c, account.Id) || Of(c, m, account.Id, account.Email) is not { } alias) return null;
         var row = Get(db, alias);
         // [feature:catchalldomains]
         // „Welche Aliase annehmen?“ gilt je Domain

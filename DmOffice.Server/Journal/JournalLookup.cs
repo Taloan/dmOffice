@@ -42,4 +42,5 @@ public static class JournalLookup
         catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException or InvalidOperationException) { return null; }
         finally { NominatimGate.Release(); }
     }
+
 }

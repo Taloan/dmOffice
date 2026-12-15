@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Cryptomator-Format (Tresorformat 8, SIV_GCM) nach der öffentlichen Spezifikation, eigene Umsetzung
+    (docs/tresor-cryptomator-konzept.md, Abschnitt 6). Ohne Abhängigkeit vom Server; genutzt vom Server (Tresor).
+    Namensraum bleibt DmOffice.Core.Cryptomator.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>DmOffice.Core.Cryptomator</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DmOffice.Tests" />
+  </ItemGroup>
+
+</Project>

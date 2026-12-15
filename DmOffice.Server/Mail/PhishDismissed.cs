@@ -10,7 +10,7 @@ namespace DmOffice.Mail;
 /// </summary>
 public static class PhishDismissed
 {
-    private static void Ensure(UserDb db) =>
+    internal static void Ensure(UserDb db) =>
         db.Exec("CREATE TABLE IF NOT EXISTS mail_phish_ok(message_id TEXT PRIMARY KEY, at TEXT NOT NULL)");
 
     public static void Mark(UserDb db, string key)

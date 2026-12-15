@@ -38,7 +38,7 @@ public class ProxyConfirmTests : IDisposable
     }
 
     [Fact]
-    public void Frueher_uebernommener_Proxy_bleibt_gueltig()
+    public void Frueher_uebernommener_Proxy_braucht_Bestaetigung()
     {
         System.IO.File.WriteAllText(File, System.Text.Json.JsonSerializer.Serialize(new
         {
@@ -46,7 +46,11 @@ public class ProxyConfirmTests : IDisposable
             Proxies = new[] { new ProxyConfirm.Entry("172.18.0.2", ProxyConfirm.Auto, T0, T0, 5, null, null, T0) },
         }));
         var pc = new ProxyConfirm(File, Legacy, T0.AddDays(1));
-        Assert.True(pc.Trusted(IPAddress.Parse("172.18.0.2"), null, T0.AddDays(1)));
+        var address = IPAddress.Parse("172.18.0.2");
+        Assert.False(pc.Trusted(address, null, T0.AddDays(1)));
+        Assert.Equal(ProxyConfirm.Seen, Assert.Single(pc.List()).State);
+        pc.Confirm(address.ToString(), "admin");
+        Assert.True(pc.Trusted(address, null, T0.AddDays(1)));
     }
 
     [Fact]
@@ -89,4 +93,5 @@ public class ProxyConfirmTests : IDisposable
         Assert.DoesNotContain(pc.List(), e => e.Host!.Contains('\n'));
         Assert.DoesNotContain(pc.List(), e => e.Address == "203.0.113.0");
     }
+
 }

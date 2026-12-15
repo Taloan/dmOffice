@@ -5,7 +5,7 @@ export const plainbackup: Record<string, string> = {
   'Zeitplan': 'Schedule',
   'Bei mehreren Benutzern läuft der Datenexport nacheinander. Zur geplanten Zeit beginnt der Lauf, sobald der vorige fertig ist.': 'With several users the data export runs one after another. At the scheduled time the run starts as soon as the previous one has finished.',
   'Datenexport': 'Data export',
-  'dmOffice legt deine Daten regelmäßig entschlüsselt und in offenen Formaten an einem separaten Speicherort ab. Die Dateien lassen sich ohne dmOffice öffnen. Zurückspielen lässt sich ein Datenexport nicht.': 'dmOffice regularly stores your data decrypted and in open formats at a separate location. The files can be opened without dmOffice. A data export cannot be restored.',
+  'dmOffice kann deine Daten regelmäßig entschlüsselt und in offenen Formaten an einem separaten Speicherort ablegen. Die Dateien lassen sich ohne dmOffice öffnen. Zurückspielen lässt sich ein Datenexport nicht.': 'dmOffice can regularly store your data decrypted and in open formats at a separate location. The files can be opened without dmOffice. A data export cannot be restored.',
   'dmOffice schreibt ausschließlich an diesen Speicherort und liest keine Daten von dort zurück. Gelöschte Dateien bleiben zunächst im versteckten Ordner .trash erhalten und werden erst nach Ablauf der eingestellten Aufbewahrungsfrist endgültig entfernt.':
     'dmOffice only writes to this location and never reads data back from it. Deleted files are first kept in the hidden folder .trash and are only removed permanently once the configured retention period has passed.',
   'Der Datenexport ist auf diesem Server nicht freigeschaltet. Freischalten lässt er sich über die Verwaltung.': 'Data export is not enabled on this server. It can be enabled in the administration.',
@@ -25,6 +25,10 @@ export const plainbackup: Record<string, string> = {
     'WebDAV address of the target folder, for pCloud for example https://ewebdav.pcloud.com/dmOffice (EU accounts) or https://webdav.pcloud.com/dmOffice. A missing folder is created.',
   'Gespeichert. Leer lassen, um es zu behalten.': 'Saved. Leave empty to keep it.',
   'Speicherort des Datenexports auf einem externen Server.': 'Location of the data export on an external server.',
+  'Speicherort des Datenexports auf einem Laufwerk oder in einem Ordner dieses Geräts.': 'Location of the data export on a drive or in a folder of this device.',
+  'Kein beschreibbares Laufwerk gefunden.': 'No writable drive found.',
+  'Laufwerk oder Ordner': 'Drive or folder',
+  'Leer: direkt im gewählten Laufwerk oder Ordner.': 'Empty: directly in the selected drive or folder.',
   'WebDAV-Adresse': 'WebDAV address',
   'Eigener externer Ordner': 'Own external folder',
   'Ein selbst eingebundener externer Ordner (WebDAV, OneDrive oder pCloud), in den geschrieben werden darf; die Zugangsdaten kommen von dort. Serverordner sind als Ziel nicht möglich. Externe Ordner selbst werden nicht gesichert.': 'An external folder you added yourself (WebDAV, OneDrive or pCloud) that allows writing; the credentials come from there. Server folders cannot be a target. External folders themselves are not backed up.',
@@ -76,7 +80,6 @@ export const plainbackup: Record<string, string> = {
   // Verwaltung
   '{n}-mal nacheinander: ': '{n} times in a row: ',
   'Keine Benutzer.': 'No users.',
-  'Mit dem Datenexport kann jeder Benutzer seine Daten entschlüsselt und lesbar an einem eigenen Ziel ablegen. Eingerichtet wird der Datenexport unter Einstellungen → Konto → Datenexport.': 'With the data export, each user can store their data decrypted and readable at a target of their own. The data export is set up under Settings → Account → Data export.',
   'Benutzer dürfen den Datenexport einrichten': 'Users may set up data export',
   'Gesperrt: eingerichtete Datenexporte ruhen, ihre Einstellungen und Ziele bleiben unberührt.': 'Blocked: data exports already set up are paused; their settings and targets stay untouched.',
   // Meldungen des Servers
@@ -92,4 +95,14 @@ export const plainbackup: Record<string, string> = {
   'Export angehalten': 'Data export stopped',
   'Angehalten.': 'Stopped.',
   'angehalten': 'stopped',
+  // [feature:exportmore]
+  // [feature:household]
+  'Je Haushalt, in dem du Mitglied bist: Buchungen und Inventar als Tabellen, dazu Belege, Fotos und Dokumente': 'For each household you are a member of: entries and inventory as tables, plus receipts, photos and documents',
+  // [/feature:household]
+  'eine .m3u8-Datei je Wiedergabeliste, ohne die Musikdateien': 'one .m3u8 file per playlist, without the music files',
+  // [feature:headlines]
+  'Abonnierte Quellen als .opml-Datei': 'subscribed sources as an .opml file',
+  // [/feature:headlines]
+  // [/feature:exportmore]
+  'Mit dem Datenexport kann jeder Benutzer seine Daten entschlüsselt und lesbar an einem eigenen Ziel ablegen. Eingerichtet wird der [Datenexport] von jedem Benutzer in seinen Einstellungen.': 'With the data export, every user can store their data decrypted and readable at a target of their own. Each user sets up the [Data export] in their own settings.',
 }

@@ -9,7 +9,7 @@ import {
 } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 
-import { SettingsFrame, SettingsPageHead, formWidth } from './parts'
+import { SettingsFrame, SettingsPageHead, formWidth, showTab } from './parts'
 import { loadPlugins, pluginLabel, pluginSettingsPages, plugins } from '../plugins/registry' // [feature:adminclean]
 import { TileHeadSettings } from './TileHeadSettings'
 import { LensSettings } from './LensSettings' // [feature:lenscorr]
@@ -19,6 +19,7 @@ import { pressable } from '../shell/nav'
 import { t } from '../i18n'
 import { demoMode, featureOn } from '../api'
 import { useApp } from '../App'
+import { ADMIN_INDEX, adminWords, settingsWords } from '../admin/adminSearch' // [feature:adminapps]
 import { SaveToAblageSettings } from '../files/SaveToAblage'
 import { AccountsSettings } from './AccountsSettings'
 import { RulesSettings, SpamSettings } from './RulesSettings'
@@ -35,7 +36,7 @@ import { GallerySettings } from './GallerySettings'
 import { EmergencySettings } from './EmergencySettings'
 import { PlainBackupSettings } from './PlainBackupSettings'
 import { AppearanceSettings, InstallSettings, LanguageSettings, NotificationSettings, SearchSettings } from './GeneralPages'
-import { SnippetSettings } from '../mail/Snippets' // [feature:mailsnippets]
+import { SnippetSettings } from '../mail/SnippetControls' // [feature:mailsnippets]
 import { SignatureSettings } from '../mail/Signatures' // [feature:mailsignatures]
 import { AttachmentSettings, ComposeSettings, FolderPaneSettings, MessageListSettings, PreviewPaneSettings } from './MailPages'
 import { CategorySettings } from '../mail/Categories'
@@ -109,7 +110,7 @@ const categories: Category[] = [
       ...(demoMode.on ? [] : [{ key: 'accounts', label: t('E-Mail-Konten'), words: kw('konto imap smtp server passwort signatur sync zeitraum'), render: () => <AccountsSettings /> }]),
       { key: 'list', label: t('Nachrichtenliste'), words: kw('textgröße abstand vorschau bild avatar liste'), render: () => <MessageListSettings /> },
       { key: 'pane', label: t('Vorschaufenster'), words: kw('lesebereich rechts unten layout gelesen markieren ordner öffnen'), render: () => <PreviewPaneSettings /> },
-      ...(featureOn('attsave') ? [{ key: 'attach', label: t('Anhänge'), words: kw('anhang anhänge herunterladen speichern ablage download ordner fragen'), render: () => <AttachmentSettings /> }] : []),
+      ...(featureOn('attsave') && featureOn('filearea') ? [{ key: 'attach', label: t('Anhänge'), words: kw('anhang anhänge herunterladen speichern ablage download ordner fragen'), render: () => <AttachmentSettings /> }] : []),
       { key: 'folders', label: t('Ordnerbereich'), words: kw('favoriten ordner sortieren reihenfolge'), render: () => <FolderPaneSettings /> },
       { key: 'compose', label: t('Verfassen und Antworten'), words: kw('schrift schriftart antworten allen signatur'), render: () => <ComposeSettings /> },
       ...(featureOn('mailsnippets') ? [{ key: 'mail-snippets', label: t('Textbausteine'), words: kw('textbaustein textbausteine vorlage kürzel'), render: () => <SnippetSettings /> }] : []), // [feature:mailsnippets]
@@ -133,7 +134,7 @@ const categories: Category[] = [
     ],
   },
   {
-    key: 'chat', label: t('Chat'), icon: <Chat20Regular />, pages: [
+    key: 'chat', label: t('Chat'), icon: <Chat20Regular />, pages: !featureOn('chat') ? [] : [
       { key: 'chat', label: t('Profil'), words: kw('chat profilbild foto bild avatar'), render: () => <ChatSettingsPage part="profile" /> },
       { key: 'chat-share', label: t('Teilen'), words: kw('chat zeigen senden anhang weiterleiten weiterzeigen ablauf sichtbar speichern ordner'), render: () => <ChatSettingsPage part="share" /> },
       { key: 'chat-privacy', label: t('Privatsphäre'), words: kw('chat lesebestätigung gelesen ruhezeiten nacht stumm erwähnung standort'), render: () => <ChatSettingsPage part="privacy" /> },
@@ -157,7 +158,7 @@ const categories: Category[] = [
   { key: 'journal', label: t('Tagebuch'), icon: <BookOpen20Regular />, pages: [] },
   // [/feature:journal]
   {
-    key: 'files', label: t('Dateien'), icon: <Folder20Regular />, pages: [
+    key: 'files', label: t('Dateien'), icon: <Folder20Regular />, pages: !featureOn('filearea') ? [] : [
       { key: 'files', label: t('Speicherplatz'), words: kw('dateien speicherplatz belegt leeren löschen'), render: () => <FilesStorageSettings /> },
       ...(comfortAvailable() ? [{ key: 'files-comfort', label: t('Bedienung'), words: kw('dateien bedienung ansicht je ordner ordnerbaum zuklappen aufklappen ziehen favoriten oben seitenleiste komfort'), render: () => <FilesComfortSettings /> }] : []),
       { key: 'file-versions', label: t('Frühere Versionen'), words: kw('fassungen versionen aufbewahrung ausdünnen'), render: () => <FilesVersionSettings /> },
@@ -165,7 +166,7 @@ const categories: Category[] = [
       { key: 'file-links', label: t('Freigabelinks'), words: kw('freigabe links teilen ablauf abrufe'), render: () => <FilesLinkSettings /> },
       { key: 'external-targets', label: t('Externe Ziele'), words: kw('extern ziel webdav onedrive pcloud nextcloud storage box nas einbinden'), render: () => <ExternalTargetsSettings /> },
       // Tresor bei den Dateien: dort ist er auch zu sehen
-      { key: 'tresor', label: t('Tresor'), words: kw('tresor verschlüsselt tresor-passwort wiederherstellungscodes wiederherstellungsschlüssel automatisch schließen geräte sperre cryptomator nextcloud webdav'), render: () => <TresorSettings /> },
+      { key: 'tresor', label: t('Tresor'), words: kw('tresor verschlüsselt tresor-passwort wiederherstellungscodes wiederherstellungsschlüssel automatisch sperren entsperren geräte sperre cryptomator nextcloud webdav'), render: () => <TresorSettings /> },
     ],
   },
   { key: 'gallery', label: t('Galerie'), icon: <Image20Regular />, pages: [
@@ -178,7 +179,11 @@ const categories: Category[] = [
   ] },
   { key: 'audio', label: t('Audiothek'), icon: <MusicNote220Regular />, pages: [] },
   {
-    key: 'dms', label: 'DMS', icon: <DocumentText20Regular />, pages: [
+    // [feature:modgroups]
+    key: 'dms', label: t('DMS'), icon: <DocumentText20Regular />, pages: [
+    // [feature:modgroups:else]
+    // key: 'dms', label: 'DMS', icon: <DocumentText20Regular />, pages: [
+    // [/feature:modgroups]
       { key: 'dms-sources', label: t('Quellen'), words: kw('dms dokumente quellen scanner überwachter ordner import dateiordner mail mailordner anhänge regeln'),
         render: () => <DmsSourcesSettings /> },
       { key: 'dms-profiles', label: t('Ablageprofile'), words: kw('dms dokumente ablage ablageprofil muster ordner dateiname'), render: () => <DmsProfilesSettings /> },
@@ -197,6 +202,12 @@ const categories: Category[] = [
   // [/feature:gatekeeper]
 ]
 
+/** Verweis auf einen Reiter der Seite (#/settings/junk/lists): Reiter vorwählen; gilt, wenn die Seite den Schlüssel kennt. */
+function openTabOfHash(key: string) {
+  const sub = location.hash.startsWith('#/settings/' + key + '/') ? location.hash.slice(('#/settings/' + key + '/').length) : ''
+  if (sub) showTab(key, decodeURIComponent(sub))
+}
+
 // Fruehere Adressen (#/settings/general) weiter gueltig
 const aliases: Record<string, string> = { general: 'language' }
 
@@ -213,6 +224,7 @@ const inAdmin = new Set(['helpdesk-inbox', 'helpdesk-oauth'])
 const released = (list: Category[], admin: boolean) => list
   .map(c => ({ ...c, pages: c.pages.filter(p => (!pageFeature[p.key] || featureOn(pageFeature[p.key])) && (admin || !p.admin)
     && !(featureOn('adminclean') && inAdmin.has(p.key)) // [feature:adminclean]
+    && !(featureOn('adminapps') && featureOn('adminclean') && p.key === 'finance-serverbook') // [feature:adminapps]
   ) }))
   .filter(c => c.pages.length > 0)
 
@@ -261,7 +273,7 @@ export default function SettingsView() {
   const pages = cats.flatMap(c => c.pages.map(p => ({ ...p, category: c })))
   const fromHash = location.hash.split('/')[2]
   const initial = pages.find(p => p.key === (aliases[fromHash] ?? fromHash)) ?? pages.find(p => p.key === 'language') ?? pages[0]
-  const [page, setPage] = useState(initial.key)
+  const [page, setPage] = useState(() => { openTabOfHash(initial.key); return initial.key })
   const [category, setCategory] = useState(initial.category.key)
   const [search, setSearch] = useState('')
   // Handy: Bereiche -> Seiten -> Inhalt, je mit Zurueck; mit Seite in der Adresse gleich deren Inhalt
@@ -270,13 +282,16 @@ export default function SettingsView() {
   useBackClose(mobile && step !== 'cats', () => setStep('cats'))
   useBackClose(mobile && step === 'page', () => setStep('pages'))
 
+  const [, redraw] = useState(0)   // Reiter aus der Adresse auch auf der schon offenen Seite
   const go = (key: string) => {
     const p = pages.find(x => x.key === key)!
     setPage(key)
+    redraw(x => x + 1)
     setCategory(p.category.key)
     // Verlaufseintrag behalten (Zurueck-Taste auf dem Handy)
     // Ein Zusatz hinter der Seite (#/settings/devices/pair) bleibt fuer die Seite selbst stehen
     const sub = location.hash.startsWith('#/settings/' + key + '/') ? location.hash.slice(('#/settings/' + key).length) : ''
+    openTabOfHash(key)
     history.replaceState(history.state, '', '#/settings/' + key + sub)
   }
 
@@ -312,9 +327,33 @@ export default function SettingsView() {
   }, [])
 
   const term = search.trim().toLowerCase()
+  // [feature:adminapps]
+  // Suche auch über die Kastenüberschriften; für Admins dazu Treffer in der Verwaltung
+  const apps = featureOn('adminapps')
   const shown = term
-    ? pages.filter(p => (p.label + ' ' + p.words + ' ' + p.category.label).toLowerCase().includes(term))
+    ? pages.filter(p => (p.label + ' ' + p.words + ' ' + p.category.label + (apps ? ' ' + settingsWords(p.key) : '')).toLowerCase().includes(term))
+  // [feature:adminapps:else]
+  // const shown = term
+  //   ? pages.filter(p => (p.label + ' ' + p.words + ' ' + p.category.label).toLowerCase().includes(term))
+  // [/feature:adminapps]
     : (cats.find(c => c.key === category) ?? cats[0]).pages.map(p => ({ ...p, category: cats.find(c => c.key === category) ?? cats[0] }))
+  // [feature:adminapps]
+  const adminOk = !!me?.isAdmin
+  const adminHits = term && apps && featureOn('adminclean') && featureOn('adminribbon') && adminOk
+    ? ADMIN_INDEX.filter(e => (!e.on || e.on()) && adminWords(e).includes(term)) : []
+  const adminList = adminHits.map(e => (
+    <div key={'admin:' + e.page + ':' + (e.sub ?? '')} className={s.entry} onClick={() => { location.hash = '#/admin/' + e.page + (e.sub ? '/' + e.sub : '') }}
+      {...pressable(() => { location.hash = '#/admin/' + e.page + (e.sub ? '/' + e.sub : '') })}>
+      <div>
+        <div>{e.title()}{e.tab ? ' › ' + e.tab() : ''}</div>
+        <div className={s.sub}>{t('in der Verwaltung')}</div>
+      </div>
+    </div>
+  ))
+  const nothing = shown.length === 0 && adminHits.length === 0
+  // [feature:adminapps:else]
+  // const nothing = shown.length === 0
+  // [/feature:adminapps]
   // Seite weggefallen (Modul gerade ausgeschaltet): erste Seite ihrer Gruppe
   const current = pages.find(p => p.key === page) ?? pages.find(p => p.category.key === category) ?? pages[0]
 
@@ -322,7 +361,7 @@ export default function SettingsView() {
     const cat = cats.find(c => c.key === category) ?? cats[0]
     const pageList = (
       <>
-        {shown.length === 0 && <Text className={s.sub} style={{ padding: 10 }}>{t('Nichts gefunden.')}</Text>}
+        {nothing && <Text className={s.sub} style={{ padding: 10 }}>{t('Nichts gefunden.')}</Text>}
         {shown.map(p => (
           <div key={p.key} className={s.entry} onClick={() => { go(p.key); setStep('page') }} {...pressable(() => { go(p.key); setStep('page') })}>
             <div>
@@ -331,6 +370,7 @@ export default function SettingsView() {
             </div>
           </div>
         ))}
+        {adminList} {/* [feature:adminapps] */}
       </>
     )
     return (
@@ -385,7 +425,7 @@ export default function SettingsView() {
         ))}
       </nav>
       <nav className={s.pages}>
-        {shown.length === 0 && <Text className={s.sub} style={{ padding: 10 }}>{t('Nichts gefunden.')}</Text>}
+        {nothing && <Text className={s.sub} style={{ padding: 10 }}>{t('Nichts gefunden.')}</Text>}
         {shown.map(p => (
           <div key={p.key} className={mergeClasses(s.entry, page === p.key && s.on)} aria-current={page === p.key ? 'page' : undefined} onClick={() => go(p.key)} {...pressable(() => go(p.key))}>
             <div>
@@ -394,6 +434,7 @@ export default function SettingsView() {
             </div>
           </div>
         ))}
+        {adminList} {/* [feature:adminapps] */}
       </nav>
       {/* [feature:savemode] */}
       <SavedFrame>

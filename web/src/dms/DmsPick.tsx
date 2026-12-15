@@ -6,6 +6,7 @@ import { useApp } from '../App'
 import { t } from '../i18n'
 import { askConfirm } from '../shell/context'
 import { Doc, Entry, Kind } from './model'
+import { fmtIsoDay } from '../shell/hooks'
 
 /** Feld, das aus einem Rahmen im Dokument übernommen wird; „copy“ kopiert in die Zwischenablage (dmscopy), „f:…“ ist ein eigenes Feld (dmsfields). */
 export type PickField = 'title' | 'docDate' | 'correspondent' | 'doctype' | 'tag' | 'copy' | `f:${string}`
@@ -197,7 +198,7 @@ export function PickPages({ doc, tresor, pages, src, entries, onChange, onEntrie
   const name = (id: string | null) => id ? entries.find(e => e.id === id)?.name ?? '' : ''
   const fields: { key: PickField; label: string; icon: React.ReactNode; value: string }[] = [
     { key: 'title', label: t('Titel'), icon: <TextT20Regular />, value: doc.title },
-    { key: 'docDate', label: t('Dokumentdatum'), icon: <Calendar20Regular />, value: doc.docDate ? new Date(doc.docDate + 'T00:00:00').toLocaleDateString() : '' },
+    { key: 'docDate', label: t('Dokumentdatum'), icon: <Calendar20Regular />, value: fmtIsoDay(doc.docDate) },
     { key: 'correspondent', label: t('Korrespondent'), icon: <Person20Regular />, value: name(doc.correspondent) },
     { key: 'doctype', label: t('Dokumenttyp'), icon: <DocumentText20Regular />, value: name(doc.doctype) },
     { key: 'tag', label: t('Tag hinzufügen'), icon: <Tag20Regular />, value: doc.tags.map(x => name(x.id)).filter(Boolean).join(', ') },

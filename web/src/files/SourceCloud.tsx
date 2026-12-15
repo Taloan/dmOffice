@@ -1,5 +1,8 @@
 import { t } from '../i18n'
 
+/** Herkunft auf der Kachel zeigen. Im Desktop liegen alle Fotos in Galerie-Ordnern, dort sagt die Wolke nichts. */
+export let showSource = true
+
 const CLOUD = 'M7 19h13a5.5 5.5 0 0 0 .6-10.97A7.5 7.5 0 0 0 6.2 6.6 6.2 6.2 0 0 0 7 19z'
 
 /** Liegt das Foto in einem Galerie-Ordner (externer Speicher)? Sonst in der Ablage von dmOffice (eigene oder geteilte). */

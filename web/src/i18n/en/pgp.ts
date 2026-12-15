@@ -1,6 +1,7 @@
 // Englische Texte: OpenPGP (mail/Pgp.tsx, settings/OpenPgpSettings.tsx, Meldungen aus Mail/OpenPgp*.cs)
 export const pgp: Record<string, string> = {
   // Verfassen
+  'Das ist der Schlüssel eines eigenen Kontos.': 'This is the key of one of your own accounts.',
   'Wird mit OpenPGP signiert – klicken, um nicht zu signieren': 'Will be signed with OpenPGP – click to not sign',
   'Mit OpenPGP signieren': 'Sign with OpenPGP',
 
@@ -33,7 +34,7 @@ export const pgp: Record<string, string> = {
   'Schlüssel erzeugt': 'Key created',
   'Schlüssel entfernen?': 'Remove key?',
   'Mit diesem Konto lässt sich danach nicht mehr signieren. Wer deinen öffentlichen Schlüssel schon hat, kann alte Mails weiter prüfen. Ohne Backup lässt sich der private Schlüssel nicht wiederherstellen.': 'This account will no longer be able to sign. Anyone who already has your public key can still verify old emails. Without a backup, the private key cannot be restored.',
-  'Eigene Schlüssel': 'Your keys',
+  'Eigene Schlüssel': 'Own keys',
   'Mit einem eigenen Schlüssel signierst du deine Mails. Der private Schlüssel liegt verschlüsselt auf dem dmOffice-Server.': 'With your own key you sign your mails. The private key is stored encrypted on the dmOffice server.',
   '{algo}, erstellt am {date}': '{algo}, created {date}',
   'läuft ab am {date}': 'expires {date}',
@@ -45,7 +46,8 @@ export const pgp: Record<string, string> = {
   'Schlüssel erzeugen': 'Create key',
   'Schlüssel importieren': 'Import key',
   'Erzeugt wird ein Ed25519-Schlüssel (mit Curve25519 zum Verschlüsseln).': 'Creates an Ed25519 key (with Curve25519 for encryption).',
-  'Schlüssel anderer': 'Keys of others',
+  'Kontaktschlüssel': 'Contact keys',
+  'Noch keine Kontaktschlüssel.': 'No contact keys yet.',
   'Öffentliche Schlüssel von Absendern übernimmt dmOffice aus angehängten Schlüsseln und Autocrypt-Kopfzeilen. Aus einer Mail gelten sie erst als geprüft, wenn du den Fingerabdruck bestätigst.': 'dmOffice takes senders\' public keys from attached keys and Autocrypt headers. Keys from an email only count as verified once you confirm the fingerprint.',
   'Unbekannte Schlüssel beim Mailanbieter des Absenders nachschlagen (WKD)': 'Look up unknown keys at the sender\'s email provider (WKD)',
   'Nur bei signierten Mails mit unbekanntem Schlüssel, nie bei Junk, höchstens einmal am Tag je Absender. Der Anbieter des Absenders erfährt dabei, dass die Mail geöffnet wurde.': 'Only for signed emails with an unknown key, never for junk, at most once a day per sender. The sender\'s provider learns that the email was opened.',

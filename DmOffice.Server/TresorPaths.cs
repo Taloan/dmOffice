@@ -36,6 +36,12 @@ public static class TresorPaths
         return t == s || t.Length == 0 || s.StartsWith(t + "/", StringComparison.Ordinal);
     }
 
+    // Ohne geschützte Ablage: Pfade unverändert, nichts gesperrt
+    public static string Rel(HttpContext http, string path) => Rel(path);
+    public static string Show(HttpContext http, string rel) => Show(rel);
+    internal static bool Locked(string rel) => false;
+    internal static void Changeable(HttpContext http, string rel) { }
+
     private static string Join(string dir, string name) => dir.Length == 0 ? name : dir + "/" + name;
     private static string? ParentOf(string rel) => rel.Length == 0 ? null : rel.Contains('/') ? rel[..rel.LastIndexOf('/')] : "";
     private static string NameOf(string rel) => rel[(rel.LastIndexOf('/') + 1)..];
@@ -66,20 +72,20 @@ public static class TresorPaths
     {
         if (path == null || !Is(path)) return null;
         if (TresorFiles.IdOfPath(path) is { } id) return id;
-        var rel = Rel(path);
+        var rel = Rel(http, path);
         return rel.Length == 0 ? null : SyncedIdOf(Files(http), rel) is { } found and > 0 ? found : throw new KeyNotFoundException("Diese Datei gibt es im Tresor nicht.");
     }
 
     private static TresorFiles.Entry EntryAt(TresorFileStore files, string rel) =>
         SyncedIdOf(files, rel) is { } id and > 0 && files.Find(id) is { } e ? e : throw new KeyNotFoundException("Nicht gefunden.");
 
-    private static FileEntry ToFileEntry(TresorFiles.Entry e, string rel)
+    private static FileEntry ToFileEntry(HttpContext http, TresorFiles.Entry e, string rel)
     {
         var at = DateTimeOffset.FromUnixTimeMilliseconds(e.Modified).UtcDateTime;
-        return new FileEntry(Show(rel), e.IsDir, e.Size, e.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture), e.Mime, at, at, e.Id);
+        return new FileEntry(Show(http, rel), e.IsDir, e.Size, e.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture), e.Mime, at, at, e.Id);
     }
 
-    private static object Item(TresorFiles.Entry e, string rel) => FilesApi.Item(ToFileEntry(e, rel));
+    private static object Item(HttpContext http, TresorFiles.Entry e, string rel) => FilesApi.Item(ToFileEntry(http, e, rel));
 
     private static TresorFileStore Files(HttpContext http) => Tresor.Db(http).Files;
 
@@ -88,33 +94,34 @@ public static class TresorPaths
     public static object List(HttpContext http, string path)
     {
         var files = Files(http);
-        var rel = Rel(path);
+        var rel = Rel(http, path);
         // Was von außen in den Cryptomator-Tresor kam (Cryptomator über Nextcloud, WebDAV), erscheint beim Öffnen des Ordners
         var id = files.ReconciledFolder(rel) ?? (IdOf(files, rel) is { } other && files.Find(other) is { IsDir: false }
             ? throw new ArgumentException("Kein Ordner.") : throw new KeyNotFoundException("Ordner nicht gefunden."));
         var db = http.Space().Db;
+        var items = files.Children(id).Where(c => !Locked(Join(rel, c.Name)) || Locked(rel)).Select(c => Item(http, c, Join(rel, c.Name)));
         return new
         {
-            path = Show(rel),
+            path = Show(http, rel),
             usage = FileStore.Usage(db),
             trash = FileStore.TrashUsage(db),
             versions = FileStore.VersionUsage(db),
             quota = FileStore.Quota(db),
             used = UserStorage.Used(db),
             favorite = false,
-            canWrite = true,
+            canWrite = !Locked(rel),
             owner = (string?)null,
             mount = (string?)null,
             showOnly = false,
             tresor = true,
-            items = files.Children(id).Select(c => Item(c, Join(rel, c.Name))),
+            items,
         };
     }
 
     public static object Info(HttpContext http, string path)
     {
         var files = Files(http);
-        var rel = Rel(path);
+        var rel = Rel(http, path);
         var id = SyncedIdOf(files, rel) ?? throw new KeyNotFoundException("Nicht gefunden.");
         var e = id == 0 ? new TresorFiles.Entry(0, 0, "Tresor", true, 0, null, null, null, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) : files.Find(id)!;
         long size = e.IsDir ? 0 : e.Size;
@@ -127,9 +134,9 @@ public static class TresorPaths
         if (e.IsDir) Walk(id);
         return new
         {
-            item = Item(e, rel), sha256 = (string?)null, size, files = nFiles, folders = nFolders,
+            item = Item(http, e, rel), sha256 = (string?)null, size, files = nFiles, folders = nFolders,
             versions = Array.Empty<object>(), links = Array.Empty<object>(), people = Array.Empty<object>(),
-            canWrite = true, showOnly = false, owner = (string?)null, tresor = true,
+            canWrite = !Locked(rel), showOnly = false, owner = (string?)null, tresor = true,
         };
     }
 
@@ -156,14 +163,14 @@ public static class TresorPaths
     public static long SizeOf(HttpContext http, string path)
     {
         var files = Files(http);
-        var id = IdOf(files, Rel(path)) ?? 0;
+        var id = IdOf(files, Rel(http, path)) ?? 0;
         long Walk(long dir) => files.Children(dir).Sum(c => c.IsDir ? Walk(c.Id) : c.Size);
         return id == 0 ? Walk(0) : files.Find(id) is { } e ? (e.IsDir ? Walk(e.Id) : e.Size) : 0;
     }
 
     public static bool Exists(HttpContext http, string path)
     {
-        var rel = Rel(path);
+        var rel = Rel(http, path);
         return rel.Length == 0 || IdOf(Files(http), rel) != null;
     }
 
@@ -172,12 +179,13 @@ public static class TresorPaths
     public static IResult Mkdir(HttpContext http, string path)
     {
         var files = Files(http);
-        var rel = Rel(path);
+        var rel = Rel(http, path);
+        Changeable(http, rel);
         var parent = IdOf(files, ParentOf(rel) ?? throw new ArgumentException("Die Wurzel gibt es schon.")) ?? throw new KeyNotFoundException("Ordner nicht gefunden.");
         if (files.Children(parent).Any(c => string.Equals(c.Name, NameOf(rel), StringComparison.OrdinalIgnoreCase)))
             return Results.Conflict(new { error = "Diesen Namen gibt es dort schon." });
         var (_, name) = files.CreateFolder(parent, NameOf(rel));
-        return Results.Ok(new { path = Show(Join(ParentOf(rel)!, name)) });
+        return Results.Ok(new { path = Show(http, Join(ParentOf(rel)!, name)) });
     }
 
     public static void Delete(HttpContext http, IEnumerable<string> paths)
@@ -185,8 +193,9 @@ public static class TresorPaths
         var files = Files(http);
         foreach (var p in paths)
         {
-            var rel = Rel(p);
+            var rel = Rel(http, p);
             if (rel.Length == 0) throw new ArgumentException("Der Tresor selbst lässt sich hier nicht löschen.");
+            Changeable(http, rel);
             if (IdOf(files, rel) is { } id and > 0) files.Delete(id);
         }
         UserStorage.Refresh(http.Space().Db);
@@ -196,14 +205,15 @@ public static class TresorPaths
     public static async Task<IResult> SaveText(HttpContext http, string path, byte[] data, string? etag, bool create, CancellationToken ct)
     {
         var files = Files(http);
-        var rel = Rel(path);
+        var rel = Rel(http, path);
         var parent = ParentOf(rel) ?? throw new ArgumentException("Ungültiger Pfad.");
+        Changeable(http, rel);
         var id = IdOf(files, rel);
         string tag;
         if (create)
         {
             if (id != null) return Results.Conflict(new { error = "Gibt es schon.", conflict = true });
-            var (_, error) = await StoreOne(http, Show(parent), NameOf(rel), new MemoryStream(data), "text/plain", "fail", ct);
+            var (_, error) = await StoreOne(http, Show(http, parent), NameOf(rel), new MemoryStream(data), "text/plain", "fail", ct);
             if (error != null) return error;
             tag = files.Find(IdOf(files, rel)!.Value)!.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
@@ -215,7 +225,7 @@ public static class TresorPaths
             tag = (await files.ReplaceAsync(e.Id, new MemoryStream(data), null, null, ct)).ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         UserStorage.Refresh(http.Space().Db);
-        return Results.Ok(new { path = Show(rel), etag = tag });
+        return Results.Ok(new { path = Show(http, rel), etag = tag });
     }
 
     /// <summary>
@@ -241,11 +251,12 @@ public static class TresorPaths
     {
         var files = Files(http);
         var space = http.Space();
-        var dirRel = Rel(dirPath);
+        var dirRel = Rel(http, dirPath);
         var name = fileName.Replace('\\', '/').Trim('/');
         var sub = ParentOf(name) ?? "";
-        var parent = files.EnsureFolder(Join(dirRel, sub));
         var leaf = TresorFiles.CleanName(NameOf(name));
+        Changeable(http, Join(Join(dirRel, sub), leaf));
+        var parent = files.EnsureFolder(Join(dirRel, sub));
         var existing = files.Children(parent).FirstOrDefault(c => string.Equals(c.Name, leaf, StringComparison.OrdinalIgnoreCase));
         var quota = FileStore.Quota(space.Db);
         var left = quota > 0 ? Math.Max(0, quota - UserStorage.Counted(space.Db)) : long.MaxValue;
@@ -258,13 +269,13 @@ public static class TresorPaths
         }
         else if (existing != null && conflict == "skip") return (null, null);
         else if (existing != null && conflict == "fail")
-            return (null, Results.Conflict(new { error = "Am Ziel gibt es das schon.", conflict = true, path = Show(Join(Join(dirRel, sub), leaf)) }));
+            return (null, Results.Conflict(new { error = "Am Ziel gibt es das schon.", conflict = true, path = Show(http, Join(Join(dirRel, sub), leaf)) }));
         else
         {
             var (id, _) = await files.CreateAsync(parent, leaf, body, mime, ct, left, () => new QuotaExceededException(quota));
             result = files.Find(id)!;
         }
-        return (Item(result, files.PathOf(result.Id)!), null);
+        return (Item(http, result, files.PathOf(result.Id)!), null);
     }
 
     /// <summary>
@@ -282,7 +293,7 @@ public static class TresorPaths
         string toDir, toName;
         if (toTresor)
         {
-            var rel = Rel(to);
+            var rel = Rel(http, to);
             toDir = ParentOf(rel) ?? throw new ArgumentException("Ungültiges Ziel.");
             toName = TresorFiles.CleanName(NameOf(rel));
         }
@@ -292,6 +303,9 @@ public static class TresorPaths
             toDir = FileStore.Parent(target.Path) ?? throw new ArgumentException("Ungültiges Ziel.");
             toName = target.Path[(target.Path.LastIndexOf('/') + 1)..];
         }
+
+        if (fromTresor && !copy) Changeable(http, Rel(http, from));
+        if (toTresor) Changeable(http, Join(toDir, toName));
 
         // Ziel schon belegt?
         bool exists = toTresor ? IdOf(files, Join(toDir, toName)) != null : FileStore.Get(FilesApi.Loc(http, to).Db, FilesApi.Loc(http, to).Path) != null;
@@ -306,7 +320,7 @@ public static class TresorPaths
                     break;
                 case "replace":
                     // Ziel = Quelle oder ein Ordner, der die Quelle enthält: Ersetzen würde die Quelle selbst löschen
-                    if (fromTresor && toTresor && SelfOrAncestor(Join(toDir, toName), Rel(from)))
+                    if (fromTresor && toTresor && SelfOrAncestor(Join(toDir, toName), Rel(http, from)))
                         return Results.BadRequest(new { error = "Quelle und Ziel sind dieselbe Datei oder der Zielordner enthält die Quelle. Nichts ersetzt." });
                     if (toTresor) files.Delete(IdOf(files, Join(toDir, toName))!.Value);
                     else { var l = FilesApi.Loc(http, to).Changeable(); FileStore.Delete(l.Db, l.Path); }
@@ -318,10 +332,10 @@ public static class TresorPaths
         // Innerhalb des Tresors verschieben: nur das Verzeichnis (und der Speicher) ändert sich
         if (fromTresor && toTresor && !copy)
         {
-            var e = EntryAt(files, Rel(from));
+            var e = EntryAt(files, Rel(http, from));
             var parent = IdOf(files, toDir) ?? throw new KeyNotFoundException("Zielordner nicht gefunden.");
             var name = files.Move(e.Id, parent, toName);
-            return Results.Ok(new { path = Show(Join(toDir, name)), skipped = false, replaced = (long?)null, copied = false });
+            return Results.Ok(new { path = Show(http, Join(toDir, name)), skipped = false, replaced = (long?)null, copied = false });
         }
 
         // Sonst Inhalt für Inhalt kopieren, danach (beim Verschieben) die Quelle entfernen. Bricht das Kopieren ab,
@@ -329,8 +343,8 @@ public static class TresorPaths
         string result;
         if (fromTresor)
         {
-            var e = EntryAt(files, Rel(from));
-            try { result = toTresor ? Show(await CopyWithin(files, e, toDir, toName, ct)) : await CopyOut(http, files, e, toDir, toName, ct); }
+            var e = EntryAt(files, Rel(http, from));
+            try { result = toTresor ? Show(http, await CopyWithin(files, e, toDir, toName, ct)) : await CopyOut(http, files, e, toDir, toName, ct); }
             catch (Exception) { RemovePartial(http, files, toTresor, toDir, toName); throw; }
             if (!copy) files.Delete(e.Id);
         }
@@ -339,7 +353,7 @@ public static class TresorPaths
             var src = FilesApi.Loc(http, from);
             if (copy) src.NotShowOnly("kopieren"); else src.Changeable();
             var entry = FileStore.Get(src.Db, src.Path) ?? throw new KeyNotFoundException("Nicht gefunden.");
-            try { result = Show(await CopyIn(files, src.Db, entry, toDir, toName, ct)); }
+            try { result = Show(http, await CopyIn(files, src.Db, entry, toDir, toName, ct)); }
             catch (Exception) { RemovePartial(http, files, true, toDir, toName); throw; }
             if (!copy)
             {
@@ -424,7 +438,7 @@ public static class TresorPaths
     public static async Task Zip(HttpContext http, IReadOnlyList<string> paths, string fileName)
     {
         var files = Files(http);
-        var roots = paths.Select(p => EntryAt(files, Rel(p))).ToList();
+        var roots = paths.Select(p => EntryAt(files, Rel(http, p))).ToList();
         if (roots.Count == 0) throw new KeyNotFoundException("Nichts zum Herunterladen.");
         http.Response.ContentType = "application/zip";
         http.Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileNameStar = fileName }.ToString();
@@ -446,7 +460,7 @@ public static class TresorPaths
                 }
                 var level = DmOffice.Dav.Zip.Packed.Contains(Path.GetExtension(e.Name).ToLowerInvariant()) ? CompressionLevel.NoCompression : CompressionLevel.Fastest;
                 var entry = zip.CreateEntry(name, level);
-                entry.LastWriteTime = DateTimeOffset.FromUnixTimeMilliseconds(e.Modified);
+                entry.LastWriteTime = DmOffice.Dav.Zip.EntryTime(DateTimeOffset.FromUnixTimeMilliseconds(e.Modified));
                 using var target = entry.Open();
                 using var s = files.OpenRead(e.Id);
                 s.CopyTo(target);

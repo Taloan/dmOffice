@@ -10,6 +10,7 @@ import { fmtDate, fmtDay, fmtTime } from '../shell/hooks'
 import { askConfirm } from '../shell/context'
 import { activeTheme, storedTheme } from '../theme'
 import { t } from '../i18n'
+import { RibbonButton } from '../shell/Ribbon'
 
 // Entfernen nach Zeit (Server: Mail/MailExpiry.cs): in den Papierkorb nach … oder vernichten nach …,
 // ausgefuehrt vom Mail-Sync auf dem Server - auch ohne offenes Geraet.
@@ -124,7 +125,8 @@ function askWhen(kind: ExpiryKind): Promise<Date | null> {
 
 /** Menue-Eintraege „In den Papierkorb nach …“, „Vernichten nach …“ und „Zurücknehmen“ - fuer Kontextmenue und Lesebereich.
  * onDone: nach dem Einplanen oder Zuruecknehmen (Menue schliessen, Meldung). */
-export function ExpiryMenuItems({ targets, onClose, onDone, onError }: {
+export function ExpiryMenuItems({ targets, onClose, onDone, onError, command }: {
+  command?: ExpiryKind | 'cancel'
   targets: Target[]; onClose?: () => void; onDone?: (what: 'set' | 'cancel') => void; onError: (e: unknown) => void
 }) {
   const planned = useExpiries()
@@ -144,21 +146,21 @@ export function ExpiryMenuItems({ targets, onClose, onDone, onError }: {
       <MenuItem onClick={async () => { onClose?.(); pick(kind, await askWhen(kind)) }}>{t('Am …')}</MenuItem>
     </MenuList>
   )
+  const cancel = async () => {
+    onClose?.()
+    try { await cancelExpiry(targets); onDone?.('cancel') } catch (e) { onError(e) }
+  }
+  const action = (kind: ExpiryKind, icon: JSX.Element, label: string) => <Menu>
+    <MenuTrigger disableButtonEnhancement>
+      {command ? <RibbonButton icon={icon} label={label} disabled={!targets.length} /> : <MenuItem icon={icon}>{label}</MenuItem>}
+    </MenuTrigger>
+    <MenuPopover>{sub(kind)}</MenuPopover>
+  </Menu>
   return <>
-    <Menu>
-      <MenuTrigger disableButtonEnhancement><MenuItem icon={<Delete20Regular />}>{t('In den Papierkorb nach …')}</MenuItem></MenuTrigger>
-      <MenuPopover>{sub('trash')}</MenuPopover>
-    </Menu>
-    <Menu>
-      <MenuTrigger disableButtonEnhancement><MenuItem icon={<DeleteDismiss20Regular />}>{t('Vernichten nach …')}</MenuItem></MenuTrigger>
-      <MenuPopover>{sub('destroy')}</MenuPopover>
-    </Menu>
-    {any && (
-      <MenuItem icon={<ArrowUndo20Regular />} onClick={async () => {
-        onClose?.()
-        try { await cancelExpiry(targets); onDone?.('cancel') } catch (e) { onError(e) }
-      }}>{t('Entfernen nach Zeit zurücknehmen')}</MenuItem>
-    )}
+    {(!command || command === 'trash') && action('trash', <Delete20Regular />, t('In den Papierkorb nach …'))}
+    {(!command || command === 'destroy') && action('destroy', <DeleteDismiss20Regular />, t('Vernichten nach …'))}
+    {!command && any && <MenuItem icon={<ArrowUndo20Regular />} onClick={cancel}>{t('Entfernen nach Zeit zurücknehmen')}</MenuItem>}
+    {command === 'cancel' && <RibbonButton icon={<ArrowUndo20Regular />} label={t('Entfernen nach Zeit zurücknehmen')} disabled={!any} onClick={cancel} />}
   </>
 }
 

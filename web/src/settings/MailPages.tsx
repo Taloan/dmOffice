@@ -7,6 +7,7 @@ import { t } from '../i18n'
 import { Hint, Section, SectionTabs } from './parts'
 import { FolderPicker } from '../files/FilesView'
 import { useAttachSettings } from '../mail/AttachSave'
+import { LinkedText } from '../shell/LinkedText'
 
 const useStyles = makeStyles({
   field: { maxWidth: '400px' },
@@ -185,8 +186,7 @@ export function ComposeSettings() {
         <RadioGroup value={prefs.replyAll ? 'all' : 'one'} onChange={(_, d) => update({ replyAll: d.value === 'all' })}>
           <Radio value="one" label={t('Antworten')} /><Radio value="all" label={t('Allen antworten')} />
         </RadioGroup>
-        <Switch label={t('Signaturen pflegen: E-Mail → E-Mail-Konten → Konto bearbeiten')} disabled checked={false} style={{ display: 'none' }} />
-        <Hint>{t('Signaturen stehen je Konto unter E-Mail → E-Mail-Konten.')}</Hint>
+        <Hint>{featureOn('mailsignatures') ? <LinkedText text={t('Signaturen lassen sich unter [Signaturen] festlegen.')} href="#/settings/mail-signatures" /> : t('Signaturen werden je E-Mail-Konto festgelegt.')}</Hint>
       </Section>
     </>
   )

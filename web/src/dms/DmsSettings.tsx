@@ -1,3 +1,4 @@
+import { AdminCards, Box, ownCards } from '../admin/AdminHeading'
 import {
   Button, Checkbox, Dialog, Radio, RadioGroup, Divider, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, SpinButton, Switch, Text, Tooltip, makeStyles, tokens, MenuItem, MenuDivider, Tab, TabList,
 } from '@fluentui/react-components'
@@ -9,21 +10,25 @@ import { BrowseDialog, PatternField } from '../files/ImportProfiles'
 import { lang, t } from '../i18n'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
 import { Hint, Section } from '../settings/parts'
-import { Entry, FolderRole, Mount, Profile, Source, State } from './model'
+import { AdminTable } from '../admin/AdminTable'
+import { Entry, FolderRole, Mount, Profile, Source, State, dmsSettingsChanged, ownStore } from './model'
 import { DmsMailSourcesSettings } from './DmsMailSettings'
 import { EntrySelect } from './EntrySelect'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
-import { dblOpen } from '../shell/rowOpen' // [feature:rowdblopen]
+import { fmtStamp } from '../shell/hooks'
+
+/** Hinweis auf fehlende Bausteine (Texterkennung) zeigen; in dmOffice Desktop fehlt der Teil ohne Hinweis. */
+let showMissing = () => true
+/** Texterkennung lässt sich nachladen (dmOffice Desktop): Abschnitt dann zeigen, auch wenn sie noch fehlt. */
+let canFetchOcr = () => false
+
 
 const useStyles = makeStyles({
-  row: { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
-  name: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' },
   muted: { color: tokens.colorNeutralForeground3 },
   section: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium },
   head: { fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightSemibold, textTransform: 'uppercase', letterSpacing: '0.05em', color: tokens.colorNeutralForeground2 },
   line: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
   grow: { flex: 1, minWidth: '160px' },
-  list: { display: 'flex', flexDirection: 'column', maxWidth: '760px' },
   busy: { color: tokens.colorPaletteGreenForeground1, animationName: { from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } }, animationDuration: '1.2s', animationIterationCount: 'infinite', animationTimingFunction: 'linear' },
 })
 
@@ -50,38 +55,43 @@ export function DmsProfilesSettings() {
   const [mounts, setMounts] = useState<Mount[]>([])
   useEffect(() => { api.get<Mount[]>('/api/dms/mounts').then(setMounts).catch(() => {}) }, [])
   const target = (p: Profile) => p.target === 'tresor' ? t('Tresor')
-    : p.target === 'external' ? mounts.find(m => m.id === p.mount)?.name ?? t('Externer Ordner') : t('Dateiablage')
+    : p.target === 'external' ? mounts.find(m => m.id === p.mount)?.name ?? t('Externer Ordner') : ownStore()
   const remove = async (p: Profile) => {
     if (!await askConfirm(t('Ablageprofil löschen'), t('Das Ablageprofil „{name}“ wird gelöscht. Abgelegte Dokumente bleiben, wo sie sind.', { name: p.name }), t('Löschen'))) return
-    try { await api.del(`/api/dms/profiles/${p.id}`); load() } catch (e) { fail(e) }
+    try { await api.del(`/api/dms/profiles/${p.id}`); load(); dmsSettingsChanged() } catch (e) { fail(e) }
   }
   const refile = async (p: Profile) => {
     if (!await askConfirm(t('Nach Vorgabe neu ablegen'), t('Alle Dokumente des Ablageprofils „{name}“ werden nach Ordner- und Namensmuster neu abgelegt, auch von Hand verschobene.', { name: p.name }), t('Neu ablegen'))) return
     try { const r = await api.post<{ count: number }>(`/api/dms/profiles/${p.id}/refile`); notify(r.count === 1 ? t('1 Dokument geprüft') : t('{n} Dokumente geprüft', { n: r.count })) } catch (e) { fail(e) }
   }
   return (
-    <>
-      <Hint>{t('Ein Ablageprofil legt fest, in welchem Ordner und unter welchem Namen DMS ein Dokument ablegt: in der Dateiablage, im Tresor oder in einem externen Ordner. Jede Quelle wählt ein Ablageprofil; beim Hochladen ist das als Standard markierte vorbelegt. Zielordner von Ablageprofilen werden aus der Galerie ausgenommen.')}</Hint>
-      <div className={s.list}>
-        {list?.map(p => (
-          <div key={p.id} className={s.row} onContextMenu={ctxall ? e => menu.open(e, p) : undefined}
-            {...dblOpen(() => setEdit(p))} // [feature:rowdblopen]
-          >
+    <AdminCards>
+      <Box title={t('Ablageprofile')} hint={
+        t('Ein Ablageprofil legt fest, in welchem Ordner und unter welchem Namen DMS ein Dokument ablegt: in der Dateiablage, im Tresor oder in einem externen Ordner. Jede Quelle wählt ein Ablageprofil; beim Hochladen ist das als Standard markierte vorbelegt. Zielordner von Ablageprofilen werden aus der Galerie ausgenommen.')}>
+      <AdminTable<Profile> id="dms.profiles" rows={list ?? []} rowKey={p => p.id}
+        onRowContextMenu={ctxall ? (e, p) => menu.open(e, p) : undefined}
+        onRowOpen={p => setEdit(p)} // [feature:rowdblopen]
+        cols={[
+          { key: 'name', label: () => t('Name'), width: 160, sort: p => p.name, render: p => <div className={s.line}>
             {/* Ziel auf einen Blick: Dateiablage, Tresor oder externer Ordner */}
             <Tooltip content={target(p)} relationship="label">
               {p.target === 'tresor' ? <LockClosed20Filled color={tokens.colorPaletteMarigoldForeground1} />
                 : p.target === 'external' ? <FolderLink20Filled color="#E8A33D" /> : <Folder20Filled color="#E8A33D" />}
             </Tooltip>
-            <div className={s.name}>
-              <Text weight="semibold">{p.name}{p.default && p.name !== t('Standard') ? ' · ' + t('Standard') : ''}</Text>
-              <Text size={200} className={s.muted}>{target(p)} › {show(p.folder)} › {p.folders || '…'} › {p.names}</Text>
-            </div>
+            <Text weight="semibold">{p.name}{p.default && p.name !== t('Standard') ? ' · ' + t('Standard') : ''}</Text>
+          </div> },
+          { key: 'target', label: () => t('Ziel'), width: 100, sort: target, render: target },
+          { key: 'folder', label: () => t('Zielordner'), width: 130, sort: p => show(p.folder), render: p =>
+            show(p.folder) },
+          { key: 'folders', label: () => t('Ordnerstruktur'), width: 170, render: p => p.folders || '…' },
+          { key: 'names', label: () => t('Dateiname'), width: 0, render: p => p.names },
+          { key: 'actions', label: () => t('Aktionen'), width: 120, fixed: true, render: p => <div style={{ display: 'flex' }}>
             <Tooltip content={t('Nach Vorgabe neu ablegen')} relationship="label"><Button appearance="subtle" icon={<FolderArrowRight20Regular />} onClick={() => refile(p)} /></Tooltip>
             <Tooltip content={t('Bearbeiten')} relationship="label"><Button appearance="subtle" icon={<Edit20Regular />} onClick={() => setEdit(p)} /></Tooltip>
-            <Tooltip content={t('Löschen')} relationship="label"><Button appearance="subtle" icon={<Delete20Regular />} disabled={list.length <= 1} onClick={() => remove(p)} /></Tooltip>
-          </div>
-        ))}
-      </div>
+            <Tooltip content={t('Löschen')} relationship="label"><Button appearance="subtle" icon={<Delete20Regular />} disabled={(list?.length ?? 0) <= 1} onClick={() => remove(p)} /></Tooltip>
+          </div> },
+        ]} />
+      </Box>
       {menu.ctx && <ContextMenu at={menu.ctx.at} onClose={menu.close}>
         <MenuItem icon={<Edit20Regular />} onClick={() => setEdit(menu.ctx!.data)}>{t('Bearbeiten')}</MenuItem>
         <MenuItem icon={<FolderArrowRight20Regular />} onClick={() => refile(menu.ctx!.data)}>{t('Nach Vorgabe neu ablegen')}</MenuItem>
@@ -89,9 +99,9 @@ export function DmsProfilesSettings() {
         <MenuItem icon={<Delete20Regular />} disabled={(list?.length ?? 0) <= 1} onClick={() => remove(menu.ctx!.data)}>{t('Löschen')}</MenuItem>
       </ContextMenu>}
       <RibbonActions><RibbonButton primary icon={<Add20Regular />} label={t('Neues Ablageprofil')} onClick={() => setEdit('new')} /></RibbonActions>
-      {edit && <EditProfile profile={edit === 'new' ? null : edit} onClose={saved => { setEdit(null); if (saved) load() }} />}
+      {edit && <EditProfile profile={edit === 'new' ? null : edit} onClose={saved => { setEdit(null); if (saved) { load(); dmsSettingsChanged() } }} />}
       {featureOn('dmsrolename') && <RoleInNameSetting />}
-    </>
+    </AdminCards>
   )
 }
 
@@ -113,7 +123,7 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
     api.get<Mount[]>('/api/dms/mounts').then(setMounts).catch(() => {})
   }, [])
   const writable = mounts.filter(m => !m.readOnly)
-  const targetName = f.target === 'tresor' ? t('Tresor') : f.target === 'external' ? t('Externer Ordner') : t('Dateiablage')
+  const targetName = f.target === 'tresor' ? t('Tresor') : f.target === 'external' ? t('Externer Ordner') : ownStore()
   const [busy, setBusy] = useState(false)
   // Reiter statt eines langen Formulars (Kennung dialogtabs)
   const tabs = featureOn('dialogtabs')
@@ -125,7 +135,7 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
         .then(r => { setPreview(r.error ? t(r.error) : r.path ?? ''); setInboxPreview(r.error ? '' : r.inbox ?? '') }).catch(() => setPreview(''))
     }, 300)
     return () => clearTimeout(h)
-  }, [f.folder, f.folders, f.names, f.unknown, f.inboxFolder]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [f.folder, f.folders, f.names, f.unknown, f.inboxFolder, f.name, f.target]) // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
     setBusy(true)
     try {
@@ -156,9 +166,9 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
                       const target = d.optionValue ?? 'files'
                       set({ target, mount: target === 'external' ? f.mount ?? writable[0]?.id ?? null : null, writeMeta: f.writeMeta ?? true })
                     }}>
-                    <Option value="files">{t('Dateiablage')}</Option>
-                    <Option value="tresor" disabled={!tresor}>{tresor ? t('Tresor') : t('Tresor (erst einrichten)')}</Option>
-                    <Option value="external" disabled={!writable.length}>{writable.length ? t('Externer Ordner') : t('Externer Ordner (keiner beschreibbar)')}</Option>
+                    <Option value="files">{ownStore() /* [feature:desktop] */}</Option>
+                    {(tresor || f.target === 'tresor') && <Option value="tresor">{t('Tresor')}</Option>}
+                    {(writable.length > 0 || f.target === 'external') && <Option value="external">{t('Externer Ordner')}</Option>}
                   </Dropdown>
                   {f.target === 'external' && <Dropdown className={s.grow} value={writable.find(m => m.id === f.mount)?.name ?? ''} selectedOptions={f.mount ? [f.mount] : []}
                     onOptionSelect={(_, d) => set({ mount: d.optionValue ?? null })}>
@@ -167,13 +177,15 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
                   {(f.target === 'files' || (f.target === 'external' && f.mount)) &&
                     <Button icon={<Folder20Filled color="#E8A33D" />} onClick={() => setPick(true)}>{t('Durchsuchen')}</Button>}
                 </div>
-                {f.target === 'tresor'
+                {
+                  f.target === 'tresor'
                   ? <Field label={t('Ordner im Tresor')}><Input value={f.folder} onChange={(_, d) => set({ folder: d.value })} /></Field>
                   : <Text>{show(f.folder)}</Text>}
-                {f.target === 'tresor' && <Text size={200} className={s.muted}>{t('Im Tresor: Texterkennung, Volltext und Einordnung nur bei offenem Tresor, nie mit KI. Ist er zu, wird Neues verschlüsselt abgelegt und beim nächsten Öffnen übernommen.')}</Text>}
+                {f.target === 'tresor' && <Text size={200} className={s.muted}>{t('Im Tresor: Texterkennung, Volltext und Einordnung nur bei entsperrtem Tresor, nie mit KI. Ist er gesperrt, wird Neues verschlüsselt abgelegt und beim nächsten Entsperren übernommen.')}</Text>}
                 {f.target === 'external' && <MessageBar intent="warning"><MessageBarBody>{t('Die Dokumente liegen im externen Ordner unverschlüsselt. Das Original einer Archivfassung liegt daneben im Unterordner „Original“. Versionen und Freigabelinks der Dateiablage gibt es dort nicht.')}</MessageBarBody></MessageBar>}
                 <PatternField label={t('Ordnerstruktur-Muster')} value={f.folders} onChange={v => set({ folders: v })} tokens={FOLDER_TOKENS} preview={undefined} known={KNOWN_TOKENS} />
-                <Field label={t('Inbox-Ordner')} hint={t('Bis zum Bestätigen liegen Dokumente flach in diesem Ordner unter dem Zielordner, erst dann nach dem Ordnerstruktur-Muster.')}>
+                <Field label={t('Inbox-Ordner')} hint={
+                  t('Bis zum Bestätigen liegen Dokumente flach in diesem Ordner unter dem Zielordner, erst dann nach dem Ordnerstruktur-Muster.')}>
                   <Input value={f.inboxFolder ?? '.INBOX'} onChange={(_, d) => set({ inboxFolder: d.value })} />
                 </Field>
               </div>}
@@ -190,7 +202,8 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
               </> : null}
               {shows('options') && <>
               <Checkbox checked={f.follow} onChange={(_, d) => set({ follow: !!d.checked })}
-                label={t('Ablage folgt den Angaben: Ändern sich Korrespondent, Dokumenttyp, Titel, Tags oder Datum, wird die Datei nach dem Muster verschoben bzw. umbenannt. Von Hand verschobene Dateien bleiben, wo sie sind.')} />
+                label={
+                  t('Ablage folgt den Angaben: Ändern sich Korrespondent, Dokumenttyp, Titel, Tags oder Datum, wird die Datei nach dem Muster verschoben bzw. umbenannt. Von Hand verschobene Dateien bleiben, wo sie sind.')} />
               {f.target === 'external' && <Checkbox checked={f.writeMeta ?? true} onChange={(_, d) => set({ writeMeta: !!d.checked })}
                 label={t('Angaben in die PDF schreiben: Titel, Korrespondent, Dokumenttyp, Datum und Tags stehen in den Metadaten der Archivfassung und werden nach Änderungen neu geschrieben.')} />}
               <Checkbox checked={f.default} onChange={(_, d) => set({ default: !!d.checked })} label={t('Standard beim Hochladen')} />
@@ -244,36 +257,34 @@ export function DmsSourcesSettings() {
       act(() => api.del(`/api/dms/sources/${x.id}`))
   }
   const runNow = (x: Source) => { if (!x.busy) { setList(l => l?.map(y => y.id === x.id ? { ...y, busy: true } : y) ?? l); act(() => api.post(`/api/dms/sources/${x.id}/run`)) } }
-  const where = (x: Source) => (x.mount ? mounts.find(m => m.id === x.mount)?.name ?? x.mount : t('Eigene Ablage')) + ' › ' + show(x.folder)
+  const where = (x: Source) => (x.mount ? mounts.find(m => m.id === x.mount)?.name ?? x.mount : ownStore(t('Eigene Ablage'))) /* [feature:desktop] */ + ' › ' + show(x.folder)
   const status = (x: Source) => x.busy ? t('Wird geprüft …') : x.error ? t('Fehler: {error}', { error: t(x.error) })
-    : x.lastRun ? t('Zuletzt geprüft {when}: {n} übernommen, {d} schon vorhanden, insgesamt {total}', { when: new Date(x.lastRun).toLocaleString(), n: x.lastCount, d: x.lastDuplicates, total: x.total })
+    : x.lastRun ? t('Zuletzt geprüft {when}: {n} übernommen, {d} schon vorhanden, insgesamt {total}', { when: fmtStamp(x.lastRun), n: x.lastCount, d: x.lastDuplicates, total: x.total })
     : t('Noch nicht geprüft.')
+  const profileName = (x: Source) => profiles.find(p => p.id === x.profile)?.name ?? ''
   return (
     <>
-      <Hint>{t('Quellen legen, was sie finden, in die Warteschlange vom DMS; verarbeitet und abgelegt wird nach dem Ablageprofil der Quelle.')}</Hint>
-      <Text size={400} weight="semibold">{t('Dateiordner')}</Text>
+      <Box title={t('Dateiordner')} hint={t('Quellen legen, was sie finden, in die Warteschlange vom DMS; verarbeitet und abgelegt wird nach dem Ablageprofil der Quelle.')}>
       <Hint>{t('Aus einem überwachten Ordner übernimmt das DMS neue Dateien selbst. Eine Datei wird übernommen, aus der eigenen Ablage sobald sie fertig gespeichert ist, aus externen Ordnern wenn sie zwei Minuten unverändert liegt. Danach wird sie im Ordner entfernt (in der eigenen Ablage: in den Papierkorb). Aus externen Ordnern nur zum Lesen wird sie nicht entfernt; das DMS merkt sich, was übernommen ist.')}</Hint>
-      <div className={s.list}>
-        {list?.map(x => (
-          <div key={x.id} className={s.row} onContextMenu={ctxall ? e => menu.open(e, x) : undefined}
-            {...dblOpen(() => setEdit(x))} // [feature:rowdblopen]
-          >
-            <div className={s.name}>
-              <Text weight="semibold">{x.name}</Text>
-              <Text size={200} className={s.muted}>{where(x)} → {profiles.find(p => p.id === x.profile)?.name ?? ''}</Text>
-              <Text size={200} className={s.muted}>{status(x)}</Text>
-            </div>
-            <Tooltip content={t('Im Hintergrund regelmäßig prüfen')} relationship="label">
-              <Switch checked={x.active} onChange={(_, d) => act(() => api.put(`/api/dms/sources/${x.id}`, { ...x, active: d.checked }))} />
-            </Tooltip>
+      <AdminTable<Source> id="dms.sources" rows={list ?? []} rowKey={x => x.id} empty={list ? t('Noch keine Dateiordner.') : undefined}
+        onRowContextMenu={ctxall ? (e, x) => menu.open(e, x) : undefined}
+        onRowOpen={x => setEdit(x)} // [feature:rowdblopen]
+        cols={[
+          { key: 'name', label: () => t('Name'), width: 120, sort: x => x.name, render: x => <Text weight="semibold">{x.name}</Text> },
+          { key: 'folder', label: () => t('Ordner'), width: 160, sort: where, render: where },
+          { key: 'profile', label: () => t('Ablageprofil'), width: 110, sort: x => profileName(x), render: x => profileName(x) },
+          { key: 'status', label: () => t('Status'), width: 0, render: status },
+          { key: 'active', label: () => t('Aktiv'), width: 80, sort: x => x.active ? 0 : 1, render: x => <Tooltip content={t('Im Hintergrund regelmäßig prüfen')} relationship="label">
+            <Switch checked={x.active} onChange={(_, d) => act(() => api.put(`/api/dms/sources/${x.id}`, { ...x, active: d.checked }))} />
+          </Tooltip> },
+          { key: 'actions', label: () => t('Aktionen'), width: 120, fixed: true, render: x => <div style={{ display: 'flex' }}>
             <Tooltip content={x.busy ? t('Wird geprüft …') : t('Jetzt prüfen')} relationship="label"><Button appearance="subtle" icon={<ArrowSync20Regular className={x.busy ? s.busy : undefined} />}
               onClick={() => runNow(x)} /></Tooltip>
             <Tooltip content={t('Bearbeiten')} relationship="label"><Button appearance="subtle" icon={<Edit20Regular />} onClick={() => setEdit(x)} /></Tooltip>
             <Tooltip content={t('Löschen')} relationship="label"><Button appearance="subtle" icon={<Delete20Regular />} onClick={() => remove(x)} /></Tooltip>
-          </div>
-        ))}
-        {list?.length === 0 && <Text className={s.muted}>{t('Noch keine Dateiordner.')}</Text>}
-      </div>
+          </div> },
+        ]} />
+      </Box>
       {menu.ctx && (() => {
         const x = menu.ctx.data
         return (
@@ -301,7 +312,7 @@ function EditSource({ source, profiles, mounts, entries, onClose }: {
   const s = useStyles()
   const { fail } = useApp()
   const [f, setF] = useState<Source>(() => source ? { ...source } : {
-    id: '', name: '', mount: '', folder: '', profile: profiles.find(p => p.default)?.id ?? profiles[0]?.id ?? null, correspondent: null, doctype: null, tags: [],
+    id: '', name: '', mount: featureOn('filearea') ? '' : mounts[0]?.id ?? '' /* [feature:desktop] Desktop: keine eigene Ablage */, folder: '', profile: profiles.find(p => p.default)?.id ?? profiles[0]?.id ?? null, correspondent: null, doctype: null, tags: [],
     every: 5, active: true, lastRun: null, error: null, lastCount: 0, lastDuplicates: 0, total: 0,
   })
   const set = (patch: Partial<Source>) => setF(x => ({ ...x, ...patch }))
@@ -337,9 +348,9 @@ function EditSource({ source, profiles, mounts, entries, onClose }: {
               {shows('folder') && <div className={s.section}>
                 {!tabs && <Text className={s.head}>{t('Überwachter Ordner')}</Text>}
                 <div className={s.line}>
-                  <Dropdown className={s.grow} value={f.mount ? mounts.find(m => m.id === f.mount)?.name ?? f.mount : t('Eigene Ablage')} selectedOptions={[f.mount]}
+                  <Dropdown className={s.grow} value={f.mount ? mounts.find(m => m.id === f.mount)?.name ?? f.mount : featureOn('filearea') ? t('Eigene Ablage') : ''} selectedOptions={[f.mount]}
                     onOptionSelect={(_, d) => set({ mount: d.optionValue ?? '', folder: '' })}>
-                    <Option value="">{t('Eigene Ablage')}</Option>
+                    {featureOn('filearea') && <Option value="">{t('Eigene Ablage')}</Option>}
                     {mounts.map(m => <Option key={m.id} value={m.id}>{m.name}</Option>)}
                   </Dropdown>
                   <Button icon={<Folder20Filled color="#E8A33D" />} onClick={() => setPick(true)}>{t('Durchsuchen')}</Button>
@@ -445,7 +456,8 @@ function SubfolderRoles({ source: f, onChange }: { source: Source; onChange: (pa
 export function DmsAssignSettings() {
   const { fail } = useApp()
   const [state, setState] = useState<State | null>(null)
-  useEffect(() => { api.get<State>('/api/dms/state').then(setState).catch(fail) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const load = () => api.get<State>('/api/dms/state').then(setState).catch(fail)
+  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   if (!state) return null
   const toggle = async (ai: boolean) => {
     try { await api.put('/api/dms/settings', { ai }); setState({ ...state, ai }) } catch (e) { fail(e) }
@@ -456,14 +468,17 @@ export function DmsAssignSettings() {
       <Section title={t('KI beim Import')}>
       {state.aiAllowed ? <>
         <Switch checked={state.ai} label={t('Beim Import mit KI einordnen')} onChange={(_, d) => toggle(d.checked)} />
-        <Hint>{t('Dabei gehen der erkannte Text (höchstens 8000 Zeichen), Dateiname, bei Mails Absender und Betreff sowie die Namen der Korrespondenten, Dokumenttypen und Tags an: {service}. Ausgenommen sind Dokumente, die in den Tresor abgelegt werden: Von ihnen geht nichts an {service}.', { service: state.aiService ?? '' })}</Hint>
-      </> : <Hint>{t('Keine KI verfügbar: Sie muss in der Verwaltung eingerichtet und für dieses Konto freigegeben sein.')}</Hint>}
+        <Hint>{
+          t('Dabei gehen der erkannte Text (höchstens 8000 Zeichen), Dateiname, bei Mails Absender und Betreff sowie die Namen der Korrespondenten, Dokumenttypen und Tags an: {service}. Ausgenommen sind Dokumente, die in den Tresor abgelegt werden: Von ihnen geht nichts an {service}.', { service: state.aiService ?? '' })}</Hint>
+      </> : <Hint>{t('Keine KI verfügbar: Sie muss eingerichtet und für dieses Konto freigegeben sein.')}</Hint>}
       </Section>
-      <Section title={t('Texterkennung')} last>
+      {(state.ocr || showMissing() || canFetchOcr()) && <Section title={t('Texterkennung')} last>
+      {
       <Hint>{state.ocr
         ? (state.pdfa ? t('Scans und Bilder werden als durchsuchbare PDF/A abgelegt; das Original bleibt im DMS abrufbar.') : t('Scans und Bilder werden als durchsuchbare PDF abgelegt; PDF/A ist auf diesem Server nicht verfügbar (Ghostscript fehlt).'))
-        : t('Text in Scans und Bildern wird auf diesem Server nicht erkannt. Das lässt sich in der Verwaltung einrichten.')}</Hint>
-      </Section>
+        : (
+          t('Text in Scans und Bildern wird auf diesem Server nicht erkannt. Das lässt sich in der Verwaltung einrichten.'))}</Hint>}
+      </Section>}
     </>
   )
 }
@@ -483,12 +498,13 @@ function RoleInNameSetting() {
       const r = await api.put<{ at: string; renamed: number; tresorLater: boolean }>('/api/dms/rolename', { at: v })
       setAt(r.at)
       notify(r.renamed === 1 ? t('1 Datei umbenannt') : t('{n} Dateien umbenannt', { n: r.renamed }),
-        r.tresorLater ? t('Dokumente im Tresor folgen, sobald der Tresor geöffnet ist.') : undefined)
+        r.tresorLater ? t('Dokumente im Tresor folgen, sobald der Tresor entsperrt ist.') : undefined)
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
   if (at === null) return null
   return (
-    <Section title={t('Rolle im Dateinamen')} hint={t('Das Dokument, das eine Rolle gerade innehat, trägt den Namen der Rolle in eckigen Klammern im Dateinamen. Das gilt für alle Ablageprofile, in der Dateiablage und im Tresor. Bekommt ein anderes Dokument die Rolle, verliert das bisherige den Zusatz.')} last>
+    <Section title={t('Rolle im Dateinamen')} hint={featureOn('filearea') ? t('Das Dokument, das eine Rolle gerade innehat, trägt den Namen der Rolle in eckigen Klammern im Dateinamen. Das gilt für alle Ablageprofile, in der Dateiablage und im Tresor. Bekommt ein anderes Dokument die Rolle, verliert das bisherige den Zusatz.')
+      : t('Das Dokument, das eine Rolle gerade innehat, trägt den Namen der Rolle in eckigen Klammern im Dateinamen. Das gilt für alle Ablageprofile. Bekommt ein anderes Dokument die Rolle, verliert das bisherige den Zusatz.') /* [feature:desktop] */} last>
       <RadioGroup value={at} disabled={busy} onChange={(_, d) => save(d.value)}>
         <Radio value="off" label={t('Nicht anzeigen')} />
         <Radio value="start" label={t('Am Anfang, etwa „[Steuerzertifikat] 2026-09-29 Bescheinigung.pfx“')} />
@@ -497,3 +513,4 @@ function RoleInNameSetting() {
     </Section>
   )
 }
+ownCards(RoleInNameSetting)

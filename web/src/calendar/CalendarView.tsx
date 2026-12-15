@@ -1,3 +1,4 @@
+import { PlaceMenu } from '../shell/PlaceMenu' // [feature:moduleplaces]
 import { saveUrl } from '../shell/browser'
 import { sendToChat } from '../chat/SendToChat'
 import FullCalendar from '@fullcalendar/react'
@@ -9,6 +10,7 @@ import deLocale from '@fullcalendar/core/locales/de'
 import enGbLocale from '@fullcalendar/core/locales/en-gb'
 import type { DateSelectArg, EventClickArg, EventDropArg, EventInput as FcEvent } from '@fullcalendar/core'
 import type { EventResizeDoneArg } from '@fullcalendar/interaction'
+import { fmtTime, fmtStamp } from '../shell/hooks'
 import {
   Button, Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, SearchBox, Text, Toolbar, ToolbarButton, Tooltip,
   makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
@@ -16,6 +18,7 @@ import {
   ChevronLeft20Regular, ChevronRight20Regular, CalendarToday20Regular, CalendarAdd20Regular, TaskListSquareLtr16Regular, Rss20Regular, Rss16Regular,
   CalendarDay20Regular, CalendarWorkWeek20Regular, CalendarWeekNumbers20Regular, CalendarMonth20Regular, CalendarAgenda20Regular, CalendarLtr20Regular,
   PanelLeft20Regular, Settings20Regular, TaskListLtr20Regular, Clock20Regular, CalendarWeekStart20Regular,
+  Mail20Regular, Search20Regular, TaskListAdd20Regular,
   MoreHorizontal16Regular, Open20Regular, Edit20Regular, Rename20Regular, ArrowImport20Regular, ArrowExport20Regular, Delete20Regular,
   ArrowSync20Regular, Eye20Regular, CheckmarkCircle20Regular, CalendarEmpty20Regular, People16Regular, People20Regular, PersonDelete20Regular, ChevronDown16Regular, ChevronRight16Regular,
   Chat20Regular, Cloud16Regular, Cloud20Regular, Copy20Regular, Cut20Regular, ClipboardPaste20Regular, Alert20Regular,
@@ -40,6 +43,9 @@ import { ShareDialog } from './ShareDialog'
 import { artOf } from './arts'
 import { CALENDAR_KINDS, inNormalViews, kindOf } from './kinds'
 import { lang, locale, t } from '../i18n'
+import { goPim, usePimLink, writeMail } from '../shell/pimLinks'
+import { EventCreate, PlaceItem, TaskCreate } from './links'
+import { copyText } from '../shell/browser'
 
 const useStyles = makeStyles({
   outer: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 },
@@ -153,22 +159,35 @@ export default function CalendarView() {
   const showTasks = prefs.calendarTasks ?? true
   // Erst nach dem Laden ist „kein eigener Kalender“ eine Aussage
   const calsLoaded = useRef(false)
+  const [calsReady, setCalsReady] = useState(false)
   const loadCalendars = useCallback(() =>
     api.get<Collection[]>('/api/pim/collections/calendars').then(list => {
-      calsLoaded.current = true
+      calsLoaded.current = true; setCalsReady(true)
       setCalendars(list.filter(c => c.components.includes('VEVENT')))
       setTaskLists(list.filter(c => c.components.includes('VTODO')))
     }).catch(fail), [fail])
   useEffect(() => { loadCalendars() }, [loadCalendars])
+  // Mailkonto hinzugefügt, geändert oder entfernt, Microsoft-Abgleich verbunden oder getrennt: Kalenderliste neu
+  useEffect(() => {
+    const events = ['dmoffice:pim-collections', 'dmoffice:mailaccounts']
+    events.forEach(e => window.addEventListener(e, loadCalendars))
+    return () => events.forEach(e => window.removeEventListener(e, loadCalendars))
+  }, [loadCalendars])
 
   // Eigene Adressen (Mailkonten und die interne): Teilnehmer ausser mir bekommen Änderungen und Absagen
   const [mailAccounts, setMailAccounts] = useState<Account[]>([])
-  useEffect(() => { api.get<Account[]>('/api/mail/accounts').then(setMailAccounts).catch(() => {}) }, [])
+  useEffect(() => {
+    const loadAccounts = () => { api.get<Account[]>('/api/mail/accounts').then(setMailAccounts).catch(() => {}) }
+    loadAccounts()
+    window.addEventListener('dmoffice:mailaccounts', loadAccounts)
+    return () => window.removeEventListener('dmoffice:mailaccounts', loadAccounts)
+  }, [])
   /** Zahl der Teilnehmer, die bei Änderungen dieses Termins benachrichtigt werden (nur eigene Termine, wie im Termin-Dialog) */
+  const myAddresses = () => [...mailAccounts.map(a => a.email.toLowerCase()), `${me.login.toLowerCase()}@dmoffice.intern`]
   const invitees = (e: CalEvent) => {
     const c = calendars.find(x => x.id === e.calendar)
     if (!c || c.owner || c.subscription) return 0
-    const mine = [...mailAccounts.map(a => a.email.toLowerCase()), `${me.login.toLowerCase()}@dmoffice.intern`]
+    const mine = myAddresses()
     if (e.organizer && !mine.includes(e.organizer.toLowerCase())) return 0
     return (e.attendees ?? []).filter(a => !mine.includes(a.email.toLowerCase())).length
   }
@@ -229,7 +248,9 @@ export default function CalendarView() {
     }
     document.addEventListener('visibilitychange', on)
     window.addEventListener('focus', on)
-    return () => { document.removeEventListener('visibilitychange', on); window.removeEventListener('focus', on) }
+    return () => {
+      document.removeEventListener('visibilitychange', on); window.removeEventListener('focus', on)
+    }
   }, [])
   useEffect(() => { try { localStorage.setItem(HIDDEN, JSON.stringify(hidden)) } catch { /* egal */ } }, [hidden])
   const isOff = (c: Collection) => hidden.includes(c.id)
@@ -336,7 +357,7 @@ export default function CalendarView() {
     fc.current?.getApi().changeView(v)
   }
 
-  const newEvent = (start?: Date, end?: Date, allDay = false, calendar?: number) => {
+  const newEvent = (start?: Date, end?: Date, allDay = false, calendar?: number, preset?: Partial<EventDraft>) => {
     const now = new Date()
     const st = start ?? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1)
     // Nur Kalender der normalen Ansichten - ein Termin gehört nicht in den Essensplan
@@ -353,8 +374,15 @@ export default function CalendarView() {
       title: '', start: st, end: end ?? new Date(st.getTime() + 3600000), allDay, rRule: '', reminder: pref, busy: true,
       // calremind: Hat der Kalender einen Standard (calremdefault), gilt er; sonst die persönliche Vorgabe
       ...(featureOn('calremind') ? { reminders: featureOn('calremdefault') && calendars.find(c => c.id === target)?.remind ? null : pref == null ? [] : [{ minutes: pref }] } : {}),
+      ...preset,
     })
   }
+  // Termin aus einem anderen Bereich (Kontakt, E-Mail, Aufgabe, Notiz): erst, wenn kein anderer Termin offen ist
+  usePimLink('event', calsReady && !draft, x => {
+    const { start, end, allDay, calendar, ...rest } = x
+    newEvent(start, end ?? (start && allDay ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1) : undefined), allDay, calendar,
+      { ...rest, title: rest.title ?? '', attendees: rest.attendees?.filter(a => !myAddresses().includes(a.email.toLowerCase())) })
+  })
 
   const onSelect = (a: DateSelectArg) => {
     newEvent(a.start, a.end, a.allDay)
@@ -456,6 +484,38 @@ export default function CalendarView() {
       await placeEvent(e, { start: from, end: new Date(from.getTime() + durationOf(e)), allDay: e.allDay, calendar: clip.cut ? e.calendar : pasteTarget(e), move: clip.cut, notify: notifyPeople })
       if (clip.cut) clearEventClip()
       refetch(); notify(clip.cut ? t('Verschoben') : t('Eingefügt'))
+    } catch (err) { fail(err) }
+  }
+  // Verknüpfungen mit E-Mail, Aufgaben und Notizen (Kennung pimmenus)
+  const linksOn = featureOn('pimmenus')
+  const hasMail = mailAccounts.length > 0
+  /** Alle Beteiligten außer mir, auch der Einladende */
+  const others = (e: CalEvent) => {
+    const all = [...(e.attendees ?? [])]
+    if (e.organizer && !all.some(a => a.email.toLowerCase() === e.organizer!.toLowerCase())) all.unshift({ email: e.organizer })
+    return all.filter(a => !myAddresses().includes(a.email.toLowerCase())).map(a => ({ email: a.email, name: a.name }))
+  }
+  /** Folgetermin: gleiche Angaben, eine Woche später (liegt das schon zurück, in der nächsten Woche ab heute) */
+  const followUp = (e: CalEvent, start: Date, end: Date) => {
+    const now = new Date()
+    let days = 7
+    while (new Date(start.getFullYear(), start.getMonth(), start.getDate() + days, start.getHours(), start.getMinutes()) < now) days += 7
+    const move = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, d.getHours(), d.getMinutes())
+    newEvent(move(start), move(end), e.allDay, writable.find(c => c.id === e.calendar)?.id,
+      { title: e.title, location: e.location, description: e.description, busy: e.busy, categories: e.categories, attendees: others(e) })
+  }
+  /** Neue Aufgabe an einem Tag, ohne den Kalender zu verlassen */
+  const newTaskLists = taskLists.filter(c => (c.listType ?? 'tasks') === 'tasks' && !c.subscription && c.canWrite !== false && !c.showOnly)
+    .sort((a, b) => Number(!!a.owner) - Number(!!b.owner))
+  const taskOn = async (day: Date) => {
+    const title = (await askText(t('Neue Aufgabe'), '', t('Titel')))?.trim()
+    if (!title) return
+    const projects = new Set<number>()
+    const taskList = newTaskLists.find(c => !projects.has(c.id)) ?? newTaskLists[0]
+    try {
+      await api.post('/api/pim/tasks', { list: taskList.id, title, due: day.toLocaleDateString('sv-SE'), dueAllDay: true, priority: 0, completed: false })
+      notify(t('Aufgabe angelegt.'), taskList.name)
+      refetch()
     } catch (err) { fail(err) }
   }
   const nv = useNavStyles()
@@ -568,7 +628,8 @@ export default function CalendarView() {
     if (a.jsEvent.ctrlKey) { if (!calendars.find(c => c.id === e.calendar)?.showOnly) copyEvent(e, a.event.start, a.event.end ?? a.event.start, target) }
     else if (!calendars.find(c => c.id === e.calendar)?.subscription && e.canWrite !== false) resave(e, { moveTo: target })
   }
-  const goDay = (d: Date) => { changeView('timeGridDay'); fc.current?.getApi().gotoDate(d) }
+  const isShownDay = (d: Date) => view === 'timeGridDay' && !searching && !planKind && fc.current?.getApi().getDate().toDateString() === d.toDateString()
+  const goDay = (d: Date) => { setSearch(''); if (plan) togglePlan(plan); changeView('timeGridDay'); fc.current?.getApi().gotoDate(d) }
 
   // Tastatur wie in Outlook: Strg+N neuer Termin, Bild auf/ab blaettert, Strg+Alt+1..5 Ansicht
   useEffect(() => {
@@ -618,29 +679,45 @@ export default function CalendarView() {
       const nextDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
       return <>
         {!x.allDay && <MenuItem icon={<CalendarAdd20Regular />} onClick={() => newEvent(x.start, new Date(x.start.getTime() + (prefs.slotMinutes ?? 30) * 60000))}>
-          {t('Neuer Termin um {time}', { time: x.start.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: prefs.timeFormat === '12' }) })}
+          {t('Neuer Termin um {time}', { time: fmtTime(x.start) })}
         </MenuItem>}
         <MenuItem icon={<CalendarEmpty20Regular />} onClick={() => newEvent(day, nextDay, true)}>{t('Neuer ganztägiger Termin')}</MenuItem>
         {clipOn && clip && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteAt(x.start, x.allDay)}>{t('„{name}“ einfügen', { name: clip.ev.title || t('Termin') })}</MenuItem>}
+        {linksOn && newTaskLists.length > 0 && <MenuItem icon={<TaskListAdd20Regular />} onClick={() => taskOn(day)}>{t('Neue Aufgabe an diesem Tag')}</MenuItem>}
         <MenuDivider />
-        <MenuItem icon={<CalendarDay20Regular />} disabled={view === 'timeGridDay'} onClick={() => goDay(day)}>{t('Tagesansicht')}</MenuItem>
+        <MenuItem icon={<CalendarDay20Regular />} disabled={isShownDay(day)} onClick={() => goDay(day)}>{t('Tagesansicht')}</MenuItem>
         <MenuItem icon={<CalendarToday20Regular />} onClick={goToday}>{t('Heute')}</MenuItem>
       </>
     }
-    if (x.kind === 'task') return <>
-      <MenuItem icon={<Open20Regular />} onClick={() => { location.hash = `#/tasks/${x.task.list}` }}>{t('In Aufgaben öffnen')}</MenuItem>
-      <MenuItem icon={<CheckmarkCircle20Regular />} onClick={() => toggleTask(x.task)}>{x.task.completed ? t('Als nicht erledigt markieren') : t('Als erledigt markieren')}</MenuItem>
-    </>
+    if (x.kind === 'task') {
+      const list = taskLists.find(c => c.id === x.task.list)
+      const fixed = linksOn && (!!list?.subscription || list?.canWrite === false)
+      return <>
+        <MenuItem icon={<Open20Regular />} onClick={() => { location.hash = `#/tasks/${x.task.list}` }}>{t('In Aufgaben öffnen')}</MenuItem>
+        {!fixed && <MenuItem icon={<CheckmarkCircle20Regular />} onClick={() => toggleTask(x.task)}>{x.task.completed ? t('Als nicht erledigt markieren') : t('Als erledigt markieren')}</MenuItem>}
+        {linksOn && !list?.showOnly && <><MenuDivider /><TaskCreate task={x.task} hasMail={hasMail} close={cm.close} /></>}
+      </>
+    }
     if (x.kind === 'event') {
       const { e } = x
       const ro = !!calendars.find(c => c.id === e.calendar)?.subscription || e.canWrite === false
       // Nur gezeigt: ansehen ja, kopieren und exportieren nicht
       const shown = !!calendars.find(c => c.id === e.calendar)?.showOnly
       const targets = writable.filter(c => c.components.includes('VEVENT'))
+      // Interne Adressen bekommen Einladungen, aber keine E-Mail
+      const mailTo = others(e).filter(a => !a.email.toLowerCase().endsWith('@dmoffice.intern'))
       return <>
         <MenuItem icon={<Open20Regular />} onClick={() => openEvent(e, x.start, x.end)}>{t('Öffnen')}</MenuItem>
         {clipOn && !shown && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => setEventClip({ ...e, start: x.start.toISOString(), end: x.end.toISOString() }, false)}>{t('Kopieren')}</MenuItem>}
         {clipOn && canCut(e) && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => setEventClip(e, true)}>{t('Ausschneiden')}</MenuItem>}
+        {linksOn && <>
+          <MenuDivider />
+          {hasMail && mailTo.length > 0 && <MenuItem icon={<Mail20Regular />} onClick={() => writeMail(mailTo.map(a => a.email), e.title)}>{mailTo.length === 1 ? t('E-Mail an {who}', { who: mailTo[0].name || mailTo[0].email }) : t('E-Mail an die Teilnehmer')}</MenuItem>}
+          {hasMail && !!e.title.trim() && <MenuItem icon={<Search20Regular />} onClick={() => goPim('mailSearch', e.title.trim())}>{t('E-Mails zu diesem Termin suchen')}</MenuItem>}
+          {!shown && <EventCreate e={e} start={x.start} end={x.end} people={others(e)} hasMail={hasMail} close={cm.close} onFollowUp={() => followUp(e, x.start, x.end)} />}
+          {!!e.location?.trim() && <PlaceItem place={e.location.trim()} />}
+          {!!e.location?.trim() && !shown && <MenuItem icon={<Copy20Regular />} onClick={async () => { if (await copyText(e.location!.trim())) notify(t('Kopiert')) }}>{t('Ort kopieren')}</MenuItem>}
+        </>}
         {!ro && <>
           <MenuDivider />
           <Menu>
@@ -658,7 +735,7 @@ export default function CalendarView() {
           onPick={id => resave(e, { moveTo: Number(id) })} />}
         {!shown && <TargetMenu kind="copy" targets={targets.map(c => ({ id: c.id, label: c.name }))} onPick={id => copyEvent(e, x.start, x.end, Number(id))} />}
         {!shown && <MenuItem icon={<ArrowExport20Regular />} onClick={() => saveUrl(`/api/pim/events/${e.calendar}/${encodeURIComponent(e.uri)}/ics`)}>{t('Exportieren (.ics)')}</MenuItem>}
-        {e.calendar > 0 && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat([{ type: 'event', collection: e.calendar, item: e.uri }])}>{t('Im Chat …')}</MenuItem>}
+        {e.calendar > 0 && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat([{ type: 'event', collection: e.calendar, item: e.uri }])}>{t('Im Chat …')}</MenuItem>}
         {!ro && <>
           <MenuDivider />
           <MenuItem icon={<Delete20Regular />} onClick={() => deleteEvent(e)}>{t('Löschen')}</MenuItem>
@@ -688,7 +765,7 @@ export default function CalendarView() {
       </> : <>
         <MenuItem icon={<Edit20Regular />} onClick={() => setEditColl(c)}>{t('Bearbeiten …')}</MenuItem>
         <MenuItem icon={<Rename20Regular />} onClick={() => renameCollection(c)}>{t('Umbenennen')}</MenuItem>
-        <MenuItem icon={<People20Regular />} onClick={() => setShareColl(c)}>{t('Teilen …')}</MenuItem>
+        {featureOn('sharing') && <MenuItem icon={<People20Regular />} onClick={() => setShareColl(c)}>{t('Teilen …')}</MenuItem>}
       </>}
       {/* Name und Farbe eines geteilten Kalenders bestimmt sein Besitzer */}
       {!c.owner && <ColorMenu current={c.color} onPick={color => { cm.close(); if (color) setCollection(c, { color }) }} />}
@@ -723,7 +800,7 @@ export default function CalendarView() {
         }}
         title={c.subscription ? (c.subscription.lastError
           ? t('Abo – letzter Abruf fehlgeschlagen: {error}', { error: c.subscription.lastError })
-          : t('Abo – zuletzt geholt: {when}', { when: c.subscription.lastFetch ? new Date(c.subscription.lastFetch).toLocaleString(locale) : '–' }))
+          : t('Abo – zuletzt geholt: {when}', { when: fmtStamp(c.subscription.lastFetch) || '–' }))
           : c.graph ? graphTitle(c)
           : c.owner ? t('{name} (von {owner})', { name: c.name, owner: c.owner }) + (c.canWrite === false ? ' · ' + t('nur lesbar') : '')
           : c.sharedWith?.length ? t('Geteilt mit {names}', { names: c.sharedWith.map(x => x.name).join(', ') }) : c.name}>
@@ -738,8 +815,28 @@ export default function CalendarView() {
       </div>
     )
   }
+  // [feature:moduleplaces]
+  const placeCalendars = calendars.filter(inNormalViews)
+  const visiblePlaces = placeCalendars.filter(c => !isOff(c))
+  const currentCalendarPlace = !planKind && !searching && visiblePlaces.length === 1 ? String(visiblePlaces[0].id) : null
+  // [/feature:moduleplaces]
   return (
     <div className={s.outer}>
+      {/* [feature:moduleplaces] */}
+      {featureOn('moduleplaces') && <PlaceMenu area="calendar" user={me.id}
+        current={currentCalendarPlace} shortcuts={['today', 'all']} choices={placeCalendars.map(c => String(c.id))}
+        label={id => id === 'today' ? t('Heute') : id === 'all' ? t('Alle Kalender') : placeCalendars.find(c => String(c.id) === id)?.name}
+        open={id => {
+          setSearch('')
+          if (plan) togglePlan(plan)
+          if (id === 'today') goToday()
+          else {
+            const ids = placeCalendars.map(c => c.id)
+            const hide = id === 'all' ? [] : ids.filter(k => String(k) !== id)
+            setHidden(old => [...old.filter(k => !ids.includes(k)), ...hide])
+          }
+        }} />}
+      {/* [/feature:moduleplaces] */}
       {/* Menueband ueber die ganze Breite wie in Office - auch ueber dem Navigationsbereich */}
       <RibbonHeader area="calendar" onMenu={toggleSide}
         start={<>
@@ -779,7 +876,8 @@ export default function CalendarView() {
       <div className={s.root}>
       <SidePane as="aside" className={mergeClasses(s.side, nv.pane)} open={sidePane} onClose={closeSide} width={{ key: 'calendar.side', def: 240 }}>
         <div onContextMenu={e => cm.open(e, { kind: 'side' })} style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-        <div style={{ padding: '0 4px 4px' }}><MiniMonth month={miniMonth} setMonth={setMiniMonth} onPick={d => fc.current?.getApi().gotoDate(d)} /></div>
+        <div style={{ padding: '0 4px 4px' }}><MiniMonth month={miniMonth} setMonth={setMiniMonth} onPick={d => fc.current?.getApi().gotoDate(d)}
+          onContext={linksOn ? (e, d) => cm.open(e, { kind: 'slot', start: d, allDay: true }) : undefined} /></div>
         {CALENDAR_KINDS.map(k => {
           // Abonnierte und mit Microsoft verbundene Kalender stehen in eigenen Abschnitten darunter
           const own = calendars.filter(c => kindOf(c).key === k.key && !c.subscription && !c.graph)
@@ -869,6 +967,7 @@ export default function CalendarView() {
         </Toolbar>
         {searching && !planKind && <RibbonSlot.Provider value={searchSlot}><CalendarSearch query={search} calendars={calendars.filter(c => inNormalViews(c) && !isOff(c))}
           taskLists={taskLists.filter(l => l.id > 0 && l.canWrite !== false && !l.subscription)} reload={reloadSearch}
+          onContext={linksOn ? (ev, e) => cm.open(ev, { kind: 'event', e, start: new Date(e.allDay ? e.start + 'T00:00:00' : e.start), end: new Date(e.allDay ? e.end + 'T00:00:00' : e.end) }) : undefined}
           onOpen={e => openEvent(e, new Date(e.allDay ? e.start + 'T00:00:00' : e.start), new Date(e.allDay ? e.end + 'T00:00:00' : e.end))} /></RibbonSlot.Provider>}
         {planKind?.plan && <RibbonSlot.Provider value={planSlot}><planKind.plan.view calendars={calendars.filter(c => c.calendarKind === planKind.key && !c.subscription && !isOff(c))}
           total={calendars.filter(c => c.calendarKind === planKind.key && !c.subscription).length} onCreate={() => { setNewKind(planKind.key); setEditColl('new') }} /></RibbonSlot.Provider>}
@@ -906,7 +1005,7 @@ export default function CalendarView() {
               // Monatsansicht zeigt Termine mit Uhrzeit als Punkt-Zeile ohne Rahmen - dort Farbstreifen selbst zeichnen
               const dot = arg.view.type.startsWith('dayGrid') && !arg.event.allDay
               const time = !arg.event.allDay && !arg.view.type.startsWith('list') && arg.event.start
-                ? arg.event.start.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: prefs.timeFormat === '12' }) : ''
+                ? fmtTime(arg.event.start) : ''
               return (
                 <span title={arg.event.title} style={{
                   display: 'flex', alignItems: 'center', gap: 4, overflow: 'hidden', whiteSpace: 'nowrap', padding: '0 2px', minWidth: 0, width: '100%',
@@ -944,7 +1043,7 @@ export default function CalendarView() {
 const miniHeads = lang === 'de' ? ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
   : Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(locale, { weekday: 'narrow' }))
 
-function MiniMonth({ month, setMonth, onPick }: { month: Date; setMonth: (d: Date) => void; onPick: (d: Date) => void }) {
+function MiniMonth({ month, setMonth, onPick, onContext }: { month: Date; setMonth: (d: Date) => void; onPick: (d: Date) => void; onContext?: (e: React.MouseEvent, d: Date) => void }) {
   const s = useStyles()
   const first = new Date(month)
   const offset = (first.getDay() + 6) % 7
@@ -961,7 +1060,7 @@ function MiniMonth({ month, setMonth, onPick }: { month: Date; setMonth: (d: Dat
       <div className={s.mini}>
         {miniHeads.map((d, i) => <div key={i} className={s.miniHead}>{d}</div>)}
         {days.map(d => (
-          <div key={d.toISOString()} onClick={() => onPick(d)}
+          <div key={d.toISOString()} onClick={() => onPick(d)} onContextMenu={onContext && (e => onContext(e, d))}
             className={`${s.miniDay} ${d.toDateString() === today ? s.miniToday : ''} ${d.getMonth() !== month.getMonth() ? s.miniOther : ''}`}>
             {d.getDate()}
           </div>

@@ -180,23 +180,33 @@ public static class GalleryApi
         GallerySave.Map(api);
         PhotoExport.Map(api); // [feature:photoexport]
         api.MapGet("/settings", (HttpContext http) => Results.Ok(new { writeXmp = http.Space().Settings.PhotoWriteXmp && !Demo.Enabled, demo = Demo.Enabled }));
-        api.MapPut("/settings", (GallerySettingsBody body, HttpContext http) =>
+        api.MapPut("/settings", (GallerySettingsBody body, HttpContext http, ServerConfig config) =>
         {
             http.Space().UpdateSettings(s => s.PhotoWriteXmp = body.WriteXmp);
+            if (body.WriteXmp && PhotoPending.Active(http.Space())) PhotoPending.Request(http.Space(), config, all: true); // [feature:photodbfirst]
             return Results.Ok(new { writeXmp = body.WriteXmp });
         });
+        // [feature:photodbfirst]
+        // Angaben eines Fotos, die erst in dmOffice stehen und noch in die Datei geschrieben werden (Details)
+        api.MapGet("/pending", (string id, HttpContext http) =>
+            !Features.On(Features.PhotoDbFirst) ? Results.NotFound() : Results.Ok(new { pending = PhotoPending.Of(http.Space().Db, id), writeXmp = http.Space().Settings.PhotoWriteXmp }));
+        // [/feature:photodbfirst]
 
         // ---------------- Zeitleiste in Monatsabschnitten (GalleryTimeline) ----------------
         // Erst die Monate mit Anzahl (klein), dann die Fotos der Monate im Bild; Filterleiste und Atlas rechnet der Server
         api.MapGet("/timeline/buckets", async (string? sort, bool? desc, bool? stack, string? ext, string? filter, string? group, HttpContext http, ServerConfig config) =>
         {
-            var v = await GalleryTimeline.ViewAsync(http, config, GalleryTimeline.ParseQuery(sort, desc, stack, ext, filter, group));
+            var q = GalleryTimeline.ParseQuery(sort, desc, stack, ext, filter, group);
+            q = GalleryTimeline.WithNav(q, http); // [feature:gallerynav]
+            var v = await GalleryTimeline.ViewAsync(http, config, q);
             var body = GalleryTimeline.BucketsJson(v);
             return GalleryTimeline.Send(http, GalleryTimeline.EtagOf(body), () => body);
         });
         api.MapGet("/timeline/bucket", async (string k, string? sort, bool? desc, bool? stack, string? ext, string? filter, string? group, HttpContext http, ServerConfig config) =>
         {
-            var v = await GalleryTimeline.ViewAsync(http, config, GalleryTimeline.ParseQuery(sort, desc, stack, ext, filter, group));
+            var q = GalleryTimeline.ParseQuery(sort, desc, stack, ext, filter, group);
+            q = GalleryTimeline.WithNav(q, http); // [feature:gallerynav]
+            var v = await GalleryTimeline.ViewAsync(http, config, q);
             if (!v.ByKey.TryGetValue(k, out var b)) return Results.Ok(new { k, items = Array.Empty<object>() });
             return GalleryTimeline.Send(http, b.Hash, () => GalleryTimeline.BucketJson(b));
         });
@@ -244,12 +254,25 @@ public static class GalleryApi
         api.MapGet("/timeline/facets", async (string cols, string? ext, string? filter, HttpContext http, ServerConfig config) =>
         {
             var list = cols.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(8).ToArray();
-            var body = await GalleryTimeline.FacetsAsync(http, config, GalleryTimeline.ParseQuery(null, null, false, ext, filter), list);
+            var q = GalleryTimeline.ParseQuery(null, null, false, ext, filter);
+            q = GalleryTimeline.WithNav(q, http); // [feature:gallerynav]
+            var body = await GalleryTimeline.FacetsAsync(http, config, q, list);
             return GalleryTimeline.Send(http, GalleryTimeline.EtagOf(body), () => body);
         });
+        // [feature:gallerynav]
+        // Linke Spalte: Anzahl je Funktionsordner und Quelle
+        api.MapGet("/timeline/nav", async (HttpContext http, ServerConfig config) =>
+        {
+            if (!Features.On(Features.GalleryNav)) return Results.NotFound();
+            var body = await GalleryTimeline.NavJsonAsync(http, config);
+            return GalleryTimeline.Send(http, GalleryTimeline.EtagOf(body), () => body);
+        });
+        // [/feature:gallerynav]
         api.MapGet("/timeline/geo", async (bool? stack, string? ext, string? filter, HttpContext http, ServerConfig config) =>
         {
-            var v = await GalleryTimeline.ViewAsync(http, config, GalleryTimeline.ParseQuery(null, null, stack, ext, filter));
+            var q = GalleryTimeline.ParseQuery(null, null, stack, ext, filter);
+            q = GalleryTimeline.WithNav(q, http); // [feature:gallerynav]
+            var v = await GalleryTimeline.ViewAsync(http, config, q);
             var body = GalleryTimeline.GeoJson(v);
             return GalleryTimeline.Send(http, GalleryTimeline.EtagOf(body), () => body);
         });

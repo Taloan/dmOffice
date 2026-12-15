@@ -2,6 +2,7 @@ import {
   Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, MessageBar, MessageBarActions,
   MessageBarBody, Select, Spinner, Switch, Tab, TabList, Text, makeStyles, tokens, MenuItem, MenuDivider,
 } from '@fluentui/react-components'
+import { entryFieldLook } from '../shell/EntryList'
 import {
   Add20Regular, ArrowDownload20Regular, ArrowUp20Regular, Copy20Regular, Delete20Regular, Dismiss20Regular, Edit20Regular, Folder20Regular,
   Key20Regular, Print20Regular,
@@ -22,6 +23,8 @@ import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
 import { CategorySelect } from '../shell/CategorySelect'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { printHtml } from '../print'
+import { fmtStamp } from '../shell/hooks'
+import { disablePackage, grantNow } from './emergencyGrant' // [feature:emergrant]
 
 type State = 'open' | 'denied' | 'granted' | 'withdrawn' | 'revoked'
 interface Req { id: string; requester?: string; requesterName?: string; state: State; created: string; due: string; decided?: string | null; decidedByName?: string | null }
@@ -31,6 +34,7 @@ interface Mine {
   folders: { id: number; path: string | null }[]; vetoers: { id: string; name: string; fromShare: boolean }[]
   requests: Req[]; log: { at: string; who: string; what: string }[]
   hasKey: boolean; hasText: boolean; files: PkgFile[]
+  disabled?: boolean // [feature:emergrant]
 }
 /** Benutzer ohne Konto: fordert über den eigenen Link mit dem Notfallcode an; nach der Frist legt dmOffice ein Konto an */
 interface Contact { id?: string; name: string; email?: string; token?: string; userId?: string | null; passwordSet?: boolean }
@@ -49,8 +53,9 @@ const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
   pick: { maxHeight: '200px', overflowY: 'auto', display: 'flex', flexDirection: 'column', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, padding: '4px 8px' },
   editor: { display: 'flex', flexDirection: 'column', height: '260px', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, overflow: 'hidden' },
-  chosen: { display: 'flex', flexDirection: 'column', gap: '2px' },
-  chosenRow: { display: 'flex', alignItems: 'center', gap: '8px', padding: '2px 0' },
+  // Gewählte Einträge als eigenes Feld (Rahmen und Grund wie ein Eingabefeld), je Eintrag eine Zeile, Hinzufügen als letzte Zeile
+  chosen: entryFieldLook,
+  chosenRow: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '24px' },
   grow: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   browse: { height: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, padding: '4px' },
   browseRow: { display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 6px', borderRadius: tokens.borderRadiusMedium, cursor: 'pointer', ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover } },
@@ -62,7 +67,7 @@ const useStyles = makeStyles({
   doc: { width: '100%', height: '50vh', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, backgroundColor: '#fff' },
 })
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const when = (iso: string) => fmtStamp(iso)
 const linkOf = (id: string) => `${publicOrigin()}/#/notfall/${id}`
 const contactLink = (c: Contact) => `${publicOrigin()}/n/${c.token}`
 const days = (n: number) => (n === 1 ? t('1 Tag') : t('{n} Tage', { n }))
@@ -70,8 +75,8 @@ const days = (n: number) => (n === 1 ? t('1 Tag') : t('{n} Tage', { n }))
 const tresorFor = async (fail: (e: unknown) => void) => {
   if (await requestTresorOpen()) return true
   fail(new Error((await tresorState().catch(() => null))?.exists === false
-    ? t('Der Notfallcode eines Notfallpakets wird in deinem Tresor gespeichert. Bitte richte zuerst unter Sicherheit → Tresor einen Tresor ein.')
-    : t('Für den Notfallcode muss dein Tresor geöffnet sein.')))
+    ? t('Der Notfallcode eines Notfallpakets wird in deinem Tresor gespeichert. Dafür muss zuerst ein Tresor eingerichtet sein.')
+    : t('Für den Notfallcode muss dein Tresor entsperrt sein.')))
   return false
 }
 /** Das rote Abzeichen oben gleich neu abfragen */
@@ -101,6 +106,29 @@ export function EmergencySettings() {
   const act = async (url: string, done?: string, body?: unknown) => {
     try { await api.post(url, body); if (done) notify(done); load(); window.dispatchEvent(new Event(EMERGENCY_CHANGED)); return true } catch (e) { fail(e); return false }
   }
+  // [feature:emergrant]
+  // Sofort gewähren (nur eigene Notfallpakete), deaktivieren/aktivieren, Geräte mit Fingerabdruck-Bestätigung aus der App
+  const grant = featureOn('emergrant')
+  const [bioKeys, setBioKeys] = useState<{ id: string; device: string; created: string }[]>([])
+  const loadBio = () => { if (grant) api.get<{ bioKeys: { id: string; device: string; created: string }[] }>('/api/emergency/confirm').then(r => setBioKeys(r.bioKeys)).catch(() => setBioKeys([])) }
+  useEffect(loadBio, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // Abzeichen oder Chat haben etwas geändert: neu laden
+    const reload = () => load()
+    window.addEventListener(EMERGENCY_CHANGED, reload)
+    return () => window.removeEventListener(EMERGENCY_CHANGED, reload)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const grantClick = async (id: string) => {
+    try { if (await grantNow(id)) { notify(t('Zugriff gewährt')); load() } } catch (e) { fail(e) }
+  }
+  const disable = async (p: Mine) => {
+    try { if (await disablePackage(p.id, p.name)) { notify(t('Notfallpaket deaktiviert')); load() } } catch (e) { fail(e) }
+  }
+  const removeBio = async (k: { id: string; device: string }) => {
+    if (!await askConfirm('', t('Fingerabdruck-Bestätigung auf „{device}“ entfernen? Auf diesem Gerät lässt sich „Sofort gewähren“ danach mit deinem Passwort bestätigen.', { device: k.device }), t('Entfernen'))) return
+    try { await api.del(`/api/emergency/biokeys/${k.id}`); loadBio() } catch (e) { fail(e) }
+  }
+  // [/feature:emergrant]
   if (!data) return loadFailed
     ? <MessageBar intent="error"><MessageBarBody>{t('Die Notfallpakete konnten nicht geladen werden.')}</MessageBarBody>
       <MessageBarActions><Button size="small" onClick={() => { setLoadFailed(false); load() }}>{t('Erneut versuchen')}</Button></MessageBarActions></MessageBar>
@@ -161,7 +189,10 @@ export function EmergencySettings() {
                   ? t('{who} hat deinen Notfallzugang „{name}“ angefordert. Ohne Widerspruch bekommt {who} am {when} Zugriff auf {content}.', { who: r.requesterName, name: r.packageName, when: when(r.due), content: contentText(r.parts, r.content) })
                   : t('{who} hat den Notfallzugang „{name}“ von {owner} angefordert. Ohne Widerspruch bekommt {who} am {when} Zugriff auf {content}.', { who: r.requesterName, name: r.packageName, owner: r.ownerName, when: when(r.due), content: contentText(r.parts, r.content) })}
               </MessageBarBody>
-              <MessageBarActions><Button appearance="primary" onClick={() => act(`/api/emergency/requests/${r.id}/deny`, t('Danke – kein Notfall bestätigt'))}>{t('Kein Notfall')}</Button></MessageBarActions>
+              <MessageBarActions>
+                <Button appearance="primary" onClick={() => act(`/api/emergency/requests/${r.id}/deny`, t('Danke – kein Notfall bestätigt'))}>{t('Kein Notfall')}</Button>
+                {grant && r.own && <Button onClick={() => grantClick(r.id)}>{t('Sofort gewähren')}</Button>} {/* [feature:emergrant] */}
+              </MessageBarActions>
             </MessageBar>
           ))}
         </Section>
@@ -187,6 +218,22 @@ export function EmergencySettings() {
         <Flow />
       </Section>
 
+      {/* [feature:emergrant] */}
+      {grant && bioKeys.length > 0 && (
+        <Section title={t('Bestätigen mit dem Fingerabdruck')}>
+          <Text>{t('Auf diesen Geräten kannst du „Sofort gewähren“ in der App mit deinem Fingerabdruck bestätigen. Nach einer Änderung des Passworts oder der Zwei-Faktor-Anmeldung und nach „Überall abmelden“ muss die Bestätigung in der App neu eingerichtet werden.')}</Text>
+          <div className={s.chosen}>
+            {bioKeys.map(k => (
+              <div key={k.id} className={s.chosenRow}>
+                <Text style={{ flex: 1 }}>{k.device} <span className={s.muted}>· {t('eingerichtet am {when}', { when: when(k.created) })}</span></Text>
+                <Button size="small" icon={<Delete20Regular />} onClick={() => removeBio(k)}>{t('Entfernen')}</Button>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+      {/* [/feature:emergrant] */}
+
       <Section title={t('Deine Notfallpakete')} last>
         {data.mine.length === 0 && <Text className={s.muted}>{t('Noch keine.')}</Text>}
         {data.mine.map(p => (
@@ -196,8 +243,15 @@ export function EmergencySettings() {
               <Button size="small" icon={<Copy20Regular />} onClick={() => copyLink(p)}>{t('Link kopieren')}</Button>
               {p.hasKey && <Button size="small" icon={<Print20Regular />} onClick={() => showGuide(p)}>{t('Anleitungen')}</Button>}
               <Button size="small" icon={<Edit20Regular />} onClick={() => setEdit(p)}>{t('Bearbeiten')}</Button>
+              {grant && !p.disabled && <Button size="small" onClick={() => disable(p)}>{t('Deaktivieren')}</Button>} {/* [feature:emergrant] */}
               <Button size="small" icon={<Delete20Regular />} aria-label={t('Löschen')} onClick={() => removePkg(p)} />
             </div>
+            {/* [feature:emergrant] */}
+            {grant && p.disabled && <MessageBar intent="warning" layout="multiline">
+              <MessageBarBody>{t('Dieses Notfallpaket ist deaktiviert. Anfordern lässt es sich erst wieder, wenn du es aktivierst.')}</MessageBarBody>
+              <MessageBarActions><Button size="small" appearance="primary" onClick={() => act(`/api/emergency/packages/${p.id}/disabled`, t('Notfallpaket aktiviert'), { disabled: false })}>{t('Aktivieren')}</Button></MessageBarActions>
+            </MessageBar>}
+            {/* [/feature:emergrant] */}
             {!p.hasKey && <MessageBar intent="warning" layout="multiline">
               <MessageBarBody>{t('Für dieses Notfallpaket gibt es noch keinen Notfallcode. Ohne Notfallcode kann das Paket nicht angefordert werden.')}</MessageBarBody>
               <MessageBarActions><Button size="small" appearance="primary" icon={<Key20Regular />} onClick={() => makeCode(p)}>{t('Notfallcode erstellen')}</Button></MessageBarActions>
@@ -229,6 +283,7 @@ export function EmergencySettings() {
                 <Text size={200} style={{ flex: 1 }}>{r.state === 'open'
                   ? t('{who} hat angefragt – Zugriff ab {when}', { who: r.requesterName ?? '?', when: when(r.due) })
                   : t('{who} hat Zugriff seit {when}', { who: r.requesterName ?? '?', when: when(r.decided ?? r.due) })}</Text>
+                {grant && r.state === 'open' && <Button size="small" onClick={() => grantClick(r.id)}>{t('Sofort gewähren')}</Button>} {/* [feature:emergrant] */}
                 {r.state === 'open'
                   ? <Button size="small" appearance="primary" onClick={() => act(`/api/emergency/requests/${r.id}/deny`, t('Danke – kein Notfall bestätigt'))}>{t('Kein Notfall')}</Button>
                   : <Button size="small" onClick={async () => { if (await askConfirm('', t('Der Zugriff von {who} endet sofort.', { who: r.requesterName ?? '?' }), t('Zugriff beenden'))) act(`/api/emergency/requests/${r.id}/revoke`, t('Zugriff beendet')) }}>{t('Zugriff beenden')}</Button>}
@@ -250,6 +305,11 @@ export function EmergencySettings() {
                 ? <MenuItem icon={<Print20Regular />} onClick={() => showGuide(p)}>{t('Anleitungen')}</MenuItem>
                 : <MenuItem icon={<Key20Regular />} onClick={() => makeCode(p)}>{t('Notfallcode erstellen')}</MenuItem>}
               {p.log.length > 0 && <MenuItem onClick={() => setShowLog(showLog === p.id ? null : p.id)}>{showLog === p.id ? t('Protokoll ausblenden') : t('Protokoll')}</MenuItem>}
+              {/* [feature:emergrant] */}
+              {grant && (p.disabled
+                ? <MenuItem onClick={() => act(`/api/emergency/packages/${p.id}/disabled`, t('Notfallpaket aktiviert'), { disabled: false })}>{t('Aktivieren')}</MenuItem>
+                : <MenuItem onClick={() => disable(p)}>{t('Deaktivieren')}</MenuItem>)}
+              {/* [/feature:emergrant] */}
               <MenuDivider />
               <MenuItem icon={<Delete20Regular />} onClick={() => removePkg(p)}>{t('Löschen')}</MenuItem>
             </ContextMenu>
@@ -375,8 +435,8 @@ function PackageDialog({ pkg, people, canMail, contactsAllowed, onClose }: { pkg
             <Field label={t('Notfalltext')}>
               {text == null
                 ? <div className={s.row}>
-                  <Text className={s.muted}>{textFailed ? t('Zum Bearbeiten des Notfalltexts den Tresor öffnen.') : t('Wird geladen …')}</Text>
-                  {textFailed && <Button size="small" onClick={loadText}>{t('Tresor öffnen')}</Button>}
+                  <Text className={s.muted}>{textFailed ? t('Zum Bearbeiten des Notfalltexts den Tresor entsperren.') : t('Wird geladen …')}</Text>
+                  {textFailed && <Button size="small" onClick={loadText}>{t('Tresor entsperren')}</Button>}
                 </div>
                 : <div className={s.editor}><RichEditor ref={editor} initial={text} headings onChange={() => setTextChanged(true)} onImage={smallImage} /></div>}
               <Hint>{t('Im Notfalltext kannst du festhalten, was im Notfall zu tun ist, zum Beispiel wo wichtige Unterlagen liegen und an wen man sich wenden kann. Bilder können eingefügt werden, auch aus der Zwischenablage. Der Notfalltext wird verschlüsselt gespeichert und kann nur mit dem Notfallcode geöffnet werden.')}</Hint>
@@ -628,7 +688,7 @@ function GuideDialog({ pkg, code: given, fresh, people, onClose }: { pkg: Mine; 
                 </div>)}
               </div>
             </Field>
-            <Hint>{t('Den Notfallcode und die Anleitungen kann dmOffice dir jederzeit wieder anzeigen, solange dein Tresor geöffnet ist.')}</Hint>
+            <Hint>{t('Den Notfallcode und die Anleitungen kann dmOffice dir jederzeit wieder anzeigen, solange dein Tresor entsperrt ist.')}</Hint>
           </DialogContent>
           <DialogActions>
             {guides.length > 1 && <Button icon={<Print20Regular />} disabled={!code} onClick={() => print(guides)}>{t('Alle drucken')}</Button>}

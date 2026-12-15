@@ -5,17 +5,23 @@ import {
   ArrowForward20Regular, ArrowReply20Regular, ArrowReplyAll20Regular, Code20Regular, Delete20Regular, MoreHorizontal20Regular, Print20Regular,
   ShieldCheckmark20Regular, ShieldError20Regular, WeatherMoon20Regular,
 } from '@fluentui/react-icons'
-import { useEffect, useRef, useState } from 'react'
+import { ReactNode, useEffect, useRef, useState } from 'react'
 import { Account, api, featureOn, MailItem, Message, q } from '../api'
 import { Ribbon, RibbonButton, RibbonDivider, RibbonFrame, RibbonTabs } from '../shell/Ribbon'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { Compose, ComposeHandle, ComposeInit, forwardOf, replyOf } from './Compose'
 import { ReadingPane } from './ReadingPane'
+import { addressEntry } from './SenderMenu'
 import { useMailSource } from './MailSource'
 import { ExpiryMenuItems } from './ExpiryMenu'
 import { useIsDark } from '../theme'
 import { usePrefs } from '../prefs'
+// [feature:attpreview]
+import { AttPreview } from './AttPreview'
+import { ComposeSlot } from './ComposeSlot'
+import { usePreviewHost } from './previewHost'
+// [/feature:attpreview]
 
 export const isMailWindow = () => location.hash.startsWith('#/popup/mail/') || location.hash.startsWith('#/popup/compose/')
 
@@ -93,6 +99,13 @@ function ReadWindow() {
   const dark = useIsDark()
   const [invert, setInvert] = useState(true)
   const { prefs } = usePrefs()
+  const composeRef = useRef<ComposeHandle>(null)
+  // [feature:attpreview]
+  const pv = usePreviewHost(composeRef, compose)
+  const composeBox = (node: ReactNode) => <ComposeSlot into={pv.slot}>{node}</ComposeSlot>
+  // [feature:attpreview:else]
+  // const composeBox = (node: ReactNode) => node
+  // [/feature:attpreview]
 
   useEffect(() => {
     const m = location.hash.match(/^#\/popup\/mail\/([^/]+)\/(.+)$/)
@@ -114,6 +127,13 @@ function ReadWindow() {
       else window.close()
     } catch (e) { fail(e) }
   }
+
+  // [feature:attpreview]
+  const reply = (all: boolean) => { if (message && account && !junkLock) setCompose(replyOf(message, account, all)) }
+  const forward = () => { if (message && account && !junkLock) setCompose(forwardOf(message, account)) }
+  // [/feature:attpreview]
+
+  const writeTo = (address: string, name?: string | null) => { if (account) setCompose({ account: account.id, to: [addressEntry(address, name)], cc: [], bcc: [], subject: '', html: '' }) }
 
   if (error) return <div style={{ padding: 40, textAlign: 'center', color: tokens.colorNeutralForeground3 }}><Text>{error}</Text></div>
   if (!item) return <Spinner style={{ marginTop: 60 }} />
@@ -153,12 +173,18 @@ function ReadWindow() {
         </RibbonFrame>
       )}
       {compose && account ? (
-        <Compose init={compose} accounts={accounts} onClose={sent => { setCompose(null); if (sent) { tellOpener(); window.close() } }} />
+        composeBox(
+          <Compose ref={composeRef} init={compose} accounts={accounts}
+            narrow={!!pv.preview} // [feature:attpreview]
+            onClose={sent => { setCompose(null); if (sent) { tellOpener(); window.close() } }} />
+        )
       ) : (
         <ReadingPane item={item}
+          onPreview={(msg, i) => pv.open(item, msg, i)} // [feature:attpreview]
           onLoaded={m => { setMessage(m); if (!item.seen) tellOpener() }}
           onReply={all => message && account && !junkLock && setCompose(replyOf(message, account, all))}
           onAct={act}
+          onWriteTo={writeTo}
           invert={invert}
           onRemoveCategory={async key => {
             setItem(i => i && { ...i, keywords: (i.keywords ?? []).filter(k => k !== key) })
@@ -166,6 +192,17 @@ function ReadWindow() {
             catch (e) { fail(e) }
           }} />
       )}
+      {/* [feature:attpreview] */}
+      {pv.preview && (
+        <AttPreview preview={pv.preview} onIndex={index => pv.setPreview(p => p && { ...p, index })} onClose={pv.close}
+          composing={!!compose} slotRef={pv.setSlot} junk={junkLock}
+          onReply={all => reply(all)} onForward={forward}
+          onInsertText={text => pv.insert(h => h.insertText(text), () => reply(false))}
+          onInsertImage={(name, url) => pv.insert(h => h.insertImage(name, url), () => reply(false))}
+          mail={<ReadingPane item={pv.preview.item} previewIndex={pv.preview.index} onLoaded={() => {}} onReply={reply} invert={invert}
+            onPreview={(msg, i) => pv.open(item, msg, i)} onAct={what => { pv.close(); act(what) }} />} />
+      )}
+      {/* [/feature:attpreview] */}
       {mailSource.element}
     </div>
   )

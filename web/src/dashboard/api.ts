@@ -10,23 +10,28 @@ export type WidgetType = 'today' | 'events' | 'meals' | 'tasks' | 'shopping' | '
   | 'birthdays' | 'countdown' | 'bookmarks' | 'storage' | 'system' | 'stack'
 export interface Widget { id: string; type: WidgetType; size: 1 | 2 | 3 | 4; x?: number | null; y?: number | null; title?: string | null; opts?: Record<string, unknown> | null; stack?: Widget[] | null; smart?: boolean }
 export interface Background { kind: 'none' | 'gallery' | 'upload' | 'album'; path?: string | null; album?: number | null; dim: number }
-export interface Layout { widgets: Widget[]; cols?: number | null; background: Background; saved: boolean }
+export interface Layout { widgets: Widget[]; cols?: number | null; background: Background; saved: boolean; base?: Widget[] | null }
 
 /** Geräteart: eigene Zusammenstellung für breite Bildschirme und fürs Handy (App und schmales Web). */
 export type Device = 'desktop' | 'phone'
 
+/** Widgets, wie sie zuletzt vom Server kamen: geht beim Speichern als `base` mit, damit der Server nur die Änderungen dieser Seite
+ * übernimmt und anderswo Hinzugekommenes behält. */
+const served: Partial<Record<Device, Widget[]>> = {}
+const keep = (device: Device) => (l: Layout) => { served[device] = l.widgets; return l }
+
 export const dashboardApi = {
-  layout: (device: Device) => api.get<Layout>('/api/dashboard/?device=' + device),
-  save: (l: Layout, device: Device) => api.put<Layout>('/api/dashboard/?device=' + device, l),
-  reset: (device: Device) => api.del<Layout>('/api/dashboard/?device=' + device),
+  layout: (device: Device) => api.get<Layout>('/api/dashboard/?device=' + device).then(keep(device)),
+  save: (l: Layout, device: Device) => api.put<Layout>('/api/dashboard/?device=' + device, { ...l, base: served[device] ?? null }).then(keep(device)),
+  reset: (device: Device) => api.del<Layout>('/api/dashboard/?device=' + device).then(keep(device)),
   data: <T = any>(type: WidgetType, opts?: Record<string, unknown> | null) => api.get<T>('/api/dashboard/w/' + type + (opts && Object.keys(opts).length ? '?' + q({ o: JSON.stringify(opts) }) : '')),
   taskDone: (list: number, uri: string, done: boolean) => api.post('/api/dashboard/task', { list, uri, done }),
   uploadBackground: async (file: File, device: Device) => {
     const r = await fetch('/api/dashboard/background?device=' + device, { method: 'PUT', body: file, credentials: 'same-origin' })
     if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText)
-    return (await r.json()) as Layout
+    return keep(device)((await r.json()) as Layout)
   },
-  removeBackground: (device: Device) => api.del<Layout>('/api/dashboard/background?device=' + device),
+  removeBackground: (device: Device) => api.del<Layout>('/api/dashboard/background?device=' + device).then(keep(device)),
 }
 
 export const newId = () => Math.random().toString(36).slice(2, 10)

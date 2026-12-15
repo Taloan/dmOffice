@@ -235,6 +235,19 @@ public class MicrosoftOAuthTests
         Assert.Null(target.GraphRefreshToken);
     }
 
+
+    [Fact]
+    public void Speichern_bereinigt_die_Signatur_des_Kontos()
+    {
+        var target = new MailAccount();
+        SettingsApi.Merge(target, new MailAccount { Email = "anna@live.de", Signature = "<p>Gruß</p><script>alert(1)</script><img src=x onerror=alert(2)>" });
+        Assert.Contains("Gruß", target.Signature);
+        Assert.DoesNotContain("<script", target.Signature, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("onerror", target.Signature, StringComparison.OrdinalIgnoreCase);
+        SettingsApi.Merge(target, new MailAccount { Email = "anna@live.de", Signature = null! });
+        Assert.Equal("", target.Signature);
+    }
+
     [Fact]
     public void Speichern_Token_nur_aus_Anmeldung_und_nie_die_Flow_Kennung()
     {

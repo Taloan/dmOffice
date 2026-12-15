@@ -35,6 +35,7 @@ function canonical(key, version, list) {
   return Buffer.from(s, 'utf8')
 }
 
+
 function manifest(dir) {
   const m = JSON.parse(readFileSync(join(dir, 'plugin.json'), 'utf8'))
   if (!m.key || !m.version) throw new Error('plugin.json ohne key oder version')
@@ -62,8 +63,9 @@ if (cmd === 'keygen' && a) {
   const listed = cert.files ?? {}
   const bad = [...Object.keys(now).filter(p => listed[p]?.toLowerCase() !== now[p]), ...Object.keys(listed).filter(p => !(p in now))]
   const key = createPublicKey({ key: Buffer.from(readFileSync(b, 'utf8').trim(), 'base64'), format: 'der', type: 'spki' })
+  const text = canonical(cert.key, cert.version, listed)
   const ok = cert.key === m.key && cert.version === m.version && bad.length === 0
-    && verify('sha256', canonical(cert.key, cert.version, listed), { key, dsaEncoding: 'der' }, Buffer.from(cert.signature, 'base64'))
+    && verify('sha256', text, { key, dsaEncoding: 'der' }, Buffer.from(cert.signature, 'base64'))
   console.log(ok ? 'Siegel gültig.' : 'Siegel ungültig' + (bad.length ? ': ' + bad.join(', ') : '.'))
   process.exit(ok ? 0 : 1)
 } else {

@@ -1,4 +1,5 @@
 using DmOffice.Core;
+using DmOffice.Mail;
 using MailKit;
 using MimeKit;
 using MailStore = DmOffice.Mail.MailStore;
@@ -9,6 +10,52 @@ namespace DmOffice.Tests;
 [Collection("server")]
 public class MailThreadTests
 {
+    [Fact]
+    public void Aliasordner_zeigt_keine_antwort_eines_anderen_Aliasordners()
+    {
+        var db = Db();
+        var config = new CatchallAliases.Config { Domains = ["alias.example"], Account = "a" };
+        CatchallAliases.Save(db, config, [new MailAccount { Id = "a", Email = "dimes@alias.example" }]);
+        var dimes = CatchallAliases.Create(db, config, "dimes", "alias.example", null).Address;
+        var support = CatchallAliases.Create(db, config, "support", "alias.example", null).Address;
+        CatchallAliases.SetFolder(db, dimes, "Aliases/dimes");
+        CatchallAliases.SetFolder(db, support, "Aliases/support");
+        MailStore.Insert(db, "a", "Aliases/dimes", [Mail(1, "first@x", "Frage", "customer@x", dimes, 1)]);
+        MailStore.Insert(db, "a", "Aliases/support", [Mail(2, "reply@x", "Re: Frage", "customer@x", support, 2, "first@x")]);
+        CatchallAliases.Hit(db, config, dimes, "first@x", null, null, DateTimeOffset.UtcNow);
+        CatchallAliases.Hit(db, config, support, "reply@x", null, null, DateTimeOffset.UtcNow);
+        var item = Assert.Single(MailStore.Threads(db, "a", "Aliases/dimes", 0, 20, null).Items);
+        Assert.Equal(1, item.ThreadCount);
+        Assert.Equal("first@x", Assert.Single(MailStore.Conversation(db, "a", "first@x", "Aliases/dimes")).MessageId);
+        Assert.Equal("reply@x", Assert.Single(MailStore.Conversation(db, "a", "first@x", "Aliases/support")).MessageId);
+    }
+
+    // [feature:catchalldomains]
+    [Fact]
+    public void Aliasansicht_gruppiert_auch_nach_Helpdesk_verschobene_Antworten()
+    {
+        var db = Db();
+        const string support = "support@alias.example";
+        const string primary = "dimes@alias.example";
+        var config = CatchallAliases.SaveSites(db, [new() { Domain = "alias.example", Account = "a", Inbox = true }],
+            [new MailAccount { Id = "a", Email = primary }]);
+        MailStore.Insert(db, "a", "INBOX", [
+            Mail(1, "first@x", "Frage", "customer@x", support, 1),
+            Mail(2, "other@x", "Re: Frage", "customer@x", primary, 2, "first@x")]);
+        MailStore.Insert(db, "a", "Helpdesk", [Mail(1, "reply@x", "Re: Frage", "customer@x", support, 3, "first@x")]);
+        foreach (var (message, address) in new[] { ("first@x", support), ("other@x", primary), ("reply@x", support) })
+            CatchallAliases.Hit(db, config, address, message, null, null, DateTimeOffset.UtcNow);
+
+        var folder = CatchallAliases.ViewPrefix + support;
+        var row = Assert.Single(MailStore.Threads(db, "a", folder, 0, 20, null).Items);
+        Assert.Equal("Helpdesk", row.Folder);
+        Assert.Equal(2, row.ThreadCount);
+        Assert.Equal(["reply@x", "first@x"], MailStore.Conversation(db, "a", row.ThreadKey!, folder).Select(m => m.MessageId));
+        Assert.Equal(3, Assert.Single(MailStore.Threads(db, "a", "INBOX", 0, 20, null).Items).ThreadCount);
+        Assert.Equal("other@x", Assert.Single(MailStore.Conversation(db, "a", row.ThreadKey!, CatchallAliases.ViewPrefix + primary)).MessageId);
+    }
+    // [/feature:catchalldomains]
+
     private static UserDb Db()
     {
         var dir = Directory.CreateTempSubdirectory("dmthread");

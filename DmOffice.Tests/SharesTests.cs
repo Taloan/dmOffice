@@ -42,4 +42,34 @@ public class SharesTests
         store.Set("anna", 9, Array.Empty<string>());
         Assert.Empty(store.All());
     }
+
+    [Fact]
+    public void Beitrittszeit_je_Mitglied()
+    {
+        var store = NewStore(out var dir);
+        var before = DateTime.UtcNow;
+        store.Set("anna", 5, new[] { "ben" });
+        var ben = store.Of("anna", 5)!.Since["ben"];
+        Assert.True(ben >= before);
+        Thread.Sleep(20);
+        // Neues Mitglied bekommt eine eigene Zeit, das bisherige behält seine
+        store.Set("anna", 5, new[] { "ben", "cleo" });
+        var s = store.Of("anna", 5)!;
+        Assert.Equal(ben, s.Since["ben"]);
+        Assert.True(s.Since["cleo"] > ben);
+        // Wer herausfällt und wieder dazukommt, beginnt neu
+        store.Set("anna", 5, new[] { "cleo" });
+        Assert.False(store.Of("anna", 5)!.Since.ContainsKey("ben"));
+        store.Set("anna", 5, new[] { "cleo", "ben" });
+        Assert.True(store.Of("anna", 5)!.Since["ben"] > ben);
+        store.Leave(s.Id, "cleo");
+        Assert.False(store.Of("anna", 5)!.Since.ContainsKey("cleo"));
+        // Bleibt nach Neustart
+        Assert.Equal(store.Of("anna", 5)!.Since["ben"], new ShareStore(new DataPaths(dir)).Of("anna", 5)!.Since["ben"]);
+
+        // Ältere Datei ohne Zeiten: ab dem Laden
+        File.WriteAllText(Path.Combine(dir, "shares.json"), """[{"Id":1,"Owner":"anna","Collection":9,"Members":["ben"]}]""");
+        var t = DateTime.UtcNow;
+        Assert.True(new ShareStore(new DataPaths(dir)).Of("anna", 9)!.Since["ben"] >= t);
+    }
 }

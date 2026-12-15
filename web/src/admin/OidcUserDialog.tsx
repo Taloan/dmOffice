@@ -5,6 +5,7 @@ import { api } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { copyText } from '../shell/browser'
+import { fmtStamp } from '../shell/hooks'
 
 export interface OidcUser { id: string; login: string; isAdmin?: boolean; oidcLinked?: boolean; oidcExpected?: string | null; oidcInvite?: string | null; noOwnPassword?: boolean }
 
@@ -51,14 +52,14 @@ export function OidcUserDialog({ user, onClose }: { user: OidcUser; onClose: (ch
             </DialogActions>
           </> : user.isAdmin ? <>
             <DialogContent>
-              <Text>{t('Ein Administratorkonto kann nur der Benutzer selbst verknüpfen, unter Einstellungen → Sicherheit. Dafür muss er sein Passwort und gegebenenfalls einen Code eingeben.')}</Text>
+              <Text>{t('Ein Administratorkonto kann nur der Benutzer selbst in seinen Einstellungen verknüpfen. Dafür muss er sein Passwort und gegebenenfalls einen Code eingeben.')}</Text>
             </DialogContent>
             <DialogActions><Button onClick={() => onClose(false)}>{t('Schließen')}</Button></DialogActions>
           </> : <>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <Text weight="semibold">{t('Einladungslink')}</Text>
               <Text size={200} style={muted}>{t('Wer den Link öffnet und sich beim Anbieter anmeldet, wird mit diesem Konto verknüpft. Der Link gilt 7 Tage und nur einmal; ein neuer Link ersetzt den alten.')}</Text>
-              {user.oidcInvite && !invite && <Text size={200}>{t('Ein Einladungslink ist offen bis {date}.', { date: new Date(user.oidcInvite).toLocaleString() })}</Text>}
+              {user.oidcInvite && !invite && <Text size={200}>{t('Ein Einladungslink ist offen bis {date}.', { date: fmtStamp(user.oidcInvite) })}</Text>}
               {invite ? <div style={{ display: 'flex', gap: 6 }}>
                 <Input readOnly value={invite.url} style={{ flex: 1 }} />
                 <Button icon={<Copy20Regular />} aria-label={t('Kopieren')} onClick={() => { copyText(invite.url); notify(t('Kopiert')) }} />
@@ -68,7 +69,7 @@ export function OidcUserDialog({ user, onClose }: { user: OidcUser; onClose: (ch
                 hint={t('Meldet sich der Benutzer zum ersten Mal über OIDC an und bestätigt der Anbieter genau diese Adresse, wird das Konto verknüpft. Unbestätigte Adressen zählen nicht.')}>
                 <Input type="email" value={expected} onChange={(_, d) => setExpected(d.value)} />
               </Field>
-              <Text size={200} style={muted}>{t('Solange sich der Benutzer noch mit Passwort anmelden kann, kann er sein Konto auch selbst verknüpfen, unter Einstellungen → Sicherheit.')}</Text>
+              <Text size={200} style={muted}>{t('Solange sich der Benutzer noch mit Passwort anmelden kann, kann er sein Konto auch selbst in seinen Einstellungen verknüpfen.')}</Text>
             </DialogContent>
             <DialogActions>
               {(user.oidcExpected || user.oidcInvite) && <Button onClick={() => link('')}>{t('Vormerkung entfernen')}</Button>}

@@ -31,6 +31,10 @@ public class RecentAddressTests
         // Zweites Mal: steht schon im Adressbuch
         Assert.Equal(0, ContactStore.AddToBook(space, new[] { "ANNA@x.de" }, book));
         Assert.Contains("max@acme.de", ContactStore.KnownAddresses(space));
+        // Menü am Absender: der Kontakt zur Adresse
+        Assert.Equal("Schmidt", ContactModel.ByAddress(space, [book], " Anna@X.de")!.Family);
+        Assert.Null(ContactModel.ByAddress(space, [book], "info@shop.de"));
+        Assert.Null(ContactModel.ByAddress(space, [book], ""));
     }
 
     [Fact]

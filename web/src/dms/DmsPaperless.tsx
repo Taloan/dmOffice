@@ -1,10 +1,14 @@
 // DMS: Übernahme aus paperless-ngx (Server: Dms/DmsPaperless.cs). Schritte: Export einlesen, Listen übernehmen, Probelauf,
 // Übernahme; danach in der Inbox die Abweichungen prüfen.
 import {
-  Button, Checkbox, Dropdown, Field, Option, ProgressBar, Slider, Spinner, Text, makeStyles, tokens,
+  Button, Checkbox, Dropdown, Field, Option, ProgressBar, Slider, Spinner, Text, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
 import { Folder20Filled, DocumentArrowDown20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
+import { tableFrameLook } from '../shell/GridColumns'
+// [feature:boxdepth]
+import { featureOn } from '../api'
+// [/feature:boxdepth]
 import { api, q } from '../api'
 import { useApp } from '../App'
 import { BrowseDialog } from '../files/ImportProfiles'
@@ -23,7 +27,7 @@ interface Trial { learned: number; tested: number; lists: ListStat[]; entries: E
 interface Status { progress: { total: number; done: number; duplicates: number; errors: number; running: boolean; error: string | null; last: string | null } | null; differing: number; same: number; compared: number }
 
 const useStyles = makeStyles({
-  box: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, maxWidth: '860px' },
+  box: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', ...tableFrameLook, maxWidth: '860px' },
   head: { fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightSemibold, textTransform: 'uppercase', letterSpacing: '0.05em', color: tokens.colorNeutralForeground2 },
   line: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
   muted: { color: tokens.colorNeutralForeground3 },
@@ -52,10 +56,18 @@ export function DmsPaperlessSettings() {
   const [profile, setProfile] = useState<string | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  // [feature:boxdepth]
+  const cardTitle = featureOn('boxdepth') ? { className: 'dm-card-title', size: 400 as const, weight: 'semibold' as const } : { className: s.head }
+  // [feature:boxdepth:else]
+  // const cardTitle = { className: s.head }
+  // [/feature:boxdepth]
   const body = () => ({ mount, folder, skip: [...skip], share: share / 100, profile })
   const loadStatus = () => api.get<Status>('/api/dms/paperless/status').then(setStatus).catch(() => {})
   useEffect(() => {
-    api.get<{ id: string; name: string }[]>('/api/dms/mounts').then(setMounts).catch(() => {})
+    api.get<{ id: string; name: string }[]>('/api/dms/mounts').then(m => {
+      setMounts(m)
+      if (!featureOn('filearea') && m[0]) setMount(x => x || m[0].id) // [feature:desktop] Desktop: keine eigene Ablage
+    }).catch(() => {})
     api.get<Profile[]>('/api/dms/profiles?' + q({ lang })).then(p => { setProfiles(p); setProfile(p.find(x => x.default)?.id ?? p[0]?.id ?? null) }).catch(fail)
     loadStatus()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -78,7 +90,8 @@ export function DmsPaperlessSettings() {
   const doTrial = () => step('trial', async () => setTrial(await api.post<Trial>('/api/dms/paperless/trial', body())))
   const doImport = async () => {
     if (!read) return
-    if (!await askConfirm(t('Übernahme starten'), t('{n} Dokumente werden übernommen und nach dem gewählten Ablageprofil in der Dateiablage abgelegt. Sie stehen danach in der Inbox. Bereits vorhandene werden übersprungen; der Export bleibt unverändert.', { n: read.withFile }), t('Übernehmen'))) return
+    if (!await askConfirm(t('Übernahme starten'), (featureOn('filearea') ? t('{n} Dokumente werden übernommen und nach dem gewählten Ablageprofil in der Dateiablage abgelegt. Sie stehen danach in der Inbox. Bereits vorhandene werden übersprungen; der Export bleibt unverändert.', { n: read.withFile })
+      : t('{n} Dokumente werden übernommen und nach dem gewählten Ablageprofil abgelegt. Sie stehen danach in der Inbox. Bereits vorhandene werden übersprungen; der Export bleibt unverändert.', { n: read.withFile })) /* [feature:desktop] */, t('Übernehmen'))) return
     step('import', async () => { await api.post('/api/dms/paperless/import', body()); await loadStatus() })
   }
   const confirmSame = () => step('same', async () => {
@@ -88,18 +101,18 @@ export function DmsPaperlessSettings() {
     if (!await askConfirm(t('Angaben aus paperless verwerfen'), t('Die zum Vergleich gemerkten Angaben aus paperless werden gelöscht. Die Dokumente und ihre Einordnung im DMS bleiben.'), t('Verwerfen'))) return
     step('discard', async () => { await api.post('/api/dms/paperless/discard'); await loadStatus() })
   }
-  const where = (mount ? mounts.find(m => m.id === mount)?.name ?? mount : t('Eigene Ablage')) + (folder ? ' › ' + folder.split('/').join(' › ') : '')
+  const where = (mount ? mounts.find(m => m.id === mount)?.name ?? mount : featureOn('filearea') ? t('Eigene Ablage') : '') /* [feature:desktop] */ + (folder ? ' › ' + folder.split('/').join(' › ') : '')
   const p = status?.progress
 
   return (
     <>
       <Hint>{t('Übernimmt Dokumente aus einem Export von paperless-ngx (document_exporter: Originale, Archivfassungen, manifest.json). Korrespondenten, Dokumenttypen und Tags kommen mit Namen, Farbe und Zuweisung. Wer, was und welches Thema bestimmt das DMS selbst; die Angaben aus paperless bleiben zum Vergleich, damit sich falsche Zuordnungen in paperless und Schwächen der Erkennung zeigen. Gelernt wird erst aus dem, was in der Inbox bestätigt wird.')}</Hint>
 
-      <div className={s.box}>
-        <Text className={s.head}>{t('1. Export einlesen')}</Text>
+      <div className={mergeClasses('dm-card dm-card-box', s.box)}>
+        <Text {...cardTitle}>{t('1. Export einlesen')}</Text>
         <div className={s.line}>
-          <Dropdown value={mount ? mounts.find(m => m.id === mount)?.name ?? mount : t('Eigene Ablage')} selectedOptions={[mount]} onOptionSelect={(_, d) => { setMount(d.optionValue ?? ''); setFolder(''); setRead(null) }}>
-            <Option value="">{t('Eigene Ablage')}</Option>
+          <Dropdown value={mount ? mounts.find(m => m.id === mount)?.name ?? mount : featureOn('filearea') ? t('Eigene Ablage') : ''} selectedOptions={[mount]} onOptionSelect={(_, d) => { setMount(d.optionValue ?? ''); setFolder(''); setRead(null) }}>
+            {featureOn('filearea') && <Option value="">{t('Eigene Ablage')}</Option>}
             {mounts.map(m => <Option key={m.id} value={m.id}>{m.name}</Option>)}
           </Dropdown>
           <Button icon={<Folder20Filled color="#E8A33D" />} onClick={() => setPick(true)}>{t('Ordner wählen')}</Button>
@@ -110,8 +123,8 @@ export function DmsPaperlessSettings() {
         {read && <Text>{t('{n} Dokumente, davon {f} mit Datei und {a} mit Archivfassung; {m} Dateien fehlen.', { n: read.documents, f: read.withFile, a: read.withArchive, m: read.missing })}</Text>}
       </div>
 
-      {read && <div className={s.box}>
-        <Text className={s.head}>{t('2. Listen übernehmen')}</Text>
+      {read && <div className={mergeClasses('dm-card dm-card-box', s.box)}>
+        <Text {...cardTitle}>{t('2. Listen übernehmen')}</Text>
         <Text size={200} className={s.muted}>{t('Gleichnamige Einträge im DMS werden weiterverwendet. Abgewählte Einträge kommen nicht mit.')}</Text>
         <div className={s.entries}>
           {read.entries.map(e => (
@@ -125,8 +138,8 @@ export function DmsPaperlessSettings() {
           {listsDone && <Text className={s.muted} style={{ marginLeft: 8 }}>{t('Übernommen.')}</Text>}</div>
       </div>}
 
-      {read && listsDone && <div className={s.box}>
-        <Text className={s.head}>{t('3. Probelauf')}</Text>
+      {read && listsDone && <div className={mergeClasses('dm-card dm-card-box', s.box)}>
+        <Text {...cardTitle}>{t('3. Probelauf')}</Text>
         <Text size={200} className={s.muted}>{t('Das DMS lernt aus einem zufälligen Teil der Dokumente mit den Angaben aus paperless und ordnet den Rest ein. Es wird nichts abgelegt und nichts gelernt; der Probelauf lässt sich wiederholen, etwa nach geänderten Zuweisungen.')}</Text>
         <Field label={t('Gelernt wird aus {n} % der Dokumente', { n: share })}>
           <Slider min={30} max={90} step={5} value={share} onChange={(_, d) => setShare(d.value)} />
@@ -162,8 +175,8 @@ export function DmsPaperlessSettings() {
         </>}
       </div>}
 
-      {read && listsDone && <div className={s.box}>
-        <Text className={s.head}>{t('4. Übernahme')}</Text>
+      {read && listsDone && <div className={mergeClasses('dm-card dm-card-box', s.box)}>
+        <Text {...cardTitle}>{t('4. Übernahme')}</Text>
         <Field label={t('Ablageprofil')}>
           <Dropdown value={profiles.find(x => x.id === profile)?.name ?? ''} selectedOptions={[profile ?? '']} onOptionSelect={(_, d) => setProfile(d.optionValue ?? null)}>
             {profiles.map(x => <Option key={x.id} value={x.id}>{x.name}</Option>)}
@@ -172,8 +185,8 @@ export function DmsPaperlessSettings() {
         <div><Button appearance="primary" disabled={!!busy || !!p?.running} onClick={doImport}>{t('Übernahme starten')}</Button></div>
       </div>}
 
-      {(p || (status?.compared ?? 0) > 0) && <div className={s.box}>
-        <Text className={s.head}>{t('Stand')}</Text>
+      {(p || (status?.compared ?? 0) > 0) && <div className={mergeClasses('dm-card dm-card-box', s.box)}>
+        <Text {...cardTitle}>{t('Stand')}</Text>
         {p && <>
           {p.running && <ProgressBar value={p.total ? (p.done + p.duplicates + p.errors) / p.total : undefined} />}
           <Text>{t('{d} von {n} übernommen, {s} schon vorhanden, {e} Fehler', { d: p.done, n: p.total, s: p.duplicates, e: p.errors })}{p.running && p.last ? ' · ' + p.last : ''}</Text>

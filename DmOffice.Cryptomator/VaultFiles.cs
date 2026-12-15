@@ -93,7 +93,14 @@ public sealed class EncryptingStream : Stream
         _plain = plain;
         (_header, _out) = FileContent.NewHeader(key);
         _outLen = _out.Length;
+        CipherLength = plain.CanSeek ? FileContent.CiphertextSize(plain.Length - plain.Position, key.CtrMac) : null;
     }
+
+    /// <summary>
+    /// Länge des verschlüsselten Inhalts, den dieser Stream liefert, wenn die Quelle ihre Länge kennt; sonst null. Damit kann ein Speicher
+    /// große Dateien in Teilen hochladen, ohne sie vorher zwischenzuspeichern.
+    /// </summary>
+    public long? CipherLength { get; }
 
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 

@@ -95,21 +95,18 @@ public static partial class PukkiSearch
         { lines.Add("👤 " + c.DisplayName + (c.Org.Length > 0 && c.Org != c.DisplayName ? $" ({c.Org})" : "")); TryRef(refs, () => ChatApi.RefFor(space, ChatRef.TypeContact, collection: c.Book, item: c.Uri)); }
 
         // Dateien: Name, und Inhalt, wenn die Inhaltssuche eingeschaltet ist; der notizi-Ordner bleibt draußen
-        if (!FileStore.FilesOff(space.Db))
-        {
-            var root = space.Settings.Notizi.Root;
-            var paths = new List<string>();
-            foreach (var term in terms)
-                paths.AddRange(FileStore.Search(space.Db, "", term, 20).Where(f => !FileStore.InRoot(f.Path, root)).Select(f => f.Path));
-            if (space.Settings.TextIndex.Enabled)
-                paths.AddRange(Search.TextIndex.SearchFiles(space, string.Join(' ', terms), null, 10).Select(h => h.Path).Where(p => !FileStore.InRoot(p, root)));
-            foreach (var path in paths.Distinct().Take(4))
-                if (FileStore.Get(space.Db, path) is { } f)
-                {
-                    lines.Add((f.IsDir ? "📁 " : "📄 ") + f.Path);
-                    TryRef(refs, () => ChatApi.RefFor(space, f.IsDir ? ChatRef.TypeFolder : ChatRef.TypeFile, fileId: f.FileId));
-                }
-        }
+        var root = space.Settings.Notizi.Root;
+        var paths = new List<string>();
+        foreach (var term in terms)
+            paths.AddRange(FileStore.Search(space.Db, "", term, 20).Where(f => !FileStore.InRoot(f.Path, root)).Select(f => f.Path));
+        if (space.Settings.TextIndex.Enabled)
+            paths.AddRange(Search.TextIndex.SearchFiles(space, string.Join(' ', terms), null, 10).Select(h => h.Path).Where(p => !FileStore.InRoot(p, root)));
+        foreach (var path in paths.Distinct().Take(4))
+            if (FileStore.Get(space.Db, path) is { } f)
+            {
+                lines.Add((f.IsDir ? "📁 " : "📄 ") + f.Path);
+                TryRef(refs, () => ChatApi.RefFor(space, f.IsDir ? ChatRef.TypeFolder : ChatRef.TypeFile, fileId: f.FileId));
+            }
 
         var shown = Regex.Replace(q.Trim().TrimEnd('?', '!', '.'), @"^(?:der|die|das|den|dem|mein|meine|meinen|unser|unsere)\s+", "", RegexOptions.IgnoreCase);
         // Nichts in den eigenen Daten: „weiß ich nicht“ - mit KI fragt Pukki dann sie (etwa „Wo ist das Würzjoch?“)

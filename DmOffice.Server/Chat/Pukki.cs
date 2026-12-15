@@ -136,7 +136,11 @@ public static partial class Pukki
             {
                 Reply? said = null;
                 if (DmOffice.Core.Features.On(DmOffice.Core.Features.Journal)) said = JournalSaid(services, space, chat, text); // [feature:journal]
-                reply = said ?? Respond(c, Normalize(text));
+                // [feature:pukkien]
+                reply = said ?? Respond(c, EnglishOn ? EnglishInput(Normalize(text)) : Normalize(text));
+                // [feature:pukkien:else]
+                // reply = said ?? Respond(c, Normalize(text));
+                // [/feature:pukkien]
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException)
             {
@@ -144,6 +148,7 @@ public static partial class Pukki
             }
             Note(mem, reply);
             mem.At = DateTime.UtcNow;
+            if (EnglishOn) reply = InEnglishReply(reply); // [feature:pukkien]
             return reply;
         }
     }
@@ -232,6 +237,7 @@ public static partial class Pukki
         if (SaveLast(c, t) is { } saved) return saved;
 
         // Ausdrückliche Befehle (auch vertippt: „temin morgen 9 Uhr …“)
+        if (EnglishOn && EnglishCommand(c, t) is { } en) return en; // [feature:pukkien]
         var (word, rest) = Split(t);
         // Kurzbefehle aus einem Buchstaben („a Oma anrufen“) nur mit echtem Inhalt - „a b c“ ist kein Auftrag
         if (word.Length == 1 && char.IsLetter(word[0]) && rest.Length > 0 && Tokens(rest).All(x => x.Length <= 2)) word = "";
@@ -1030,9 +1036,7 @@ public sealed class PukkiService(ChatStore chat, Spaces spaces, IServiceProvider
                 if (reply.Unknown && aiAllowed && PukkiGuard.GuardForAi(text) is { } guard) reply = guard.Text;
                 if (reply.Unknown && aiAllowed)
                 {
-                    var history = chat.Messages(p.Sender, p.Room, before: p.Message, limit: 8)
-                        .Where(m => !m.Deleted && !string.IsNullOrWhiteSpace(m.Text)).OrderBy(m => m.Id)
-                        .Select(m => (m.Sender != Pukki.Id, m.Text!)).ToList();
+                    var history = Pukki.AiHistory(chat.Messages(p.Sender, p.Room, before: p.Message, limit: 8));
                     // Solange die KI rechnet, zeigt der Chat „Pukki denkt nach …“
                     chat.SetBusy(p.Sender, p.Room, true);
                     try

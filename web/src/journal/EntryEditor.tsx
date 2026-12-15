@@ -9,7 +9,7 @@ import {
 } from '@fluentui/react-icons'
 import { PickPhotoDialog } from '../files/PickPhotoDialog'
 import { useEffect, useRef, useState } from 'react'
-import { api, q } from '../api'
+import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
 import { sendToChat } from '../chat/SendToChat'
 import { Item, KindIcon, Thumb, hasThumb, ownSource } from '../files/common'
@@ -169,6 +169,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
     } catch (e) { if (!quiet) fail(e) } finally { setLooking(false) }
   }
 
+
   /** Neues Foto: Datum und Ort aus dem Bild übernehmen, solange der Eintrag noch keine hat. */
   const adopt = (found: Found[]) => {
     setMedia(m => [...m, ...found.map(f => f.media).filter(x => !m.some(y => y.path === x.path))])
@@ -269,7 +270,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
 
   const remove = async () => {
     if (!entry || !await askConfirm('', inTresor(entry.journal) ? t('Diesen Eintrag samt Fotos und Dateien löschen?')
-      : t('Diesen Eintrag löschen? Fotos und Dateien bleiben in der Dateiablage.'), t('Löschen'))) return
+      : (featureOn('filearea') ? t('Diesen Eintrag löschen? Fotos und Dateien bleiben in der Dateiablage.') : t('Diesen Eintrag löschen?')) /* [feature:desktop] */, t('Löschen'))) return
     try {
       const r = await journalApi.remove(entry.journal, entry.uri)
       onClose(true)
@@ -295,7 +296,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
             <DialogTitle>{readOnly ? (entry?.title || t('Eintrag')) : entry ? t('Eintrag bearbeiten') : t('Neuer Eintrag')}</DialogTitle>
             <DialogContent>
               {sealed && <MessageBar intent="info" style={{ marginBottom: 8 }}><MessageBarBody>
-                {t('Der Tresor ist geschlossen. Der Eintrag wird verschlüsselt abgelegt und beim nächsten Öffnen übernommen.')}</MessageBarBody></MessageBar>}
+                {t('Der Tresor ist gesperrt. Der Eintrag wird verschlüsselt abgelegt und beim nächsten Entsperren übernommen.')}</MessageBarBody></MessageBar>}
               {entry?.owner && <Text block style={{ marginBottom: 8, color: tokens.colorNeutralForeground3 }}>{t('Aus dem Tagebuch von {name}', { name: entry.owner })}</Text>}
               <div className={s.grid}>
                 <Field label={t('Datum und Uhrzeit')}>
@@ -359,7 +360,8 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
                       <Button icon={recording ? <Stop20Regular /> : <Mic20Regular />} appearance={recording ? 'primary' : 'secondary'} disabled={!!upload && !recording}
                         onClick={record}>{recording ? t('Aufnahme beenden') : t('Sprachaufnahme')}</Button>
                       <Button icon={<ImageMultiple20Regular />} onClick={() => setPicker('gallery')}>{t('Aus der dmOffice-Galerie')}</Button>
-                      <Button icon={<Folder20Regular />} onClick={() => setPicker('files')}>{t('Aus den dmOffice-Dateien')}</Button>
+                      {/* Ohne Ablage (dmOffice Desktop) keine Auswahl aus den Dateien */}
+                      {featureOn('filearea') && <Button icon={<Folder20Regular />} onClick={() => setPicker('files')}>{t('Aus den dmOffice-Dateien')}</Button>}
                       {own && <Button icon={<Note20Regular />} onClick={() => setPicker('notes')}>{t('Notiz verknüpfen …')}</Button>}
                       <input ref={fileInput} type="file" multiple accept="image/*,video/*,audio/*" hidden
                         onChange={e => { const f = Array.from(e.target.files ?? []); e.target.value = ''; uploadFiles(f) }} />
@@ -402,7 +404,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
                 <Field label={t('Tags')} hint={readOnly ? undefined : t('Mit Komma getrennt')} className={s.full}><Input value={tags} readOnly={readOnly} onChange={(_, d) => setTags(d.value)} placeholder={t('Urlaub, Familie')} /></Field>
                 {!readOnly && (
                   <div className={s.full} style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                    {own && <Switch label={t('Privat – auch in einem geteilten Tagebuch nur für mich')} checked={priv} onChange={(_, d) => setPriv(d.checked)} />}
+                    {own && featureOn('sharing') && <Switch label={t('Privat – auch in einem geteilten Tagebuch nur für mich')} checked={priv} onChange={(_, d) => setPriv(d.checked)} />}
                     <Switch label={t('Termine dieses Tages zeigen')} checked={showEvents} onChange={(_, d) => setShowEvents(d.checked)} />
                   </div>
                 )}
@@ -411,7 +413,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
             {/* Über die ganze Breite und einzeilig - sonst werden die Knöpfe hoch und der Inhalt verschwindet im Rollbereich */}
             <DialogActions fluid style={{ flexWrap: 'wrap', whiteSpace: 'nowrap' }}>
               {entry && !readOnly && <Button appearance="subtle" icon={<Delete20Regular />} onClick={remove} style={{ marginRight: 'auto' }}>{t('Löschen')}</Button>}
-              {entry && own && !inTresor(entry.journal) && <Button appearance="subtle" icon={<Chat20Regular />} onClick={toChat}>{t('Im Chat zeigen …')}</Button>}
+              {entry && own && !inTresor(entry.journal) && featureOn('chat') && <Button appearance="subtle" icon={<Chat20Regular />} onClick={toChat}>{t('Im Chat zeigen …')}</Button>}
               <Button onClick={cancel}>{readOnly ? t('Schließen') : t('Abbrechen')}</Button>
               {!readOnly && <Button appearance="primary" disabled={busy || !!upload || !!recording} onClick={save}>{busy ? <Spinner size="tiny" /> : t('Speichern')}</Button>}
             </DialogActions>

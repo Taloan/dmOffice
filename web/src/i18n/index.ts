@@ -5,6 +5,8 @@
 import { currentPrefs } from '../prefs'
 import { en } from './en'
 import { translateDetail } from './detail'
+import { featureOn } from '../api' // [feature:modgroups]
+import { DOCS_DE, DOCS_EN } from './docsName' // [feature:modgroups]
 
 export type Lang = 'de' | 'en'
 
@@ -31,16 +33,30 @@ export function chooseLanguage(l: Lang) {
  * Text in der eingestellten Sprache. Mehrdeutiges bekommt einen Kontext vor „|“ (etwa „password|Wiederholen“ = Passwort
  * wiederholen, nicht Vorgang): Deutsch zeigt nur den Text dahinter, Englisch nimmt die Übersetzung mit Kontext, sonst die ohne.
  */
+// [feature:modgroups]
+/** Kennung modgroups: Das DMS heißt „Dokumente“. Beim ersten Laden ist api.ts unter Umständen noch nicht ausgewertet. */
+const docsOn = () => { try { return featureOn('modgroups') } catch { return false } }
+// [/feature:modgroups]
+
 export function t(de: string, vars?: Record<string, string | number>): string {
   const bar = /^[a-z]+\|/.exec(de)
   const plain = bar ? de.slice(bar[0].length) : de
-  let s = lang === 'en' ? en[de] ?? en[plain] ?? plain : plain
+  // [feature:modgroups]
+  const docs = docsOn() ? (lang === 'en' ? DOCS_EN : DOCS_DE)[plain] : undefined
+  let s = docs ?? (lang === 'en' ? en[de] ?? en[plain] ?? plain : plain)
+  // [feature:modgroups:else]
+  // let s = lang === 'en' ? en[de] ?? en[plain] ?? plain : plain
+  // [/feature:modgroups]
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v))
   return s
 }
 
 /** Fehlermeldungen vom Server sind deutsch - bekannte uebersetzen, Teile in „…“ bleiben. */
 export function tError(message: string): string {
+  // [feature:modgroups]
+  const docs = docsOn() ? (lang === 'en' ? DOCS_EN : DOCS_DE)[message] : undefined
+  if (docs) return docs
+  // [/feature:modgroups]
   if (lang === 'de') return message
   if (en[message]) return en[message]
   // Meldungen mit wechselndem Teil am Ende: "Adresse in An ungültig: xyz"

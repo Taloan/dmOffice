@@ -22,6 +22,35 @@ public static class PublicApi
 
     private static string Ip(HttpContext http) => "link-ip:" + Auth.IpKey(http.Connection.RemoteIpAddress);
 
+    /// <summary>Zuletzt gezählter Abruf je Link und Adresse: Teilanfragen (Range) desselben Abrufs zählen nicht noch einmal.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> Counted = new();
+    private static readonly TimeSpan SameDownload = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Einen Abruf zählen. Eine Teilanfrage, die nicht am Anfang der Datei beginnt (Spulen im Video, PDF-Betrachter, fortgesetzter
+    /// Download), gehört zu einem Abruf derselben Adresse aus den letzten zehn Minuten und zählt nicht erneut.
+    /// </summary>
+    internal static bool TakeDownload(HttpContext http, UserDb db, string linkId)
+    {
+        var key = linkId + "|" + Ip(http);
+        var now = DateTime.UtcNow;
+        if (Continuation(http.Request.Headers.Range.ToString()) && Counted.TryGetValue(key, out var at) && now - at < SameDownload) return true;
+        if (!Links.Take(db, linkId)) return false;
+        if (Counted.Count > 10_000)
+            foreach (var old in Counted.Where(e => now - e.Value >= SameDownload).Select(e => e.Key).ToList()) Counted.TryRemove(old, out _);
+        Counted[key] = now;
+        return true;
+    }
+
+    /// <summary>„bytes=N-…“ mit N größer 0 (nur ein Bereich).</summary>
+    internal static bool Continuation(string range)
+    {
+        var r = range.Trim();
+        if (!r.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) || r.Contains(',')) return false;
+        var dash = r.IndexOf('-', 6);
+        return dash > 6 && long.TryParse(r[6..dash].Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var start) && start > 0;
+    }
+
     private static IResult Gone(string message, int status = 404) => Results.Json(new { error = message }, statusCode: status);
 
     /// <summary>Token pruefen und alles aufloesen; Fehler als fertige Antwort.</summary>
@@ -43,7 +72,6 @@ public static class PublicApi
             Auth.Failed(ip);
             return (null, Gone("Diesen Link gibt es nicht (mehr)."));
         }
-        if (FileStore.FilesOff(space.Db)) return (null, Gone("Diesen Link gibt es nicht (mehr)."));
         if (link.Expired(DateTime.UtcNow)) return (null, Gone("Dieser Link ist abgelaufen.", 410));
         if (link.UsedUp) return (null, Gone("Dieser Link ist abgelaufen – er wurde so oft abgerufen wie erlaubt.", 410));
         var root = FileStore.ProtectedRoot(space.Db);
@@ -151,7 +179,7 @@ public static class PublicApi
             var f = Under(a, path);
             if (f.IsDir) throw new ArgumentException("Ordner als ZIP herunterladen.");
             // Jeder Abruf zaehlt, auch Ansehen im Browser - sonst liesse sich die Grenze mit inline=true umgehen
-            if (!Links.Take(a.Db, a.Link.Id)) return Gone("Dieser Link ist abgelaufen – er wurde so oft abgerufen wie erlaubt.", 410);
+            if (!TakeDownload(http, a.Db, a.Link.Id)) return Gone("Dieser Link ist abgelaufen – er wurde so oft abgerufen wie erlaubt.", 410);
             return FilesApi.Send(http, a.Db, f, inline == true);
         });
 

@@ -3,7 +3,8 @@
 // mehreren offenen Tabs andere Anfragen (etwa das Senden) bis zum Ablauf eines Polls warten.
 // Ein Tab führt (Herzschlag in localStorage) und reicht jede Antwort per BroadcastChannel an die anderen weiter.
 // Ohne localStorage oder BroadcastChannel wartet jeder Tab selbst, aber nur einmal.
-import { api, q } from '../api'
+import { q } from '../api'
+import { waitGet } from '../shell/waitGet'
 import { featureOn } from '../api' // [feature:mailpush]
 
 /** mail: Version des Mail-Bereichs (wie /api/mail/status) - der Server weckt den Long-Poll auch, wenn sie sich ändert (mailpush) */
@@ -52,7 +53,7 @@ async function lead() {
     try {
       const params: Record<string, number> = { since: last?.seq ?? 0, timeout: 25, busy: last?.busy ?? 0 }
       if (featureOn('mailpush')) params.mail = last?.mail ?? 0 // [feature:mailpush]
-      const r = await api.get<ChatWait>('/api/chat/wait?' + q(params))
+      const r = await waitGet<ChatWait>('/api/chat/wait?' + q(params))
       if (shared() && leading) writeBeat()
       deliver(r)
       channel?.postMessage({ type: 'wait', w: r })

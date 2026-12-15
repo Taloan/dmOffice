@@ -26,7 +26,7 @@ public static class Demo
 
     // Schreibende Aufrufe, die in der Demo nichts zu suchen haben (Pfad ohne /api, Methode nicht GET)
     private static readonly Regex Blocked = new(@"^/api/(" + string.Join("|",
-        @"auth/password", @"auth/2fa/.*",
+        @"auth/password", @"auth/2fa/.*", @"auth/delete-account",
         @"settings/accounts.*",
         @"mail/accounts.*", @"mail/[^/]+/send", @"mail/[^/]+/invite",
         @"files/links.*", @"files/shares", @"gallery/albums/\d+/links.*",

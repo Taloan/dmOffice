@@ -1,6 +1,6 @@
 import {
   Button, Combobox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, Menu, MenuDivider, MenuItem, MenuItemRadio,
-  MenuList, MenuPopover, MenuTrigger, Option, Select, Spinner, Switch, Text, Tooltip, tokens,
+  MenuList, MenuPopover, MenuTrigger, Option, Select, Spinner, Switch, Text, Tooltip, makeStyles, tokens,
 } from '@fluentui/react-components'
 import { Add20Regular, ChevronDown16Regular, Circle20Filled, Copy20Regular, Delete20Regular, Dismiss20Regular, ImageMultiple20Regular, People20Regular, Sparkle20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
@@ -10,6 +10,14 @@ import { t } from '../i18n'
 import type { Item } from './common'
 import type { Meta } from './PhotoFilter'
 import { copyText } from '../shell/browser'
+import { fmtIsoDay } from '../shell/hooks'
+import { entryFieldLook } from '../shell/EntryList'
+
+const useStyles = makeStyles({
+  // Bestehende Links und Benutzer mit Zugriff als eigenes Feld
+  field: entryFieldLook,
+  row: { display: 'flex', alignItems: 'center', gap: '8px' },
+})
 
 /** Fotos eines Albums in der Galerie: Pfad „alb:&lt;Album&gt;/&lt;Schlüssel&gt;“ - Vorschau und Original kommen über das Album. */
 export const ALB = 'alb:'
@@ -24,7 +32,8 @@ export interface AlbumInfo {
   members?: string[] | null; shared: boolean; count: number; cover?: string | null
 }
 
-interface AlbumItem { key: string; owner: string; ownerName?: string | null; mine: boolean; name: string; size: number; mime: string | null; modified: string; etag: string; path?: string | null; meta?: Meta | null }
+interface AlbumItem { key: string; owner: string; ownerName?: string | null; mine: boolean; name: string; size: number; mime: string | null; modified: string; etag: string; path?: string | null; meta?: Meta | null
+}
 
 export const albumsApi = {
   list: () => api.get<AlbumInfo[]>('/api/gallery/albums'),
@@ -51,6 +60,7 @@ export interface AlbumLink { id: string; token: string; expires: string | null; 
  * Herunterladen der Originale. Wer den Link hat, sieht auch später dazugekommene Fotos.
  */
 export function AlbumLinksDialog({ album, onClose }: { album: AlbumInfo; onClose: () => void }) {
+  const s = useStyles()
   const { fail, notify } = useApp()
   const [links, setLinks] = useState<AlbumLink[] | null>(null)
   const [days, setDays] = useState('0')
@@ -82,19 +92,19 @@ export function AlbumLinksDialog({ album, onClose }: { album: AlbumInfo; onClose
                 {t('Das Album ist geteilt: Der Link zeigt auch die Fotos, die Mitglieder hinzugefügt haben, mit „Originale herunterladen erlauben“ auch deren Originale.')}
               </Text>
             )}
-            {links == null ? <Spinner size="tiny" /> : links.map(l => (
-              <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, paddingBottom: 6 }}>
+            {links == null ? <Spinner size="tiny" /> : links.length > 0 && <div className={s.field}>{links.map(l => (
+              <div key={l.id} className={s.row}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <Text size={200} block truncate wrap={false} style={{ fontFamily: 'monospace' }}>{urlOf(l)}</Text>
                   <Text size={200} style={{ color: l.expired ? tokens.colorPaletteRedForeground1 : tokens.colorNeutralForeground3 }}>
-                    {[l.expired ? t('abgelaufen') : l.expires ? t('bis {date}', { date: new Date(l.expires).toLocaleDateString() }) : t('ohne Ablauf'),
+                    {[l.expired ? t('abgelaufen') : l.expires ? t('bis {date}', { date: fmtIsoDay(l.expires) }) : t('ohne Ablauf'),
                       l.hasPassword && t('mit Passwort'), l.download ? t('Herunterladen erlaubt') : t('nur ansehen'), t('{n}× geöffnet', { n: l.views })].filter(Boolean).join(' · ')}
                   </Text>
                 </div>
                 <Tooltip content={t('Link kopieren')} relationship="label"><Button appearance="subtle" icon={<Copy20Regular />} onClick={() => copy(urlOf(l))} /></Tooltip>
                 <Tooltip content={t('Link löschen')} relationship="label"><Button appearance="subtle" icon={<Delete20Regular />} onClick={async () => { try { await albumsApi.deleteLink(album.id, l.id); load() } catch (e) { fail(e) } }} /></Tooltip>
               </div>
-            ))}
+            ))}</div>}
             <Text weight="semibold">{t('Neuer Link')}</Text>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
               <Field label={t('Gültig')}>
@@ -184,6 +194,7 @@ export function AlbumNameDialog({ title, initial, onClose }: { title: string; in
 
 /** Album teilen: mit welchen Personen dieses Servers (feste Alben: sie dürfen eigene Fotos dazulegen; smarte: nur ansehen). */
 export function AlbumShareDialog({ album, onClose }: { album: AlbumInfo; onClose: (changed: boolean) => void }) {
+  const s = useStyles()
   const { fail } = useApp()
   const [people, setPeople] = useState<{ id: string; displayName: string }[] | null>(null)
   const [chosen, setChosen] = useState<string[]>(album.members ?? [])
@@ -218,14 +229,14 @@ export function AlbumShareDialog({ album, onClose }: { album: AlbumInfo; onClose
               <Text weight="semibold">{t('Zugriff haben')}</Text>
               {chosen.length === 0
                 ? <Text style={{ color: tokens.colorNeutralForeground3 }}>{t('Noch niemand. Oben kannst du einen Benutzer hinzufügen.')}</Text>
-                : chosen.map(id => (
-                  <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                : <div className={s.field}>{chosen.map(id => (
+                  <div key={id} className={s.row}>
                     <Text style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{people.find(p => p.id === id)?.displayName ?? id}</Text>
                     <Tooltip content={t('Zugriff entfernen')} relationship="label">
                       <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={() => setChosen(c => c.filter(x => x !== id))} />
                     </Tooltip>
                   </div>
-                ))}
+                ))}</div>}
             </>}
           </DialogContent>
           <DialogActions>

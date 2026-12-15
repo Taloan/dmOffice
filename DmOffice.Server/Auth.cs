@@ -117,7 +117,8 @@ public static class Auth
         // Gesperrtes Konto (Verwaltung): keine Sitzung mehr, auch keine Notfallsitzung
         if (u == null || u.LockedOut || (p!.FindFirstValue(StampClaim) ?? "") != u.Stamp
             || (sid != null && !CookieSessions.Valid(ctx.HttpContext, u.Id, sid))
-            || (emergency != null && !ctx.HttpContext.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().MayEnter(emergency, u.Id)))
+            || (emergency != null && !ctx.HttpContext.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().MayEnter(emergency, u.Id))
+            )
         {
             ctx.RejectPrincipal();
             await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -186,6 +187,8 @@ public static class Auth
     public static string? DeviceOf(HttpContext http) =>
         http.User.FindFirstValue(AppPasswordIdClaim) is { Length: > 0 } a ? a
         : http.User.FindFirstValue(DavPasswordClaim) is { Length: > 0 } d ? d : null;
+    /// <summary>Id des App-Passworts der Anmeldung (App oder Innenteil des Umschlags einer App) - sonst null.</summary>
+    public static string? AppPasswordIdOf(ClaimsPrincipal user) => user.FindFirstValue(AppPasswordIdClaim) is { Length: > 0 } a ? a : null;
     /// <summary>Anfrage kam aus dem verschluesselten Umschlag (E2e) - dort darf sich kein weiteres Geraet registrieren.</summary>
     public const string EnvelopeClaim = "dm:envelope";
 
@@ -208,14 +211,22 @@ public static class Auth
         if (p.Equals("/api/auth/delete-account", StringComparison.OrdinalIgnoreCase) || p.Equals("/api/auth/delete-account/impact", StringComparison.OrdinalIgnoreCase)) return true;
         foreach (var prefix in new[] { "/api/mail", "/api/pim", "/api/notes", "/api/files", "/api/office", "/api/chat", "/api/journal", "/api/emergency", "/api/gallery", "/api/audio", "/api/dashboard", "/api/coach", "/api/tresor", "/api/dms" })
             if (p.Equals(prefix, StringComparison.OrdinalIgnoreCase) || p.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)) return true;
+        // [feature:household]
+        // Haushalt aus der App: Bons fotografieren, lesen lassen und prüfen
+        if (p.Equals("/api/household", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/household/", StringComparison.OrdinalIgnoreCase)) return true;
+        // [/feature:household]
         // [feature:gatekeeper]
         // GateKeeper: Zähler für die App und der Tunnel (WebSocket mit Ticket)
         if (p.Equals("/api/gatekeeper", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/gatekeeper/", StringComparison.OrdinalIgnoreCase)) return true;
         // [/feature:gatekeeper]
+        // [feature:headlines]
+        if (p.Equals("/api/headlines", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/headlines/", StringComparison.OrdinalIgnoreCase)) return true;
+        // [/feature:headlines]
         foreach (var exact in new[] { "/api/activity", "/api/activity/control", "/api/settings/dav", "/api/settings/ui", "/api/settings/categories", "/api/settings/search-folders", "/api/settings/security-log" })
             if (p.Equals(exact, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
+
 
     /// <summary>
     /// Schranke fuer Geraete- und Umschlag-Anfragen, auf dem bereits von Kestrel normalisierten Pfad - als
@@ -249,8 +260,9 @@ public static class Auth
     /// Schutz gegen CSRF von Nachbar-Seiten derselben Domain (SameSite=Lax schuetzt nur gegen fremde Domains): eine
     /// aendernde Anfrage (nicht GET/HEAD/OPTIONS), die per Anmelde-Cookie angemeldet ist, muss laut Browser von der
     /// eigenen Seite kommen. Sec-Fetch-Site setzt der Browser selbst (nicht von Skripten faelschbar) und haengt nicht
-    /// an Proxy- oder Host-Einstellungen. Fehlt der Kopf (alte Browser), zählt Origin: ein anderer Rechnername als der
-    /// eigene wird geblockt. Ohne beide Köpfe (Apps, Programme) wird nicht geblockt.
+    /// an Proxy- oder Host-Einstellungen. Fehlt der Kopf (alte Browser), zählt Origin: Schema, Rechnername und Port müssen
+    /// zur öffentlichen Adresse der Anfrage passen (nach X-Forwarded-Proto/-Host eines vertrauten Proxys). Ohne beide Köpfe
+    /// (Apps, Programme) wird nicht geblockt.
     /// </summary>
     public static bool CrossSiteCookieWrite(HttpContext http)
     {
@@ -265,9 +277,24 @@ public static class Auth
         if (site.Length > 0) return site is "cross-site" or "same-site";
         var origin = http.Request.Headers.Origin.ToString();
         if (origin.Length == 0) return false;
-        // Nur der Rechnername zählt: hinter einem Proxy weicht der Port ab
-        return !Uri.TryCreate(origin, UriKind.Absolute, out var o)
-            || !string.Equals(o.Host, http.Request.Host.Host, StringComparison.OrdinalIgnoreCase);
+        return !SameOrigin(origin, http.Request.Scheme, http.Request.Host);
+    }
+
+    /// <summary>Stimmt Origin mit Schema, Rechnername und Port der Anfrage überein? Fehlende Ports gelten als Standardport des Schemas.</summary>
+    public static bool SameOrigin(string origin, string scheme, HostString host)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var o) || o.Scheme is not ("http" or "https") || !host.HasValue) return false;
+        if (!string.Equals(o.Scheme, scheme, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.Equals(o.IdnHost.Trim('[', ']'), HostName(host.Host), StringComparison.OrdinalIgnoreCase)) return false;
+        var port = host.Port ?? (string.Equals(scheme, "https", StringComparison.OrdinalIgnoreCase) ? 443 : 80);
+        return o.Port == port;
+    }
+
+    private static string HostName(string host)
+    {
+        host = host.Trim('[', ']');
+        try { return new System.Globalization.IdnMapping().GetAscii(host); }
+        catch (ArgumentException) { return host; }
     }
 
     /// <summary>WWW-Authenticate: Basic nur fuer DAV - im Browser loest der Kopf sonst ein Anmeldefenster aus.</summary>
@@ -338,9 +365,24 @@ public static class Auth
     public static void EnsureSetupCode(ILogger log)
     {
         if (SetupCode != null) return;
-        SetupCode = Environment.GetEnvironmentVariable("DMOFFICE_SETUP_CODE")?.Trim() is { Length: > 0 } fixedCode
-            ? fixedCode : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+        // Von außen gesetzter Code (DMOFFICE_SETUP_CODE, etwa vom Desktop-Programm): Wer ihn gesetzt hat, kennt ihn; er gehört nicht ins Protokoll
+        if (Environment.GetEnvironmentVariable("DMOFFICE_SETUP_CODE")?.Trim() is { Length: > 0 } fixedCode)
+        {
+            SetupCode = fixedCode;
+            log.LogWarning("Ersteinrichtung: Zum Anlegen des Verwaltungskontos den Code aus DMOFFICE_SETUP_CODE eingeben.");
+            return;
+        }
+        SetupCode = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
         log.LogWarning("Ersteinrichtung: Zum Anlegen des Verwaltungskontos diesen Code eingeben: {Code}", SetupCode);
+    }
+
+    /// <summary>
+    /// Vor der Ersteinrichtung: Es muss ein Code gelten. Wurde der Server erst nach dem Start leer (etwa das einzige Konto eines
+    /// Demo-Servers gelöscht), gibt es noch keinen - dann jetzt einen ausgeben; die Anfrage scheitert am fehlenden Code.
+    /// </summary>
+    private static void RequireSetupCode(HttpContext http)
+    {
+        EnsureSetupCode(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("DmOffice.Auth"));
     }
 
     /// <summary>Der Code ist verbraucht: Auch die Aufforderung im Systemprotokoll ist damit überholt.</summary>
@@ -377,6 +419,14 @@ public static class Auth
         catch (Exception e) when (e is not OutOfMemoryException) { return null; }
     }
 
+    /// <summary>
+    /// Secure für Cookies: Die Anfrage kam über HTTPS - direkt oder laut X-Forwarded-Proto eines Proxys, auch eines noch nicht
+    /// bestätigten. Nur für dieses Merkmal: Eine falsche Angabe kann der Absender nur sich selbst schicken, sein Browser nimmt das
+    /// Cookie über reines HTTP dann nicht an.
+    /// </summary>
+    public static bool HttpsForCookies(HttpRequest r) =>
+        r.IsHttps || string.Equals(r.Headers["X-Forwarded-Proto"].ToString().Split(',')[0].Trim(), "https", StringComparison.OrdinalIgnoreCase);
+
     internal static void KnownBrowser(HttpContext http, UserRecord u)
     {
         try
@@ -397,7 +447,7 @@ public static class Auth
             }
             http.Response.Cookies.Append(KnownCookie, token, new CookieOptions
             {
-                HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = http.Request.IsHttps, Path = "/", IsEssential = true,
+                HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = HttpsForCookies(http.Request), Path = "/", IsEssential = true,
                 Expires = DateTimeOffset.UtcNow.AddYears(1),
             });
         }
@@ -443,7 +493,8 @@ public static class Auth
             if (http != null && Oidc.ConsumeReauth(u.Id, CookieSessions.Of(http.User))) return null;
             return Results.Json(new { error = "Bitte zuerst bei OIDC bestätigen.", reauth = true }, statusCode: 403);
         }
-        if (string.IsNullOrEmpty(password) || !Passwords.Verify(password, u.PasswordHash))
+        var fromHome = false;
+        if (!fromHome && (string.IsNullOrEmpty(password) || !Passwords.Verify(password, u.PasswordHash)))
         {
             Failed(key, "Passwort zur Bestätigung");
             return Results.BadRequest(new { error = "Passwort falsch." });
@@ -497,8 +548,10 @@ public static class Auth
                 // Plugins mit Version, api-Stufe und an/aus (positive Liste); fehlt bei ausgeschalteter Kennung plugins
                 plugins = me != null && Features.On(Features.Plugins) ? DmOffice.Plugins.PluginApi.List() : null,
                 loggedIn = me != null,
-                user = me == null ? null : new { me.Id, me.Login, me.DisplayName, me.IsAdmin, me.TwoFactor, files = !me.FilesOff, oidcLinked = me.OidcSubject != null,
-                    // Audiothek: Modul eingeschaltet und nicht ohne Dateiablage
+                user = me == null ? null : new { me.Id, me.Login, me.DisplayName, me.IsAdmin, me.TwoFactor, oidcLinked = me.OidcSubject != null,
+                    // Dateiablage hat jedes Konto; das Feld bleibt für ältere Apps, die es auswerten
+                    files = true,
+                    // Audiothek: Modul eingeschaltet
                     audio = DmOffice.Audio.AudioFolders.Enabled(me) }
             };
         });
@@ -510,6 +563,7 @@ public static class Auth
             if (!users.Empty) return Results.Conflict(new { error = "Bereits eingerichtet." });
             var ip = IpKey(http.Connection.RemoteIpAddress);
             if (Blocked(ip)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
+            RequireSetupCode(http);
             if (SetupCode is { } code && !CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.UTF8.GetBytes(given?.Trim() ?? ""), System.Text.Encoding.UTF8.GetBytes(code)))
             {
@@ -633,6 +687,7 @@ public static class Auth
             // Einmal-Code aus dem Server-Log verlangen, falls einer gesetzt ist (konstante Zeit, mit Fehlversuchssperre)
             var ip = IpKey(http.Connection.RemoteIpAddress);
             if (Blocked(ip)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
+            RequireSetupCode(http);
             if (SetupCode is { } code && !CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.UTF8.GetBytes(body.Code?.Trim() ?? ""), System.Text.Encoding.UTF8.GetBytes(code)))
             {
@@ -650,6 +705,7 @@ public static class Auth
             }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
+
 
         api.MapPost("/login", async (LoginBody body, HttpContext http, UserStore users, ServerConfig config) =>
         {
@@ -715,8 +771,15 @@ public static class Auth
             var u = users.ById(id)!;
             if (u.TwoFactor) return Results.BadRequest(new { error = "Zwei-Faktor-Anmeldung ist schon an - erst ausschalten." });
             if (u.TotpPending == null) return Results.BadRequest(new { error = "Erst einrichten." });
+            // Mit derselben Bremse wie beim Anmelden: sonst ließe sich der Code der Einrichtung durchprobieren
+            var key = "2fa:" + id;
+            if (Blocked(key)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
             var secret = users.Unwrap(u.TotpPending);
-            if (Totp.Verify(secret, body.Code, 0) is not long step) return Results.BadRequest(new { error = "Code stimmt nicht - Uhrzeit am Handy prüfen." });
+            if (Totp.Verify(secret, body.Code, 0) is not long step)
+            {
+                Failed(key, "Zwei-Faktor einrichten");
+                return Results.BadRequest(new { error = "Code stimmt nicht - Uhrzeit am Handy prüfen." });
+            }
             var codes = Totp.NewRecoveryCodes();
             users.Update(id, x =>
             {
@@ -727,6 +790,7 @@ public static class Auth
                 x.NewStamp();
             });
             await Reissue(http, users, id);
+            http.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().ForgetBioKeys(id); // [feature:emergrant]
             SecurityNotice.Important(http.RequestServices, id, "Zwei-Faktor-Anmeldung eingeschaltet");
             return Results.Ok(new { recoveryCodes = codes });
         }).RequireAuthorization();
@@ -752,6 +816,7 @@ public static class Auth
             if (Confirm(users, u, body.Password, body.Code, needCode: true, http) is { } refused) return refused;
             users.Update(id, x => { x.TotpSecret = null; x.TotpPending = null; x.RecoveryCodes.Clear(); x.NewStamp(); });
             await Reissue(http, users, id);
+            http.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().ForgetBioKeys(id); // [feature:emergrant]
             SecurityNotice.Important(http.RequestServices, id, "Zwei-Faktor-Anmeldung ausgeschaltet");
             return Results.Ok();
         }).RequireAuthorization();
@@ -796,6 +861,7 @@ public static class Auth
             users.Update(id, x => { x.PasswordHash = Passwords.Hash(body.New); x.NoOwnPassword = false; x.NewStamp(); });
             CryptomatorPaths.LockAll(id);
             await Reissue(http, users, id);
+            http.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().ForgetBioKeys(id); // [feature:emergrant]
             SecurityNotice.Important(http.RequestServices, id, "Passwort geändert");
             return Results.Ok();
         }).RequireAuthorization();
@@ -835,6 +901,7 @@ public static class Auth
             users.Update(id, x => x.NewStamp());
             CryptomatorPaths.LockAll(id);
             await Reissue(http, users, id);
+            http.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().ForgetBioKeys(id); // [feature:emergrant]
             SecurityNotice.Own(http.RequestServices, id, "überall abgemeldet");
             return Results.Ok();
         }).RequireAuthorization();
@@ -843,6 +910,29 @@ public static class Auth
 
 /// <summary>Basic mit Anmeldename und App-Passwort - fuer /dav, /.well-known und die Web-API der Handy-App
 /// (dort eingeschraenkt, siehe Auth.AppPasswordAllowed, und ohne Admin-Rolle).</summary>
+/// <summary>
+/// Sitzungscookie mit Secure, sobald die Anfrage über HTTPS kam - auch hinter einem Reverse-Proxy, der in der Verwaltung noch nicht
+/// bestätigt ist (Auth.HttpsForCookies). Sonst ginge das erste Cookie nach der Anmeldung ohne Secure hinaus.
+/// </summary>
+public sealed class SecureForwardedCookies : ICookieManager
+{
+    private readonly ChunkingCookieManager _inner = new();
+
+    public string? GetRequestCookie(HttpContext context, string key) => _inner.GetRequestCookie(context, key);
+
+    public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options)
+    {
+        if (Auth.HttpsForCookies(context.Request)) options.Secure = true;
+        _inner.AppendResponseCookie(context, key, value, options);
+    }
+
+    public void DeleteCookie(HttpContext context, string key, CookieOptions options)
+    {
+        if (Auth.HttpsForCookies(context.Request)) options.Secure = true;
+        _inner.DeleteCookie(context, key, options);
+    }
+}
+
 public sealed class AppPasswordHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     private readonly UserStore _users;
@@ -869,6 +959,7 @@ public sealed class AppPasswordHandler : AuthenticationHandler<AuthenticationSch
             // kennzeichnet "aus dem Umschlag heraus" - so darf sich kein zweites Geraet registrieren.
             var principal = s!.Value.AppPasswordId == null ? Auth.Principal(su, Scheme.Name) : Auth.DevicePrincipal(su, Scheme.Name, s.Value.AppPasswordId);
             ((ClaimsIdentity)principal.Identity!).AddClaim(new Claim(Auth.EnvelopeClaim, "1"));
+            if (s.Value.Origin != null) Context.Items[E2e.OriginItem] = s.Value.Origin;
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
         }
         // Ticket der Handy-App (grosse Dateien und Streams ausserhalb des Umschlags): gilt nur fuer genau diese Anfrage
@@ -952,6 +1043,12 @@ public sealed class AppPasswordHandler : AuthenticationHandler<AuthenticationSch
             catch (UpdatePendingException) { return AuthenticateResult.Fail("update pending"); }
             if (!AppPasswords.Exists(space.Db, t.A)) return AuthenticateResult.Fail("ticket");
         }
+        // Aus einer Browser-Sitzung: gilt nur, solange die Sitzung angemeldet ist
+        if (t.Sid != null)
+        {
+            try { if (!CookieSessions.Valid(Context, user.Id, t.Sid)) return AuthenticateResult.Fail("ticket"); }
+            catch (UpdatePendingException) { return AuthenticateResult.Fail("update pending"); }
+        }
         if (!Tickets.Reading(t.M) && !Tickets.Consume(t.Id, expires)) return AuthenticateResult.Fail("ticket used");
         var principal = Auth.DevicePrincipal(user, Scheme.Name, t.A ?? "");
         var identity = (ClaimsIdentity)principal.Identity!;
@@ -979,6 +1076,8 @@ public static class AppPasswords
     /// App-Passwoerter aus dem Nextcloud-Login-Flow bekommen diesen Bereich - so gibt ein per Phishing
     /// erschlichenes Passwort keinen Zugriff auf Mail, Kalender und Notizen ueber die Web-API.</summary>
     public const string ScopeDav = "dav";
+
+
 
     public record Entry(string Id, string Name, string Created, string? LastUsed, string? Scope = null);
 

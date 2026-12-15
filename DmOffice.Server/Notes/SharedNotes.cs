@@ -14,6 +14,10 @@ public sealed record NoteScope(UserSpace Space, NotesDb Db, Share? Share, bool C
     public NoteScope NotShowOnly() => ShowOnly ? throw new UnauthorizedAccessException("Nur gezeigt – herunterladen ist nicht erlaubt.") : this;
 
     public bool IsShared => Share != null;
+    /// <summary>Wer über die Freigabe zugreift (bei eigenen Notizen null).</summary>
+    public string? Me { get; init; }
+    /// <summary>Frühere Versionen sieht ein Mitglied erst ab seiner Aufnahme in die Freigabe; eigene Notizen: alle (null).</summary>
+    public DateTime? VersionsSince => Share == null || Me == null ? null : Share.Since.TryGetValue(Me, out var t) ? t : DateTime.UtcNow;
     public string OwnerName => Space.User.DisplayName;
 
     public NoteScope Writable() => CanWrite ? this : throw new UnauthorizedAccessException("Nur lesbar – der Besitzer hat dir keine Bearbeitung erlaubt.");
@@ -50,7 +54,7 @@ public static class SharedNotes
         try { owner = http.RequestServices.GetRequiredService<Spaces>().Get(share.Owner); } catch { return null; }
         var db = NotesDb.Of(owner);
         var tree = db.FolderTree(share.Folder);
-        return tree.Count == 0 ? null : new NoteScope(owner, db, share, !share.ReadOnly.Contains(me), tree, share.IsShowOnly(me));
+        return tree.Count == 0 ? null : new NoteScope(owner, db, share, !share.ReadOnly.Contains(me), tree, share.IsShowOnly(me)) { Me = me };
     }
 
     /// <summary>Alle mit mir geteilten Ordner, die es noch gibt.</summary>

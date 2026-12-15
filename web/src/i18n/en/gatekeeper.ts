@@ -18,7 +18,6 @@ export const gatekeeper: Record<string, string> = {
   '{n} Filterlisten mit zusammen {m} Einträgen': '{n} filter lists with {m} entries in total',
   'Filterlisten kann ein Admin in der Verwaltung unter GateKeeper eintragen. Bis dahin wendet GateKeeper nur deine eigenen Regeln an.': 'An admin can add filter lists in the administration under GateKeeper. Until then, GateKeeper applies only your own rules.',
   'Auf dem Handy': 'On the phone',
-  'Die Verbindung zum Server stellt die Android-App von dmOffice her. Du kannst sie unter Allgemein → Apps installieren von deinem Server herunterladen. In der App kannst du GateKeeper aktivieren und die Apps auswählen, die gefiltert werden sollen. Die Auswahl wird ausschließlich auf dem Handy gespeichert.': 'The dmOffice Android app establishes the connection to the server. You can download it from your server under General → Install apps. In the app you can enable GateKeeper and choose the apps to be filtered. This selection is stored only on the phone.',
 
   // Eigene Regeln
   'Eigene Regeln': 'Own rules',
@@ -134,4 +133,5 @@ export const gatekeeper: Record<string, string> = {
   'Benutzer können GateKeeper verwenden': 'Users can use GateKeeper',
   'Im Demo-Modus ist GateKeeper immer deaktiviert.': 'GateKeeper is always disabled in demo mode.',
   'Ist die Einstellung aktiviert, können Benutzer GateKeeper in der Android-App von dmOffice aktivieren. Der Datenverkehr der gefilterten Apps läuft dann über diesen Server und erscheint im Internet mit dessen Adresse. Standardmäßig ist die Einstellung deaktiviert.': 'If enabled, users can turn on GateKeeper in the dmOffice Android app. The traffic of the filtered apps then runs through this server and appears on the internet with its address. Disabled by default.',
+  'Die Verbindung zum Server stellt die Android-App von dmOffice her. Du kannst sie unter [Apps installieren] von deinem Server herunterladen. In der App kannst du GateKeeper aktivieren und die Apps auswählen, die gefiltert werden sollen. Die Auswahl wird ausschließlich auf dem Handy gespeichert.': 'The dmOffice Android app connects to the server. You can download it from your server under [Install apps]. In the app you can enable GateKeeper and select the apps to be filtered. The selection is stored only on the phone.',
 }

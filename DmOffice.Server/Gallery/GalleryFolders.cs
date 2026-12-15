@@ -244,6 +244,22 @@ public static partial class GalleryFolders
             db.Exec("UPDATE gallery_ext SET stage = 0 WHERE stage = 2 AND thumb IS NULL AND mime LIKE 'image/%'");
             db.Set("gallery_ext.short1", "1");
         }
+        // [feature:gallerynav]
+        // Zeitpunkt, an dem ein Foto in die Galerie kam („Zuletzt hinzugefügt“): eigene Tabelle, die Liste mit ihrem Index bleibt.
+        // Vorhandene Einträge bekommen einmal die Änderungszeit der Datei, neue beim Einlesen den aktuellen Zeitpunkt.
+        db.Exec("CREATE TABLE IF NOT EXISTS gallery_ext_added(source TEXT NOT NULL, path TEXT NOT NULL, added INTEGER NOT NULL, PRIMARY KEY(source, path)) WITHOUT ROWID");
+        if (db.Get("gallery_ext.added1") != "1")
+        {
+            db.Exec("INSERT OR IGNORE INTO gallery_ext_added(source, path, added) SELECT source, path, modified FROM gallery_ext");
+            db.Set("gallery_ext.added1", "1");
+        }
+        db.Exec(@"CREATE TRIGGER IF NOT EXISTS gallery_ext_added_ins AFTER INSERT ON gallery_ext BEGIN
+                INSERT OR IGNORE INTO gallery_ext_added(source, path, added) VALUES(new.source, new.path, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER));
+            END;
+            CREATE TRIGGER IF NOT EXISTS gallery_ext_added_del AFTER DELETE ON gallery_ext BEGIN
+                DELETE FROM gallery_ext_added WHERE source = old.source AND path = old.path;
+            END;");
+        // [/feature:gallerynav]
         // Die Liste aus einem Index mit allen ihren Spalten lesen: in der Tabelle stehen die Vorschaubilder (thumb, big) mitten in
         // der Zeile, description dahinter - ohne Index liest jede Abfrage bei zehntausenden Fotos über alle Bilddaten hinweg
         db.Exec(@"CREATE INDEX IF NOT EXISTS gallery_ext_list ON gallery_ext(source, path, size, modified, mime, taken, camera, lens, focal, aperture,
@@ -295,6 +311,7 @@ public static partial class GalleryFolders
         var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sums + "|" + ok)))[..20].ToLowerInvariant();
         return ("\"" + hash + "\"", ok);
     }
+
 
     /// <summary>Alle eingelesenen Fotos und Videos der Galerie-Ordner, die der Benutzer noch sehen darf.</summary>
     public static List<Entry> List(UserSpace space, ServerConfig config)
@@ -436,6 +453,18 @@ public static partial class GalleryFolders
         if (sc != null) await ApplySidecarAsync(db, driver, source, rel, StoragePath.Join(dir, sc.Name), stamp, ct);
         return true;
     }
+
+    // [feature:gallerynav]
+    /// <summary>Wann die Fotos der Galerie-Ordner hinzukamen: „Kennung/Pfad“ → Zeitpunkt in ms.</summary>
+    public static Dictionary<string, long> AddedTimes(UserDb db)
+    {
+        Ensure(db);
+        var map = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var (k, t) in db.Query("SELECT source, path, added FROM gallery_ext_added", r => (r.GetString(0) + "/" + r.GetString(1), r.GetInt64(2))))
+            map[k] = t;
+        return map;
+    }
+    // [/feature:gallerynav]
 
     /// <summary>
     /// Neu oder geändert: Eintrag mit Name, Größe, Datum (Stufe 0). Geänderte Datei: Vorschaubilder verwerfen. Angaben aus der
@@ -1740,6 +1769,7 @@ public sealed class GalleryScanJob(Spaces spaces, ServerConfig config, ILogger<G
             catch (OperationCanceledException) { return; }
             catch (Exception e) { log.LogWarning(e, "Galerie-Ordner: Durchgang fehlgeschlagen"); }
             finally { Idle(); }
+            PhotoPendingJob.Kick(); // [feature:photodbfirst]
             try { await Kick.WaitAsync(TimeSpan.FromMinutes(1), ct); } catch (OperationCanceledException) { return; }
         }
     }

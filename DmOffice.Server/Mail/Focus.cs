@@ -145,7 +145,7 @@ public static class Focus
         tx.Commit();
     }
 
-    private static void Apply(Microsoft.Data.Sqlite.SqliteConnection conn, HashSet<string> tokens, bool focused, int delta)
+    internal static void Apply(Microsoft.Data.Sqlite.SqliteConnection conn, HashSet<string> tokens, bool focused, int delta)
     {
         var col = focused ? "focused" : "other";
         foreach (var t in tokens)

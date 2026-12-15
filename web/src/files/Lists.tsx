@@ -1,6 +1,7 @@
 // Papierkorb und Uebersicht der eigenen Freigaben - als Hooks: Daten und Aktionen fuer das Menueband,
 // dazu die Liste zum Zeichnen.
 import { rightLabel, rightOf } from '../calendar/ShareDialog'
+import { fmtStamp, fmtIsoDay } from '../shell/hooks'
 import {
   Button, Checkbox, Input, MenuDivider, MenuItem, Spinner, Table, TableBody, TableCell, TableCellLayout, TableHeader, TableHeaderCell, TableRow, Text, Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
@@ -13,6 +14,7 @@ import { Item, KindIcon, ShownName, parentOf } from './common'
 import { Link, copyText, linkStatus, linkUrl } from './Dialogs'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
 import { ColDef, useGridColumns } from '../shell/GridColumns'
+import { TableFrame, rowEvents } from '../shell/Table'
 
 const useStyles = makeStyles({
   trashGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '10px', padding: '8px 12px' },
@@ -26,9 +28,9 @@ const useStyles = makeStyles({
   empty: { color: tokens.colorNeutralForeground3, padding: '12px 4px', display: 'block' },
   bar: { display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 0 8px', flexWrap: 'wrap', color: tokens.colorNeutralForeground3, fontSize: '13px' },
   // Tabellen wie im Explorer (shell/GridColumns), breiter als der Platz: waagerecht scrollen
-  grid: { overflowX: 'auto', fontSize: tokens.fontSizeBase300 },
+  grid: { fontSize: tokens.fontSizeBase300 },
   gridRow: { display: 'grid', alignItems: 'center', columnGap: '8px', minHeight: '34px', padding: '0 8px', minWidth: 'max-content', borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover } },
-  gridHead: { fontWeight: 600, color: tokens.colorNeutralForeground2, backgroundColor: tokens.colorNeutralBackground2, minHeight: '32px', ':hover': { backgroundColor: tokens.colorNeutralBackground2 } },
+  gridHead: { minHeight: '32px', ':hover': { backgroundColor: tokens.colorNeutralBackground2 } },
   cell: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   nameCell: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 },
 })
@@ -108,6 +110,7 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
     menu.open(e, ids)
   }
   const toggle = (id: number) => setSelected(sl => sl.includes(id) ? sl.filter(x => x !== id) : [...sl, id])
+  const nothing = data.items.length === 0 && (data.query ? t('Nichts gefunden für „{q}“.', { q: data.query }) : t('Der Papierkorb ist leer.'))
   const valueOf = (i: TrashItem): string | number => grid.sort?.key === 'place' ? placeOf(i.path) : grid.sort?.key === 'deleted' ? i.deleted : grid.sort?.key === 'size' ? i.size : i.name
   const rows = grid.sort ? [...data.items].sort((a, b) => (grid.sort!.desc ? -1 : 1) * compare(valueOf(a), valueOf(b))) : data.items
   return (
@@ -122,12 +125,12 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
           onKeyDown={e => { if (e.key === 'Escape') onSearch('') }}
           contentAfter={search ? <Button size="small" appearance="transparent" icon={<Dismiss20Regular />} onClick={() => onSearch('')} aria-label={t('Suche löschen')} /> : undefined} />}
       </div>
-      {data.items.length === 0 ? <Text className={s.empty}>{data.query ? t('Nichts gefunden für „{q}“.', { q: data.query }) : t('Der Papierkorb ist leer.')}</Text> : tiles ? (
+      {nothing && tiles ? <Text className={s.empty}>{nothing}</Text> : tiles ? (
         <div className={s.trashGrid}>
           {data.items.map(i => {
             const isSel = selected.includes(i.id)
             return (
-              <div key={i.id} className={mergeClasses(s.trashTile, isSel && s.sel)} aria-selected={isSel} title={`${i.name}\n${placeOf(i.path)} · ${new Date(i.deleted).toLocaleString(locale)} · ${fmtSize(i.size)}`}
+              <div key={i.id} className={mergeClasses(s.trashTile, isSel && s.sel)} aria-selected={isSel} title={`${i.name}\n${placeOf(i.path)} · ${fmtStamp(i.deleted)} · ${fmtSize(i.size)}`}
                 onClick={e => e.ctrlKey || e.metaKey || mobile ? toggle(i.id) : setSelected([i.id])} onContextMenu={ctxOn ? e => openMenu(e, i.id) : undefined}>
                 <span className={s.trashCheck} onClick={e => { e.stopPropagation(); toggle(i.id) }}><Checkbox checked={isSel} aria-label={t('Auswählen')} /></span>
                 <div className={s.trashThumb}><TrashThumb item={i} /></div>
@@ -139,7 +142,7 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
           })}
         </div>
       ) : mobile ? (
-        <Table size="small">
+        <TableFrame inset empty={nothing}><Table size="small">
           <TableHeader>
             <TableRow>
               <TableHeaderCell style={{ width: 36 }}>
@@ -157,7 +160,7 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
                 <TableRow key={i.id} className={mergeClasses(s.row, isSel && s.sel)} aria-selected={isSel} onClick={() => toggle(i.id)} onContextMenu={ctxOn ? e => openMenu(e, i.id) : undefined}>
                   <TableCell onClick={e => { e.stopPropagation(); toggle(i.id) }}><Checkbox checked={isSel} aria-label={t('Auswählen')} /></TableCell>
                   <TableCell><TableCellLayout media={<KindIcon item={i} />}
-                    description={[`${placeOf(i.path)} · ${new Date(i.deleted).toLocaleString(locale)}`,
+                    description={[`${placeOf(i.path)} · ${fmtStamp(i.deleted)}`,
                       i.matches?.length ? t('enthält {names}', { names: i.matches.join(', ') }) : ''].filter(Boolean).join(' · ')}>{i.name}</TableCellLayout></TableCell>
                   <TableCell onClick={e => e.stopPropagation()}>
                     <Button size="small" appearance="subtle" aria-label={t('Wiederherstellen')} onClick={() => trash.restore([i.id])}>↺</Button>
@@ -166,10 +169,10 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
               )
             })}
           </TableBody>
-        </Table>
+        </Table></TableFrame>
       ) : (
-        <div className={s.grid} role="table">
-          <div className={mergeClasses(s.gridRow, s.gridHead)} role="row" style={{ gridTemplateColumns: grid.template }} onContextMenu={grid.openMenu}>
+        <TableFrame inset empty={nothing}><div className={s.grid} role="table">
+          <div className={mergeClasses(s.gridRow, s.gridHead, 'dm-thead')} role="row" style={{ gridTemplateColumns: grid.template }} onContextMenu={grid.openMenu}>
             <Checkbox checked={selected.length === 0 ? false : selected.length === data.items.length ? true : 'mixed'} aria-label={t('Alle auswählen')}
               onChange={() => setSelected(selected.length === data.items.length ? [] : data.items.map(i => i.id))} />
             {grid.cells}
@@ -185,7 +188,7 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
                 {grid.cols.map(c => {
                   switch (c.key) {
                     case 'place': return <span key={c.key} className={mergeClasses(s.cell, s.muted)} title={placeOf(i.path)}>{placeOf(i.path)}</span>
-                    case 'deleted': return <span key={c.key} className={s.cell}>{new Date(i.deleted).toLocaleString(locale)}</span>
+                    case 'deleted': return <span key={c.key} className={s.cell}>{fmtStamp(i.deleted)}</span>
                     case 'size': return <span key={c.key} className={s.cell}>{fmtSize(i.size)}</span>
                     default: return <span key={c.key} className={s.nameCell} title={i.matches?.length ? t('enthält {names}', { names: i.matches.join(', ') }) : i.name}><KindIcon item={i} /><span className={s.cell}><ShownName name={i.name} /></span></span>
                   }
@@ -194,7 +197,7 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
               </div>
             )
           })}
-        </div>
+        </div></TableFrame>
       )}
       {menu.ctx && <ContextMenu at={menu.ctx.at} onClose={menu.close}>
         <MenuItem icon={<ArrowReset20Regular />} onClick={() => trash.restore(menu.ctx!.data)}>{t('Wiederherstellen')}</MenuItem>
@@ -240,7 +243,7 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
   const shareGrid = useGridColumns('files-shared-people', SHARE_COLS, ['name', 'place', 'members'], '', 'minmax(0, 1fr)')
   const linkGrid = useGridColumns('files-shared-links', LINK_COLS, ['name', 'place', 'kind', 'expires', 'uses'], '', 'minmax(80px, 1fr)')
   if (!links.items || !links.people) return <Spinner />
-  if (!links.items.length && !links.people.length) return <Text className={s.empty}>{t('Du hast noch nichts geteilt. Rechtsklick auf eine Datei oder einen Ordner → „Teilen“.')}</Text>
+  const noShares = !links.items.length && !links.people.length && t('Du hast noch nichts geteilt. Rechtsklick auf eine Datei oder einen Ordner → „Teilen“.')
   const revoke = async (l: Link) => {
     if (!await askConfirm('', t('Link widerrufen? Wer ihn hat, kommt dann nicht mehr an die Inhalte.'))) return
     try { await api.del('/api/files/links/' + l.id); links.load() } catch (e) { fail(e) }
@@ -276,11 +279,11 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
   if (!mobile) return (<>
     {links.people.length > 0 && <>
       <Text weight="semibold" block style={{ padding: '4px 0' }}>{t('Mit Benutzern geteilt')}</Text>
-      <div className={s.grid} role="table">
-        <div className={mergeClasses(s.gridRow, s.gridHead)} role="row" style={{ gridTemplateColumns: shareGrid.template }} onContextMenu={shareGrid.openMenu}>{shareGrid.cells}<span /></div>
+      <TableFrame inset><div className={s.grid} role="table">
+        <div className={mergeClasses(s.gridRow, s.gridHead, 'dm-thead')} role="row" style={{ gridTemplateColumns: shareGrid.template }} onContextMenu={shareGrid.openMenu}>{shareGrid.cells}<span /></div>
         {shareGrid.columnMenu}
         {sharesShown.map(p => (
-          <div key={p.id} role="row" className={mergeClasses(s.gridRow, s.row)} style={{ gridTemplateColumns: shareGrid.template }} onClick={() => onManage({ item: p.item } as Link)}>
+          <div key={p.id} role="row" className={mergeClasses(s.gridRow, s.row)} style={{ gridTemplateColumns: shareGrid.template }} {...rowEvents({ open: () => onManage({ item: p.item } as Link), touch: false })}>
             {shareGrid.cols.map(c => {
               switch (c.key) {
                 case 'place': return <span key={c.key} className={mergeClasses(s.cell, s.muted)}>{placeOf(p.item.path)}</span>
@@ -292,22 +295,22 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
             <span />
           </div>
         ))}
-      </div>
+      </div></TableFrame>
     </>}
-    {links.items.length > 0 && <>
+    {(links.items.length > 0 || !!noShares) && <>
       {links.people.length > 0 && <Text weight="semibold" block style={{ padding: '12px 0 4px' }}>{t('Per Link geteilt')}</Text>}
-      <div className={s.grid} role="table">
-        <div className={mergeClasses(s.gridRow, s.gridHead)} role="row" style={{ gridTemplateColumns: linkGrid.template }} onContextMenu={linkGrid.openMenu}>{linkGrid.cells}<span /></div>
+      <TableFrame inset empty={noShares}><div className={s.grid} role="table">
+        <div className={mergeClasses(s.gridRow, s.gridHead, 'dm-thead')} role="row" style={{ gridTemplateColumns: linkGrid.template }} onContextMenu={linkGrid.openMenu}>{linkGrid.cells}<span /></div>
         {linkGrid.columnMenu}
         {linksShown.map(l => {
           const it = l.item
           return (
-            <div key={l.id} role="row" className={mergeClasses(s.gridRow, s.row)} style={{ gridTemplateColumns: linkGrid.template }} onClick={() => it && onManage(l)}>
+            <div key={l.id} role="row" className={mergeClasses(s.gridRow, s.row)} style={{ gridTemplateColumns: linkGrid.template }} {...rowEvents({ open: () => { if (it) onManage(l) }, touch: false })}>
               {linkGrid.cols.map(c => {
                 switch (c.key) {
                   case 'place': return <span key={c.key} className={mergeClasses(s.cell, s.muted)}>{it ? placeOf(it.path) : t('Im Papierkorb – Link ruht')}</span>
                   case 'kind': return <span key={c.key} className={s.cell}>{linkStatus(l.mode)}</span>
-                  case 'expires': return <span key={c.key} className={s.cell} style={{ color: l.expired ? tokens.colorPaletteRedForeground1 : undefined }}>{l.expires ? new Date(l.expires).toLocaleDateString(locale) : '–'}{l.expired ? ' ' + t('(abgelaufen)') : ''}</span>
+                  case 'expires': return <span key={c.key} className={s.cell} style={{ color: l.expired ? tokens.colorPaletteRedForeground1 : undefined }}>{l.expires ? fmtIsoDay(l.expires) : '–'}{l.expired ? ' ' + t('(abgelaufen)') : ''}</span>
                   case 'uses': return <span key={c.key} className={s.cell}>{l.downloads}</span>
                   default: return <span key={c.key} className={s.nameCell}>{it ? <KindIcon item={it} /> : <Delete20Regular />}<span className={s.cell}>{linkName(l)}</span></span>
                 }
@@ -316,13 +319,13 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
             </div>
           )
         })}
-      </div>
+      </div></TableFrame>
     </>}
   </>)
   return (<>
     {links.people.length > 0 && <>
       <Text weight="semibold" block style={{ padding: '4px 0' }}>{t('Mit Benutzern geteilt')}</Text>
-      <Table size="small">
+      <TableFrame inset><Table size="small">
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{t('Ordner')}</TableHeaderCell>
@@ -330,7 +333,7 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
         </TableHeader>
         <TableBody>
           {links.people.map(p => (
-            <TableRow key={p.id} className={s.row} onClick={() => onManage({ item: p.item } as Link)}>
+            <TableRow key={p.id} className={s.row} {...rowEvents({ open: () => onManage({ item: p.item } as Link), touch: true })}>
               <TableCell>
                 <TableCellLayout media={<KindIcon item={p.item} />} description={p.members.map(m => m.displayName).join(', ')}>
                   <a href="#" onClick={e => { e.preventDefault(); e.stopPropagation(); onOpen(p.item.path, true) }}>{p.item.name}</a>
@@ -340,11 +343,11 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
             </TableRow>
           ))}
         </TableBody>
-      </Table>
+      </Table></TableFrame>
     </>}
-    {links.items.length > 0 && <>
+    {(links.items.length > 0 || !!noShares) && <>
     {links.people.length > 0 && <Text weight="semibold" block style={{ padding: '12px 0 4px' }}>{t('Per Link geteilt')}</Text>}
-    <Table size="small">
+    <TableFrame inset empty={noShares}><Table size="small">
       <TableHeader>
         <TableRow>
           <TableHeaderCell>{t('Name')}</TableHeaderCell>
@@ -354,9 +357,9 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
       <TableBody>
         {links.items.map(l => {
           const it = l.item
-          const desc = [linkStatus(l.mode), l.expires ? t('bis {date}', { date: new Date(l.expires).toLocaleDateString(locale) }) : null, l.expired ? t('abgelaufen') : null].filter(Boolean).join(' · ')
+          const desc = [linkStatus(l.mode), l.expires ? t('bis {date}', { date: fmtIsoDay(l.expires) }) : null, l.expired ? t('abgelaufen') : null].filter(Boolean).join(' · ')
           return (
-            <TableRow key={l.id} className={s.row} onClick={() => it && onManage(l)}>
+            <TableRow key={l.id} className={s.row} {...rowEvents({ open: () => { if (it) onManage(l) }, touch: true })}>
               <TableCell>
                 <TableCellLayout media={it ? <KindIcon item={it} /> : <Delete20Regular />}
                   description={desc}>
@@ -368,7 +371,7 @@ export function LinksList({ links, onOpen, onManage, notify, fail }: {
           )
         })}
       </TableBody>
-    </Table>
+    </Table></TableFrame>
     </>}
   </>)
 }

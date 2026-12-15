@@ -2,6 +2,7 @@
 // im Text, Markiertes als Textbaustein speichern, Verwaltung (Dialog und Einstellungsseite). Ohne Platzhalter - die gibt es
 // nur bei den Textbausteinen des Helpdesks; die erscheinen hier mit, wenn der Helpdesk an ist (gekennzeichnet, Platzhalter gefüllt,
 // soweit es ohne Ticket geht; verwalten nur im Helpdesk).
+import { AdminCards, AdminHeading } from '../admin/AdminHeading'
 import {
   Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Divider, Field, Input, MenuItem, Popover,
   PopoverSurface, PopoverTrigger, Portal, Spinner, Text, makeStyles, mergeClasses, tokens,
@@ -360,9 +361,7 @@ export function SnippetManager() {
         </div>
       )}
       <Input contentBefore={<Search20Regular />} placeholder={t('Textbausteine durchsuchen')} value={q} onChange={(_, d) => setQ(d.value)} style={{ maxWidth: 320 }} />
-      {snippets === null ? <Spinner size="tiny" /> : snippets.length === 0
-        ? <Text className={s.muted}>{t('Noch keine Textbausteine. Beim Schreiben einen Text markieren und über „Textbaustein“ im Menüband speichern, oder hier „Neuer Textbaustein“.')}</Text>
-        : <AdminTable id="mail-snippets" cols={cols} rows={rows} rowKey={x => x.id} initialSort={{ col: 'title', desc: false }}
+      {snippets === null ? <Spinner size="tiny" /> : <AdminTable empty={t('Noch keine Textbausteine. Beim Schreiben einen Text markieren und über „Textbaustein“ im Menüband speichern, oder hier „Neuer Textbaustein“.')} id="mail-snippets" cols={cols} rows={rows} rowKey={x => x.id} initialSort={{ col: 'title', desc: false }}
           onRowOpen={x => { setSel(x.id); setEdit(x) }} // [feature:rowdblopen]
           onRowClick={x => setSel(x.id)} active={sel} />}
       {picked && <div className={s.preview} dangerouslySetInnerHTML={{ __html: picked.html }} />}
@@ -388,9 +387,9 @@ export function SnippetManagerDialog({ onClose }: { onClose: () => void }) {
 
 /** Einstellungen → Mail → Textbausteine */
 export function SnippetSettings() {
-  return <>
-    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Eigene Textbausteine zum Einfügen beim Schreiben: im Menüband über „Textbaustein“ oder im Text mit „::“ und Kürzel oder Suchwort.')}</Text>
+  return <AdminCards>
+    <AdminHeading first hint={t('Eigene Textbausteine zum Einfügen beim Schreiben: im Menüband über „Textbaustein“ oder im Text mit „::“ und Kürzel oder Suchwort.')}>{t('Textbausteine')}</AdminHeading>
     <SnippetManager />
-  </>
+  </AdminCards>
 }
 

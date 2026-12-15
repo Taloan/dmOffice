@@ -16,6 +16,8 @@ from collections import OrderedDict
 import numpy as np
 from PIL import Image, ImageOps
 
+from .limits import ImageTooLarge, check_size, open_image
+
 try:
     import rawpy
 except ImportError:  # pragma: no cover
@@ -140,6 +142,7 @@ def _decode(data: bytes, *, half: bool = False) -> np.ndarray:
     """
     try:
         with rawpy.imread(io.BytesIO(data)) as r:
+            check_size(r.sizes.width, r.sizes.height)  # vor dem Entwickeln
             half16 = r.postprocess(**_params(True))
         cam = embedded_jpeg(data)
         if cam is not None:
@@ -151,6 +154,8 @@ def _decode(data: bytes, *, half: bool = False) -> np.ndarray:
         with rawpy.imread(io.BytesIO(data)) as r:
             full16 = r.postprocess(**_params(False))
         return _apply_lut(full16, lut)
+    except ImageTooLarge:
+        raise
     except Exception as e:
         raise ValueError(f"RAW nicht lesbar: {e}") from e
 
@@ -161,7 +166,7 @@ def embedded_jpeg(data: bytes) -> Image.Image | None:
         with rawpy.imread(io.BytesIO(data)) as r:
             th = r.extract_thumb()
         if th.format == rawpy.ThumbFormat.JPEG:
-            return Image.open(io.BytesIO(th.data))
+            return open_image(th.data)  # übergroße Vorschau → None
     except Exception:
         pass
     return None

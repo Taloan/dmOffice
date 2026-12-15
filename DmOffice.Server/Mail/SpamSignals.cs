@@ -32,11 +32,20 @@ public static partial class SpamSignals
         /// <summary>Stärkste feste Wirkung der zutreffenden Regeln: junk, uncertain oder null.</summary>
         /// <summary>Über einen Alias-Dienst (SimpleLogin …) weitergeleitet: eigentlicher Absender - nur zum Einordnen, nicht bestätigt.</summary>
         public Forwarders.Info? Forwarded { get; init; }
+        // [feature:phish23]
+        /// <summary>Viele leere Absätze, dahinter weiterer Inhalt (Tarntext gegen Spamfilter, PhishCheck.FillerStart).</summary>
+        public bool HiddenFiller { get; init; }
+        // [/feature:phish23]
         public SpamRule? StrongestRule => Rules.FirstOrDefault(x => x.Action == "junk") ?? Rules.FirstOrDefault(x => x.Action == "uncertain");
     }
 
     /// <param name="rules">Erkennungsregeln; null: die eingeschalteten (SpamRules.Active)</param>
-    public static Result Of(MimeMessage m, IEnumerable<string>? ownHosts = null, IReadOnlyList<SpamRule>? rules = null)
+    // [feature:phish23]
+    /// <param name="phish23">Prüfung auf versteckten Fülltext; null: nach <see cref="Features.Phish23"/></param>
+    public static Result Of(MimeMessage m, IEnumerable<string>? ownHosts = null, IReadOnlyList<SpamRule>? rules = null, bool? phish23 = null)
+    // [feature:phish23:else]
+    // public static Result Of(MimeMessage m, IEnumerable<string>? ownHosts = null, IReadOnlyList<SpamRule>? rules = null)
+    // [/feature:phish23]
     {
         var from = m.From.Mailboxes.FirstOrDefault();
         var fromHost = PhishCheck.Ascii(PhishCheck.DomainOf(from?.Address ?? ""));
@@ -50,7 +59,12 @@ public static partial class SpamSignals
         var fwd = verified != null && Forwarders.ServiceOf(verified) != null ? Forwarders.Decode(from?.Address, name) : null;
         return new Result(auth.Dmarc, auth.Dmarc == "fail" && auth.Arc != "pass", auth.DkimDomains, verified, brand,
             Obfuscated(name), RandomIdRx().IsMatch(m.Subject ?? ""), m.Headers.Contains(HeaderId.ListUnsubscribe))
-        { Rules = SpamRules.Hits(m, rules), Forwarded = fwd, FreemailOrg = fwd == null && FreemailOrgName(name, fromReg), ServerSpam = SpamHeaders.SaysSpam(m) };
+        {
+            Rules = SpamRules.Hits(m, rules), Forwarded = fwd, FreemailOrg = fwd == null && FreemailOrgName(name, fromReg), ServerSpam = SpamHeaders.SaysSpam(m),
+            // [feature:phish23]
+            HiddenFiller = (phish23 ?? Features.On(Features.Phish23)) && PhishCheck.HasFiller(m),
+            // [/feature:phish23]
+        };
     }
 
     /// <summary>Merkmale für den lernenden Filter.</summary>
@@ -65,6 +79,7 @@ public static partial class SpamSignals
         if (r.RandomId) yield return "sig:random-id";
         if (r.List) yield return "sig:list";
         if (r.SharedReports > 0) yield return "sig:shared-junk";
+        if (r.HiddenFiller) yield return "sig:hidden-filler"; // [feature:phish23]
         foreach (var x in r.Rules) yield return "sig:rule:" + x.Id;
     }
 

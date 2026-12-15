@@ -565,6 +565,13 @@ def _decode_gray(data: bytes) -> np.ndarray:
     if rawio.is_raw(data):
         rgb = rawio.decode(data, half=True)
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    from .limits import ImageTooLarge, open_image
+    try:
+        open_image(data)  # Pixelgrenze aus dem Dateikopf, bevor OpenCV dekodiert
+    except ImageTooLarge:
+        raise
+    except Exception:
+        pass  # Format kennt nur OpenCV → dessen eigene Grenze
     arr = np.frombuffer(data, np.uint8)
     g = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION)
     if g is None:

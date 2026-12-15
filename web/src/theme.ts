@@ -1,13 +1,15 @@
 import { BrandVariants, createDarkTheme, createLightTheme, Theme } from '@fluentui/react-components'
 import { useEffect, useState } from 'react'
 
+const VIOLET = '#7B1DD3'
+let signature = VIOLET
 /** Die Signaturfarbe von dmOffice (Lava war als Vorgabe zu grell). */
-export const SIGNATURE = '#7B1DD3'
+export const SIGNATURE = signature
 export const LAVA = '#E2412B'
 
 /** Akzentfarben zur Wahl: Signatur vorne, dann die anderen Kandidaten, dazu die klassischen. */
 export const accents = [
-  { name: 'Violett', color: SIGNATURE }, { name: 'Lava', color: LAVA }, { name: 'Petrol', color: '#0B8A96' },
+  { name: 'Violett', color: VIOLET }, { name: 'Lava', color: LAVA }, { name: 'Petrol', color: '#0B8A96' },
   { name: 'Safran', color: '#E08A00' }, { name: 'Jade', color: '#0F9D6E' }, { name: 'Himbeere', color: '#D1245E' },
   { name: 'Mint', color: '#13B8A2' }, { name: 'Blau', color: '#0F6CBD' }, { name: 'Grau', color: '#5B5B5B' },
   { name: 'Fuchsia', color: '#D6007E' },

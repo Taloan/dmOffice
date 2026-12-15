@@ -105,7 +105,8 @@ public static class MailApi
                 {
                     var s = sync.StateOf(space.User.Id, a.Id);
                     var inbox = MailStore.Folders(space.Db, a.Id).FirstOrDefault(f => f.Special == "inbox");
-                    return new { s.Running, s.Phase, s.LastFull, s.LastQuick, s.Error, s.PendingBodies, unread = inbox?.Unread ?? 0,
+                    var unread = inbox?.Unread ?? 0;
+                    return new { s.Running, s.Phase, s.LastFull, s.LastQuick, s.Error, s.PendingBodies, unread,
                         // [feature:mailpush]
                         // Meldet der Mailserver Neues gerade selbst (IDLE)?
                         push = sync.PushLive?.Invoke(space.User.Id, a.Id) == true,
@@ -124,11 +125,13 @@ public static class MailApi
 
         api.MapGet("/{acc}/folders", (string acc, HttpContext http) =>
         {
-            var db = http.Space().Db;
+            var space = http.Space();
+            var db = space.Db;
+            var helpdeskFolders = new HashSet<string>();
             // Gesamtzahl wie die Liste: bei abgeglichenen Ordnern der lokale Bestand. Die Zahl vom letzten
             // Abgleich blieb sonst nach Verschieben/Loeschen stehen ("1" an einem leeren Ordner).
             var local = MailStore.LocalCounts(db, acc);
-            var list = MailStore.Folders(db, acc).Select(f => new { f.Path, f.Name, f.Delimiter, f.Special, f.Selectable, f.Unread,
+            var list = MailStore.Folders(db, acc).Select(f => new { f.Path, f.Name, f.Delimiter, f.Special, f.Selectable, Unread = f.Special == "inbox" && helpdeskFolders.Contains(f.Path) ? 0 : f.Unread,
                 Total = f.Synced != null ? local.GetValueOrDefault(f.Path) : f.Total, f.Synced }).ToList();
             if (list.Count == 0) return list;
             // "Markiert": alle gekennzeichneten Mails aus allen Ordnern
@@ -154,6 +157,14 @@ public static class MailApi
             // Catchall-Aliase bei „Auch im Posteingang“: Ansicht über mail_alias_hit, die Mails liegen im Posteingang
             if (CatchallAliases.View(space.Db, folder) is { } view)
             {
+                // [feature:mailthreads]
+                if (threads == true && Features.On(Features.MailThreads) && sort is null or "" or "newest" or "oldest"
+                    && view.Accounts?.SingleOrDefault() is { } viewAccount && !space.Settings.OffMailAccountIds().Contains(viewAccount))
+                {
+                    var (count, aliasItems) = MailStore.Threads(space.Db, viewAccount, folder, p, n, filter is "focused" or "other" ? null : filter, sort);
+                    return Results.Ok(new { total = count, page = p, size = n, items = CatchallAliases.Tag(space.Db, aliasItems) });
+                }
+                // [/feature:mailthreads]
                 var (ct, _, ci) = MailStore.Query(space.Db, view, p, n, filter, sort, space.Settings.OffMailAccountIds());
                 return Results.Ok(new { total = ct, page = p, size = n, items = CatchallAliases.Tag(space.Db, ci) });
             }
@@ -183,6 +194,10 @@ public static class MailApi
             if (!Features.On(Features.MailThreads)) return Results.NotFound();
             var space = http.Space();
             space.Account(acc);
+            // [feature:catchalldomains]
+            if (folder?.StartsWith(CatchallAliases.ViewPrefix, StringComparison.Ordinal) == true
+                && CatchallAliases.View(space.Db, folder)?.Accounts?.Contains(acc) != true) return Results.NotFound();
+            // [/feature:catchalldomains]
             return Results.Ok(CatchallAliases.Tag(space.Db, MailStore.Conversation(space.Db, acc, key, folder)));
         });
         // [/feature:mailthreads]
@@ -269,8 +284,11 @@ public static class MailApi
             if (Features.On(Features.PhishTrust)) phish = PhishDismissed.Apply(space.Db, MailVirus.KeyOf(message, acc, folder, uid), phish);
             // [/feature:phishtrust]
             var aliases = CatchallAliases.Load(space.Db);
-            var alias = CatchallAliases.ActiveFor(aliases, acc) ? CatchallAliases.Of(aliases, message, acc) : null;
-            var detail = Detail(acc, folder, uid, message, images == true, row with { Seen = row.Seen || markSeen == true }, trusted && !junk, junk)
+            var alias = CatchallAliases.ActiveFor(aliases, acc) ? CatchallAliases.Of(aliases, message, acc, account.Email) : null;
+            if (alias != null && message.MessageId is { } mid)
+                CatchallAliases.Hit(space.Db, aliases, alias, mid, message.From.Mailboxes.FirstOrDefault()?.Address,
+                    message.From.Mailboxes.FirstOrDefault()?.Name, message.Date, account.Email);
+            var detail = Detail(acc, folder, uid, message, images == true, row with { Seen = row.Seen || markSeen == true }, trusted && !junk, junk, db: space.Db)
                 with { Phish = phish, Alias = alias, AliasReply = alias != null && CatchallAliases.CanSendAs(space.Db, account, alias),
                     AliasState = alias != null ? CatchallAliases.StateOf(space.Db, alias) : null };
             // [feature:catchalldomains]
@@ -310,11 +328,13 @@ public static class MailApi
         api.MapPost("/{acc}/part/office", async (string acc, PartBody body, HttpContext http, ImapPool pool, CancellationToken ct) =>
         {
             var space = http.Space();
-            if (DmOffice.Dav.FileStore.FilesOff(space.Db)) return Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403);
             if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
             var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             var parts = MailCompose.Parts(message);
             if (body.Index < 0 || body.Index >= parts.Count) return Results.NotFound();
+            // Wie Ansehen und Speichern: Anhänge einer Mail mit Schadsoftware bleiben gesperrt
+            if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
+                return Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – ihre Anhänge sind gesperrt." }, statusCode: 403);
             var part = parts[body.Index];
             var name = string.Concat((part.FileName ?? part.ContentType.Name ?? $"anhang-{body.Index}").Split(Path.GetInvalidFileNameChars())).Trim();
             if (name.Length == 0) name = $"anhang-{body.Index}";
@@ -326,7 +346,6 @@ public static class MailApi
         {
             var space = http.Space();
             if (!Features.On(Features.AttachSave)) return Results.NotFound();
-            if (DmOffice.Dav.FileStore.FilesOff(space.Db)) return Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403);
             if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
             var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
@@ -341,6 +360,38 @@ public static class MailApi
             var path = await DmOffice.Dav.FileStore.PutNewAsync(space.Db, DmOffice.Dav.FileStore.Normalize((dir.Length > 0 ? dir + "/" : "") + name), data, part.ContentType.MimeType, ct);
             return Results.Ok(new { path, dir });
         });
+
+        // [feature:attpreview]
+        // Anhang-Vorschau: Textschicht einer PDF zum Markieren, und bei Seiten ohne Text der Text in einem aufgezogenen Rahmen
+        api.MapGet("/{acc}/part/text", async (string acc, string folder, uint uid, int index, HttpContext http, ImapPool pool, CancellationToken ct) =>
+        {
+            if (!Features.On(Features.AttPreview)) return Results.NotFound();
+            var space = http.Space();
+            if (Junk(space, acc, folder, uid)) return JunkLocked(); // [feature:junklock]
+            var (pdf, error) = await PreviewPdf(space, acc, folder, uid, index, pool, ct);
+            if (pdf == null) return error!;
+            await PreviewGate.WaitAsync(ct);
+            try
+            {
+                var pages = await Task.Run(() => DmOffice.Dms.DmsRegion.Layer(pdf, 100, ct), ct);
+                http.Response.Headers.CacheControl = "private, max-age=600";
+                return Results.Ok(new { pages, ocr = DmOffice.Search.Ocr.Available });
+            }
+            finally { PreviewGate.Release(); }
+        });
+        api.MapPost("/{acc}/part/region", async (string acc, PartRegionBody body, HttpContext http, ImapPool pool, CancellationToken ct) =>
+        {
+            if (!Features.On(Features.AttPreview)) return Results.NotFound();
+            var space = http.Space();
+            if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
+            var (pdf, error) = await PreviewPdf(space, acc, body.Folder, body.Uid, body.Index, pool, ct);
+            if (pdf == null) return error!;
+            var area = new DmOffice.Dms.DmsRegion.Area(body.Page, body.X0, body.Y0, body.X1, body.Y1);
+            await PreviewGate.WaitAsync(ct);
+            try { return Results.Ok(await Task.Run(() => DmOffice.Dms.DmsRegion.TextIn(pdf, area, DmOffice.Dms.DmsHost.Current!, ct), ct)); }
+            finally { PreviewGate.Release(); }
+        });
+        // [/feature:attpreview]
 
         // Warum hat der Spamfilter so eingestuft? Die stärksten Merkmale je Richtung, Treffer der Spamlisten, wie viel gelernt ist
         api.MapGet("/{acc}/spam-why", async (string acc, string folder, uint uid, HttpContext http, ImapPool pool, CancellationToken ct) =>
@@ -361,10 +412,11 @@ public static class MailApi
                     dmarc = sig.Dmarc, dkim = sig.DkimDomains, known = known ? knownRule : null, list = sig.List,
                     obfuscated = sig.Obfuscated, randomId = sig.RandomId, forwarded = sig.Forwarded?.Service, freemailOrg = sig.FreemailOrg, notToMe = sig.NotToMe,
                     server = SpamHeaders.Tokens(message).ToList(),
+                    hiddenFiller = sig.HiddenFiller, // [feature:phish23]
                 },
                 score = Math.Round(score, 2), junk, good, nspam, nham,
                 final = final is double f ? Math.Round(f, 2) : (double?)null, rule, verified = sig.VerifiedDomain,
-                alias = rule is "alias-blocked" or "alias-unknown" ? CatchallAliases.Of(CatchallAliases.Load(space.Db), message, acc) : null, shared = sig.SharedReports, custom = sig.StrongestRule?.Name, rules = sig.Rules.Select(x => new { id = x.Id, name = x.Name }),
+                alias = rule is "alias-blocked" or "alias-unknown" ? CatchallAliases.Of(CatchallAliases.Load(space.Db), message, acc, account.Email) : null, shared = sig.SharedReports, custom = sig.StrongestRule?.Name, rules = sig.Rules.Select(x => new { id = x.Id, name = x.Name }),
                 lists = lists.Select(id => new { id, name = Blocklists.All.FirstOrDefault(l => l.Id == id)?.Name ?? id }),
             });
         });
@@ -384,7 +436,6 @@ public static class MailApi
         {
             var space = http.Space();
             if (!Features.On(Features.AttachSave)) return Results.NotFound();
-            if (DmOffice.Dav.FileStore.FilesOff(space.Db)) return Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403);
             if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
             var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
@@ -1191,6 +1242,27 @@ public static class MailApi
     public record PartBody(string Folder, uint Uid, int Index);
     public record PartSaveBody(string Folder, uint Uid, int Index, string? Dir);
     public record SourceSaveBody(string Folder, uint Uid, string? Dir);
+    // [feature:attpreview]
+    public record PartRegionBody(string Folder, uint Uid, int Index, int Page, double X0, double Y0, double X1, double Y1);
+
+    /// <summary>Größer wird für Textschicht und Texterkennung nicht gelesen.</summary>
+    private const int PreviewMaxBytes = 50 * 1024 * 1024;
+    private static readonly SemaphoreSlim PreviewGate = new(2);
+
+    /// <summary>Anhang als PDF, mit denselben Sperren wie beim Herunterladen (Schadsoftware).</summary>
+    private static async Task<(byte[]? Pdf, IResult? Error)> PreviewPdf(UserSpace space, string acc, string folder, uint uid, int index, ImapPool pool, CancellationToken ct)
+    {
+        var message = await Load(space, space.Account(acc), folder, uid, pool, ct);
+        var parts = MailCompose.Parts(message);
+        if (index < 0 || index >= parts.Count) return (null, Results.NotFound());
+        if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, folder, uid)) is { } virus)
+            return (null, Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – ihre Anhänge sind gesperrt." }, statusCode: 403));
+        var data = MailCompose.Decode(parts[index]);
+        if (data.Length > PreviewMaxBytes || !DmOffice.Dav.PdfPages.IsPdf(data))
+            return (null, Results.Json(new { error = "Keine PDF oder zu groß für die Vorschau." }, statusCode: 415));
+        return (data, null);
+    }
+    // [/feature:attpreview]
 
     /// <summary>Art zum Ansehen in dmOffice (Positivliste), aus dem MIME-Typ oder - bei „application/octet-stream“ - der Endung; sonst null.</summary>
     internal static string? ViewableMime(string mime, string name)
@@ -1532,7 +1604,6 @@ public static class MailApi
                 continue;
             }
             var path = Dav.FileStore.Normalize(raw);
-            if (space.User.FilesOff && !Dav.FileStore.InRoot(path, space.Settings.Notizi.Root)) throw new ArgumentException("Die Dateiablage ist abgeschaltet.");
             var entry = Dav.FileStore.Get(space.Db, path);
             if (entry == null || entry.IsDir) throw new ArgumentException($"Datei nicht gefunden: {raw}");
             fromFiles += entry.Size;
@@ -1548,7 +1619,7 @@ public static class MailApi
     /// <summary>Hoechstens so viel aus der Dateiablage je Mail (die meisten Anbieter nehmen nicht mehr an).</summary>
     private const long MaxFilesAttached = 40L * 1024 * 1024;
 
-    private static MessageDto Detail(string acc, string folder, uint uid, MimeMessage m, bool images, MailRow row, bool trusted = false, bool junk = false)
+    private static MessageDto Detail(string acc, string folder, uint uid, MimeMessage m, bool images, MailRow row, bool trusted = false, bool junk = false, UserDb? db = null)
     {
         var parts = MailCompose.Parts(m);
         string PartUrl(int i) => $"/api/mail/{Uri.EscapeDataString(acc)}/part?folder={Uri.EscapeDataString(folder)}&uid={uid}&index={i}";
@@ -1572,6 +1643,7 @@ public static class MailApi
                 p.FileName ?? p.ContentType.Name ?? (p.ContentType.MimeType == "message/rfc822" ? "Nachricht.eml" : $"Teil {i + 1}"),
                 p.ContentType.MimeType, Size(p), cids.Contains(i)))
             .Where(a => !a.Inline && a.Mime != "application/pgp-signature")
+            .Where(a => db == null || !Features.On(Features.Pgp) || !OpenPgpMail.HiddenKey(db, m, parts[a.Index], junk))
             .ToList();
 
         return new MessageDto(acc, uid, folder, m.Subject ?? "", Addrs(m.From).FirstOrDefault(), Addrs(m.To), Addrs(m.Cc),

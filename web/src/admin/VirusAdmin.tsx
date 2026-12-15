@@ -1,12 +1,13 @@
 import { Button, Field, Input, MessageBar, MessageBarBody, Switch, Text, tokens } from '@fluentui/react-components'
+import { fmtStamp } from '../shell/hooks'
 import { PlugConnected20Regular } from '@fluentui/react-icons' // [feature:adminclean]
 import { RibbonActions, RibbonButton } from '../shell/Ribbon' // [feature:adminclean]
 import { useAdminPart } from './AdminPage' // [feature:adminclean]
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
-import { locale, t } from '../i18n'
-import { AdminHeading } from './AdminHeading'
+import { t } from '../i18n'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { useAdminSave } from './draft' // [feature:savemode]
 import { askConfirm } from '../shell/context' // [feature:savemode]
 
@@ -59,26 +60,26 @@ export function VirusAdmin() {
     try { setTest(await api.post<TestResult>('/api/admin/virus/test', { host: draft.host, port: draft.port })) } catch (e) { fail(e) } finally { setTesting(false) }
   }
   const muted = { color: tokens.colorNeutralForeground3 }
+  // [feature:journal]
+  const intro = t('dmOffice prüft Hochgeladenes (Dateien, Chat, Tagebuch, Notizen) und neue Mails mit Anhang mit ClamAV. Funde werden nicht gespeichert; bei Mails sperrt dmOffice die Anhänge und zeigt einen Warnhinweis.')
+  // [feature:journal:else]
+  // const intro = t('dmOffice prüft Hochgeladenes (Dateien, Chat, Notizen) und neue Mails mit Anhang mit ClamAV. Funde werden nicht gespeichert; bei Mails sperrt dmOffice die Anhänge und zeigt einen Warnhinweis.')
+  // [/feature:journal]
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 680 }}>
-      <AdminHeading first>{t('Virenprüfung')}</AdminHeading>
-      {/* [feature:journal] */}
-      <Text>{t('dmOffice prüft Hochgeladenes (Dateien, Chat, Tagebuch, Notizen) und neue Mails mit Anhang mit ClamAV. Funde werden nicht gespeichert; bei Mails sperrt dmOffice die Anhänge und zeigt einen Warnhinweis.')}</Text>
-      {/* [feature:journal:else] */}
-      {/* <Text>{t('dmOffice prüft Hochgeladenes (Dateien, Chat, Notizen) und neue Mails mit Anhang mit ClamAV. Funde werden nicht gespeichert; bei Mails sperrt dmOffice die Anhänge und zeigt einen Warnhinweis.')}</Text> */}
-      {/* [/feature:journal] */}
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 680 }}>
+      <AdminHeading first hint={intro}>{t('Virenprüfung')}</AdminHeading>
       <Text size={200} style={muted}>{t('ClamAV läuft als eigener Container (Image clamav/clamav, Port 3310). Dateien über der Grenze werden nicht geprüft.')}</Text>
       <Switch checked={draft.clamAv} label={t('Virenprüfung einschalten')} onChange={(_, d) => set({ clamAv: d.checked })} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <Field label={t('Rechner')} style={{ flex: 1, minWidth: 200 }}><Input value={draft.host} placeholder="clamav" onChange={(_, d) => set({ host: d.value })} /></Field>
-        <Field label={t('Port')} style={{ width: 110 }}><Input type="number" value={String(draft.port)} onChange={(_, d) => set({ port: Number(d.value) || 3310 })} /></Field>
-        <Field label={t('Grenze (MB)')} style={{ width: 120 }}><Input type="number" value={String(draft.maxMb)} onChange={(_, d) => set({ maxMb: Number(d.value) || 100 })} /></Field>
+        <Field label={t('Port')} style={{ width: 110 }}><Input type="number" style={{ width: '100%', minWidth: 0 }} value={String(draft.port)} onChange={(_, d) => set({ port: Number(d.value) || 3310 })} /></Field>
+        <Field label={t('Grenze (MB)')} style={{ width: 120 }}><Input type="number" style={{ width: '100%', minWidth: 0 }} value={String(draft.maxMb)} onChange={(_, d) => set({ maxMb: Number(d.value) || 100 })} /></Field>
       </div>
       <Switch checked={draft.required} label={t('Ohne erreichbaren Scanner nichts annehmen')} onChange={(_, d) => set({ required: d.checked })} />
       <Text size={200} style={muted}>{t('Ist die Einstellung deaktiviert und der Scanner nicht erreichbar, speichert dmOffice die Datei trotzdem und vermerkt das im Protokoll.')}</Text>
       {/* [feature:adminclean] */}
       {tabbed && <RibbonActions>
-        <RibbonButton icon={<PlugConnected20Regular />} disabled={testing || !draft.host.trim()} label={testing ? t('Prüft …') : t('Verbindung testen')} onClick={runTest} />
+        <RibbonButton primary icon={<PlugConnected20Regular />} disabled={testing || !draft.host.trim()} label={testing ? t('Prüft …') : t('Verbindung testen')} onClick={runTest} />
       </RibbonActions>}
       {/* [/feature:adminclean] */}
       {!tabbed && <div style={{ display: 'flex', gap: 8 }}>
@@ -91,7 +92,7 @@ export function VirusAdmin() {
 
       <AdminHeading>{t('Letzte Funde')}</AdminHeading>
       {st.findings.length === 0 ? <Text style={muted}>{t('Keine.')}</Text> : st.findings.slice(0, 30).map((f, i) =>
-        <Text key={i} size={200}>{new Date(f.at).toLocaleString(locale)} · {f.virus} · {f.where}</Text>)}
-    </div>
+        <Text key={i} size={200}>{fmtStamp(f.at)} · {f.virus} · {f.where}</Text>)}
+    </AdminCards>
   )
 }

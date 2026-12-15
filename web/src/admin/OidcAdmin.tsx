@@ -8,12 +8,13 @@ import { api } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { copyText } from '../shell/browser'
-import { AdminHeading } from './AdminHeading'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { useAdminSave } from './draft' // [feature:savemode]
 import { askConfirm } from '../shell/context' // [feature:savemode]
 // [feature:adminclean]
 // Kennung adminclean: ein/aus immer als Schalter
 import { Switch as Checkbox } from '@fluentui/react-components'
+import { LinkedText } from '../shell/LinkedText'
 // [feature:adminclean:else]
 // import { Checkbox } from '@fluentui/react-components'
 // [/feature:adminclean]
@@ -70,7 +71,7 @@ export function OidcAdmin() {
     setTest('busy')
     try { setTest(await api.post('/api/admin/oidc/test', v)) } catch (e) { setTest(null); fail(e) }
   }
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 640 }}>
+  return <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 640 }}>
     <AdminHeading first>{t('Anmeldung über Identitätsanbieter (SSO)')}</AdminHeading>
     <Text>{t('Benutzer können sich im Browser zusätzlich über einen Identitätsanbieter mit OpenID Connect anmelden. Gekoppelte Apps und App-Passwörter sind davon nicht betroffen.')}</Text>
     <Checkbox checked={v.enabled} onChange={(_, d) => setV({ ...v, enabled: !!d.checked })} label={t('Anmeldung über den Anbieter anbieten')} />
@@ -91,7 +92,7 @@ export function OidcAdmin() {
     </Field>
     <Checkbox checked={v.autoCreate} onChange={(_, d) => setV({ ...v, autoCreate: !!d.checked })}
       label={t('Neue Konten beim ersten Anmelden anlegen')} />
-    <Text size={200} style={muted}>{t('Ist die Einstellung deaktiviert, können sich über den Anbieter nur Benutzer anmelden, deren Konto verknüpft ist. Benutzer können ihr Konto unter Einstellungen › Sicherheit selbst verknüpfen. Administratoren können unter Benutzer in der Spalte OIDC einen Einladungslink erstellen oder eine E-Mail-Adresse vormerken. Ist die Einstellung aktiviert, erhält jeder mit einem Konto beim Anbieter bei der ersten Anmeldung ein dmOffice-Konto ohne Administratorrechte.')}</Text>
+    <Text size={200} style={muted}><LinkedText text={t('Ist die Einstellung deaktiviert, können sich über den Anbieter nur Benutzer anmelden, deren Konto verknüpft ist. Benutzer können ihr Konto in ihren Einstellungen selbst verknüpfen. Administratoren können für einzelne [Benutzer] einen Einladungslink erstellen oder eine E-Mail-Adresse vormerken. Ist die Einstellung aktiviert, erhält jeder mit einem Konto beim Anbieter bei der ersten Anmeldung ein dmOffice-Konto ohne Administratorrechte.')} href="#/admin/users" /></Text>
     <Field label={t('Nur Mitglieder dieser Gruppe')} hint={t('Name der Gruppe beim Anbieter (Claim „groups“). Gilt bei jeder Anmeldung über OIDC: Wer beim Anbieter aus der Gruppe entfernt wird, kann sich nicht mehr über OIDC anmelden. Bereits angemeldete Sitzungen und App-Passwörter bleiben bestehen.')}>
       <Input value={v.group} onChange={(_, d) => setV({ ...v, group: d.value })} />
     </Field>
@@ -109,12 +110,12 @@ export function OidcAdmin() {
     </MessageBarBody></MessageBar>}
     {/* [feature:adminclean] */}
     {tabbed && <RibbonActions>
-      <RibbonButton icon={<PlugConnected20Regular />} disabled={!v.issuer.trim() || test === 'busy'} label={test === 'busy' ? t('Prüfe …') : t('Verbindung prüfen')} onClick={check} />
+      <RibbonButton primary icon={<PlugConnected20Regular />} disabled={!v.issuer.trim() || test === 'busy'} label={test === 'busy' ? t('Prüfe …') : t('Verbindung prüfen')} onClick={check} />
     </RibbonActions>}
     {/* [/feature:adminclean] */}
     {!tabbed && <div style={{ display: 'flex', gap: 8 }}>
       {!drafting && <Button appearance="primary" onClick={save}>{t('Speichern')}</Button>}
       <Button disabled={!v.issuer.trim() || test === 'busy'} icon={test === 'busy' ? <Spinner size="tiny" /> : undefined} onClick={check}>{t('Verbindung prüfen')}</Button>
     </div>}
-  </div>
+  </AdminCards>
 }

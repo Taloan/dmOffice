@@ -38,8 +38,13 @@ Die Symbole sind die Fluent UI System Icons, von Microsoft unter der MIT-Lizenz 
 | js-tokens | 4.0.0 | MIT | https://github.com/lydell/js-tokens |
 | keyborg (2 Pakete) | 2.14.1 … | MIT | https://github.com/microsoft/keyborg |
 | leaflet | 1.9.4 | BSD-2-Clause | https://github.com/Leaflet/Leaflet |
+| libsodium-wrappers-sumo (2 Pakete) | 0.8.4 | ISC | https://github.com/jedisct1/libsodium.js |
 | locate-path | 5.0.0 | MIT | https://github.com/sindresorhus/locate-path |
 | loose-envify | 1.4.0 | MIT | https://github.com/zertosh/loose-envify |
+| @noble/ciphers | 2.4.0 | MIT | https://github.com/paulmillr/noble-ciphers |
+| @noble/curves | 2.4.0 | MIT | https://github.com/paulmillr/noble-curves |
+| @noble/hashes | 2.4.0 | MIT | https://github.com/paulmillr/noble-hashes |
+| @noble/post-quantum | 0.7.1 | MIT | https://github.com/paulmillr/noble-post-quantum |
 | p-limit | 2.3.0 | MIT | https://github.com/sindresorhus/p-limit |
 | p-locate | 4.1.0 | MIT | https://github.com/sindresorhus/p-locate |
 | p-try | 2.2.0 | MIT | https://github.com/sindresorhus/p-try |
@@ -80,6 +85,7 @@ Die Symbole sind die Fluent UI System Icons, von Microsoft unter der MIT-Lizenz 
 | HtmlSanitizer | 11.0.26 | MIT | https://github.com/mganss/HtmlSanitizer |
 | Ical.Net | 5.2.4 | MIT | https://github.com/ical-org/ical.net |
 | Konscious.Security.Cryptography.Argon2 (2 Pakete) | 1.3.1 … | MIT | https://github.com/kmaragon/Konscious.Security.Cryptography |
+| libsodium | 1.0.22 | ISC | https://github.com/jedisct1/libsodium |
 | MailKit | 5.0.0 | MIT | https://github.com/jstedfast/MailKit |
 | MetadataExtractor | 2.8.1 | Apache-2.0 | https://github.com/drewnoakes/metadata-extractor-dotnet |
 | Microsoft.Data.Sqlite.Core (3 Pakete) | 11.0.0 … | MIT | https://github.com/dotnet/dotnet |
@@ -159,11 +165,10 @@ Neben Open-Source-Bibliotheken enthält die App die Google-Play-Dienste, Firebas
 | com.google.guava (3 Pakete) | 33.3.1-android … | Apache-2.0 | https://github.com/google/guava |
 | com.squareup.okio (2 Pakete) | 3.6.0 | Apache-2.0 | https://github.com/square/okio/ |
 | common | 18.11.0 | ML Kit Terms of Service | https://developers.google.com/ml-kit/terms |
-| Cryptomator Crypto Library | 2.4.0 | AGPL-3.0-only AND MIT | https://github.com/cryptomator/cryptolib |
-| error-prone annotations | 2.48.0 | Apache-2.0 | https://errorprone.info |
+| error-prone annotations | 2.28.0 | Apache-2.0 | https://errorprone.info |
 | FindBugs-jsr305 | 3.0.2 | Apache-2.0 | http://findbugs.sourceforge.net/ |
 | Glance AppWidget External Protobuf | 1.1.1 | BSD-3-Clause | https://developer.android.com/jetpack/androidx/releases/glance#1.1.1 |
-| Gson | 2.14.0 | Apache-2.0 | https://github.com/google/gson |
+| Gson | 2.8.9 | Apache-2.0 | https://github.com/google/gson |
 | Health Connect Client External Protobuf | 1.1.0 | BSD-3-Clause | https://developer.android.com/jetpack/androidx/releases/health-connect#1.1.0 |
 | J2ObjC Annotations | 3.0.0 | Apache-2.0 | https://github.com/google/j2objc/ |
 | javax.inject | 1 | Apache-2.0 | http://code.google.com/p/atinject/ |
@@ -176,8 +181,6 @@ Neben Open-Source-Bibliotheken enthält die App die Google-Play-Dienste, Firebas
 | osmdroid-android | 6.1.20 | Apache-2.0 | https://github.com/osmdroid/osmdroid |
 | play-services-mlkit-document-scanner | 16.0.0 | ML Kit Terms of Service | https://developers.google.com/ml-kit/terms |
 | Profile Installer | 1.4.0 | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/profileinstaller#1.4.0 |
-| SIV Mode | 1.6.1 | MIT | https://github.com/cryptomator/siv-mode |
-| SLF4J API Module | 2.0.20 | MIT | http://www.slf4j.org |
 | sqlcipher-android | 4.6.1 | BSD-3-Clause | https://www.zetetic.net/sqlcipher |
 | Tink Cryptography API for Android | 1.8.0 | Apache-2.0 | http://github.com/tink-crypto/tink-java |
 | VersionedParcelable | 1.1.1 | Apache-2.0 | http://developer.android.com/tools/extras/support-library.html |

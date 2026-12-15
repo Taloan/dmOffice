@@ -4,7 +4,7 @@
 // Wegwerf-Arbeitsbaum legen, dort release-strip für die nächste Version laufen lassen und prüfen, was übrig bleibt:
 //   - Verweise auf entfernte Kennungen außerhalb von Markern (Features.On, featureOn, Konstanten, Namen aus features.parts.json);
 //     nicht in apps/ (die App enthält alle Module, docs/plugins-konzept.md 4.4) und tools/, Ausnahmen je Kennung unter „allow“
-//   - mit --build: Server bauen (dotnet build), Web prüfen (tsc --noEmit)
+//   - mit --build: Server bauen (dotnet build), Web prüfen (tsc --noEmit, npm test)
 // Ein fehlender Marker fällt so beim Entwickeln auf, nicht erst beim Schnitt.
 //
 //   node tools/release-probe.mjs [X.Y] [--build] [--keep] [--only id,id] [--dir <ordner>]
@@ -104,6 +104,12 @@ try {
     const terrs = t.stdout.split('\n').filter(l => /error TS/.test(l))
     log(terrs.length ? terrs.slice(0, 40).map(l => '  ' + l).join('\n') : '  Web ohne Typfehler.')
     problems += terrs.length
+    // Tests, deren Quelldatei mit einer Kennung wegfällt, bemerkt erst der Lauf (tsc prüft nur web/src)
+    log('Web-Tests …')
+    const w = spawnSync('npm', ['test'], { cwd: join(base, 'web'), encoding: 'utf8', maxBuffer: 1 << 28 })
+    const werrs = w.stdout.split('\n').filter(l => /^\s*(not ok |✖ )/.test(l))
+    log(w.status === 0 ? '  Web-Tests bestanden.' : (werrs.length ? werrs : ['npm test fehlgeschlagen']).slice(0, 40).map(l => '  ' + l.trim()).join('\n'))
+    problems += w.status === 0 ? 0 : Math.max(1, werrs.length)
   }
 } finally {
   if (!keep) { try { git(repo, ['worktree', 'remove', '--force', base]) } catch { /* egal */ } }

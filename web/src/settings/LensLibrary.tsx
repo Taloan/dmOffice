@@ -200,11 +200,11 @@ export function LensProfilesTab({ scope, engine, onChanged, onApply, onCreate }:
     document.body.appendChild(a); a.click(); a.remove()
   }
   const create = async () => { const id = await onCreate?.(); if (id) { setActive(id); load() } }
-  const rename = async () => {
-    if (!current || !mine(current)) return
-    const name = await askText(t('Objektivprofil umbenennen'), current.name, t('Name'), t('Umbenennen'))
-    if (!name?.trim() || name === current.name) return
-    try { await api.put('/api/gallery/lens/profiles/' + encodeURIComponent(current.id), { name }); changed() } catch (e) { fail(e) }
+  const rename = async (p = current) => {
+    if (!p || !mine(p)) return
+    const name = await askText(t('Objektivprofil umbenennen'), p.name, t('Name'), t('Umbenennen'))
+    if (!name?.trim() || name === p.name) return
+    try { await api.put('/api/gallery/lens/profiles/' + encodeURIComponent(p.id), { name }); changed() } catch (e) { fail(e) }
   }
   const removeOwn = async () => {
     if (!current || !mine(current)) return
@@ -258,6 +258,9 @@ export function LensProfilesTab({ scope, engine, onChanged, onApply, onCreate }:
       {count}
     </div>
     <ExplorerTable id={adminScope ? 'lens-admin-profiles' : 'lens-profiles-all'} cols={cols} rows={rows} rowKey={e => e.id} max={2000} initialSort={{ col: 'name', desc: false }}
+      empty={!data ? undefined : filtered ? t('Keine Treffer.') : adminScope ? t('Noch keine Profile vom Admin. Mit „ZIP hochladen“ oder „Dateien einlesen“ kommen sie dazu.')
+        : t('Noch keine Objektivprofile. Lies ein Profil ein oder miss dein Objektiv unter „Einmessen“ ein.')}
+      onRowOpen={e => { setActive(e.id); if (!adminScope) rename(e) }} // [feature:rowdblopen]
       onRowClick={e => setActive(e.id)} active={active} />
   </>
   return <>
@@ -268,11 +271,11 @@ export function LensProfilesTab({ scope, engine, onChanged, onApply, onCreate }:
         <RibbonDivider />
         <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={chosen.length === 0 || data?.running} onClick={removeAdmin} />
       </> : <>
-        <RibbonButton icon={<Add20Regular />} label={t('Neues Profil')} onClick={create} />
+        <RibbonButton primary icon={<Add20Regular />} label={t('Neues Profil')} onClick={create} />
         <RibbonButton icon={<DocumentArrowUp20Regular />} label={t('Dateien einlesen')} disabled={!engine} onClick={() => files.current?.click()} />
         <RibbonButton icon={<ArrowDownload20Regular />} label={current ? t('Exportieren') : t('Eigene exportieren')} disabled={!current && !rows.some(mine)} onClick={() => exportProfile(current?.id ?? null)} />
         <RibbonDivider />
-        <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!current || !mine(current)} onClick={rename} />
+        <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!current || !mine(current)} onClick={() => rename()} />
         <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!current || !mine(current)} onClick={removeOwn} />
         {onApply && <><RibbonDivider /><RibbonButton icon={<ImageSparkle20Regular />} label={t('Auf Fotos anwenden')} disabled={!data?.count} onClick={onApply} /></>}
         <RibbonDivider />
@@ -295,10 +298,8 @@ export function LensProfilesTab({ scope, engine, onChanged, onApply, onCreate }:
     {adminScope ? <>
       <Text>{t('Diese Profile stehen allen Benutzern zur Verfügung. Eine ZIP-Datei mit Objektivprofilen (.lcp, lensfun-XML, JSON) bis 2 GB nimmt viele Profile auf einmal auf; einzelne Dateien lassen sich ebenso einlesen.')}</Text>
       {table}
-      {data && data.count === 0 && <Text className={s.muted}>{t('Noch keine Profile vom Admin. Mit „ZIP hochladen“ oder „Dateien einlesen“ kommen sie dazu.')}</Text>}
     </> : <Section title={t('Profile')} hint={t('Ein Profil beschreibt Verzeichnung, Vignettierung und Farbsäume eines Objektivs. Hier stehen deine eigenen Profile und alle vom Admin. Einlesen lassen sich eigene Exporte, .lcp-Profile und lensfun-Dateien (.xml). Passt keine Regel, bekommt ein Foto automatisch das Profil zum Objektiv aus den Aufnahmedaten – deine eigenen zuerst.')} last>
       {table}
-      {data && data.count === 0 && <Text className={s.muted}>{t('Noch keine Objektivprofile. Lies ein Profil ein oder miss dein Objektiv unter „Einmessen“ ein.')}</Text>}
     </Section>}
     {importing && <ImportDialog file={importing.file} running={!importing.file} onClose={() => { setImporting(null); load() }} onChanged={changed} />}
   </>

@@ -16,7 +16,8 @@ namespace DmOffice;
 /// <param name="P">Pfad, dekodiert (wie Request.Path)</param>
 /// <param name="Q">Query ohne "?", roh wie vom Client gesendet (verglichen werden die dekodierten Werte)</param>
 /// <param name="Id">Zufaellige Kennung: POST und PUT gelten nur einmal</param>
-public sealed record Ticket(string U, string S, string? A, string M, string P, string Q, string Id);
+/// <param name="Sid">Browser-Sitzung, ueber die es geholt wurde (Anspruch dm:sid) - nach dem Abmelden gilt auch das Ticket nicht mehr</param>
+public sealed record Ticket(string U, string S, string? A, string M, string P, string Q, string Id, string? Sid = null);
 
 /// <summary>
 /// Kurzlebige Tickets fuer Anfragen am verschluesselten Umschlag (E2e) vorbei. Der Umschlag haelt jede Anfrage ganz
@@ -114,7 +115,8 @@ public static class Tickets
             if (Target(body.Url) is not { } target) return Results.BadRequest(new { error = "Adresse nicht erlaubt." });
             var user = users.ById(http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "") ?? throw new UnauthorizedAccessException();
             var appPassword = http.User.FindFirstValue(Auth.AppPasswordIdClaim) is { Length: > 0 } a ? a : null;
-            var t = new Ticket(user.Id, user.Stamp, appPassword, method, target.Path, target.Query, Guid.NewGuid().ToString("N"));
+            var t = new Ticket(user.Id, user.Stamp, appPassword, method, target.Path, target.Query, Guid.NewGuid().ToString("N"),
+                appPassword == null ? CookieSessions.Of(http.User) : null);
             var (token, expires) = Issue(http.RequestServices, t, body.Stream == true && Reading(method));
             return Results.Ok(new { ticket = token, expires, header = Header });
         }).RequireAuthorization();

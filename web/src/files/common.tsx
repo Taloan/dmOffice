@@ -2,6 +2,7 @@
 // Wird auch von der oeffentlichen Seite (PublicShare) benutzt - dort mit eigenen Adressen.
 import { useEffect, useRef, useState } from 'react'
 import { tokens } from '@fluentui/react-components'
+import { fmtDay, fmtTime } from '../shell/hooks'
 import {
   Folder20Filled, Document20Regular, Image20Regular, DocumentPdf20Regular, Video20Regular, MusicNote220Regular, FolderZip20Regular,
   DocumentText20Regular, Table20Regular, SlideText20Regular, DocumentCopy20Regular,
@@ -91,6 +92,11 @@ export const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : nam
 export const nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 /** Ordner in sich selbst oder einen eigenen Unterordner - geht nicht. */
 export const inside = (folder: string, target: string) => target === folder || target.startsWith(folder + '/')
+/**
+ * Reines Touch-Gerät: das Hauptzeigegerät ist grob und es gibt kein feines (Maus, Touchpad, Stift). Notebooks mit Touchschirm
+ * zählen nicht dazu - dort gelten Ziehen und Klick wie mit der Maus.
+ */
+export const touchOnly = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
 export const extOf = (name: string) => (name.includes('.') ? name.slice(name.lastIndexOf('.')).toLowerCase() : '')
 
 export type Kind = 'folder' | 'image' | 'pdf' | 'doc' | 'sheet' | 'slides' | 'audio' | 'video' | 'archive' | 'text' | 'other'
@@ -351,12 +357,30 @@ export function Thumb({ item, source, size = 256, className, fallbackLarge, fit 
   )
 }
 
-/** Datum kurz und lesbar. */
-export function fmtWhen(iso: string, locale: string): string {
+/** Datum kurz und lesbar, nach Einstellungen -> Allgemein -> Sprache und Zeit. */
+export function fmtWhen(iso: string, _locale?: string): string {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  const now = new Date()
+  if (d.toDateString() === now.toDateString()) return fmtTime(d)
+  return fmtDay(d, d.getFullYear() !== now.getFullYear()) + ' ' + fmtTime(d)
+}
+
+/** Wie fmtWhen, aber in der Schreibweise des Browsers – für öffentliche Seiten ohne Anmeldung (dort gibt es keine Einstellungen). */
+export function fmtWhenBrowser(iso: string, locale: string): string {
   const d = new Date(iso)
   if (isNaN(d.getTime())) return ''
   const now = new Date()
   if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
   return d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
     + ' ' + d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+}
+
+
+/** Titel der Zieldialoge (Verschieben nach, Kopieren nach): nennt, was bewegt wird */
+export function pickTitle(move: boolean, paths: string[]): string {
+  if (paths.length !== 1) return move ? t('{n} Einträge verschieben nach …', { n: paths.length }) : t('{n} Einträge kopieren nach …', { n: paths.length })
+  const n = nameOf(paths[0])
+  const name = n.length > 40 ? n.slice(0, 37) + '…' : n
+  return move ? t('„{name}“ verschieben nach …', { name }) : t('„{name}“ kopieren nach …', { name })
 }

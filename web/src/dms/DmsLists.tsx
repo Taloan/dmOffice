@@ -11,12 +11,13 @@ import { useApp } from '../App'
 import { lang, t } from '../i18n'
 import { askConfirm, askText, isTyping, useMultiSelect } from '../shell/context'
 import { EntrySelect } from './EntrySelect'
-import { ColDef, tableHeadLook, useGridColumns } from '../shell/GridColumns'
+import { ColDef, useGridColumns } from '../shell/GridColumns'
 import { useIsMobile } from '../shell/mobile'
 import { FilterSelect } from '../shell/FilterSelect'
 import { RibbonActions, RibbonButton, RibbonDivider } from '../shell/Ribbon'
-import { dblOpen } from '../shell/rowOpen' // [feature:rowdblopen]
+import { fmtIsoDay } from '../shell/hooks'
 import { Entry, Kind, kindLabel, Match, matchLabel, ordered } from './model'
+import { rowEvents, TableFrame } from '../shell/Table'
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 20px', minHeight: 0, flex: 1, '@media (max-width: 767px)': { padding: '8px 12px' } },
@@ -25,7 +26,7 @@ const useStyles = makeStyles({
   row: { display: 'grid', gridTemplateColumns: 'minmax(160px, 2fr) minmax(110px, 1fr) 70px minmax(90px, 1fr) auto', alignItems: 'center', gap: '12px',
     padding: '4px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     '@media (max-width: 767px)': { gridTemplateColumns: 'minmax(0, 1fr) auto' } },
-  head: { ...tableHeadLook, minHeight: '32px' },
+  head: { minHeight: '32px' },
   name: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer',
     color: tokens.colorBrandForeground1, ':hover': { textDecoration: 'underline' } },
   chip: { display: 'inline-block', width: '12px', height: '12px', borderRadius: '3px', flexShrink: 0 },
@@ -36,6 +37,14 @@ const useStyles = makeStyles({
   dropOn: { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: '-2px', borderRadius: tokens.borderRadiusMedium },
   // Markiert (dmskeys): wie in den anderen Listen
   sel: { backgroundColor: tokens.colorNeutralBackground1Selected },
+  // [feature:dmspreview]
+  // Tabellenlook wie die Dokumentliste: Innenabstand, Zeilenhöhe, Hover, Auswahlspalte vorn, Name ohne Linkfarbe
+  lookRow: { padding: '4px 10px', minHeight: '36px', gap: '10px', borderBottom: `1px solid ${tokens.colorNeutralStroke3}`, cursor: 'default',
+    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover }, '@media (max-width: 767px)': { gridTemplateColumns: '32px minmax(0, 1fr) auto', padding: '6px 4px' } },
+  lookHead: { ':hover': { backgroundColor: tokens.colorNeutralBackground2 } },
+  lookSel: { ':hover': { backgroundColor: tokens.colorNeutralBackground1Selected } },
+  lookName: { color: tokens.colorNeutralForeground1, cursor: 'default', ':hover': { textDecoration: 'none' } },
+  // [/feature:dmspreview]
 })
 
 /** Antwort beim Zusammenführen (dmsmerge): Dokumente im offenen Bereich und im Tresor (null: Tresor zu), Tresor später, Kennung für Rückgängig */
@@ -87,7 +96,7 @@ export function useEntryActions(entries: Entry[], onChanged: () => void, ai?: (k
           : t('{n} Dokumente bekommen „{target}“.', { n, target: target.name }),
         src.length === 1 ? t('Das Gelernte geht auf „{target}“ über, „{source}“ wird gelöscht.', { source: src[0].name, target: target.name })
           : t('Das Gelernte geht auf „{target}“ über, die übrigen Einträge werden gelöscht.', { target: target.name }),
-        dry.tresorLater ? t('Im Tresor werden die Dokumente beim nächsten Öffnen umgestellt.') : '',
+        dry.tresorLater ? t('Im Tresor werden die Dokumente beim nächsten Entsperren umgestellt.') : '',
       ].filter(Boolean).join(' ')
       if (!await askConfirm(t('{kind} zusammenführen', { kind: kindLabel(target.kind) }), text, t('Zusammenführen'))) return false
       const r = await api.post<MergeResult>('/api/dms/lists/merge', body)
@@ -283,7 +292,14 @@ export function ListsView({ kind, entries, onChanged, onShow }: {
   const filterInput = useRef<HTMLInputElement>(null)
   // Spalten wie im Explorer; Sortieren ordnet die Einträge jeder Ebene, der Baum bleibt
   const roles = kind === 'role'
-  const grid = useGridColumns(roles ? 'dms-roles' : 'dms-lists', roles ? ROLE_COLS : LIST_COLS, roles ? ROLE_DEFAULT : LIST_DEFAULT, '', 'minmax(max-content, 1fr)')
+  // [feature:dmspreview]
+  const look = featureOn('dmspreview')
+  const lk = look ? { row: s.lookRow, head: s.lookHead, sel: s.lookSel, name: s.lookName } : { row: '', head: '', sel: '', name: '' }
+  // [feature:dmspreview:else]
+  // const look = false
+  // const lk = { row: '', head: '', sel: '', name: '' }
+  // [/feature:dmspreview]
+  const grid = useGridColumns(roles ? 'dms-roles' : 'dms-lists', roles ? ROLE_COLS : LIST_COLS, roles ? ROLE_DEFAULT : LIST_DEFAULT, look ? '32px' : '', 'minmax(max-content, 1fr)')
   const [holders, setHolders] = useState<Map<string, Holder>>(new Map())
   useEffect(() => {
     if (!roles) return
@@ -333,7 +349,7 @@ export function ListsView({ kind, entries, onChanged, onShow }: {
   }, [keys, lastPicked])
   return (
     <div className={s.root}>
-      <div className={s.bar}>
+      <div className={mergeClasses('dm-card dm-card-box dm-filterbar', s.bar)}>
         <Input input={{ ref: filterInput }} contentBefore={<Search20Regular />} placeholder={t('Filtern nach Name')} value={filter} onChange={(_, d) => setFilter(d.value)} style={{ minWidth: 240 }} />
       </div>
       <RibbonActions>
@@ -348,25 +364,33 @@ export function ListsView({ kind, entries, onChanged, onShow }: {
       </RibbonActions>
       <Text size={200} className={s.muted}>{t('Untereinträge über Rechtsklick bzw. „…“ an einem Eintrag oder durch Ziehen eines Eintrags auf einen anderen.')}</Text>
       <div className={s.table} onContextMenu={e => act.openMenu(e, kind, null)}>
-        <div className={`${s.row} ${s.head}`} style={mobile ? undefined : { gridTemplateColumns: grid.template, minWidth: 'max-content' }}
+        <TableFrame empty={rows.length === 0 ? (filter ? t('Nichts gefunden.') : t('Noch keine Einträge.')) : undefined}>
+        <div className={mergeClasses('dm-thead', s.row, s.head, lk.row, lk.head)} style={mobile ? undefined : { gridTemplateColumns: grid.template, minWidth: 'max-content' }}
           onContextMenu={x => { x.stopPropagation(); grid.openMenu(x) }}>
+          {/* [feature:dmspreview] */}
+          {look && <Checkbox checked={rows.length > 0 && pickedList.length === rows.length ? true : pickedList.length ? 'mixed' : false} aria-label={t('Alle auswählen')}
+            onChange={() => setPicked(pickedList.length === rows.length ? new Set() : new Set(rows.map(r => r.entry.id)))} />}
+          {/* [/feature:dmspreview] */}
           {mobile ? <><span>{t('Name')}</span><span /></> : <>{grid.cells}<span /></>}
         </div>
         {grid.columnMenu}
         {rows.map(({ entry: e, depth }) => (
-          <div key={e.id} data-dms-entry={e.id} className={mergeClasses(s.row, act.over === e.id && s.dropOn, keys && picked.has(e.id) && s.sel)}
+          <div key={e.id} data-dms-entry={e.id} className={mergeClasses(s.row, lk.row, act.over === e.id && s.dropOn, keys && picked.has(e.id) && s.sel, keys && picked.has(e.id) && lk.sel)}
             style={mobile ? undefined : { gridTemplateColumns: grid.template, minWidth: 'max-content' }}
-            onClick={keys ? x => ms.click(x, e.id) : undefined}
-            {...dblOpen(() => onShow(e))} // [feature:rowdblopen]
+            {...rowEvents({ select: keys ? x => ms.click(x, e.id) : undefined, open: () => onShow(e), touch: mobile })}
             onContextMenu={x => { if (keys) ms.pick(e.id); act.openMenu(x, kind, e) }} {...act.dnd(e)}>
+            {/* [feature:dmspreview] */}
+            {look && <span onClick={x => x.stopPropagation()} style={{ display: 'inline-flex' }}>
+              <Checkbox checked={picked.has(e.id)} onChange={(_, d) => pick(e.id, !!d.checked)} aria-label={t('{name} auswählen', { name: e.name })} />
+            </span>}
+            {/* [/feature:dmspreview] */}
             {(mobile ? ['name'] : grid.cols.map(c => c.key)).map(k => {
               switch (k) {
                 case 'name': return (
-                  <span key={k} className={s.name} style={{ paddingLeft: depth * 20 }} title={t('Dokumente zeigen')}
-                    onClick={x => { if (keys && (x.ctrlKey || x.metaKey || x.shiftKey)) return; x.stopPropagation(); onShow(e) }}>
-                    <span onClick={x => x.stopPropagation()} style={{ display: 'inline-flex' }}>
+                  <span key={k} className={mergeClasses(s.name, lk.name)} style={{ paddingLeft: depth * 20 }}>
+                    {!look && <span onClick={x => x.stopPropagation()} style={{ display: 'inline-flex' }}>
                       <Checkbox checked={picked.has(e.id)} onChange={(_, d) => pick(e.id, !!d.checked)} aria-label={t('{name} auswählen', { name: e.name })} />
-                    </span>
+                    </span>}
                     {depth > 0 && <span className={s.branch}>└</span>}
                     {kind === 'tag' && <span className={s.chip} style={{ backgroundColor: e.color ?? tokens.colorNeutralBackground5 }} />}
                     {hits.has(e.id) ? e.name : <span className={s.muted}>{e.name}</span>}
@@ -375,7 +399,7 @@ export function ListsView({ kind, entries, onChanged, onShow }: {
                 case 'holder': { const h = holders.get(e.id); return <span key={k} className={s.cell}>{!h ? <span className={s.muted}>{t('Keinem Dokument zugeordnet')}</span>
                   : <>{h.title ?? t('Im Tresor')}{h.tresor && h.title && <Text size={200} className={s.muted}> · {t('Tresor')}</Text>}</>}</span> }
                 case 'count': return <span key={k} className={s.cell}>{e.count}</span>
-                case 'lastUsed': return <span key={k} className={s.cell}>{e.lastUsed ? new Date(e.lastUsed).toLocaleDateString() : ''}</span>
+                case 'lastUsed': return <span key={k} className={s.cell}>{fmtIsoDay(e.lastUsed)}</span>
                 default: return <span key={k} className={s.cell}>{e.parent ? entries.find(x => x.id === e.parent)?.name ?? '' : ''}</span>
               }
             })}
@@ -386,7 +410,7 @@ export function ListsView({ kind, entries, onChanged, onShow }: {
             </span>
           </div>
         ))}
-        {rows.length === 0 && <Text className={s.muted}>{filter ? t('Nichts gefunden.') : t('Noch keine Einträge.')}</Text>}
+        </TableFrame>
         <Text size={200} className={s.muted}>{t('Insgesamt {n}', { n: entries.filter(e => e.kind === kind).length })}</Text>
       </div>
       {act.ui}

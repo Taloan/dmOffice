@@ -5,10 +5,16 @@
 //
 //   node tools/release-strip.mjs <X.Y[.Z]> [--root <ordner>] [--dry-run] [--only id,id]
 //
-// 1. Kennungen bestimmen: alle aus DmOffice.Server/features.json mit Version über X.Y oder ohne Version („aus“).
+// 1. Kennungen bestimmen: alle aus DmOffice.Server/features.json mit Version über X.Y oder ohne Version („aus“), dazu alle
+//    mit „onlyDesktop“ in features.parts.json: Code nur für dmOffice Desktop kommt in keiner Version ins Server-Release.
+//    Eine Kennung „desk…“ ohne „onlyDesktop“ ist ein Fehler (Schutz gegen Vergessen).
 // 2. Dateien und Ordner aus features.parts.json („files“) dieser Kennungen löschen; „with“ nennt Kennungen, die mitgehen.
-//    Form: { "<kennung>": { "files": [Pfade], "names": [Typen, Pfade für die Probe], "with": [Kennungen], "allow": [Dateien ohne Befund] } }
+//    windows/ (Drive, Desktop) und werkzeug/ fallen immer weg (CLOSED), ebenso Blöcke mit [feature:closed].
+//    Form: { "<kennung>": { "files": [Pfade], "names": [Typen, Pfade für die Probe], "with": [Kennungen], "allow": [Dateien ohne Befund],
+//            "onlyDesktop": true } }
 // 3. Markierte Blöcke entfernen, else-Teile einsetzen (Form unten), einzeilige Marker: Zeile fällt weg.
+//    Beschreibungen (///) direkt über einer entfernten einzeiligen Zeile fallen mit weg.
+//    Bleibt von einer Datei nichts übrig, fällt sie ganz weg.
 // 4. Kennungen aus features.json und features.parts.json entfernen, in Features.NotIncluded eintragen (Server meldet sie
 //    weiter als aus, damit die App sie ausblendet).
 // 5. Bericht: was entfernt wurde. Rückgabe ≠ 0 bei Fehlern (ungeschlossene Marker, else-Zeile nicht auskommentiert …).
@@ -26,6 +32,9 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
+// Geschlossene Programme (dmOffice Drive, dmOffice Desktop): Quelltext in keiner Version im Server-Release
+// samt Skripten zum Veröffentlichen (werkzeug/) und Tests, die deren Dateien mitübersetzen; Marker [feature:closed] fällt immer weg
+const CLOSED = ['windows', 'werkzeug', 'DmOffice.Tests/DriveTransferTimeoutTests.cs']
 const TEXT = /(^|\/)Dockerfile$|\.(cs|csproj|ts|tsx|js|mjs|cjs|jsx|kt|kts|gradle|java|md|xml|html|css|json|ya?ml|sh|ps1|py|txt|props|targets|slnx)$/i
 const OPEN = '(?://|#|<!--|\\{/\\*|/\\*)'
 const CLOSE = '(?:\\*/\\}|-->|\\*/)?'
@@ -94,7 +103,12 @@ export function stripText(text, ids, name = '') {
       return
     }
     if (!emitting()) { removed++; return }
-    if (m && ids.has(m[1]) && !/^\s*(\/\/|#|<!--|\{\/\*|\/\*)/.test(line)) { removed++; return }
+    if (m && ids.has(m[1]) && !/^\s*(\/\/|#|<!--|\{\/\*|\/\*)/.test(line)) {
+      removed++
+      // Die Beschreibung (///) direkt darüber gehört zur entfernten Zeile
+      while (out.length && /^\s*\/\/\//.test(out.at(-1))) { out.pop(); removed++ }
+      return
+    }
     // In einem else-Teil einer Kennung, die bleibt, stehen die Zeilen auskommentiert - unverändert lassen
     out.push(line)
   })
@@ -113,11 +127,14 @@ export function run({ root, release, dry = false, only = null, log = console.log
   const features = JSON.parse(readFileSync(featuresPath, 'utf8'))
   const partsPath = join(root, 'features.parts.json')
   const parts = existsSync(partsPath) ? JSON.parse(readFileSync(partsPath, 'utf8')) : {}
-  const ids = new Set(Object.entries(features).filter(([id, v]) => later(v, release) && (!only || only.includes(id))).map(([id]) => id))
+  const ids = new Set(Object.entries(features).filter(([id, v]) => (later(v, release) || parts[id]?.onlyDesktop) && (!only || only.includes(id))).map(([id]) => id))
+  const unmarked = Object.keys(features).filter(id => /^desk/.test(id) && !parts[id]?.onlyDesktop)
   // Kennungen, deren Code in den Dateien einer anderen liegt, fallen mit ihr weg (features.parts.json „with“)
   for (let grew = true; grew;) { grew = false; for (const id of [...ids]) for (const w of parts[id]?.with ?? []) if (!ids.has(w)) { ids.add(w); grew = true } }
-  const report = { release, ids: [...ids], deleted: [], files: [], errors: [] }
+  const report = { release, ids: [...ids], deleted: [], files: [], errors: unmarked.map(id => `features.parts.json: ${id} ohne „onlyDesktop“`) }
 
+  for (const rel of CLOSED)
+    if (existsSync(join(root, rel))) { report.deleted.push(rel + '/'); if (!dry) rmSync(join(root, rel), { recursive: true, force: true }) }
   for (const id of ids)
     for (const rel of parts[id]?.files ?? []) {
       const full = join(root, rel)
@@ -137,9 +154,12 @@ export function run({ root, release, dry = false, only = null, log = console.log
     const text = readFileSync(full, 'utf8')
     if (!text.includes('feature:')) continue
     if (text.split('\n', 5).some(l => l.includes('release-strip: ignore'))) continue
-    const r = stripText(text, ids, rel)
+    const r = stripText(text, new Set([...ids, 'closed']), rel)
     report.errors.push(...r.errors)
-    if (r.removed) {
+    if (r.removed && !r.text.trim()) {
+      report.deleted.push(rel)
+      if (!dry) rmSync(full)
+    } else if (r.removed) {
       report.files.push(`${rel} (${r.removed} Zeilen)`)
       if (!dry) writeFileSync(full, r.text)
     }
@@ -151,11 +171,19 @@ export function run({ root, release, dry = false, only = null, log = console.log
     let fjText = fj.join('\n').replace(/,(\s*\n\s*})/, '$1')
     JSON.parse(fjText)
     writeFileSync(featuresPath, fjText)
+    const desktopIds = new Set([...ids].filter(id => parts[id]?.onlyDesktop))
     if (existsSync(partsPath)) {
       for (const id of ids) delete parts[id]
       writeFileSync(partsPath, JSON.stringify(parts, null, 2) + '\n')
     }
-    // Features.NotIncluded: entfernte Kennungen anhängen (vorhandene bleiben)
+    // Fremdbestandteile (tools/lizenzen/zusatz.json): Einträge und Textvarianten entfernter Kennungen
+    const zusatz = join(root, 'tools', 'lizenzen', 'zusatz.json')
+    if (existsSync(zusatz)) {
+      const clean = v => Array.isArray(v) ? v.filter(x => !ids.has(x?.feature)).map(clean)
+        : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)])) : v
+      writeFileSync(zusatz, JSON.stringify(clean(JSON.parse(readFileSync(zusatz, 'utf8'))), null, 1) + '\n')
+    }
+    // Features.NotIncluded: entfernte Kennungen anhängen (vorhandene bleiben); reine Desktop-Kennungen kennt kein Client des Servers
     const fcs = join(root, 'DmOffice.Server', 'Core', 'Features.cs')
     if (existsSync(fcs) && ids.size) {
       const src = readFileSync(fcs, 'utf8')
@@ -163,7 +191,7 @@ export function run({ root, release, dry = false, only = null, log = console.log
       if (!m) report.errors.push('Features.cs: NotIncluded nicht gefunden')
       else {
         const have = [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1])
-        const all = [...new Set([...have, ...ids])]
+        const all = [...new Set([...have, ...ids])].filter(id => !desktopIds.has(id))
         writeFileSync(fcs, src.replace(m[0], `NotIncluded = [${all.map(x => JSON.stringify(x)).join(', ')}]`))
       }
     }

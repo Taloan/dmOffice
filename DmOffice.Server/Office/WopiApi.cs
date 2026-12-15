@@ -46,7 +46,6 @@ public static class WopiApi
         UserSpace space;
         try { space = services.GetRequiredService<Spaces>().Get(grant.U); }
         catch (KeyNotFoundException) { return (null, Status(401)); }
-        if (FileStore.FilesOff(space.Db)) return (null, Status(404));
         // Tresor: Sperren gehen immer, Lesen nur bei offenem Tresor, Speichern immer (TresorOffice)
         if (grant.T)
         {
@@ -276,8 +275,10 @@ public static class WopiApi
                                      || seen != DateTime.SpecifyKind(loaded.Modified, DateTimeKind.Utc)))
                 return Results.Json(new { COOLStatusCode = 1010, LOOLStatusCode = 1010 }, Pascal, statusCode: 409);
             if (t.Grant.T) return await PutTresor(http, t, stamp);
-            try { await FileStore.PutAsync(t.Db, t.File.Path, http.Request.Body, t.File.Mime ?? DavServer.Mime(t.File.Path), ct: http.RequestAborted); }
+            // Der geprüfte Stand gilt auch beim Schreiben: ändert sich die Datei währenddessen, meldet Collabora den Konflikt
+            try { await FileStore.PutAsync(t.Db, t.File.Path, http.Request.Body, t.File.Mime ?? DavServer.Mime(t.File.Path), ifMatch: t.File.Etag, ct: http.RequestAborted); }
             catch (QuotaExceededException ex) { return Status(413, ex.Message); }
+            catch (Pim.PreconditionFailedException) { return Results.Json(new { COOLStatusCode = 1010, LOOLStatusCode = 1010 }, Pascal, statusCode: 409); }
             var now = FileStore.Get(t.Db, t.File.Path)!;
             FileStore.Used(t.Db, now.FileId);
             http.Response.Headers["X-WOPI-ItemVersion"] = now.Etag.Trim('"');
@@ -341,7 +342,7 @@ public static class WopiApi
         // Ist ein Office-Server eingestellt, und welche Arten kann er?
         api.MapGet("/config", async (HttpContext http, OfficeDiscovery discovery) =>
         {
-            if (!discovery.Configured || FileStore.FilesOff(http.Space().Db)) return Results.Ok(new { enabled = false });
+            if (!discovery.Configured) return Results.Ok(new { enabled = false });
             var d = await discovery.Get(http.RequestAborted);
             if (d == null) return Results.Ok(new { enabled = false, error = "Der Office-Server ist gerade nicht erreichbar." });
             var (edit, view) = Extensions(d);
@@ -352,11 +353,10 @@ public static class WopiApi
         api.MapPost("/open", async (OpenBody body, HttpContext http, OfficeDiscovery discovery) =>
         {
             var space = http.Space();
-            if (FileStore.FilesOff(space.Db)) return Status(403, "Die Dateiablage ist für dieses Konto abgeschaltet.");
             if (body.Tresor is long tid) return await OpenTresor(http, discovery, body, tid);
             // Aus der Dateiansicht des Tresors: Pfad „tresor:/…“
             if (TresorPaths.Is(body.Path))
-                return TresorPaths.IdOf(Tresor.Db(http).Files, TresorPaths.Rel(body.Path)) is { } pid and > 0
+                return TresorPaths.IdOf(Tresor.Db(http).Files, TresorPaths.Rel(http, body.Path)) is { } pid and > 0
                     ? await OpenTresor(http, discovery, body, pid) : Status(404, "Diese Datei gibt es im Tresor nicht.");
             var loc = SharedFiles.Resolve(http, FileStore.Normalize(body.Path));
             if (loc.Virtual || loc.Protected(loc.Path)) return Status(404, "Datei nicht gefunden.");
@@ -379,7 +379,6 @@ public static class WopiApi
         api.MapPost("/new", (NewBody body, HttpContext http) =>
         {
             var space = http.Space();
-            if (FileStore.FilesOff(space.Db)) return Status(403, "Die Dateiablage ist für dieses Konto abgeschaltet.");
             var kind = body.Kind.TrimStart('.').ToLowerInvariant();
             if (!OfficeTemplates.Kinds.Contains(kind)) return Status(400, "Unbekannte Dokumentart.");
             var name = (body.Name ?? "").Trim();
@@ -452,7 +451,7 @@ public static class WopiApi
     private static bool Viewable(string ext, Discovery d) => (Discovery.OfficeExtensions.Contains(ext) || ext == "pdf") && (d.View.ContainsKey(ext) || d.Edit.ContainsKey(ext));
     private static bool Editable(string ext, Discovery d) => Discovery.OfficeExtensions.Contains(ext) && d.Edit.ContainsKey(ext);
 
-    private static IResult Closed() => Results.Json(new { error = "Der Tresor ist geschlossen.", locked = Tresor.Locked }, statusCode: 423);
+    private static IResult Closed() => Results.Json(new { error = "Der Tresor ist gesperrt.", locked = Tresor.Locked }, statusCode: 423);
 
     /// <summary>Datei im Tresor im Editor öffnen: nur mit offenem Tresor auf diesem Gerät.</summary>
     private static async Task<IResult> OpenTresor(HttpContext http, OfficeDiscovery discovery, OpenBody body, long id)

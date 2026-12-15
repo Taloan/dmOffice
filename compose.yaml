@@ -34,11 +34,16 @@ services:
       TZ: Europe/Berlin
     volumes:
       - dmoffice-data:/data
-    # Hardening: no extra Linux capabilities, no privilege gain.
+    # Hardening: no privilege gain, only the capabilities the start script needs as root
+    # (hand /data to the app user once, then switch to that user).
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
     restart: unless-stopped
 
 volumes:

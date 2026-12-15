@@ -149,6 +149,7 @@ public static class DmsMailSources
         foreach (var p in parts)
         {
             n++;
+            if (p.ContentType.IsMimeType("application", "pgp-keys") || p.ContentType.IsMimeType("application", "pgp-signature")) continue; // Schlüssel und Signatur sind keine Dokumente
             var name = p.FileName ?? p.ContentType.Name ?? $"Anhang {n}";
             if (Matches(s.Include, name) == false || Matches(s.Exclude, name) == true) continue;
             using var ms = new MemoryStream();

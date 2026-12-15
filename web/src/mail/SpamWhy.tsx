@@ -15,7 +15,9 @@ interface Why {
   /** Catchall-Alias bei den Regeln alias-blocked / alias-unknown */
   alias?: string | null
   /** Die übrigen Prüfungen: Absenderbestätigung, bekannter Absender, Verteiler, Urteil des eigenen Mailservers … */
-  checks?: { dmarc: string | null; dkim: string[]; known: string | null; list: boolean; obfuscated: boolean; randomId: boolean; forwarded: string | null; server: string[]; freemailOrg?: boolean; notToMe?: boolean }
+  checks?: { dmarc: string | null; dkim: string[]; known: string | null; list: boolean; obfuscated: boolean; randomId: boolean; forwarded: string | null; server: string[]; freemailOrg?: boolean; notToMe?: boolean
+    hiddenFiller?: boolean // [feature:phish23]
+  }
 }
 
 type Check = { state: 'ok' | 'bad' | 'info'; text: string }
@@ -38,6 +40,7 @@ function checksOf(why: Why): Check[] {
   if (c.notToMe) out.push({ state: c.freemailOrg ? 'bad' : 'info', text: t('Nicht an dich adressiert – in „An“ und „Cc“ steht keine deiner Adressen') })
   if (c.obfuscated) out.push({ state: 'bad', text: t('Verschleierter Absendername') })
   if (c.randomId) out.push({ state: 'bad', text: t('Zufallskennung im Betreff') })
+  if (c.hiddenFiller) out.push({ state: 'bad', text: t('Versteckter Text unter vielen leeren Zeilen') }) // [feature:phish23]
   if ((why.shared ?? 0) > 0) out.push({ state: 'bad', text: t('{n}× von anderen auf diesem Server als Junk gemeldet', { n: why.shared ?? 0 }) })
   for (const r of why.rules ?? []) out.push({ state: 'bad', text: t('Erkennungsregel „{name}“ trifft zu', { name: r.name }) })
   if (why.lists.length) out.push({ state: 'bad', text: t('Steht auf Spamlisten: {lists}', { lists: why.lists.map(l => l.name).join(', ') }) })

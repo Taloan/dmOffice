@@ -33,13 +33,18 @@ public static class AlbumApi
     public static List<Photo> Media(UserSpace space, ServerConfig config)
     {
         var db = space.Db;
-        var excluded = space.Settings.PhotoExcludes;
+        // [feature:hhfolder]
+        var excluded = DmOffice.Dav.FilesApi.GalleryExcludes(space);
+        // [feature:hhfolder:else]
+        // var excluded = space.Settings.PhotoExcludes;
+        // [/feature:hhfolder]
         var meta = FileMeta.List(db, null).ToDictionary(m => m.Path, StringComparer.Ordinal);
         var system = FileStore.SystemFilter(db);
         var own = FileStore.Search(db, "", "", 1_000_000, f => !f.IsDir && FileKinds.Of(f) is "image" or "video" && (excluded.Count == 0 || !FileKinds.UnderAny(excluded, f.Path))
                 && !system(f.Path))
             .Select(f => new Photo(space.User.Id, "f:" + f.FileId, f.Name, f.Size, f.Mime, f.Modified, f.Etag, meta.GetValueOrDefault(f.Path), null, f.Path, null));
-        var ext = GalleryFolders.List(space, config).Select(e => new Photo(space.User.Id, "x:" + e.Source + "/" + e.Path, e.Path[(e.Path.LastIndexOf('/') + 1)..], e.Size, e.Mime,
+        var extList = GalleryFolders.List(space, config);
+        var ext = extList.Select(e => new Photo(space.User.Id, "x:" + e.Source + "/" + e.Path, e.Path[(e.Path.LastIndexOf('/') + 1)..], e.Size, e.Mime,
             DateTimeOffset.FromUnixTimeMilliseconds(e.Modified).UtcDateTime, e.Size.ToString("x") + "-" + e.Modified.ToString("x"), e.Meta, e.Description, null, "ext:" + e.Source + "/" + e.Path));
         return own.Concat(ext).ToList();
     }
@@ -153,7 +158,10 @@ public static class AlbumApi
             UserSpace space;
             try { space = spaces.Get(g.Key); } catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException) { continue; }
             var system = FileStore.SystemFilter(space.Db);
-            foreach (var i in g) if (Resolve(space, config, i.Ref, system) is { } p) result.Add(p);
+            foreach (var i in g)
+            {
+                if (Resolve(space, config, i.Ref, system) is { } p) result.Add(p);
+            }
         }
         return result;
     }

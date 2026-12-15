@@ -23,9 +23,11 @@ public static class OpenPgpKeys
     public sealed record KeyInfo(string Fingerprint, List<string> Emails, List<string> UserIds, string Source, bool Confirmed,
         DateTime Created, DateTime? Expires, bool Revoked, string Algorithm, DateTime Added);
 
-    public sealed record OwnKey(string Account, string Fingerprint, PgpSecretKeyRing Secret, DateTime Created)
+    public sealed record OwnKey(string Account, string Fingerprint, PgpSecretKeyRing Secret, DateTime Created, bool Generated = false)
     {
-        public PgpPublicKeyRing Public => PublicOf(Secret);
+        /// <summary>So geht der Schlüssel nach außen. Von dmOffice erzeugte ohne den Unterschlüssel zum Verschlüsseln:
+        /// dmOffice kann noch nicht entschlüsseln, verschlüsselte Antworten wären hier unlesbar.</summary>
+        public PgpPublicKeyRing Public => Generated ? WithoutSubkeys(PublicOf(Secret)) : PublicOf(Secret);
     }
 
     public sealed class Settings
@@ -55,6 +57,8 @@ public static class OpenPgpKeys
         CREATE TABLE IF NOT EXISTS pgp_key_ids (key_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY (key_id, fingerprint));
         CREATE TABLE IF NOT EXISTS pgp_own (account TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, secret BLOB NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pgp_wkd (email TEXT PRIMARY KEY, checked INTEGER NOT NULL, found INTEGER NOT NULL);");
+        if (db.Scalar("SELECT 1 FROM pragma_table_info('pgp_own') WHERE name='generated'") == null)
+            db.Exec("ALTER TABLE pgp_own ADD COLUMN generated INTEGER NOT NULL DEFAULT 0");
         if (db.Scalar("SELECT 1 FROM pragma_table_info('pgp_keys') WHERE name='confirmed_emails'") != null) return;
         // Bestätigt gilt je Adresse: ältere Einträge übernehmen ihre Adressen, per WKD geholte nur die dort abgefragten
         db.Exec(@"ALTER TABLE pgp_keys ADD COLUMN confirmed_emails TEXT NOT NULL DEFAULT '[]';
@@ -256,6 +260,14 @@ public static class OpenPgpKeys
             ("$f", fingerprint.ToUpperInvariant())).FirstOrDefault();
     }
 
+    /// <summary>Ist dieser Ring schon bestätigt gespeichert und enthält er nichts, was dort fehlt (Widerruf, neue Adresse …)?</summary>
+    internal static bool KnownConfirmed(UserDb db, PgpPublicKeyRing ring)
+    {
+        if (ByFingerprint(db, Fingerprint(ring.GetPublicKey())) is not { Confirmed: true } known) return false;
+        try { return PgpPublicKeyRing.Join(known.Ring, OnlyBound(ring), false, false).GetEncoded().AsSpan().SequenceEqual(known.Ring.GetEncoded()); }
+        catch (Exception e) when (e is PgpException or IOException or ArgumentException) { return false; }
+    }
+
     /// <summary>Bekannte Schlüssel einer Adresse (für Stufe 3: Verschlüsseln).</summary>
     public static List<KeyInfo> ForEmail(UserDb db, string email) =>
         List(db).Where(k => k.Emails.Contains(email.Trim().ToLowerInvariant())).ToList();
@@ -291,6 +303,17 @@ public static class OpenPgpKeys
         // Bestätigt werden die Adressen, die der Schlüssel beim Bestätigen enthält
         if (db.Exec("UPDATE pgp_keys SET confirmed=1, confirmed_emails=emails, updated=$n WHERE fingerprint=$f",
                 ("$n", DateTimeOffset.UtcNow.ToUnixTimeSeconds()), ("$f", fingerprint.ToUpperInvariant())) == 0)
+            throw new KeyNotFoundException("Diesen Schlüssel gibt es nicht.");
+    }
+
+    /// <summary>Bestätigung zurücknehmen: der Schlüssel bleibt bekannt, gilt aber wieder als unbestätigt.</summary>
+    public static void Unconfirm(UserDb db, string fingerprint)
+    {
+        Ensure(db);
+        var fp = fingerprint.ToUpperInvariant();
+        if (IsOwn(db, fp)) throw new ArgumentException("Das ist der Schlüssel eines eigenen Kontos.");
+        if (db.Exec("UPDATE pgp_keys SET confirmed=0, confirmed_emails='[]', updated=$n WHERE fingerprint=$f",
+                ("$n", DateTimeOffset.UtcNow.ToUnixTimeSeconds()), ("$f", fp)) == 0)
             throw new KeyNotFoundException("Diesen Schlüssel gibt es nicht.");
     }
 
@@ -332,12 +355,31 @@ public static class OpenPgpKeys
 
     // ---------------- eigene Schlüssel ----------------
 
+    /// <summary>Gehört der Schlüssel zu einem der eigenen Mailkonten?</summary>
+    public static bool IsOwn(UserDb db, string fingerprint)
+    {
+        Ensure(db);
+        return db.Scalar("SELECT 1 FROM pgp_own WHERE fingerprint=$f", ("$f", fingerprint)) != null;
+    }
+
     public static OwnKey? GetOwn(UserDb db, string account)
     {
         Ensure(db);
-        return db.Query("SELECT fingerprint, secret, created FROM pgp_own WHERE account=$a",
-            r => new OwnKey(account, r.GetString(0), new PgpSecretKeyRing((byte[])r[1]), DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(2)).UtcDateTime),
+        var own = db.Query("SELECT fingerprint, secret, created, generated FROM pgp_own WHERE account=$a",
+            r => new OwnKey(account, r.GetString(0), new PgpSecretKeyRing((byte[])r[1]), DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(2)).UtcDateTime, r.GetInt64(3) == 1),
             ("$a", account)).FirstOrDefault();
+        if (own is not { Generated: false } || Recertified(own.Secret) is not { } ring) return own;
+        // Schlüssel aus einer älteren Version: einmal neu beglaubigen, auch den Eintrag unter den bekannten Schlüsseln
+        own = own with { Secret = ring, Generated = true };
+        db.Exec("UPDATE pgp_own SET secret=$s, generated=1 WHERE account=$a AND fingerprint=$f", ("$s", ring.GetEncoded()), ("$a", account), ("$f", own.Fingerprint));
+        db.Exec("UPDATE pgp_keys SET ring=$r WHERE fingerprint=$f", ("$r", own.Public.GetEncoded()), ("$f", own.Fingerprint));
+        return own;
+    }
+
+    private static PgpPublicKeyRing WithoutSubkeys(PgpPublicKeyRing ring)
+    {
+        foreach (var k in ring.GetPublicKeys().Where(k => !k.IsMasterKey).ToList()) ring = PgpPublicKeyRing.RemovePublicKey(ring, k) ?? ring;
+        return ring;
     }
 
     /// <summary>Öffentlicher Teil wie bei „gpg --export“: Paket für Paket, geheime Schlüsselpakete werden zu öffentlichen
@@ -376,20 +418,47 @@ public static class OpenPgpKeys
         x.Init(new X25519KeyGenerationParameters(Random));
         var encryption = new PgpKeyPair(PublicKeyAlgorithmTag.ECDH, x.GenerateKeyPair(), now);
 
+        var userId = string.IsNullOrWhiteSpace(name) ? $"<{email.Trim()}>" : $"{name.Trim()} <{email.Trim()}>";
+        return SaveOwn(db, account, Certified(signing, encryption, userId, null), generated: true);
+    }
+
+    /// <summary>Hauptschlüssel und Unterschlüssel beglaubigen, mit SHA-512: SHA-1 (Vorgabe von BouncyCastle) weisen andere
+    /// Programme ab, der Schlüssel taugt dort dann weder zum Prüfen noch zum Antworten.</summary>
+    private static PgpSecretKeyRing Certified(PgpKeyPair signing, PgpKeyPair? encryption, string userId, DateTime? at)
+    {
         var main = new PgpSignatureSubpacketGenerator();
+        if (at is { } t1) main.SetSignatureCreationTime(false, t1);
         main.SetKeyFlags(false, PgpKeyFlags.CanCertify | PgpKeyFlags.CanSign);
         main.SetPreferredHashAlgorithms(false, [(int)HashAlgorithmTag.Sha512, (int)HashAlgorithmTag.Sha384, (int)HashAlgorithmTag.Sha256]);
         main.SetPreferredSymmetricAlgorithms(false, [(int)SymmetricKeyAlgorithmTag.Aes256, (int)SymmetricKeyAlgorithmTag.Aes192, (int)SymmetricKeyAlgorithmTag.Aes128]);
         main.SetPreferredCompressionAlgorithms(false, [(int)CompressionAlgorithmTag.ZLib, (int)CompressionAlgorithmTag.Zip, (int)CompressionAlgorithmTag.Uncompressed]);
         main.SetFeature(false, Org.BouncyCastle.Bcpg.Sig.Features.FEATURE_MODIFICATION_DETECTION);
-        var sub = new PgpSignatureSubpacketGenerator();
-        sub.SetKeyFlags(false, PgpKeyFlags.CanEncryptCommunications | PgpKeyFlags.CanEncryptStorage);
-
-        var userId = string.IsNullOrWhiteSpace(name) ? $"<{email.Trim()}>" : $"{name.Trim()} <{email.Trim()}>";
         var gen = new PgpKeyRingGenerator(PgpSignature.PositiveCertification, signing, userId, SymmetricKeyAlgorithmTag.Null,
-            Array.Empty<char>(), true, main.Generate(), null, Random);
-        gen.AddSubKey(encryption, sub.Generate(), null);
-        return SaveOwn(db, account, gen.GenerateSecretKeyRing());
+            HashAlgorithmTag.Sha512, Array.Empty<char>(), true, main.Generate(), null, Random);
+        if (encryption != null)
+        {
+            var sub = new PgpSignatureSubpacketGenerator();
+            if (at is { } t2) sub.SetSignatureCreationTime(false, t2);
+            sub.SetKeyFlags(false, PgpKeyFlags.CanEncryptCommunications | PgpKeyFlags.CanEncryptStorage);
+            gen.AddSubKey(encryption, sub.Generate(), null, HashAlgorithmTag.Sha512);
+        }
+        return gen.GenerateSecretKeyRing();
+    }
+
+    /// <summary>Von dmOffice früher mit SHA-1 beglaubigter Schlüssel: neu beglaubigt, Schlüssel und Fingerabdruck bleiben.
+    /// null, wenn es keiner ist. Importierte Schlüssel bleiben, wie sie sind.</summary>
+    internal static PgpSecretKeyRing? Recertified(PgpSecretKeyRing ring)
+    {
+        var keys = ring.GetSecretKeys().ToList();
+        var master = keys[0].PublicKey;
+        var ids = master.GetUserIds().OfType<string>().ToList();
+        if (keys.Count != 2 || ids.Count != 1 || master.Algorithm != PublicKeyAlgorithmTag.EdDsa_Legacy || keys[1].PublicKey.Algorithm != PublicKeyAlgorithmTag.ECDH
+            || keys.Any(k => k.IsPrivateKeyEmpty || k.KeyEncryptionAlgorithm != SymmetricKeyAlgorithmTag.Null)
+            || keys.SelectMany(k => k.PublicKey.GetSignatures().OfType<PgpSignature>()).Any(s => s.HashAlgorithm != HashAlgorithmTag.Sha1)) return null;
+        static PgpKeyPair Pair(PgpSecretKey k) =>
+            new(k.PublicKey.Algorithm, k.PublicKey.GetKey(), k.ExtractPrivateKey(Array.Empty<char>()).Key, k.PublicKey.CreationTime);
+        var fresh = Certified(Pair(keys[0]), Pair(keys[1]), ids[0], master.CreationTime);
+        return fresh.GetSecretKeys().Select(k => Fingerprint(k.PublicKey)).SequenceEqual(keys.Select(k => Fingerprint(k.PublicKey))) ? fresh : null;
     }
 
     /// <summary>Eigenen Schlüssel importieren (privater Schlüssel, meist mit Passwort geschützt). Gespeichert wird er ohne
@@ -426,17 +495,17 @@ public static class OpenPgpKeys
         return (own, warning);
     }
 
-    private static OwnKey SaveOwn(UserDb db, string account, PgpSecretKeyRing ring)
+    private static OwnKey SaveOwn(UserDb db, string account, PgpSecretKeyRing ring, bool generated = false)
     {
         Ensure(db);
-        var pub = PublicOf(ring);
-        var fp = Fingerprint(pub.GetPublicKey());
+        var fp = Fingerprint(ring.GetPublicKey());
         var created = DateTime.UtcNow;
+        var own = new OwnKey(account, fp, ring, created, generated);
         RemoveOwn(db, account);
-        db.Exec("INSERT INTO pgp_own(account, fingerprint, secret, created) VALUES($a, $f, $s, $c)",
-            ("$a", account), ("$f", fp), ("$s", ring.GetEncoded()), ("$c", new DateTimeOffset(created).ToUnixTimeSeconds()));
-        Store(db, pub, Own);
-        return new OwnKey(account, fp, ring, created);
+        db.Exec("INSERT INTO pgp_own(account, fingerprint, secret, created, generated) VALUES($a, $f, $s, $c, $g)",
+            ("$a", account), ("$f", fp), ("$s", ring.GetEncoded()), ("$c", new DateTimeOffset(created).ToUnixTimeSeconds()), ("$g", generated ? 1 : 0));
+        Store(db, own.Public, Own);
+        return own;
     }
 
     /// <summary>Eigenen Schlüssel des Kontos entfernen; der öffentliche bleibt als bekannter Schlüssel (alte Mails lassen

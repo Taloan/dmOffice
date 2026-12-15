@@ -17,6 +17,8 @@ export { askConfirm } from '../shell/context'
 export { AdminTable as ExplorerTable, pickCol, selectCol } from '../admin/AdminTable'
 /** Aussehen von Tabellenkopf und -rahmen für eigene Raster-Tabellen (in makeStyles einsetzen) - gleich wie ExplorerTable. */
 export { tableFrameLook, tableHeadLook } from '../shell/GridColumns'
+/** Vom Benutzer gepflegte Liste (Adressen, Aliasse …) als eigenes Feld mit Rahmen, Eingabe für neue Einträge als letzte Zeile. */
+export { EntryList, entryFieldLook } from '../shell/EntryList'
 export type { AdminCol as ExplorerCol } from '../admin/AdminTable'
 
 /**
@@ -34,6 +36,8 @@ export { RibbonButton, RibbonDivider, RibbonHeader, useSidePane } from '../shell
 export { Section as SettingsSection, SectionTabs as SettingsTabs, TabPart as SettingsTabPart } from '../settings/parts'
 export { RibbonActions as SettingsActions } from '../shell/Ribbon'
 // [/feature:adminclean]
+/** Text mit Verweis: der Teil in [eckigen Klammern] wird ein Link auf href (etwa „#/settings/verein-club“ oder „#/finance“). */
+export { LinkedText } from '../shell/LinkedText'
 export { SidePane, useIsMobile } from '../shell/mobile'
 export { pressable, useNavStyles } from '../shell/nav'
 /** Dateien aus der eigenen Ablage wählen (AblagePicker) und ihren Inhalt holen (ablageBlob) - etwa für Bilder einer Website. */

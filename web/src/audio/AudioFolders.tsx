@@ -6,11 +6,15 @@ import { useEffect, useState } from 'react'
 import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
 import { AudioSource, loadSources, Mount, sourceName } from './library'
 import { RelinkDialog, relinkLine } from '../files/FolderRelink'
+import { fmtStamp } from '../shell/hooks'
 
 const useStyles = makeStyles({
-  row: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  // Ordner als eigenes Feld, je Ordner eine Zeile
+  field: entryFieldLook,
+  row: { display: 'flex', flexDirection: 'column', gap: '2px' },
   head: { display: 'flex', alignItems: 'center', gap: '8px' },
   name: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' },
   muted: { color: tokens.colorNeutralForeground3 },
@@ -59,7 +63,7 @@ export function AudioFoldersDialog({ onClose }: { onClose: (changed: boolean) =>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <Text>{t('Die Audiothek zeigt die Musik aus diesen Ordnern (MP3, M4A, AAC, FLAC, OGG, Opus). Die Dateien bleiben, wo sie sind; dmOffice liest nur.')}</Text>
             {data.sources.length === 0 && <Text className={s.muted}>{t('Noch keine Audiothek-Ordner.')}</Text>}
-            {data.sources.map(x => (
+            {data.sources.length > 0 && <div className={s.field}>{data.sources.map(x => (
               <div key={x.id} className={s.row}>
                 <div className={s.head}>
                   <div className={s.name}>
@@ -68,7 +72,7 @@ export function AudioFoldersDialog({ onClose }: { onClose: (changed: boolean) =>
                       {!x.available ? t('Gerade nicht erreichbar')
                         : x.scanning && !x.lastScan ? t('Wird eingelesen …')
                         : x.error ? t('Fehler: {error}', { error: x.error })
-                        : x.lastScan ? t('{n} Titel · eingelesen {when}', { n: x.count.toLocaleString(), when: new Date(x.lastScan).toLocaleString() })
+                        : x.lastScan ? t('{n} Titel · eingelesen {when}', { n: x.count.toLocaleString(), when: fmtStamp(x.lastScan) })
                         : t('Wird gleich eingelesen …')}
                       {x.pending ? ' · ' + t('{n} noch ohne Tags', { n: x.pending.toLocaleString() }) : ''}
                     </Text>
@@ -91,7 +95,7 @@ export function AudioFoldersDialog({ onClose }: { onClose: (changed: boolean) =>
                   </Tooltip>
                 </div>
               </div>
-            ))}
+            ))}</div>}
             <Text weight="semibold">{t('Ordner hinzufügen')}</Text>
             {data.mounts.length === 0
               ? <Text className={s.muted}>{t('Es gibt noch keine externen Ordner. Ordner auf dem Server lassen sich über die Verwaltung freigeben; eigene WebDAV-Ordner bindest du in der Dateiablage unter „Externe Ordner“ ein.')}</Text>

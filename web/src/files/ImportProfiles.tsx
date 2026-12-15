@@ -7,7 +7,9 @@ import { useEffect, useRef, useState } from 'react'
 import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
 import { lang, t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
+import { fmtStamp } from '../shell/hooks'
 import { dblOpen } from '../shell/rowOpen' // [feature:rowdblopen]
 
 interface Mount { id: string; name: string; readOnly?: boolean; available?: boolean }
@@ -26,7 +28,9 @@ interface Data { profiles: Profile[]; mounts: Mount[]; folderTokens: string[]; n
 interface Preview { sample: string | null; folder: string; name: string; title: string; description: string }
 
 const useStyles = makeStyles({
-  row: { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  // Profile und Quellordner als eigenes Feld, je Eintrag eine Zeile
+  field: entryFieldLook,
+  row: { display: 'flex', alignItems: 'center', gap: '8px' },
   name: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' },
   muted: { color: tokens.colorNeutralForeground3 },
   section: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium },
@@ -77,7 +81,7 @@ export function ImportProfilesDialog({ onClose }: { onClose: (changed: boolean) 
   }
   const status = (p: Profile) => p.running ? t('Wird einsortiert …')
     : p.error ? t('Fehler: {error}', { error: p.error })
-    : p.lastRun ? t('Zuletzt geprüft {when}: {n} Fotos einsortiert, insgesamt {total}', { when: new Date(p.lastRun).toLocaleString(), n: p.lastCount, total: p.total })
+    : p.lastRun ? t('Zuletzt geprüft {when}: {n} Fotos einsortiert, insgesamt {total}', { when: fmtStamp(p.lastRun), n: p.lastCount, total: p.total })
     : p.active ? t('Wird bald zum ersten Mal geprüft.') : t('Noch nicht geprüft.')
   return (
     <>
@@ -88,7 +92,7 @@ export function ImportProfilesDialog({ onClose }: { onClose: (changed: boolean) 
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <Text>{t('Ein Importprofil sortiert neue Fotos aus Ordnern der eigenen Ablage oder aus externen Ordnern in einen Zielordner ein. Ordnerstruktur und Dateinamen folgen den Mustern des Profils. RAW, JPG und XMP-Datei eines Fotos bleiben zusammen.')}</Text>
               {data.profiles.length === 0 && <Text className={s.muted}>{t('Noch keine Importprofile.')}</Text>}
-              {data.profiles.map(p => (
+              {data.profiles.length > 0 && <div className={s.field}>{data.profiles.map(p => (
                 <div key={p.id} className={s.row} onContextMenu={ctxall ? e => menu.open(e, p) : undefined}
                   {...dblOpen(() => setEdit(p))} // [feature:rowdblopen]
                 >
@@ -113,7 +117,7 @@ export function ImportProfilesDialog({ onClose }: { onClose: (changed: boolean) 
                     <Button appearance="subtle" icon={<Delete20Regular />} onClick={() => remove(p)} />
                   </Tooltip>
                 </div>
-              ))}
+              ))}</div>}
               {menu.ctx && (() => {
                 const p = menu.ctx.data
                 return (
@@ -228,6 +232,7 @@ function EditProfile({ data, profile, onClose }: { data: Data; profile: Profile 
               {/* [feature:importsub:else] */}
               {/* <Text size={200} className={s.muted}>{t('Ordner der eigenen Ablage oder externe Ordner, jeweils mit allen Unterordnern.')}</Text> */}
               {/* [/feature:importsub] */}
+              <div className={s.field}>
               {f.sources.map(x => (
                 <div key={x.mount + ':' + x.path} className={s.source}>
                   <Folder20Filled color="#E8A33D" /><Text className={s.grow}>{srcName(x, data.mounts)}</Text>
@@ -243,6 +248,7 @@ function EditProfile({ data, profile, onClose }: { data: Data; profile: Profile 
                   {data.mounts.map(m => <Option key={m.id} value={m.id} text={m.name}>{m.readOnly ? t('{name} (nur zum Lesen)', { name: m.name }) : m.name}</Option>)}
                 </Dropdown>}
                 <Button icon={<FolderOpen20Regular />} onClick={() => setPick('source')}>{t('Quellordner hinzufügen')}</Button>
+              </div>
               </div>
               {/* [feature:importsub] */}
               {sub && <Checkbox checked={deep} label={t('Unterordner einbeziehen')} onChange={(_, d) => set({ subfolders: !!d.checked })} />}
@@ -319,8 +325,12 @@ function EditProfile({ data, profile, onClose }: { data: Data; profile: Profile 
 }
 
 /** Ordner wählen: in der eigenen Ablage (mount leer) oder in einem externen Ordner. */
-/** needPath: die oberste Ebene ist keine Wahl (Quellordner). */
-export function BrowseDialog({ mount, start, title, needPath, onPick, onClose }: { mount: string; start: string; title: string; needPath?: boolean; onPick: (path: string) => void; onClose: () => void }) {
+/** needPath: die oberste Ebene ist keine Wahl (Quellordner). hide: Ordner, die nicht in der Liste stehen und in denen nichts entsteht; */
+/** blocked: Ordner, die sich nicht wählen lassen (Verschieben nach …: wo die Einträge schon liegen). */
+export function BrowseDialog({ mount, start, title, needPath, hide, blocked, onPick, onClose }: {
+  mount: string; start: string; title: string; needPath?: boolean; hide?: (path: string) => boolean; blocked?: (path: string) => boolean
+  onPick: (path: string) => void; onClose: () => void
+}) {
   const s = useStyles()
   const { fail } = useApp()
   const [path, setPath] = useState(start)
@@ -345,7 +355,8 @@ export function BrowseDialog({ mount, start, title, needPath, onPick, onClose }:
   useEffect(() => {
     setDirs(null)
     const names = (items: { name: string; isDir: boolean; owner?: string | null }[]) =>
-      items.filter(i => i.isDir && !i.owner && !i.name.startsWith('.') && !i.name.startsWith('@')).map(i => i.name).sort((a, b) => a.localeCompare(b))
+      items.filter(i => i.isDir && !i.owner && !i.name.startsWith('.') && !i.name.startsWith('@') && !hide?.(path ? `${path}/${i.name}` : i.name))
+        .map(i => i.name).sort((a, b) => a.localeCompare(b))
     const req = mount
       ? api.get<{ items: { name: string; isDir: boolean }[] }>('/api/files/external/list?' + q({ mount, path }))
       : api.get<{ items: { name: string; isDir: boolean; owner?: string | null }[] }>('/api/files?' + q({ path: path || undefined }))
@@ -367,7 +378,7 @@ export function BrowseDialog({ mount, start, title, needPath, onPick, onClose }:
               ))}
             </div>
             {naming === null
-              ? <Button appearance="subtle" icon={<FolderAdd20Regular />} style={{ alignSelf: 'flex-start' }} onClick={() => setNaming('')}>{t('Neuer Ordner')}</Button>
+              ? <Button appearance="subtle" icon={<FolderAdd20Regular />} disabled={!!hide?.(path)} style={{ alignSelf: 'flex-start' }} onClick={() => setNaming('')}>{t('Neuer Ordner')}</Button>
               : <div style={{ display: 'flex', gap: 8 }}>
                 <Input autoFocus style={{ flex: 1 }} value={naming} placeholder={t('Name des Ordners')} onChange={(_, d) => setNaming(d.value)}
                   onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); create() } else if (e.key === 'Escape') { e.stopPropagation(); setNaming(null) } }} />
@@ -377,7 +388,7 @@ export function BrowseDialog({ mount, start, title, needPath, onPick, onClose }:
           </DialogContent>
           <DialogActions>
             <Button onClick={onClose}>{t('Abbrechen')}</Button>
-            <Button appearance="primary" disabled={needPath && !path} onClick={() => onPick(path)}>{t('Diesen Ordner wählen')}</Button>
+            <Button appearance="primary" disabled={(needPath && !path) || !!hide?.(path) || !!blocked?.(path)} onClick={() => onPick(path)}>{t('Diesen Ordner wählen')}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>

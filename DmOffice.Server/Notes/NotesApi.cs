@@ -544,12 +544,12 @@ public static class NotesApi
         api.MapGet("/{wire:long}/versions", (long wire, HttpContext http) =>
         {
             var (scope, id) = VersionScope(http, wire);
-            return Results.Ok(scope.Db.Versions(id).Select(v => new { v.Id, v.At, v.Source, v.Device, v.Author, v.Title, v.Length }));
+            return Results.Ok(scope.Db.Versions(id, scope.VersionsSince).Select(v => new { v.Id, v.At, v.Source, v.Device, v.Author, v.Title, v.Length }));
         });
         api.MapGet("/{wire:long}/versions/{version:long}", (long wire, long version, HttpContext http) =>
         {
             var (scope, id) = VersionScope(http, wire);
-            var v = scope.Db.Version(id, version);
+            var v = scope.Db.Version(id, version, scope.VersionsSince);
             if (v == null) return Results.NotFound(new { error = "Version nicht gefunden." });
             // Wie beim Öffnen der Notiz bereinigt ausliefern
             var blocks = (NoteMerge.Split(v.Html)?.Blocks ?? new List<string> { v.Html }).Select(Clean).ToList();
@@ -561,7 +561,7 @@ public static class NotesApi
             var db = scope.Db;
             lock (db)
             {
-                if (!db.RestoreVersion(id, version, WebSource(http))) return Results.NotFound(new { error = "Version nicht gefunden." });
+                if (!db.RestoreVersion(id, version, WebSource(http), scope.VersionsSince)) return Results.NotFound(new { error = "Version nicht gefunden." });
             }
             sync.Kick(scope.Space.User.Id, TimeSpan.FromSeconds(10));
             return Results.Ok(new { version = Version(db.GetNote(id)!.Html) });

@@ -38,6 +38,10 @@ public sealed class Layout
     public Background Background { get; set; } = new();
     /// <summary>Noch nie gespeichert: dann die Vorgabe.</summary>
     public bool Saved { get; set; }
+    /// <summary>Nur beim Speichern: die Widgets, wie die Oberfläche sie zuletzt vom Server bekommen hat. Damit bleibt, was
+    /// inzwischen anderswo (anderer Reiter, anderes Gerät) dazugekommen oder geändert worden ist; siehe <see cref="DashboardStore.Save"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<Widget>? Base { get; set; }
 }
 
 /// <summary>
@@ -67,6 +71,8 @@ public static class DashboardStore
         "tasks" or "shopping" => Features.On(Features.Tasks),
         "notes" => Features.On(Features.Notes),
         "photos" => Features.On(Features.Gallery),
+        "chat" or "pukki" => Features.On(Features.Chat),
+        "files" => Features.On(Features.FileArea),
         _ => type == "stack" || Types.Contains(type),
     };
 
@@ -135,6 +141,8 @@ public static class DashboardStore
         // Widgets nicht freigeschalteter oder unbekannter Arten hat die Oberfläche nicht gesehen: aus der bisherigen Fassung übernehmen
         // (auch aus der Vorgabe, solange noch nie gespeichert)
         var before = Of(db, device);
+        if (l.Base != null) l.Widgets = Merge(l.Base, l.Widgets, before.Widgets);
+        l.Base = null;
         {
             var ids = l.Widgets.Select(w => w.Id).ToHashSet();
             l.Widgets.AddRange(before.Widgets.Where(w => !Available(w.Type) && !ids.Contains(w.Id)));
@@ -159,6 +167,31 @@ public static class DashboardStore
         l.Background.Dim = Math.Clamp(l.Background.Dim, 0, 80);
         if (l.Background.Kind is not ("none" or "gallery" or "upload" or "album")) l.Background.Kind = "none";
         db.SetJson(KeyOf(device), l);
+    }
+
+    /// <summary>
+    /// Je Widget zusammenführen: <paramref name="base"/> ist der Stand, auf dem die Oberfläche aufbaut, <paramref name="body"/> ihr
+    /// neuer, <paramref name="current"/> der gespeicherte. Was die Oberfläche geändert, hinzugefügt oder entfernt hat, gilt; ein Widget,
+    /// das sie unverändert lässt, bleibt in der gespeicherten Fassung (oder fehlt, wenn es inzwischen anderswo entfernt wurde);
+    /// anderswo hinzugekommene Widgets bleiben.
+    /// </summary>
+    internal static List<Widget> Merge(List<Widget> @base, List<Widget> body, List<Widget> current)
+    {
+        static string Json(Widget w) => System.Text.Json.JsonSerializer.Serialize(w);
+        var baseById = @base.GroupBy(w => w.Id).ToDictionary(g => g.Key, g => Json(g.First()));
+        var currentById = current.GroupBy(w => w.Id).ToDictionary(g => g.Key, g => g.First());
+        var result = new List<Widget>();
+        foreach (var w in body)
+        {
+            if (baseById.TryGetValue(w.Id, out var was) && was == Json(w))
+            {
+                if (currentById.TryGetValue(w.Id, out var now)) result.Add(now);
+            }
+            else result.Add(w);
+        }
+        var seen = body.Select(w => w.Id).Concat(baseById.Keys).ToHashSet();
+        result.AddRange(current.Where(w => !seen.Contains(w.Id)));
+        return result;
     }
 
     /// <summary>Hochgeladenes Hintergrundbild ablegen (verkleinert auf 1600 px, WebP).</summary>

@@ -20,6 +20,8 @@ public static class RecipeImport
         List<Section> Ingredients, List<Section> Steps, string? Image, string Source, string Tip = "", string Calories = "");
 
     private const long MaxPage = 5 * 1024 * 1024, MaxImage = 8 * 1024 * 1024;
+    /// <summary>Grenze für reguläre Ausdrücke auf fremden Seiten (manche Muster wachsen quadratisch mit der Länge).</summary>
+    private static readonly TimeSpan RxTimeout = TimeSpan.FromSeconds(1);
 
     // Nur Adressen im Internet: Rezepte liegen nie im eigenen Netz - so kann der Link nichts auf dem Server oder im LAN abfragen.
     // Geprüft beim Verbinden selbst (auch nach Weiterleitungen und gegen DNS-Tricks), wie bei den Kalender-Abos.
@@ -79,14 +81,18 @@ public static class RecipeImport
     /// <summary>Rezept aus einer HTML-Seite: der erste JSON-LD-Block mit @type Recipe (auch in @graph oder einer Liste).</summary>
     public static Recipe? FromHtml(string html, Uri page)
     {
-        foreach (Match m in Regex.Matches(html, @"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase))
+        try
         {
-            JsonDocument doc;
-            try { doc = JsonDocument.Parse(m.Groups[1].Value.Trim(), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }); }
-            catch (JsonException) { continue; }
-            using (doc)
-                if (FindRecipe(doc.RootElement) is { } r) return Read(r, page);
+            foreach (Match m in Regex.Matches(html, @"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase, RxTimeout))
+            {
+                JsonDocument doc;
+                try { doc = JsonDocument.Parse(m.Groups[1].Value.Trim(), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }); }
+                catch (JsonException) { continue; }
+                using (doc)
+                    if (FindRecipe(doc.RootElement) is { } r) return Read(r, page);
+            }
         }
+        catch (RegexMatchTimeoutException) { } // präparierte Seite: gilt als Seite ohne Rezept
         return null;
     }
 
@@ -214,8 +220,8 @@ public static class RecipeImport
     private static string Plain(string s)
     {
         s = WebUtility.HtmlDecode(WebUtility.HtmlDecode(s));
-        s = Regex.Replace(s, @"<br\s*/?>|</p>|</li>", "\n", RegexOptions.IgnoreCase);
-        s = Regex.Replace(s, "<[^>]+>", "");
+        s = Regex.Replace(s, @"<br\s*/?>|</p>|</li>", "\n", RegexOptions.IgnoreCase, RxTimeout);
+        s = Regex.Replace(s, "<[^>]+>", "", RegexOptions.None, RxTimeout);
         s = Regex.Replace(s, @"[ \t ]+", " ");
         return string.Join('\n', s.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)).Trim();
     }

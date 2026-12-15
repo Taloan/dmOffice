@@ -7,6 +7,7 @@ import { usePrefs } from '../prefs'
 
 export const MAX_BOOKMARKS = 5
 
+
 const useStyles = makeStyles({
   line: { width: '28px', height: '1px', backgroundColor: tokens.colorNeutralStroke2, margin: '6px 0' },
   zone: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', borderRadius: tokens.borderRadiusLarge, padding: '2px 0' },
@@ -50,6 +51,13 @@ export function Bookmarks() {
     if (list.some(b => b.url === url)) return
     save([...list, { url, name: (name?.trim() || nameOf(url)).slice(0, 60) }])
   }
+  const letter = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? '•').toUpperCase()
+  const accepts = (types: readonly string[]) => types.includes('text/uri-list') || types.includes('text/plain')
+  const dropFolder = (_e: React.DragEvent) => false
+  const tipOf = (b: { name: string; url: string }) => `${b.name} – ${nameOf(b.url)}`
+  const follow = (url: string) => { window.open(url, '_blank', 'noopener,noreferrer') }
+  const markOf = (b: { name: string; url: string }) => letter(b.name)
+  const addTip = t('Lesezeichen hinzufügen – oder einen Link hierher ziehen')
   const ask = async () => {
     const raw = await askText(t('Lesezeichen hinzufügen'), 'https://', t('Adresse'), t('Weiter'))
     const url = raw ? cleanUrl(raw) : null
@@ -59,11 +67,12 @@ export function Bookmarks() {
 
   return (
     <div className={mergeClasses(s.zone, over && s.over)}
-      onDragOver={e => { if (e.dataTransfer.types.includes('application/x-dmoffice-module')) return; if (e.dataTransfer.types.includes('text/uri-list') || e.dataTransfer.types.includes('text/plain')) { e.preventDefault(); setOver(true) } }}
+      onDragOver={e => { if (e.dataTransfer.types.includes('application/x-dmoffice-module')) return; if (accepts(e.dataTransfer.types)) { e.preventDefault(); setOver(true) } }}
       onDragLeave={() => setOver(false)}
       onDrop={e => {
         e.preventDefault()
         setOver(false)
+        if (dropFolder(e)) return
         const url = cleanUrl(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'))
         if (url) {
           // Beim Ziehen aus dem Browser steht der Linktext oft in text/html
@@ -74,16 +83,16 @@ export function Bookmarks() {
       }}>
       <div className={s.line} />
       {list.map((b, i) => (
-        <Tooltip key={b.url} content={`${b.name} – ${nameOf(b.url)}`} relationship="label" positioning="after">
+        <Tooltip key={b.url} content={tipOf(b)} relationship="label" positioning="after">
           <Button appearance="subtle" className={s.mark} aria-label={b.name}
-            onClick={() => window.open(b.url, '_blank', 'noopener,noreferrer')}
+            onClick={() => follow(b.url)}
             onContextMenu={e => { e.preventDefault(); setMenu({ i, x: e.clientX, y: e.clientY }) }}>
-            {(b.name.match(/[\p{L}\p{N}]/u)?.[0] ?? '•').toUpperCase()}
+            {markOf(b)}
           </Button>
         </Tooltip>
       ))}
       {list.length < MAX_BOOKMARKS && (
-        <Tooltip content={t('Lesezeichen hinzufügen – oder einen Link hierher ziehen')} relationship="label" positioning="after">
+        <Tooltip content={addTip} relationship="label" positioning="after">
           <Button appearance="transparent" className={s.add} icon={<Add20Regular />} onClick={ask} aria-label={t('Lesezeichen hinzufügen')} />
         </Tooltip>
       )}

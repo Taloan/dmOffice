@@ -6,6 +6,7 @@ import { useApp } from '../App'
 import { t } from '../i18n'
 import { askConfirm } from '../shell/context'
 import { useIsMobile } from '../shell/mobile'
+import { fmtStamp } from '../shell/hooks'
 
 /** Eine frühere Version (Server: NoteVersions.Entry) */
 interface Entry { id: number; at: string; source: string | null; device: string | null; author: string | null; title: string; length: number }
@@ -57,7 +58,7 @@ export function NoteVersionsDialog({ base, id, onClose, onRestored }: { base: st
     api.get<Full>(`${base}/${id}/versions/${pick}`).then(v => { if (live) setFull(v) }).catch(fail)
     return () => { live = false }
   }, [base, id, pick, fail])
-  const when = (at: string) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  const when = (at: string) => fmtStamp(at)
   const restore = async () => {
     if (pick == null || !await askConfirm('', t('Diese Version wiederherstellen? Der jetzige Inhalt bleibt als Version erhalten.'), t('Wiederherstellen'))) return
     setBusy(true)

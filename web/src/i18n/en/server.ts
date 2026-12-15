@@ -186,7 +186,6 @@ export const server: Record<string, string> = {
   'Kategorie nicht gefunden.': 'Category not found.',
   'Eine Kategorie kann nicht unter sich selbst liegen.': 'A category cannot be placed under itself.',
   'Ein Tag ist zu lang (höchstens 60 Zeichen).': 'A tag is too long (at most 60 characters).',
-  'Die Dateiablage ist für dieses Konto abgeschaltet.': 'File storage is turned off for this account.',
   'Kategorien und Tags gibt es nur für eigene Dateien.': 'Categories and tags are only available for your own files.',
   // [feature:journal]
   'Diesen Eintrag gibt es nicht.': 'This entry does not exist.',
@@ -251,7 +250,6 @@ export const server: Record<string, string> = {
   'Nur für Papierkorb und Junk.': 'Only for Deleted and Junk.',
   'Ungültige Sendezeit.': 'Invalid send time.',
   'Die Mail ist schon unterwegs.': 'The email is already on its way.',
-  'Die Dateiablage ist abgeschaltet.': 'File storage is turned off.',
   'Datei nicht gefunden': 'File not found',
   'Diesen Ordner gibt es auf dem Server nicht.': 'This folder does not exist on the server.',
   'Die Adresse muss mit http:// oder https:// beginnen.': 'The address must start with http:// or https://.',

@@ -11,14 +11,7 @@ from PIL import Image, ImageOps
 
 from . import rawio
 from .develop import apply_corrections
-
-Image.MAX_IMAGE_PIXELS = None  # eigene Grenze statt Pillows Bomben-Schutz
-# Vollauflösung: ~3 Byte/Pixel Eingabe + JPEG-Puffer; 210 MP ≈ 1,3 GB Spitze
-MAX_PIXELS = int(os.environ.get("PHOTO_ENGINE_MAX_PIXELS", "210000000"))
-
-
-class ImageTooLarge(ValueError):
-    pass
+from .limits import MAX_PIXELS, ImageTooLarge, open_image  # noqa: F401 (server importiert beides von hier)
 
 # Transpose, die das gespeicherte Bild aufrecht dreht, und ihre Umkehrung
 _UPRIGHT = {2: Image.FLIP_LEFT_RIGHT, 3: Image.ROTATE_180, 4: Image.FLIP_TOP_BOTTOM,
@@ -71,7 +64,7 @@ def develop_jpeg(data: bytes, corrections: dict, *, max_edge: int | None = None,
     if rawio.is_raw(data):
         return _develop_raw(data, corrections, max_edge=max_edge, quality=quality)
 
-    im = Image.open(io.BytesIO(data))
+    im = open_image(data)  # Pixelgrenze auch für Vorschauen
     orientation = 1
     try:
         orientation = int(im.getexif().get(0x0112, 1) or 1)
@@ -85,10 +78,6 @@ def develop_jpeg(data: bytes, corrections: dict, *, max_edge: int | None = None,
         if max(im.size) > max_edge:
             im.thumbnail((max_edge, max_edge), Image.LANCZOS)
     else:
-        if im.size[0] * im.size[1] > MAX_PIXELS:
-            raise ImageTooLarge(
-                f"Bild hat {im.size[0] * im.size[1] / 1e6:.0f} MP, Grenze für Vollauflösung "
-                f"{MAX_PIXELS / 1e6:.0f} MP (PHOTO_ENGINE_MAX_PIXELS)")
         im = im.convert("RGB")
         if orientation in _UPRIGHT:
             im = im.transpose(_UPRIGHT[orientation])
@@ -134,12 +123,7 @@ def _srgb_icc() -> bytes | None:
 def _develop_raw(data: bytes, corrections: dict, *, max_edge: int | None, quality: int) -> tuple[bytes, dict]:
     """RAW → JPG. Immer aufrecht (Orientation 1), sRGB; Vollauflösung mit Kamera-EXIF."""
     if not max_edge:
-        w, h = rawio.size(data)
-        if w * h > MAX_PIXELS:
-            raise ImageTooLarge(
-                f"Bild hat {w * h / 1e6:.0f} MP, Grenze für Vollauflösung "
-                f"{MAX_PIXELS / 1e6:.0f} MP (PHOTO_ENGINE_MAX_PIXELS)")
-        arr = rawio.decode(data)
+        arr = rawio.decode(data)  # prüft die Pixelgrenze selbst
     else:
         # halbe Auflösung reicht für jede Vorschau bis ~2500 px und ist um ein Vielfaches schneller
         arr = rawio.decode(data, half=True)

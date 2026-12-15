@@ -128,7 +128,7 @@ public sealed class WebPush
     public void Subscribe(string user, string endpoint, string p256dh, string auth, string? agent)
     {
         if (!Allowed(endpoint)) throw new ArgumentException("Unbekannter Push-Dienst.");
-        if (Unb64(p256dh).Length != 65 || Unb64(auth).Length != 16) throw new ArgumentException("Ungültiges Abo.");
+        if (Unb64(p256dh).Length != 65 || Unb64(auth).Length != 16 || !OnCurve(Unb64(p256dh))) throw new ArgumentException("Ungültiges Abo.");
         using var conn = Open();
         // Hoechstens 20 Geraete je Benutzer - die aeltesten fallen heraus
         Exec(conn, "DELETE FROM subs WHERE user=$u AND endpoint NOT IN (SELECT endpoint FROM subs WHERE user=$u ORDER BY created DESC LIMIT 19) AND endpoint<>$e",
@@ -214,6 +214,11 @@ public sealed class WebPush
             {
                 _log?.LogWarning("Web-Push {Host}: {Error}", new Uri(s.Endpoint).Host, ex.Message);
             }
+            catch (CryptographicException)
+            {
+                // Schlüssel des Abos ist kein gültiger Punkt (altes oder beschädigtes Abo): Abo entfernen, die übrigen weiter beliefern
+                Unsubscribe(s.User, s.Endpoint);
+            }
         }
         return sent;
     }
@@ -238,6 +243,18 @@ public sealed class WebPush
         var claims = B64(JsonSerializer.SerializeToUtf8Bytes(new { aud = audience, exp = DateTimeOffset.UtcNow.AddHours(12).ToUnixTimeSeconds(), sub = contact }));
         var sig = _vapid.SignData(Encoding.ASCII.GetBytes(header + "." + claims), HashAlgorithmName.SHA256);   // IEEE P1363 (r||s) wie JWS
         return header + "." + claims + "." + B64(sig);
+    }
+
+    /// <summary>Öffentlicher Schlüssel des Browsers: unkomprimierter Punkt auf P-256.</summary>
+    public static bool OnCurve(byte[] p)
+    {
+        if (p.Length != 65 || p[0] != 4) return false;
+        try
+        {
+            using var k = ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = p[1..33], Y = p[33..65] } });
+            return true;
+        }
+        catch (CryptographicException) { return false; }
     }
 
     /// <summary>Inhalt verschlüsseln nach RFC 8291 (aes128gcm, ein Datensatz).</summary>

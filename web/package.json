@@ -8,7 +8,7 @@
     "build": "node ../tools/lizenzen/erzeugen.mjs && tsc --noEmit && vite build",
     "lizenzen": "node ../tools/lizenzen/erzeugen.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test": "node --experimental-strip-types --test --test-force-exit tests/*.test.ts",
     "i18n-kollisionen": "node ../tools/i18n/kollisionen.mjs"
   },
   "dependencies": {
@@ -21,8 +21,10 @@
     "@fullcalendar/list": "6.1.22",
     "@fullcalendar/react": "6.1.22",
     "@fullcalendar/timegrid": "6.1.22",
+    "@noble/post-quantum": "0.7.1",
     "@types/qrcode": "^1.5.5",
     "leaflet": "^1.9.4",
+    "libsodium-wrappers-sumo": "0.8.4",
     "qrcode": "^1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
@@ -32,6 +34,7 @@
     "@types/react": "18.3.31",
     "@types/react-dom": "18.3.7",
     "@vitejs/plugin-react": "6.1.2",
+    "jsdom": "31.0.1",
     "typescript": "5.9.3",
     "vite": "8.3.4"
   }

@@ -133,7 +133,10 @@ export const api = {
   patch: <T = any>(url: string, body?: unknown) =>
     send(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
       .then(r => handle<T>(r)),
-  del: <T = any>(url: string) => send(url, { method: 'DELETE' }).then(r => handle<T>(r)),
+  /** body: optionaler JSON-Rumpf (etwa eine Signatur) */
+  del: <T = any>(url: string, body?: unknown) =>
+    send(url, body === undefined ? { method: 'DELETE' }
+      : { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => handle<T>(r)),
   putBlob: <T = any>(url: string, body: Blob) =>
     send(url, { method: 'PUT', headers: { 'Content-Type': body.type || 'application/octet-stream' }, body }).then(r => handle<T>(r)),
   form: <T = any>(url: string, form: FormData) =>
@@ -156,8 +159,6 @@ export const q = (params: Record<string, string | number | boolean | undefined |
 
 export interface Me {
   id: string; login: string; displayName: string; isAdmin: boolean; twoFactor: boolean
-  /** Dateiablage an (vom Admin abschaltbar; notizi geht trotzdem) */
-  files?: boolean
   /** Audiothek eingeschaltet (Verwaltung) und für diesen Benutzer da */
   audio?: boolean
   /** Mit OIDC verknüpft: Passwort verwaltet der Anbieter */
@@ -240,7 +241,12 @@ export interface Message {
 /** kind: auth (domain, detail dmarc|spf), link (shown, target), lookalike (domain, like, detail sender|link|mixed),
  * newsender (domain = Absenderadresse, target). strong: allein schon Grund zur Warnung */
 export interface PhishFinding {
-  kind: 'auth' | 'link' | 'lookalike' | 'newsender' | 'virus' | 'freemail-org' | 'hosted' | 'myaddress' | 'pressure'; strong: boolean
+  // [feature:phish23]
+  kind: 'auth' | 'link' | 'lookalike' | 'newsender' | 'virus' | 'freemail-org' | 'hosted' | 'myaddress' | 'pressure'
+    | 'impersonate' | 'brandlogo' | 'redirect' | 'lure' | 'filler'; strong: boolean
+  // [feature:phish23:else]
+  // kind: 'auth' | 'link' | 'lookalike' | 'newsender' | 'virus' | 'freemail-org' | 'hosted' | 'myaddress' | 'pressure'; strong: boolean
+  // [/feature:phish23]
   domain?: string | null; shown?: string | null; target?: string | null; like?: string | null; detail?: string | null
 }
 

@@ -72,6 +72,7 @@ builder.Services.AddSingleton<UpdateCenter>();
 // Datenaenderungen beim Start (Platzpruefung, Sicherung, Freigabe) und alte Sicherungen wegraeumen
 builder.Services.AddHostedService<UpdateRunner>();
 builder.Services.AddSingleton<DmOffice.Pim.ShareStore>();
+builder.Services.AddSingleton<DmOffice.Household.HouseholdStore>(); // [feature:household]
 // [feature:gatekeeper]
 builder.Services.AddSingleton<DmOffice.GateKeeper.GateKeeperStore>();
 builder.Services.AddSingleton<DmOffice.GateKeeper.GateKeeperLists>();
@@ -93,6 +94,7 @@ builder.Services.AddSingleton<DmOffice.Emergency.EmergencyService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DmOffice.Emergency.EmergencyService>());
 // Galerie-Ordner (Version 2): Fotos und Videos aus externen Ordnern einlesen
 builder.Services.AddHostedService<DmOffice.Gallery.GalleryScanJob>();
+builder.Services.AddHostedService<DmOffice.Gallery.PhotoPendingJob>(); // [feature:photodbfirst]
 builder.Services.AddHostedService<DmOffice.Core.TresorSweep>();
 builder.Services.AddHostedService<DmOffice.Gallery.ImportProfileJob>();
 builder.Services.AddHostedService<DmOffice.Audio.AudioScanJob>();
@@ -216,6 +218,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.Cookie.SameSite = SameSiteMode.Lax;
         // Secure, sobald die Anfrage über HTTPS kommt (auch hinter dem Proxy); „Always“ sperrte Installationen im Heimnetz ohne HTTPS aus
         o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        // Hinter einem noch nicht bestätigten Proxy gilt die Anfrage als HTTP: Secure dann nach X-Forwarded-Proto
+        o.CookieManager = new SecureForwardedCookies();
         o.SlidingExpiration = true;
         o.ExpireTimeSpan = TimeSpan.FromDays(30);
         o.Events.OnValidatePrincipal = Auth.Validate;
@@ -284,6 +288,19 @@ builder.Services.AddSingleton<DmOffice.Sdk.IPeople, DmOffice.Plugins.People>();
 builder.Services.AddSingleton<DmOffice.Sdk.IMailOut, DmOffice.Plugins.MailOut>();
 builder.Services.AddSingleton<DmOffice.Sdk.ICoreFeatures, DmOffice.Plugins.CoreFeatures>();
 builder.Services.AddSingleton<DmOffice.Sdk.IPublicAddress, DmOffice.Plugins.PluginPublicAddress>();
+// [feature:pimext]
+// Kalender und Aufgaben für Plugins (K1-K7): der Kern (Projekte) nimmt die Klassen direkt, Plugins die Schnittstellen mit Schalter
+builder.Services.AddSingleton<DmOffice.Plugins.PimEventHub>();
+builder.Services.AddSingleton<DmOffice.Plugins.ListClaims>();
+builder.Services.AddSingleton<DmOffice.Plugins.PluginPim>();
+builder.Services.AddSingleton<DmOffice.Plugins.PluginSharing>();
+builder.Services.AddSingleton<DmOffice.Plugins.PukkiNotify>();
+builder.Services.AddSingleton<DmOffice.Plugins.PluginAbsence>();
+builder.Services.AddSingleton<DmOffice.Sdk.IPim>(sp => DmOffice.Plugins.PimGate.Gated(ActivatorUtilities.CreateInstance<DmOffice.Plugins.PluginPim>(sp)));
+builder.Services.AddSingleton<DmOffice.Sdk.ISharing>(sp => DmOffice.Plugins.PimGate.Gated(ActivatorUtilities.CreateInstance<DmOffice.Plugins.PluginSharing>(sp)));
+builder.Services.AddSingleton<DmOffice.Sdk.IUserNotify>(sp => DmOffice.Plugins.PimGate.Gated(ActivatorUtilities.CreateInstance<DmOffice.Plugins.PukkiNotify>(sp)));
+builder.Services.AddSingleton<DmOffice.Sdk.IAbsence>(sp => DmOffice.Plugins.PimGate.Gated(ActivatorUtilities.CreateInstance<DmOffice.Plugins.PluginAbsence>(sp)));
+// [/feature:pimext]
 DmOffice.Plugins.PluginHost.Discover(builder.Services);
 
 var app = builder.Build();
@@ -377,7 +394,6 @@ if (vault.KeyInDataDir)
     var users = app.Services.GetRequiredService<UserStore>();
     var config = app.Services.GetRequiredService<ServerConfig>();
     DmOffice.Dav.FileStore.QuotaOf = id => config.FileQuotaBytes(users.ById(id));
-    DmOffice.Dav.FileStore.FilesOffOf = id => users.ById(id)?.FilesOff == true;
     DmOffice.Dav.FileRetention.LimitsOf = () => config.Current.FileLimits;
 }
 
@@ -415,11 +431,13 @@ if (OperatingSystem.IsLinux() && DmOffice.Core.Features.On(DmOffice.Core.Feature
         : "Speicher des Servers ließ sich nicht gegen gestartete Werkzeuge sperren.");
 // [feature:proxyconfirm]
 // Ohne DMOFFICE_TRUSTED_PROXIES: X-Forwarded-* nur von Proxys, die in der Verwaltung bestätigt (oder nach dem Update übernommen) sind
-var proxyConfirm = DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyConfirm) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DMOFFICE_TRUSTED_PROXIES"));
+var trustedProxiesEnv = Environment.GetEnvironmentVariable("DMOFFICE_TRUSTED_PROXIES");
+var proxyConfirm = DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyConfirm) && string.IsNullOrWhiteSpace(trustedProxiesEnv);
 if (proxyConfirm)
 {
     var confirm = DmOffice.Core.ProxyConfirm.Shared = new DmOffice.Core.ProxyConfirm(Path.Combine(app.Services.GetRequiredService<DataPaths>().Root, "proxies.json"),
-        DmOffice.Core.ProxyTrust.Networks(null, DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyTrust)));
+        DmOffice.Core.ProxyTrust.Networks(null, DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyTrust)))
+    ;
     var any = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost, ForwardLimit = 1 };
     any.KnownIPNetworks.Clear();
     any.KnownProxies.Clear();
@@ -458,7 +476,9 @@ app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/api/files/meta") || ctx
 app.Logger.LogInformation("Fingerabdruck des Serverschlüssels (verschlüsselter Umschlag der App): {Fingerprint}", app.Services.GetRequiredService<E2e.ServerKey>().Fingerprint);
 // [feature:proxyconfirm]
 if (proxyConfirm)
-    app.Logger.LogInformation("Reverse-Proxys: X-Forwarded-*-Kopfzeilen gelten von dieser Maschine und von den Proxys, die unter Verwaltung → Sicherheit bestätigt sind.");
+    app.Logger.LogInformation(string.IsNullOrWhiteSpace(trustedProxiesEnv)
+        ? "Reverse-Proxys: X-Forwarded-*-Kopfzeilen gelten von dieser Maschine und von den Proxys, die unter Verwaltung → Sicherheit bestätigt sind."
+        : "Reverse-Proxys: X-Forwarded-*-Kopfzeilen gelten aus DMOFFICE_TRUSTED_PROXIES und von den Proxys, die unter Verwaltung → Sicherheit bestätigt sind.");
 else
 // [/feature:proxyconfirm]
 if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DMOFFICE_TRUSTED_PROXIES")))
@@ -473,7 +493,9 @@ app.Use(async (ctx, next) =>
     var path = ctx.Request.Path;
     if ((path.StartsWithSegments("/api/auth") || path.StartsWithSegments("/index.php/login") || path.StartsWithSegments("/login") || path.StartsWithSegments("/p"))
         && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
+    {
         size.MaxRequestBodySize = 64 * 1024;
+    }
     await next();
 });
 
@@ -600,6 +622,7 @@ app.Use(async (ctx, next) =>
 });
 // Notfallsitzung im Konto eines anderen: Sicherheit, Verwaltung und Notfallzugang bleiben gesperrt
 DmOffice.Emergency.EmergencyApi.Use(app);
+// Foto bearbeiten aus dmOffice Drive: die eingeschränkte Sitzung kommt nur an die Wege der Bearbeitung ihres Fotos
 app.UseRateLimiter();
 // [feature:gatekeeper]
 // GateKeeper: Tunnel der App als WebSocket (/api/gatekeeper/tunnel)
@@ -624,6 +647,7 @@ app.Use(async (ctx, next) =>
             TresorClosedException => StatusCodes.Status423Locked,
             DmOffice.VaultLockedException => StatusCodes.Status423Locked,
             KeyNotFoundException => 404,
+            FileNotFoundException or DirectoryNotFoundException => 404,
             UnauthorizedAccessException or DmOffice.Dav.DavForbiddenException => 403,
             DmOffice.Dav.DavConflictException => 409,
             DmOffice.Dav.QuotaExceededException => 507,
@@ -646,6 +670,9 @@ app.Use(async (ctx, next) =>
         // Ohne eigenen Text (auch: gerade von anderer Stelle gelöscht oder verschoben) nur das, was für die Person zählt
         else if (ex is KeyNotFoundException && (message == new KeyNotFoundException().Message || message.StartsWith("The given key", StringComparison.Ordinal)))
             message = "Das gibt es nicht mehr. Bitte die Ansicht neu laden.";
+        // Datei oder Ordner fehlt im Speicher (außerhalb von dmOffice gelöscht): kein „Speicher- oder Verbindungsfehler“
+        else if (ex is FileNotFoundException or DirectoryNotFoundException)
+            message = "Das gibt es nicht mehr. Es wurde wohl außerhalb von dmOffice gelöscht oder verschoben.";
         else if (ex is IOException and not BlobUnavailableException && (message.Contains('/') || message.Contains('\\')))
         {
             app.Logger.LogWarning("Ein-/Ausgabefehler bei {Path}: {Error}", ctx.Request.Path, ex.Message);
@@ -722,7 +749,18 @@ DmOffice.Notes.NoteSharesApi.Map(app);
 DmOffice.Journal.JournalApi.Map(app);
 DmOffice.Journal.JournalAi.Map(app);
 // [/feature:journal]
+// [feature:pimext]
+// Wer gerade ändert - für die Ereignisse an Kalendern und Listen (PimChange.ActorId)
+app.Services.GetRequiredService<Spaces>().Events = app.Services.GetRequiredService<DmOffice.Plugins.PimEventHub>();
+app.Use(async (ctx, next) =>
+{
+    DmOffice.Plugins.PimEventHub.Actor = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    await next();
+});
+// [/feature:pimext]
+DmOffice.Household.HouseholdApi.Map(app); // [feature:household]
 DmOffice.GateKeeper.GateKeeperApi.Map(app); // [feature:gatekeeper]
+DmOffice.Headlines.HeadlinesApi.Map(app); // [feature:headlines]
 DavServer.Map(app);
 NextcloudApi.Map(app);
 

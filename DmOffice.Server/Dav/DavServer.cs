@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text;
 using System.Xml.Linq;
@@ -99,7 +100,19 @@ public static partial class DavServer
 
     internal static bool HiddenForNextcloud(UserSpace space, string path) =>
         FileStore.InRoot(path, space.Settings.Notizi.Root) || FileStore.InRoot(path, FileStore.ReservedRoot) || VaultHidden(space, path)
-        || DavHidden.Covers(space.Db, path);
+        || DavHidden.Covers(space.Db, path) || AlsoHidden(space, path);
+
+    /// <summary>
+    /// Ordner eines Bereichs, die wie unter Dateien und in dmOffice Drive auch über WebDAV und Nextcloud fehlen (Haushalt: Ordner Household,
+    /// wenn die Person ihn ausblendet). Der Bereich selbst erreicht den Ordner weiter direkt über die Ablage.
+    /// </summary>
+    public static ConcurrentDictionary<string, Func<UserSpace, IReadOnlyCollection<string>>> AlsoHiddenFolders { get; } = new();
+
+    private static bool AlsoHidden(UserSpace space, string path) =>
+        !AlsoHiddenFolders.IsEmpty && AlsoHiddenFolders.Values.Any(f => f(space).Any(h => FileStore.InRoot(path, h)));
+
+    private static bool AlsoHiddenWithin(UserSpace space, string path) =>
+        !AlsoHiddenFolders.IsEmpty && AlsoHiddenFolders.Values.Any(f => f(space).Any(h => FileStore.Contains(path, h)));
 
     /// <summary>System-Tresor: über WebDAV und Nextcloud nur, wenn die Person ihn bereitstellt (Einstellungen → Tresor).</summary>
     private static bool VaultHidden(UserSpace space, string path) => FileStore.InRoot(path, FileStore.SystemVault) && !Tresor.DavEnabled(space.User.Id);
@@ -109,8 +122,10 @@ public static partial class DavServer
     private static bool HiddenFor(HttpContext http, UserSpace space, string path, bool nextcloud) =>
         // Systemordner des Tagebuchs: für jeden WebDAV-Zugang unsichtbar
         FileStore.InRoot(path, FileStore.ReservedRoot) || VaultHidden(space, path)
+        // Ablage des DMS: nur als „[DMS] Profilname“ (nur lesbar), nie roh
         // von der Person ausgeblendete Ordner (Kontextmenü der Dateiablage): für jeden WebDAV-Zugang
         || DavHidden.Covers(space.Db, path)
+        || AlsoHidden(space, path)
         || FileStore.InRoot(path, space.Settings.Notizi.Root)
         // jeder Zugang ausser dem notizi-Zugang selbst (auch App-Passwoerter mit Bereich "dav" aus dem Login-Flow)
         && (nextcloud || (Scope(http) != AppPasswords.ScopeNotizi && AppPasswords.HasNotiziScope(space.Db)));
@@ -120,6 +135,7 @@ public static partial class DavServer
         FileStore.Contains(path, FileStore.ReservedRoot)
         || (FileStore.Contains(path, FileStore.SystemVault) && !Tresor.DavEnabled(space.User.Id))
         || DavHidden.Within(space.Db, path)
+        || AlsoHiddenWithin(space, path)
         || FileStore.Contains(path, space.Settings.Notizi.Root)
         && (nextcloud || (Scope(http) != AppPasswords.ScopeNotizi && AppPasswords.HasNotiziScope(space.Db)));
 
@@ -283,14 +299,6 @@ public static partial class DavServer
             if (target.Kind == Kind.Files && DmOffice.Notes.TresorNotizi.Rel(space, target.FilePath) is { } vaultRel)
             {
                 await TresorNotizi(http, space, target, vaultRel, method);
-                return;
-            }
-
-            // Dateiablage aus: nur der notizi-Ordner, dazu die Wurzel zum Durchsuchen (zeigt nur ihn)
-            if (target.Kind == Kind.Files && FileStore.FilesOff(space.Db) && !FileStore.InRoot(target.FilePath!, space.Settings.Notizi.Root)
-                && !(target.FilePath == "" && method is "PROPFIND" or "OPTIONS"))
-            {
-                http.Response.StatusCode = 403;
                 return;
             }
 
@@ -619,6 +627,7 @@ public static partial class DavServer
     private static string OcPermissions(FileEntry f, FileLoc loc) =>
         // Ordner und Kerndateien des System-Tresors: kein Löschen, Umbenennen, Verschieben (der Client stellt lokal Gelöschtes wieder her)
         !loc.Shared && FileStore.IsSystemCore(f.Path) ? (f.IsDir ? "RGCK" : "RG")
+        // Ablagebereich des DMS: nur lesen (der Client stellt lokal Gelöschtes wieder her und lädt nichts hoch)
         : !loc.Shared ? (f.IsDir ? "RGDNVCK" : "RGDNVW")
         : !loc.CanWrite ? "SG"
         : loc.IsMountRoot ? "SGCK"
@@ -739,7 +748,7 @@ public static partial class DavServer
     {
         http.Response.StatusCode = StatusCodes.Status423Locked;
         http.Response.ContentType = "text/plain; charset=utf-8";
-        await http.Response.WriteAsync("Der Tresor ist geschlossen. Gelesen wird, sobald er auf einem Gerät geöffnet ist.");
+        await http.Response.WriteAsync("Der Tresor ist gesperrt. Gelesen wird, sobald er auf einem Gerät entsperrt ist.");
     }
 
     private static Resource VaultResource(UserSpace space, Target t, DmOffice.Notes.TresorNotizi.Entry e)
@@ -836,14 +845,13 @@ public static partial class DavServer
                     foreach (var f in FileStore.Children(loc.Db, loc.Path))
                         if (!loc.Protected(f.Path)) yield return DescribeFile(http, space, loc, f, t.FilesBase);
                 }
-                else if (FileStore.Get(space.Db, t.FilePath) is { IsDir: true })
+                else if (FileStore.Get(space.Db, loc.Path) is { IsDir: true })
                 {
-                    bool off = FileStore.FilesOff(space.Db);
                     bool nextcloud = t.FilesBase.StartsWith("/remote.php/", StringComparison.Ordinal);
-                    foreach (var f in FileStore.Children(space.Db, t.FilePath))
+                    foreach (var f in FileStore.Children(space.Db, loc.Path))
                     {
                         if (HiddenFor(http, space, f.Path, nextcloud) || SharedFiles.Hidden(http, f.Path)) continue;
-                        if (!off || FileStore.InRoot(f.Path, space.Settings.Notizi.Root)) yield return DescribeFile(http, space, loc, f, t.FilesBase);
+                        yield return DescribeFile(http, space, loc, f, t.FilesBase);
                     }
                     // Datenbanken im Tresor stehen in der notizi-Wurzel als Ordner - notizi findet sie, liest sie aber erst bei offenem Tresor
                     if (t.FilePath == FileStore.Normalize(space.Settings.Notizi.Root))
@@ -851,7 +859,7 @@ public static partial class DavServer
                             if (DmOffice.Notes.TresorNotizi.Get(space, vault) is { } e)
                                 yield return VaultResource(space, t, e);
                     // „Mit mir geteilt“ in der Wurzel, solange jemand etwas mit mir teilt
-                    if (t.FilePath.Length == 0 && !off && SharedFiles.Mounts(http).Count > 0) yield return DescribeShared(http, space, t.FilesBase);
+                    if (t.FilePath.Length == 0 && SharedFiles.Mounts(http).Count > 0) yield return DescribeShared(http, space, t.FilesBase);
                 }
                 break;
             }
@@ -878,7 +886,9 @@ public static partial class DavServer
         foreach (var rem in doc.Root!.Elements(D + "remove").Elements(D + "prop").Elements()) names.Add(new XElement(rem.Name));
 
         if (t.Coll != null && t.Kind is Kind.Calendar or Kind.Book)
+        {
             PimStore.UpdateCollection(space.Db, t.Coll.Id, name, color, description);
+        }
         // Unbekanntes (Zeitzone des Kalenders, Reihenfolge ...) wird angenommen und verworfen - Programme brechen sonst ab
         var href = Describe(http, space, t)?.Href ?? http.Request.Path.Value!;
         await Multistatus(http, new[] { new XElement(D + "response", new XElement(D + "href", href), PropStat(names, 200)) });
@@ -1074,6 +1084,7 @@ public static partial class DavServer
                 // bei geteilten Listen in die des Besitzers - so wie beim Eintragen im Web
                 if (t.Kind == Kind.CalendarObject) Lists.LearnFromIcs(db, t.Coll.Id, old?.Data, data);
                 // Projekte: Vorgang über CalDAV geändert - neu rechnen
+                if (t.Kind == Kind.CalendarObject) DmOffice.Plugins.PimEvents.Changed(t.Sh?.Owner ?? space, t.Coll.Id, t.Name); // [feature:pimext]
                 http.Response.Headers.ETag = etag;
                 http.Response.StatusCode = existed ? 204 : 201;
                 return;
@@ -1118,12 +1129,14 @@ public static partial class DavServer
             case Kind.CalendarObject:
             case Kind.BookObject:
                 http.Response.StatusCode = PimStore.Delete(DbOf(space, t), t.Coll!, t.Name!, ifMatch) ? 204 : 404;
+                if (t.Kind == Kind.CalendarObject) DmOffice.Plugins.PimEvents.Changed(t.Sh?.Owner ?? space, t.Coll!.Id, t.Name); // [feature:pimext]
                 return;
             case Kind.Calendar:
             case Kind.Book:
                 if (t.Coll == null) { http.Response.StatusCode = 404; return; }
                 if (PimStore.Collections(space.Db, t.Coll.Kind).Count <= 1) { http.Response.StatusCode = 403; return; }
                 PimStore.DeleteCollection(space.Db, t.Coll.Id);
+                DmOffice.Plugins.PimEvents.Deleted(space, t.Coll.Id); // [feature:pimext]
                 http.Response.StatusCode = 204;
                 return;
             case Kind.Files:
@@ -1196,7 +1209,6 @@ public static partial class DavServer
 
         if (t.Kind == Kind.Files && dest.Kind == Kind.Files)
         {
-            if (FileStore.FilesOff(space.Db) && !FileStore.InRoot(dest.FilePath!, space.Settings.Notizi.Root)) { http.Response.StatusCode = 403; return; }
             // notizi-Zugang: auch das Ziel muss im Abgleichordner liegen. Sonst liesse sich per MOVE/COPY mit
             // Destination-Kopf aus dem Bereich ausbrechen (die Quellpruefung oben deckt nur die Anfrage-URL ab).
             if (Scope(http) == AppPasswords.ScopeNotizi && !FileStore.InRoot(dest.FilePath!, space.Settings.Notizi.Root)) { http.Response.StatusCode = 403; return; }

@@ -9,11 +9,12 @@ import {
 import { Add20Regular, ArrowDownload20Regular, ChevronDown16Regular, ChevronRight16Regular, Delete20Regular, Edit20Regular } from '@fluentui/react-icons'
 import { useContext, useEffect, useState } from 'react'
 import { api } from '../api'
+import { featureOn } from '../api' // [feature:adminapps]
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { askConfirm } from '../shell/context'
 import { RibbonActions, RibbonButton, RibbonSlot } from '../shell/Ribbon'
-import { AdminHeading } from '../admin/AdminHeading'
+import { AdminHeading, AdminCards } from '../admin/AdminHeading'
 import { AdminTable, pickCol, type AdminCol } from '../admin/AdminTable'
 import { useAdminDraft } from '../admin/draft' // [feature:savemode]
 import { useAdminPart, useShows } from '../admin/AdminPage' // [feature:adminclean]
@@ -154,9 +155,15 @@ export function GateKeeperAdmin() {
   // Kennung adminclean: Reiter Filterlisten (bekannte und eingetragene) und Einstellungen (mit Lage und Statistik)
   const shows = useShows()
   const tabbed = useAdminPart().part != null
+  // [feature:adminapps]
+  const apps = tabbed && featureOn('adminapps')
+  // [feature:adminapps:else]
+  // const apps = false
+  // [/feature:adminapps]
   // [feature:adminclean:else]
   // const shows = (..._: string[]) => true
   // const tabbed = false
+  // const apps = false
   // [/feature:adminclean]
   const [picked, setPicked] = useState<number | null>(null)
   const [query, setQuery] = useState('')
@@ -221,27 +228,49 @@ export function GateKeeperAdmin() {
   ]
 
   const actions = <>
-    <RibbonButton icon={<Add20Regular />} label={t('Filterliste hinzufügen')} disabled={busy} onClick={() => setDialog('add')} />
+    <RibbonButton primary icon={<Add20Regular />} label={t('Filterliste hinzufügen')} disabled={busy} onClick={() => setDialog('add')} />
     <RibbonButton icon={<Edit20Regular />} label={t('Bearbeiten')} disabled={!list || busy} onClick={() => setDialog('edit')} />
     <RibbonButton icon={<Delete20Regular />} label={t('Entfernen')} disabled={!list || busy} onClick={remove} />
     <RibbonButton icon={<ArrowDownload20Regular />} label={list ? t('Gewählte jetzt laden') : t('Alle jetzt laden')} disabled={busy || !st.lists.length}
       title={list ? t('Lädt die gewählte Filterliste neu.') : t('Lädt alle eingeschalteten Filterlisten neu.')} onClick={() => refresh(list?.id)} />
   </>
 
+  const enabledSwitch = <>
+    <Switch checked={shownSettings.enabled} disabled={!!st.demo} onChange={(_, d) => set({ ...shownSettings, enabled: d.checked })}
+      label={t('Benutzer können GateKeeper verwenden')} />
+    <Text size={200} className={s.muted}>{st.demo
+      ? t('Im Demo-Modus ist GateKeeper immer deaktiviert.')
+      : t('Ist die Einstellung aktiviert, können Benutzer GateKeeper in der Android-App von dmOffice aktivieren. Der Datenverkehr der gefilterten Apps läuft dann über diesen Server und erscheint im Internet mit dessen Adresse. Standardmäßig ist die Einstellung deaktiviert.')}</Text>
+  </>
+  // [feature:adminapps]
+  const dnsNote = st.dns
+    ? <Text size={200} className={s.muted}>{t('dmOffice hat einen DNS-Server gefunden. Er beantwortet die DNS-Anfragen der Apps; Anfragen nach gesperrten Adressen beantwortet GateKeeper selbst.')}</Text>
+    : <MessageBar intent="warning"><MessageBarBody>{t('dmOffice hat keinen DNS-Server gefunden. Die DNS-Anfragen der Apps erhalten deshalb eine Fehlerantwort. Damit die Apps Adressen auflösen können, muss in der Umgebungsvariable DMOFFICE_GATEKEEPER_DNS die Adresse eines DNS-Servers eingetragen sein.')}</MessageBarBody></MessageBar>
+  // [/feature:adminapps]
   const dirtySettings = shownSettings.refreshHours !== saved.refreshHours || shownSettings.allowPrivate !== saved.allowPrivate || shownSettings.enabled !== saved.enabled
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 1000 }}>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 1000 }}>
       {shows('lists') && (inRibbon ? <RibbonActions>{actions}</RibbonActions> : <div className={s.fallback}>{actions}</div>)}
-      {shows('settings') && <>
-      {!tabbed && <AdminHeading first>GateKeeper</AdminHeading>}
-      <Text>{t('GateKeeper hält Werbung und unerwünschten Datenverkehr von Handy-Apps fern. Jeder Benutzer kann in der Android-App von dmOffice selbst auswählen, welche Apps GateKeeper filtern soll, und in seinen Einstellungen eigene Regeln anlegen, die nur für ihn gelten. Die Filterlisten auf dieser Seite gelten für alle Benutzer gemeinsam.')}</Text>
+      {/* [feature:adminapps] */}
+      {/* Kennung adminapps: Einführung und Hauptschalter im ersten Reiter */}
+      {apps && shows('lists') && <>
+      <AdminHeading first hint={t('GateKeeper hält Werbung und unerwünschten Datenverkehr von Handy-Apps fern. Jeder Benutzer kann in der Android-App von dmOffice selbst auswählen, welche Apps GateKeeper filtern soll, und in seinen Einstellungen eigene Regeln anlegen, die nur für ihn gelten. Die Filterlisten auf dieser Seite gelten für alle Benutzer gemeinsam.')}>GateKeeper</AdminHeading>
+      {enabledSwitch}
+      {dnsNote}
+      </>}
+      {apps && shows('settings') && stats && <>
+        <AdminHeading first hint={t('Die Statistik fasst alle Benutzer zusammen. Welche Adressen im Einzelnen gesperrt wurden, kann jeder Benutzer nur für sich selbst in seinen Einstellungen einsehen.')}>{t('Statistik')}</AdminHeading>
+        <GkCountsTable today={stats.today} month={stats.totals} people={[stats.peopleToday, stats.people]} />
+      </>}
+      {/* [/feature:adminapps] */}
+      {!apps && shows('settings') && <>
+      <AdminHeading first hint={t('GateKeeper hält Werbung und unerwünschten Datenverkehr von Handy-Apps fern. Jeder Benutzer kann in der Android-App von dmOffice selbst auswählen, welche Apps GateKeeper filtern soll, und in seinen Einstellungen eigene Regeln anlegen, die nur für ihn gelten. Die Filterlisten auf dieser Seite gelten für alle Benutzer gemeinsam.')}>GateKeeper</AdminHeading>
       {st.dns
         ? <Text size={200} className={s.muted}>{t('dmOffice hat einen DNS-Server gefunden. Er beantwortet die DNS-Anfragen der Apps; Anfragen nach gesperrten Adressen beantwortet GateKeeper selbst.')}</Text>
         : <MessageBar intent="warning"><MessageBarBody>{t('dmOffice hat keinen DNS-Server gefunden. Die DNS-Anfragen der Apps erhalten deshalb eine Fehlerantwort. Damit die Apps Adressen auflösen können, muss in der Umgebungsvariable DMOFFICE_GATEKEEPER_DNS die Adresse eines DNS-Servers eingetragen sein.')}</MessageBarBody></MessageBar>}
 
       {stats && <>
-        <AdminHeading>{t('Statistik')}</AdminHeading>
-        <Text size={200} className={s.muted}>{t('Die Statistik fasst alle Benutzer zusammen. Welche Adressen im Einzelnen gesperrt wurden, kann jeder Benutzer nur für sich selbst in seinen Einstellungen einsehen.')}</Text>
+        <AdminHeading hint={t('Die Statistik fasst alle Benutzer zusammen. Welche Adressen im Einzelnen gesperrt wurden, kann jeder Benutzer nur für sich selbst in seinen Einstellungen einsehen.')}>{t('Statistik')}</AdminHeading>
         <GkCountsTable today={stats.today} month={stats.totals} people={[stats.peopleToday, stats.people]} />
       </>}
       </>}
@@ -253,24 +282,16 @@ export function GateKeeperAdmin() {
 
       <AdminHeading>{t('Eingetragene Filterlisten')}</AdminHeading>
       <Text size={200} className={s.muted}>{t('Zusammen {n} Einträge aus den eingeschalteten Filterlisten. Der Server lädt die Filterlisten beim Start, im eingestellten Abstand und auf Knopfdruck.', { n: fmtNum(st.entries) })}</Text>
-      {st.lists.length === 0
-        ? <Text className={s.muted}>{t('Es ist noch keine Filterliste eingetragen. Eine bekannte Filterliste lässt sich oben auswählen, eine eigene Adresse über „Filterliste hinzufügen“ im Menüband.')}</Text>
-        : <>
-          <SearchBox placeholder={t('Filterlisten suchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ maxWidth: 360 }} />
-          <AdminTable id="gatekeeper.lists" cols={cols} rows={shown} rowKey={l => l.id} initialSort={{ col: 'name', desc: false }}
-            onRowOpen={l => { if (busy) return; setPicked(l.id); setDialog('edit') }} // [feature:rowdblopen]
-            onRowClick={l => setPicked(p => p === l.id ? p : l.id)} active={picked} />
-          {shown.length === 0 && <Text className={s.muted}>{t('Keine passenden Filterlisten.')}</Text>}
-        </>}
+      {st.lists.length > 0 && <SearchBox placeholder={t('Filterlisten suchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ maxWidth: 360 }} />}
+      <AdminTable id="gatekeeper.lists" cols={cols} rows={shown} rowKey={l => l.id} initialSort={{ col: 'name', desc: false }}
+        empty={st.lists.length ? t('Keine passenden Filterlisten.') : t('Es ist noch keine Filterliste eingetragen. Eine bekannte Filterliste lässt sich oben auswählen, eine eigene Adresse über „Filterliste hinzufügen“ im Menüband.')}
+        onRowOpen={l => { if (busy) return; setPicked(l.id); setDialog('edit') }} // [feature:rowdblopen]
+        onRowClick={l => setPicked(p => p === l.id ? p : l.id)} active={picked} />
       </>}
 
       {shows('settings') && <>
       <AdminHeading>{t('Einstellungen')}</AdminHeading>
-      <Switch checked={shownSettings.enabled} disabled={!!st.demo} onChange={(_, d) => set({ ...shownSettings, enabled: d.checked })}
-        label={t('Benutzer können GateKeeper verwenden')} />
-      <Text size={200} className={s.muted}>{st.demo
-        ? t('Im Demo-Modus ist GateKeeper immer deaktiviert.')
-        : t('Ist die Einstellung aktiviert, können Benutzer GateKeeper in der Android-App von dmOffice aktivieren. Der Datenverkehr der gefilterten Apps läuft dann über diesen Server und erscheint im Internet mit dessen Adresse. Standardmäßig ist die Einstellung deaktiviert.')}</Text>
+      {!apps && enabledSwitch}
       <div className={s.bar}>
         <Field label={t('Filterlisten laden alle')} hint={t('1 bis 168 Stunden')}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -288,6 +309,6 @@ export function GateKeeperAdmin() {
 
       {dialog === 'add' && <ListDialog onSave={add} onClose={() => setDialog(null)} />}
       {dialog === 'edit' && list && <ListDialog list={list} onSave={edit} onClose={() => setDialog(null)} />}
-    </div>
+    </AdminCards>
   )
 }

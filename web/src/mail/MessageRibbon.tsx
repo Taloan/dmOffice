@@ -12,7 +12,7 @@ import { t } from '../i18n'
 import { RibbonButton, RibbonDivider } from '../shell/Ribbon'
 import { RichEditorHandle, Swatches, colors, marks } from '../shell/RichEditor'
 import { featureOn } from '../api'
-import { SnippetMenu } from './Snippets' // [feature:mailsnippets]
+import { SnippetMenu } from './SnippetControls' // [feature:mailsnippets]
 import { SnippetContext } from './snippets' // [feature:mailsnippets]
 import { AiReplyMenu, aiHtml, useAiReply } from './AiReply' // [feature:mailaireply]
 
@@ -100,7 +100,7 @@ export function MessageRibbon({ editor, active, onAttach, onSignature, important
         <MenuList>
           <MenuItem icon={<Desktop20Regular />} onClick={() => onAttach('computer', as)}>{t('Vom Computer')}</MenuItem>
           <MenuItem icon={<ImageMultiple20Regular />} onClick={() => onAttach('gallery', as)}>{t('Aus der dmOffice-Galerie')}</MenuItem>
-          <MenuItem icon={<Cloud20Regular />} onClick={() => onAttach('files', as)}>{t('Aus den dmOffice-Dateien')}</MenuItem>
+          {featureOn('filearea') && <MenuItem icon={<Cloud20Regular />} onClick={() => onAttach('files', as)}>{t('Aus den dmOffice-Dateien')}</MenuItem>}
           {as === 'attach' && featureOn('maildms') && featureOn('dms') && <MenuItem icon={<DocumentBulletList20Regular />} onClick={() => onAttach('dms', as)}>{t('Aus dem DMS')}</MenuItem>}
         </MenuList>
       </MenuPopover>

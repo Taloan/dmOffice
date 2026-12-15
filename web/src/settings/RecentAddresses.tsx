@@ -10,6 +10,7 @@ import { t } from '../i18n'
 import { useSort } from '../shell/sort'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
+import { TableFrame } from '../shell/Table'
 
 interface Recent { name?: string | null; address: string; count: number; last: string; inContacts: boolean }
 
@@ -71,7 +72,7 @@ export function RecentAddresses() {
         )}
         {picked.length > 0 && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('{n} ausgewählt', { n: picked.length })}</Text>}
       </div>
-      {list.length === 0 ? <Text style={{ color: tokens.colorNeutralForeground3 }}>{t('Noch keine – sie entstehen beim Senden.')}</Text> : (
+        <TableFrame empty={list.length === 0 && t('Noch keine – sie entstehen beim Senden.')}>
         <Table size="small">
           <TableHeader>
             <TableRow>
@@ -98,7 +99,7 @@ export function RecentAddresses() {
             ))}
           </TableBody>
         </Table>
-      )}
+        </TableFrame>
       {menu.ctx && <ContextMenu at={menu.ctx.at} onClose={menu.close}>
         <MenuItem icon={<PersonAdd20Regular />} disabled={!picked.length || !book} onClick={add}>{t('In Adressbuch übernehmen')}</MenuItem>
         <MenuDivider />

@@ -18,10 +18,10 @@ import { useApp } from '../App'
 import { usePrefs } from '../prefs'
 import { RichEditor, RichEditorHandle } from '../shell/RichEditor'
 import { featureOn } from '../api'
-import { useSnippetShortcut } from './Snippets' // [feature:mailsnippets]
+import { useSnippetShortcut } from './SnippetControls' // [feature:mailsnippets]
 import { AddressInput } from './AddressInput'
 import { t } from '../i18n'
-import { askConfirm } from '../shell/context'
+import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
 import { PgpSignButton, usePgpSign } from './Pgp'
 import { SignaturePicker, putSignature, resolveSignature, useSignatures, type SignatureChoice } from './Signatures' // [feature:mailsignatures]
 import { SenderPicker, SenderRejectedDialog, senderRejectedOf, type SenderRejected } from './SenderPicker' // [feature:catchalldomains]
@@ -69,9 +69,16 @@ export interface QueuedSend { id: number; sendAt: string; snapshot: ComposeInit 
 
 export interface ComposeHandle {
   /** Ungesicherte Aenderungen still als Entwurf speichern. true: es wurde gespeichert. */
-  flush(): Promise<boolean>
+  /** Als Entwurf sichern: true = gesichert, false = nichts zu sichern, null = fehlgeschlagen (Meldung ist gezeigt) */
+  flush(): Promise<boolean | null>
   /** Der ganze Stand, um im eigenen Fenster weiterzuschreiben. */
   snapshot(): ComposeInit
+  // [feature:attpreview]
+  /** Text an der letzten Einfügemarke einfügen (ohne eine: am Anfang). */
+  insertText(text: string): void
+  /** Bild verkleinert an der letzten Einfügemarke in den Text einbetten. */
+  insertImage(name: string, url: string): void
+  // [/feature:attpreview]
 }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -190,13 +197,17 @@ export const Compose = forwardRef<ComposeHandle, {
   init: ComposeInit; accounts: Account[]; onClose: (sent: boolean, queued?: QueuedSend) => void
   /** In ein eigenes Fenster auskoppeln (nur im Hauptfenster) */
   onPopOut?: () => void
+  /** Schmale Spalte (Anhang-Vorschau): Knöpfe umbrechen */
+  narrow?: boolean // [feature:attpreview]
   /** Meldet ungesicherte Aenderungen nach aussen (z. B. fuer Rueckfrage vor neuem Entwurf) */
   onDirty?: (dirty: boolean) => void
   /** Nach dem Speichern eines Entwurfs */
   onSaved?: () => void
   /** Platz im Menüband (Reiter „Nachricht“): Formatieren, Anfügen und Kennzeichnen stehen dann dort statt im Fenster */
   ribbonSlot?: HTMLElement | null
-}>(function Compose({ init, accounts, onClose, onDirty, onSaved, onPopOut, ribbonSlot }, ref) {
+}>(function Compose({ init, accounts, onClose, onDirty, onSaved, onPopOut, ribbonSlot,
+  narrow, // [feature:attpreview]
+}, ref) {
   const s = useStyles()
   const { notify, fail } = useApp()
   const { prefs } = usePrefs()
@@ -446,14 +457,43 @@ export const Compose = forwardRef<ComposeHandle, {
         if (inFlight.current) await inFlight.current.catch(() => undefined)
         await runSave()
         return true
-      } catch (e) { fail(e); return false }
+      } catch (e) { fail(e); return null }
     },
     snapshot: () => ({
       ...init, account, to, cc, bcc, subject, html: editor.current?.html() ?? '',
       forwardAttachments: fwd, forwardAsAttachment: asAttachment, files, important, receipt, sign: pgp.choice, draftUid, draftAccount, draftId: draftId.current, dirty, fromAlias,
       ...(featureOn('catchalldomains') ? { alias: catchFrom, fromAlias: !!catchFrom } : {}), // [feature:catchalldomains]
     }),
+    // [feature:attpreview]
+    insertText: text => {
+      toCursor()
+      editor.current?.insertHtml(esc(text).replace(/\r?\n/g, '<br>'))
+      setDirty(true)
+    },
+    insertImage: (name, url) => { inlineImages([{ path: name, name }], () => url, toCursor) },
+    // [/feature:attpreview]
   }))
+
+  // [feature:attpreview]
+  // Letzte Markierung im Text merken: wer in der Anhang-Vorschau etwas markiert, verliert sie im Schreibfeld
+  const lastRange = useRef<Range | null>(null)
+  useEffect(() => {
+    const h = () => {
+      const area = editor.current?.area(), sel = window.getSelection()
+      if (area && sel?.rangeCount && area.contains(sel.getRangeAt(0).commonAncestorContainer)) lastRange.current = sel.getRangeAt(0).cloneRange()
+    }
+    document.addEventListener('selectionchange', h)
+    return () => document.removeEventListener('selectionchange', h)
+  }, [])
+  const toCursor = () => {
+    const area = editor.current?.area(), range = lastRange.current
+    if (!area) return
+    if (!range || !area.contains(range.commonAncestorContainer)) { editor.current?.focusStart(); return }
+    area.focus({ preventScroll: true })
+    const sel = window.getSelection()
+    sel?.removeAllRanges(); sel?.addRange(range)
+  }
+  // [/feature:attpreview]
 
   // Seite verlassen oder neu laden mit ungesicherten Aenderungen: der Browser fragt nach
   useEffect(() => {
@@ -469,7 +509,7 @@ export const Compose = forwardRef<ComposeHandle, {
   }
 
   // Bilder aus Galerie oder Dateien in den Text: verkleinert (lange Seite 1600 px) und als Teil der Mail eingebettet
-  const inlineImages = async (items: { path: string; name: string }[], url: (i: { path: string; name: string }) => string) => {
+  const inlineImages = async (items: { path: string; name: string }[], url: (i: { path: string; name: string }) => string, before?: () => void) => {
     for (const i of items) {
       try {
         const r = await fetch(url(i), { credentials: 'same-origin' })
@@ -478,11 +518,13 @@ export const Compose = forwardRef<ComposeHandle, {
         // Als JPEG einbetten: Vorschaubilder kommen als WebP, das manche Mailprogramme (Outlook am PC) nicht anzeigen
         const bmp = await createImageBitmap(blob)
         const canvas = document.createElement('canvas')
-        canvas.width = bmp.width; canvas.height = bmp.height
+        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
+        canvas.width = Math.max(1, Math.round(bmp.width * scale)); canvas.height = Math.max(1, Math.round(bmp.height * scale))
         const ctx = canvas.getContext('2d')!
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
-        ctx.drawImage(bmp, 0, 0)
+        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height)
         const src = canvas.toDataURL('image/jpeg', 0.85)
+        before?.()
         editor.current?.insertHtml(`<img src="${src}" alt="${esc(i.name)}" style="max-width:100%">`)
       } catch (e) { fail(e) }
     }
@@ -500,6 +542,9 @@ export const Compose = forwardRef<ComposeHandle, {
   // Was als Link geht, zaehlt nicht zur Groesse der Mail
   const total = files.filter(f => !linked.includes(f)).reduce((n, f) => n + f.size, 0) + fwd.reduce((n, a) => n + a.size, 0)
     + stored.filter(x => !x.link).reduce((n, x) => n + x.size, 0)
+  // Rechtsklick auf einen Anhang des Entwurfs
+  const attMenu = useContextMenu<() => void>()
+  const attContext = (remove: () => void) => featureOn('pimmenus') ? (e: React.MouseEvent) => attMenu.open(e, remove) : undefined
   const linkToggle = (on: boolean, flip: () => void) => (
     <Tooltip content={on ? t('Wird als Link gesendet – klicken für Anhang') : t('Wird angehängt – klicken für Link')} relationship="label">
       <Button size="small" appearance={on ? 'primary' : 'transparent'} icon={on ? <Link16Regular /> : <Attach16Regular />} onClick={flip} />
@@ -512,7 +557,9 @@ export const Compose = forwardRef<ComposeHandle, {
       onDragLeave={() => setDragging(false)}
       onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files) } }}
       onKeyDown={e => { if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); send() } }}>
-      <div className={s.bar}>
+      <div className={s.bar}
+        style={narrow ? { flexWrap: 'wrap' } : undefined} // [feature:attpreview]
+      >
         <Button appearance="primary" icon={busy ? <Spinner size="tiny" /> : <Send20Regular />} disabled={busy} onClick={() => send()}>{t('Senden')}</Button>
         <SendLaterMenu onPick={when => send(when)} trigger={<MenuButton icon={<Clock20Regular />} disabled={busy}>{t('Später senden')}</MenuButton>} />
         {!inRibbon && <><Menu>
@@ -521,7 +568,7 @@ export const Compose = forwardRef<ComposeHandle, {
             <MenuList>
               <MenuItem icon={<Desktop20Regular />} onClick={() => fileInput.current?.click()}>{t('Vom Computer')}</MenuItem>
               <MenuItem icon={<ImageMultiple20Regular />} onClick={() => setPickGallery('attach')}>{t('Aus der dmOffice-Galerie')}</MenuItem>
-              <MenuItem icon={<Cloud20Regular />} onClick={() => setPickStored('attach')}>{t('Aus den dmOffice-Dateien')}</MenuItem>
+              {featureOn('filearea') && <MenuItem icon={<Cloud20Regular />} onClick={() => setPickStored('attach')}>{t('Aus den dmOffice-Dateien')}</MenuItem>}
               {featureOn('maildms') && featureOn('dms') && <MenuItem icon={<DocumentBulletList20Regular />} onClick={() => setPickDms(true)}>{t('Aus dem DMS')}</MenuItem>}
             </MenuList>
           </MenuPopover>
@@ -590,24 +637,27 @@ export const Compose = forwardRef<ComposeHandle, {
       </div>
       {(files.length > 0 || stored.length > 0 || fwd.length > 0 || !!asAttachment) && (
         <div className={s.atts}>
+          {attMenu.ctx && <ContextMenu at={attMenu.ctx.at} onClose={attMenu.close}>
+            <MenuItem icon={<Dismiss20Regular />} onClick={() => { const remove = attMenu.ctx!.data; attMenu.close(); remove(); setDirty(true) }}>{t('Entfernen')}</MenuItem>
+          </ContextMenu>}
           {asAttachment && (
-            <span className={s.att}>✉ {asAttachment}
+            <span className={s.att} onContextMenu={attContext(() => setAsAttachment(undefined))}>✉ {asAttachment}
               <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => setAsAttachment(undefined)} />
             </span>
           )}
           {fwd.map(a => (
-            <span key={'f' + a.index} className={s.att}>{a.name} <Text size={200}>({fmtSize(a.size)})</Text>
+            <span key={'f' + a.index} className={s.att} onContextMenu={attContext(() => setFwd(x => x.filter(y => y.index !== a.index)))}>{a.name} <Text size={200}>({fmtSize(a.size)})</Text>
               <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => setFwd(x => x.filter(y => y.index !== a.index))} />
             </span>
           ))}
           {files.map((f, i) => (
-            <span key={i} className={s.att}>{f.name} <Text size={200}>({fmtSize(f.size)})</Text>
+            <span key={i} className={s.att} onContextMenu={attContext(() => { setFiles(x => x.filter(y => y !== f)); setLinked(l => l.filter(x => x !== f)) })}>{f.name} <Text size={200}>({fmtSize(f.size)})</Text>
               {linkToggle(linked.includes(f), () => { setLinked(l => l.includes(f) ? l.filter(x => x !== f) : [...l, f]); setDirty(true) })}
               <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => { setFiles(x => x.filter((_, j) => j !== i)); setLinked(l => l.filter(x => x !== f)) }} />
             </span>
           ))}
           {stored.map(x => (
-            <span key={'s' + x.path} className={s.att}>☁ {x.name} <Text size={200}>({fmtSize(x.size)})</Text>
+            <span key={'s' + x.path} className={s.att} onContextMenu={attContext(() => setStored(l => l.filter(y => y.path !== x.path)))}>☁ {x.name} <Text size={200}>({fmtSize(x.size)})</Text>
               {!x.path.startsWith('ext:') && !x.path.startsWith('dms:') && linkToggle(x.link, () => { setStored(l => l.map(y => y.path === x.path ? { ...y, link: !y.link } : y)); setDirty(true) })}
               <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => setStored(l => l.filter(y => y.path !== x.path))} />
             </span>

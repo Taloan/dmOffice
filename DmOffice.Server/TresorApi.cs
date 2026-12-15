@@ -18,6 +18,7 @@ public static class TresorApi
     public sealed record PasswordBody(string Current, string Password);
     public sealed record SettingsBody(string? AutoClose, bool? CloseOnAdminReset, bool? CloseOnScreenLock, bool? Dav = null);
     public sealed record DeleteBody(string Password);
+    public sealed record ResetBody(string? Password, string? Code = null); // [feature:tresorreset]
     public sealed record DeviceBody(string? Name);
     public sealed record PasskeyBody(string CredentialId, string Salt, string Secret, string? Name);
 
@@ -28,10 +29,10 @@ public static class TresorApi
 
     /// <summary>Heikles nur kurz nach dem Öffnen mit Passwort, Code oder Passkey.</summary>
     private static IResult NotFresh() =>
-        Results.Json(new { error = "Dazu den Tresor schließen und mit dem Tresor-Passwort neu öffnen.", fresh = false }, statusCode: 403);
+        Results.Json(new { error = "Dazu den Tresor sperren und mit dem Tresor-Passwort neu entsperren.", fresh = false }, statusCode: 403);
 
     private static IResult Closed() =>
-        Results.Json(new { error = "Bitte zuerst den Tresor öffnen.", locked = Tresor.Locked }, statusCode: StatusCodes.Status423Locked);
+        Results.Json(new { error = "Bitte zuerst den Tresor entsperren.", locked = Tresor.Locked }, statusCode: StatusCodes.Status423Locked);
 
     private static object State(HttpContext http, string userId)
     {
@@ -56,6 +57,10 @@ public static class TresorApi
             devices = Tresor.OpenDevices(http, userId),
             // Gemerkte Geräte und Fingerabdruck (ohne Geheimnis)
             remembered = m.Wraps.Where(w => w.Kind is TresorWrap.Remember or TresorWrap.Biometric).Select(w => new { w.Id, w.Kind, w.Name, w.Created }),
+            // [feature:tresorreset]
+            // Wie das Konto heikle Änderungen bestätigt (für „Tresor neu einrichten“)
+            confirm = http.RequestServices.GetRequiredService<UserStore>().ById(userId) is { } account ? Auth.ConfirmMode(account) : "password",
+            // [/feature:tresorreset]
             // Passkeys: Kennung und Salz braucht der Browser schon zum Öffnen (beides nicht geheim)
             passkeys = m.Wraps.Where(w => w.Kind == TresorWrap.Passkey).Select(w => new { w.Id, w.Name, w.Created, w.CredentialId, salt = w.PrfSalt }),
         };
@@ -275,7 +280,7 @@ public static class TresorApi
                     var name = "vault/" + f.Path[prefix..];
                     if (f.IsDir) { zip.CreateEntry(name + "/"); continue; }
                     var entry = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.NoCompression);
-                    entry.LastWriteTime = f.Modified;
+                    entry.LastWriteTime = Dav.Zip.EntryTime(f.Modified);
                     using var target = entry.Open();
                     using var s = Dav.FileStore.OpenRead(db, f.Path);
                     s.CopyTo(target);
@@ -287,7 +292,7 @@ public static class TresorApi
 
         // Ein anderes Gerät schließen (z. B. gestohlenes Handy) oder alle
         api.MapPost("/close/{device}", (string device, HttpContext http, UserStore users) =>
-            Tresor.CloseDevice(Me(http, users).Id, device) ? Results.Ok() : Results.NotFound(new { error = "Auf diesem Gerät ist der Tresor nicht mehr offen." }));
+            Tresor.CloseDevice(Me(http, users).Id, device) ? Results.Ok() : Results.NotFound(new { error = "Auf diesem Gerät ist der Tresor nicht mehr entsperrt." }));
         api.MapPost("/close-all", (HttpContext http, UserStore users) => { Tresor.CloseAll(Me(http, users).Id); return Results.Ok(); });
 
         // Tresor-Passwort ändern: altes und neues; der Inhalt bleibt, nur die Hülle wird neu
@@ -349,25 +354,39 @@ public static class TresorApi
             return Results.Ok(State(http, u.Id));
         });
 
-        // Tresor löschen: der ganze Inhalt endgültig - nur mit dem Tresor-Passwort
-        api.MapDelete("/", async (HttpContext http, UserStore users) =>
+        // [feature:tresorreset]
+        // Tresor neu einrichten: der ganze Inhalt endgültig, danach ist er wieder „nicht eingerichtet“. Bestätigt wird mit dem Konto
+        // (Anmelde-Passwort, bei Zwei-Faktor auch dem Code) - so geht es auch bei vergessenem Tresor-Passwort.
+        api.MapPost("/reset", (ResetBody body, HttpContext http, UserStore users) =>
         {
             var u = Me(http, users);
-            DeleteBody? body;
-            // Ohne oder mit unlesbarem Inhalt: wie ohne Passwort
-            try { body = await http.Request.ReadFromJsonAsync<DeleteBody>(http.RequestAborted); }
-            catch (System.Text.Json.JsonException) { body = null; }
             if (!Tresor.Exists(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
-            var key = FailKey(u);
-            if (Auth.Blocked(key)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
-            if (body?.Password is not { Length: > 0 } pw || await Tresor.KeyFromPasswordAsync(u.Id, pw, http.RequestAborted) == null)
-            {
-                Auth.Failed(key, "Tresor-Passwort");
-                return Results.BadRequest(new { error = "Tresor-Passwort falsch." });
-            }
+            if (Auth.Confirm(users, u, body.Password, body.Code, needCode: true, http) is { } refused) return refused;
             Tresor.Delete(u.Id);
-            SecurityNotice.Own(http.RequestServices, u.Id, "Tresor gelöscht");
+            SecurityNotice.Own(http.RequestServices, u.Id, "Tresor zum Neueinrichten gelöscht");
             return Results.Ok();
         });
+        // [feature:tresorreset:else]
+        // // Tresor löschen: der ganze Inhalt endgültig - nur mit dem Tresor-Passwort
+        // api.MapDelete("/", async (HttpContext http, UserStore users) =>
+        // {
+        //     var u = Me(http, users);
+        //     DeleteBody? body;
+        //     // Ohne oder mit unlesbarem Inhalt: wie ohne Passwort
+        //     try { body = await http.Request.ReadFromJsonAsync<DeleteBody>(http.RequestAborted); }
+        //     catch (System.Text.Json.JsonException) { body = null; }
+        //     if (!Tresor.Exists(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
+        //     var key = FailKey(u);
+        //     if (Auth.Blocked(key)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
+        //     if (body?.Password is not { Length: > 0 } pw || await Tresor.KeyFromPasswordAsync(u.Id, pw, http.RequestAborted) == null)
+        //     {
+        //         Auth.Failed(key, "Tresor-Passwort");
+        //         return Results.BadRequest(new { error = "Tresor-Passwort falsch." });
+        //     }
+        //     Tresor.Delete(u.Id);
+        //     SecurityNotice.Own(http.RequestServices, u.Id, "Tresor gelöscht");
+        //     return Results.Ok();
+        // });
+        // [/feature:tresorreset]
     }
 }

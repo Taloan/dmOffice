@@ -25,12 +25,10 @@ public static class MailLinks
         foreach (var raw in d.LinkPaths.Distinct())
         {
             var path = FileStore.Normalize(raw);
-            if (space.User.FilesOff && !FileStore.InRoot(path, space.Settings.Notizi.Root)) throw new ArgumentException("Die Dateiablage ist abgeschaltet.");
             entries.Add(FileStore.Get(db, path) ?? throw new ArgumentException($"Datei nicht gefunden: {raw}"));
         }
         if (uploads.Count > 0)
         {
-            if (space.User.FilesOff) throw new ArgumentException("Die Dateiablage ist abgeschaltet - Anhänge lassen sich nicht als Link senden.");
             var dir = Folder + "/" + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss");
             FileStore.EnsureDir(db, dir);
             foreach (var file in uploads)

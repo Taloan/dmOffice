@@ -7,10 +7,14 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { RibbonActions, RibbonButton, RibbonDivider, RibbonSlot } from '../shell/Ribbon'
 import { api, fmtSize } from '../api'
 import { useApp } from '../App'
-import { t, locale } from '../i18n'
-import { AdminHeading } from './AdminHeading'
+import { t } from '../i18n'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { askConfirm } from '../shell/context'
+import { fmtStamp } from '../shell/hooks'
 import { useAdminDraft } from './draft' // [feature:savemode]
+import { TableFrame } from '../shell/Table'
+import { dblOpen } from '../shell/rowOpen'
+import { LinkedText } from '../shell/LinkedText'
 
 // Migrations-Assistent: was an Datenaenderungen ansteht oder laeuft, mit Platz, Fortschritt und den Schaltern
 // "Jetzt starten", "Pausieren", "Sicherung ansehen". Gleiche Daten wie GET /api/admin/update (UpdateCenter.Describe).
@@ -126,12 +130,10 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
   const nothing = pendingUsers.length === 0 && blobsOpen.length === 0
   const pickedBackup = info.backups.find(b => b.name === selBackup) ?? null
 
+  const intro = t('Bei einer neuen Version bringt dmOffice die Daten selbst auf den neuen Stand. Vorher prüft es den freien Platz und sichert die Datenbanken; reicht der Platz nicht, wird nichts verändert, und hier steht, was fehlt. Große Umbauten starten erst nach „Jetzt starten“.')
   return (
-    <div className={s.root}>
-      {!gate && <AdminHeading first>{t('Updates und Datenänderungen')}</AdminHeading>}
-      <Text>
-        {t('Bei einer neuen Version bringt dmOffice die Daten selbst auf den neuen Stand. Vorher prüft es den freien Platz und sichert die Datenbanken; reicht der Platz nicht, wird nichts verändert, und hier steht, was fehlt. Große Umbauten starten erst nach „Jetzt starten“.')}
-      </Text>
+    <AdminCards className={s.root}>
+      {gate ? <Text>{intro}</Text> : <AdminHeading first hint={intro}>{t('Updates und Datenänderungen')}</AdminHeading>}
       <div className={s.nums}>
         <span>{t('Version {v}, Datenstand {n}', { v: info.version, n: info.schema })}</span>
         <span>{t('Frei im Datenordner: {size}', { size: info.freeData != null ? fmtSize(info.freeData) : '?' })}</span>
@@ -142,7 +144,7 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
       {nothing && <MessageBar intent="success"><MessageBarBody>{t('Alle Daten sind auf dem neuesten Stand, es steht nichts an.')}</MessageBarBody></MessageBar>}
 
       {pendingUsers.map(({ plan, activity, backupActivity }) => (
-        <div key={plan.userId} className={s.card}>
+        <div key={plan.userId} className={`${s.card} dm-card dm-card-box dm-card-own`}>
           <div className={s.head}>
             <Text weight="semibold">{plan.login}</Text>
             {stateBadge(plan.state)}
@@ -191,7 +193,7 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
       ))}
 
       {blobsOpen.map(({ userId, login, report, activity }) => report && (
-        <div key={userId} className={s.card}>
+        <div key={userId} className={`${s.card} dm-card dm-card-box dm-card-own`}>
           <div className={s.head}>
             <Text weight="semibold">{login}</Text>
             {stateBadge(activity?.state === 'running' ? 'running' : report.state)}
@@ -209,7 +211,7 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
           )}
           {report.state === 'consent' && (
             <MessageBar intent="warning"><MessageBarBody>
-              {t('Das Auslagern ist groß und startet nicht von selbst. Es löscht nichts: Die alten Inhalte bleiben in der Datenbank, bis du unter Einstellungen → Statistik verdichtest. Dafür braucht es dann noch einmal so viel freien Platz.')}
+              <LinkedText text={t('Das Auslagern ist groß und startet nicht von selbst. Es löscht nichts: Die alten Inhalte bleiben in der Datenbank, bis sie über [Speicher & Statistik] verdichtet werden. Dafür braucht es dann noch einmal so viel freien Platz.')} href="#/settings/stats" />
             </MessageBarBody></MessageBar>
           )}
           {activity?.state === 'running' && <ProgressBar value={activity.total ? (activity.done ?? 0) / activity.total : undefined} />}
@@ -255,8 +257,7 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
             </Select>
             <Text size={200} className={s.muted}>{t('Danach räumt dmOffice sie selbst weg.')}</Text>
           </div>
-          {info.backups.length === 0 ? <Text className={s.muted}>{t('Keine Sicherungen vorhanden.')}</Text> : (
-            <div className={s.tableWrap}>
+            <TableFrame className={s.tableWrap} empty={info.backups.length === 0 && t('Keine Sicherungen vorhanden.')}>
               <Table size="small">
                 <TableHeader><TableRow>
                   <TableHeaderCell>{t('Sicherung')}</TableHeaderCell>
@@ -268,10 +269,10 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
                 <TableBody>
                   {info.backups.map(b => (
                     <TableRow key={b.name} aria-selected={inRibbon ? selBackup === b.name : undefined}
-                      onClick={inRibbon ? () => setSelBackup(b.name) : undefined} onDoubleClick={inRibbon ? () => setViewing(b) : undefined}
+                      onClick={inRibbon ? () => setSelBackup(b.name) : undefined} {...dblOpen(() => setViewing(b))}
                       style={inRibbon ? { cursor: 'default', background: selBackup === b.name ? tokens.colorNeutralBackground1Selected : undefined } : undefined}>
                       <TableCell>{b.name}</TableCell>
-                      <TableCell>{new Date(b.created).toLocaleString(locale)}</TableCell>
+                      <TableCell>{fmtStamp(b.created)}</TableCell>
                       <TableCell>{b.users.map(u => u.login).join(', ')}</TableCell>
                       <TableCell>{fmtSize(b.bytes)}</TableCell>
                       {!inRibbon && <TableCell>
@@ -282,8 +283,7 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
                   ))}
                 </TableBody>
               </Table>
-            </div>
-          )}
+            </TableFrame>
         </>
       )}
 
@@ -295,7 +295,7 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
               <DialogContent>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <Text>{t('Ordner: {path}', { path: viewing.path })}</Text>
-                  <Text>{t('Angelegt mit Version {v} am {date}, {size}.', { v: viewing.appVersion || '?', date: new Date(viewing.created).toLocaleString(locale), size: fmtSize(viewing.bytes) })}</Text>
+                  <Text>{t('Angelegt mit Version {v} am {date}, {size}.', { v: viewing.appVersion || '?', date: fmtStamp(viewing.created), size: fmtSize(viewing.bytes) })}</Text>
                   <ul className={s.steps}>
                     {viewing.users.map(u => <li key={u.id}>{t('{login}: Datenbank im Stand {schema} ({size})', { login: u.login, schema: u.schema, size: fmtSize(u.bytes) })}</li>)}
                     <li>{t('users.json, server.json, shares.json, Hauptschlüssel und keys/ (soweit vorhanden)')}</li>
@@ -332,7 +332,7 @@ export function UpdatePanel({ gate = false }: { gate?: boolean }) {
           </DialogSurface>
         </Dialog>
       )}
-    </div>
+    </AdminCards>
   )
 }
 

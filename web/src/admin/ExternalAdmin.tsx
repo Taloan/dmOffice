@@ -1,4 +1,6 @@
 import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, MessageBar, MessageBarBody, Radio, RadioGroup, Select, Switch, Text, tokens, Tooltip } from '@fluentui/react-components'
+import { AdminHeading, Box } from './AdminHeading'
+import { fmtStamp } from '../shell/hooks'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon' // [feature:adminclean]
 import { useAdminPart } from './AdminPage' // [feature:adminclean]
 import { Add20Regular, Delete20Regular, FolderOpen20Regular } from '@fluentui/react-icons'
@@ -15,6 +17,7 @@ import { AddOneDrive, AddPCloud, type SignInPick } from '../files/ExternalView'
 import { askConfirm } from '../shell/context'
 import { useAdminSave } from './draft' // [feature:savemode]
 import { useRef } from 'react' // [feature:savemode]
+import { ADMIN_FORM_WIDTH } from './AdminPage'
 
 interface Folder {
   id: string; name: string; path: string; users: string[]; readOnly: boolean; include?: string[]
@@ -126,6 +129,8 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
       const fresh = (await api.get<{ folders: Folder[] }>('/api/admin/external')).folders
       setFolders(fresh); setSaved(fresh); setNoFolder({})
       setDirty(false); notify(t('Gespeichert')); loadStates()
+      // Offene Ablage zeigt die Server-Ordner sofort
+      window.dispatchEvent(new Event('dmoffice:external-changed'))
       setSavedSw({ webDav: wd, priv: pv, oneDrive: od, pCloud: pc, sftp: sf })
       return true // [feature:savemode]
     } catch (e) { fail(e) }
@@ -167,7 +172,8 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
   // [/feature:savemode]
   const muted = { color: tokens.colorNeutralForeground3 }
   if (part === 'users') return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 760, marginTop: tabbed ? 0 : 24 }}>
+    <div className="dm-card dm-card-section" style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: ADMIN_FORM_WIDTH, marginTop: tabbed ? 0 : 24 }}>
+      <AdminHeading card>{t('Benutzer-Mounts')}</AdminHeading>
       <Text size={200} style={muted}>{t('Eingebundene Ordner sieht nur der Benutzer, der sie eingebunden hat. Für diese Ordner gibt es keine Versionen, keinen Papierkorb und keine Freigabelinks, und dmOffice sichert sie nicht mit.')}</Text>
       {/* Aus: auch „Heimnetz“ aus - sonst wäre es beim Wiedereinschalten ungefragt wieder an */}
       <Switch checked={webDav} onChange={(_, d) => { setWebDav(d.checked); if (!d.checked && !sftp) setPriv(false) }} label={t('Benutzer dürfen eigene WebDAV-Ordner einbinden')} />
@@ -193,17 +199,18 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
     </div>
   )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 760, marginTop: tabbed ? 0 : 24 }}>
-      {drivers ? <>
-        <Text size={200} style={muted}>{t('Server-Mounts erscheinen bei den Benutzern, für die sie freigegeben sind, unter „Externe Ordner“. Für diese Ordner gibt es keine Versionen, keinen Papierkorb und keine Freigabelinks, und dmOffice sichert sie nicht mit.')}</Text>
-        <Text size={200} style={muted}>{t('Pfade im Container müssen in der Container-Vorlage unter /external/<Name> eingebunden sein.')}</Text>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: ADMIN_FORM_WIDTH, marginTop: tabbed ? 0 : 24 }}>
+      <Box title={t('Server-Mounts')} hint={drivers ? <>
+        {t('Server-Mounts erscheinen bei den Benutzern, für die sie freigegeben sind, unter „Externe Ordner“. Für diese Ordner gibt es keine Versionen, keinen Papierkorb und keine Freigabelinks, und dmOffice sichert sie nicht mit.')}{' '}
+        {t('Pfade im Container müssen in der Container-Vorlage unter /external/<Name> eingebunden sein.')}
       </> : <>
-        <Text size={200} style={muted}>{t('Lokale Server-Mounts erscheinen bei den Benutzern, für die sie freigegeben sind, unter „Externe Ordner“. Für diese Ordner gibt es keine Versionen, keinen Papierkorb und keine Freigabelinks, und dmOffice sichert sie nicht mit.')}</Text>
-        <Text size={200} style={muted}>{t('Server-Mounts müssen in der Container-Vorlage unter /external/<Name> eingebunden sein.')}</Text>
-      </>}
+        {t('Lokale Server-Mounts erscheinen bei den Benutzern, für die sie freigegeben sind, unter „Externe Ordner“. Für diese Ordner gibt es keine Versionen, keinen Papierkorb und keine Freigabelinks, und dmOffice sichert sie nicht mit.')}{' '}
+        {t('Server-Mounts müssen in der Container-Vorlage unter /external/<Name> eingebunden sein.')}
+      </>}>
       {folders.length === 0 && <Text size={200} style={muted}>{t('Noch keiner freigegeben.')}</Text>}
+      </Box>
       {folders.map((f, i) => { const kind = kindOf(f); return (
-        <div key={f.id || i} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: `1px solid ${f.id ? tokens.colorNeutralStroke2 : tokens.colorBrandStroke1}`, borderRadius: 6 }}>
+        <div key={f.id || i} className={'dm-card dm-card-box' + (f.id ? ' dm-card-own' : '')} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: `1px solid ${f.id ? tokens.colorNeutralStroke2 : tokens.colorBrandStroke1}`, borderRadius: 6 }}>
           {!f.id && <Text size={200} weight="semibold" style={{ color: tokens.colorBrandForeground1 }}>{t('Neu – noch nicht gespeichert')}</Text>}
           {/* Die Art steht fest, sobald gespeichert ist - Galerie, Suche und Vorschauen hängen an der Kennung */}
           {drivers && !f.id && <Field label={t('Art')}>
@@ -266,7 +273,7 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
       {/* Während etwas offen (ungespeichert) ist, kein zweiter Ordner dazu - erst speichern */}
       {/* [feature:adminclean] */}
       {tabbed && <RibbonActions>
-        <RibbonButton icon={<Add20Regular />} disabled={dirty} label={t('Neuer Server-Mount')} onClick={() => { setFolders(f => [...f!, { id: '', name: '', path: '', users: [], readOnly: true }]); setDirty(true) }} />
+        <RibbonButton primary icon={<Add20Regular />} disabled={dirty} label={t('Neuer Server-Mount')} onClick={() => { setFolders(f => [...f!, { id: '', name: '', path: '', users: [], readOnly: true }]); setDirty(true) }} />
       </RibbonActions>}
       {/* [/feature:adminclean] */}
       {!tabbed && !dirty && <div><Button appearance="subtle" icon={<Add20Regular />} onClick={() => { setFolders(f => [...f!, { id: '', name: '', path: '', users: [], readOnly: true }]); setDirty(true) }}>{t('Weiteren Ordner hinzufügen')}</Button></div>}
@@ -305,7 +312,7 @@ function searchSummary(s?: IndexState) {
   return parts.join(' · ')
 }
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
+const when = (iso: string) => fmtStamp(iso)
 
 function fmtDuration(seconds: number) {
   const h = Math.floor(seconds / 3600), m = Math.round((seconds % 3600) / 60)
@@ -425,7 +432,7 @@ function SearchDialog({ folder, state, onClose }: { folder: Folder; state?: Inde
               {tooSlow && <MessageBar intent="warning" layout="multiline" style={{ marginTop: 8 }}><MessageBarBody>{t('Eine Prüfung dauert derzeit länger als dieser Abstand. Die nächste beginnt dann, sobald die laufende fertig ist.')}</MessageBarBody></MessageBar>}
 
               {heading(t('Stand'))}
-              <AdminTable id="mount.search.stand" cols={STAND_COLS} rowKey={r => r.label} rows={[
+              <AdminTable id="mount.search.stand" empty={t('Keine Einträge.')} cols={STAND_COLS} rowKey={r => r.label} rows={[
                 { label: t('Zuletzt alle Dateien geprüft'), value: state?.checking ? t('Prüfung läuft') : state?.lastScan ? `${when(state.lastScan)} · ${t('Dauer {d}', { d: fmtDuration(state.lastSeconds) })}` : t('Noch nicht') },
                 { label: t('Dateien und Ordner'), value: t('{a} und {b}', { a: (state?.files ?? 0).toLocaleString(locale), b: (state?.dirs ?? 0).toLocaleString(locale) }) },
                 ...(level === 'contents' ? [

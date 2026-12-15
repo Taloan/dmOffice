@@ -147,6 +147,19 @@ public class TicketTests : IClassFixture<FilesServerFixture>
         Assert.Equal(HttpStatusCode.Unauthorized, (await WithTicket(t).GetAsync(url)).StatusCode);
     }
 
+    [Fact]
+    public async Task Abmelden_beendet_das_Ticket_der_Sitzung()
+    {
+        await Put("tk", "sitzung.txt", "s");
+        var browser = _fx.Client(signedIn: false, cookies: true);
+        Assert.Equal(HttpStatusCode.OK, (await browser.PostAsJsonAsync("/api/auth/login", new { login = FilesServerFixture.Login, password = "geheim-123456" })).StatusCode);
+        var url = "/api/files/download?path=tk%2Fsitzung.txt";
+        var t = await Ticket(browser, "GET", url);
+        Assert.Equal("s", await WithTicket(t).GetStringAsync(url));
+        await browser.PostAsync("/api/auth/logout", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await WithTicket(t).GetAsync(url)).StatusCode);
+    }
+
     [Theory]
     [InlineData("GET", "/api/auth/state")]
     [InlineData("POST", "/api/auth/2fa/begin")]

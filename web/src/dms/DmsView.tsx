@@ -11,6 +11,7 @@ import {
 } from '@fluentui/react-icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, featureOn, fmtSize, q } from '../api'
+import { ListHead } from '../shell/ListHead'
 import { useApp } from '../App'
 import { lang, t } from '../i18n'
 import { moneyText, parseMoney } from './money'
@@ -25,12 +26,15 @@ import { EditEntry, ListsView, useEntryActions } from './DmsLists'
 import { Pick, PickButton, PickField, PickPages, usePick } from './DmsPick'
 import { MoveAreaDialog } from './DmsMoveArea'
 import { RefileDialog, profilesFor } from './DmsRefile'
+import { fmtIsoDay, fmtStamp } from '../shell/hooks'
+import { HouseholdDmsButton } from '../household/ToHousehold' // [feature:household]
+import { InventoryOfDoc } from '../household/InventoryDms' // [feature:hhitems]
 import { closeTresor, OPEN_COLOR, requestTresorOpen, TRESOR_EVENT } from '../tresor/tresor'
-import { ColDef, tableHeadLook, useGridColumns } from '../shell/GridColumns'
+import { ColDef, useGridColumns } from '../shell/GridColumns'
 import { entriesOf, readEntries } from '../files/FilesView'
 import { OfficeEditor, OfficeSession, officeMode, useOffice } from '../files/Office'
 import {
-  areaQ, contentUrl, defaultTrees, downloadDocs, Doc, Entry, Filter, filterOf, fullName, importedText, isDmsDocument, Kind, kindLabel, Level, levelLabel, LEVELS, loadDocs, monthName, Node, ordered, rejectedText, sourceLabel, State, Tree, typeLabel,
+  areaQ, contentUrl, defaultTrees, downloadDocs, Doc, Entry, Filter, filterOf, fullName, importedText, isDmsDocument, Kind, kindLabel, Level, levelLabel, LEVELS, loadDocs, monthName, Node, ordered, ownStore, rejectedText, sourceLabel, State, Tree, typeLabel,
 } from './model'
 import type { Profile } from './model'
 import { sendFiles } from '../files/chunked'
@@ -38,8 +42,23 @@ import { useUploadTask } from '../files/UploadBar'
 import { EntrySelect } from './EntrySelect'
 import { EntryMenu } from './EntryMenu'
 import { AiStartDialog, AiSuggestions } from './DmsAi'
+// [feature:dmsreclass]
+import { ReclassDialog } from './DmsReclass'
+import { ArrowRepeatAll20Regular } from '@fluentui/react-icons'
+// [/feature:dmsreclass]
 import { DmsVersions } from './DmsVersions'
 import { DmsFieldsDialog, FieldInput, fieldText, fieldValueFromText, useDmsFields } from './DmsFields'
+import { TableFrame } from '../shell/Table'
+import { AreaButton, AreaSwitch } from '../shell/AreaSwitch'
+// [feature:dmspreview]
+import { DmsPreview } from './DmsPreview'
+import { DocumentOnePage20Regular } from '@fluentui/react-icons'
+// [/feature:dmspreview]
+import { EmptyState } from '../shell/EmptyState'
+
+/** Hinweis auf fehlende Bausteine (Texterkennung) zeigen; in dmOffice Desktop fehlt der Teil ohne Hinweis. */
+let showMissing = () => true
+
 
 const FIXED_COLOR = '#1F7FD6'
 
@@ -58,10 +77,10 @@ const useStyles = makeStyles({
   batch: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '4px 20px', minHeight: '40px', boxSizing: 'border-box', marginBottom: '0', backgroundColor: tokens.colorBrandBackground2, flexShrink: 0 },
   list: { flex: 1, minHeight: 0, overflowY: 'auto' },
   row: { display: 'grid', gridTemplateColumns: '32px 96px minmax(160px, 2fr) minmax(100px, 1fr) minmax(90px, 1fr) minmax(100px, 1.4fr)', gap: '10px',
-    alignItems: 'center', padding: '4px 20px', minHeight: '36px', borderBottom: `1px solid ${tokens.colorNeutralStroke3}`, cursor: 'default',
+    alignItems: 'center', padding: '4px 10px', minHeight: '36px', borderBottom: `1px solid ${tokens.colorNeutralStroke3}`, cursor: 'default',
     ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
-    '@media (max-width: 767px)': { gridTemplateColumns: '32px minmax(0, 1fr)', padding: '6px 12px' } },
-  thead: { ...tableHeadLook, minHeight: '32px', ':hover': { backgroundColor: tokens.colorNeutralBackground2 } },
+    '@media (max-width: 767px)': { gridTemplateColumns: '32px minmax(0, 1fr)', padding: '6px 4px' } },
+  thead: { minHeight: '32px', ':hover': { backgroundColor: tokens.colorNeutralBackground2 } },
   sel: { backgroundColor: tokens.colorNeutralBackground1Selected, ':hover': { backgroundColor: tokens.colorNeutralBackground1Selected } },
   cell: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   wide: { '@media (max-width: 767px)': { display: 'none' } },
@@ -78,7 +97,10 @@ const useStyles = makeStyles({
   tool: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', borderRadius: '4px', cursor: 'pointer', flexShrink: 0,
     color: tokens.colorNeutralForeground3, ':hover': { backgroundColor: tokens.colorNeutralBackground3Hover, color: tokens.colorNeutralForeground1 } },
   editCell: { display: 'flex', alignItems: 'center', gap: '2px', minWidth: 0 },
+  // scroll-padding: Hinscrollen (Fokus, scrollIntoView) hält Abstand zu Kopf und Fußleiste, die beim Scrollen stehen bleiben (stickyHead/stickyFoot);
+  // die Fußleiste bricht in schmalen Spalten auf drei Zeilen um
   detail: { width: '420px', flexShrink: 0, borderLeft: `1px solid ${tokens.colorNeutralStroke2}`, display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto',
+    scrollPaddingTop: '56px', scrollPaddingBottom: '140px',
     '@media (max-width: 1100px)': { width: '340px' } },
   preview: { height: '360px', flexShrink: 0, backgroundColor: tokens.colorNeutralBackground3, display: 'flex', alignItems: 'center', justifyContent: 'center',
     '& iframe': { width: '100%', height: '100%', border: 'none' }, '& img': { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } },
@@ -93,7 +115,8 @@ const useStyles = makeStyles({
   // Bearbeitungsansicht: Dokument groß, Felder daneben; die Liste schmal rechts
   editor: { flex: 1, display: 'flex', minWidth: 0, minHeight: 0 },
   editPreview: { flex: 1, minWidth: 0, overflowY: 'auto', padding: '16px', backgroundColor: tokens.colorNeutralBackground3 },
-  editForm: { width: '380px', flexShrink: 0, overflowY: 'auto', borderLeft: `1px solid ${tokens.colorNeutralStroke2}`, '@media (max-width: 1300px)': { width: '320px' } },
+  editForm: { width: '380px', flexShrink: 0, overflowY: 'auto', borderLeft: `1px solid ${tokens.colorNeutralStroke2}`, '@media (max-width: 1300px)': { width: '320px' },
+    scrollPaddingTop: '56px', scrollPaddingBottom: '140px' },
   side2: { width: '300px', flexShrink: 0, borderLeft: `1px solid ${tokens.colorNeutralStroke2}`, display: 'flex', flexDirection: 'column', minHeight: 0,
     '@media (max-width: 1300px)': { width: '240px' } },
   mini: { display: 'grid', gridTemplateColumns: '40px minmax(0, 1fr)', gap: '8px', alignItems: 'center', padding: '6px 12px', cursor: 'default',
@@ -121,11 +144,6 @@ const useStyles = makeStyles({
   fixedRow: { boxShadow: `inset 3px 0 0 ${FIXED_COLOR}` },
   fixedTresorThumb: { outline: `2px solid ${FIXED_COLOR}`, outlineOffset: '-2px', boxShadow: `0 0 0 2px ${OPEN_COLOR}` },
   fixedTresorRow: { boxShadow: `inset 3px 0 0 ${OPEN_COLOR}, inset 6px 0 0 ${FIXED_COLOR}` },
-  areas: { display: 'grid', gridTemplateColumns: '1fr 1fr', flexShrink: 0, margin: '8px 8px 4px', border: `1px solid ${tokens.colorNeutralStroke1}`, borderRadius: tokens.borderRadiusMedium, overflow: 'hidden' },
-  area: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '6px 4px', border: 'none', background: 'transparent', color: 'inherit',
-    font: 'inherit', cursor: 'pointer', ':hover': { backgroundColor: tokens.colorSubtleBackgroundHover } },
-  areaFiles: { backgroundColor: tokens.colorBrandBackground2, color: tokens.colorBrandForeground2, ':hover': { backgroundColor: tokens.colorBrandBackground2 } },
-  areaTresor: { backgroundColor: tokens.colorPaletteGreenBackground2, color: tokens.colorPaletteGreenForeground2, ':hover': { backgroundColor: tokens.colorPaletteGreenBackground2 } },
   tileSel: { backgroundColor: tokens.colorNeutralBackground1Selected, border: `1px solid ${tokens.colorBrandStroke1}`, ':hover': { backgroundColor: tokens.colorNeutralBackground1Selected } },
   thumb: { aspectRatio: '1 / 1.414', backgroundColor: tokens.colorNeutralBackground3, borderRadius: tokens.borderRadiusSmall, overflow: 'hidden', display: 'flex',
     alignItems: 'center', justifyContent: 'center', boxShadow: tokens.shadow2,
@@ -173,7 +191,7 @@ const DOC_DEFAULT = ['date', 'title', 'correspondent', 'doctype', 'tags', 'impor
 const ErrorMark = ({ text }: { text: string }) => <Badge size="small" color="danger" style={{ marginLeft: 6 }} title={t(text)} aria-label={t(text)}>!</Badge>
 
 /** Kurzes Datum (Dokumentdatum ist JJJJ-MM-TT ohne Zeit). */
-const fmtDay = (d: string | null) => d ? new Date(d + 'T12:00:00').toLocaleDateString(lang === 'en' ? 'en-GB' : 'de-DE') : ''
+const fmtDay = (d: string | null) => fmtIsoDay(d)
 const keyName = (level: string, key: string | null, name: string) => key === null ? t('Unbekannt')
   : level === 'doc_month' || level === 'import_month' ? monthName(key, lang === 'en' ? 'en-GB' : 'de-DE') : name
 
@@ -285,7 +303,18 @@ export default function DmsView() {
   const [detail, setDetail] = useState(true)
   // Detailbereich (dmskeys): rechts (Breite ziehbar) oder unten zeigt das angeklickte Dokument neben der Liste, Doppelklick bzw. Enter
   // öffnet es groß (full); ausgeblendet öffnet schon der Klick - wie bisher. Auf dem Handy wie bisher
-  const pane = keys && !mobile ? prefs.dmsDetail ?? 'off' : null
+  // [feature:dmspreview]
+  // Vorschau-Spalte rechts (nur auf Wunsch, nicht auf dem Handy): Klick zeigt das Dokument dort, Doppelklick öffnet es wie ohne Detailbereich;
+  // Detailbereich rechts oder unten und Vorschau schließen sich aus
+  const previewFeat = featureOn('dmspreview')
+  const previewOn = previewFeat && !mobile && !!prefs.dmsPreview
+  const previewW = usePaneWidth('dms.preview', 400, 260, 900)
+  const pickDetail = (v: 'right' | 'bottom' | 'off') => update({ dmsDetail: v, ...(v !== 'off' ? { dmsPreview: false } : {}) })
+  // [feature:dmspreview:else]
+  // const previewOn = false
+  // const pickDetail = (v: 'right' | 'bottom' | 'off') => update({ dmsDetail: v })
+  // [/feature:dmspreview]
+  const pane = keys && !mobile ? (previewOn ? 'off' : prefs.dmsDetail ?? 'off') : null
   const beside = pane === 'right' || pane === 'bottom'
   const [full, setFull] = useState(false)
   useEffect(() => { if (current === null) setFull(false) }, [current])
@@ -293,7 +322,9 @@ export default function DmsView() {
   // Detailbereich unten: Höhe der Liste ziehbar und gemerkt, wie der Lesebereich in Mail
   const listH = usePaneHeight('dms.listHeight')
   /** Großansicht schließen: neben der Liste bleibt das Dokument gezeigt */
-  const closeDoc = () => { if (beside && full) setFull(false); else setCurrent(null) }
+  const closeDoc = () => { if (beside && full) setFull(false); else if (previewOn) setDetail(false); else setCurrent(null) }
+  // Anderes Dokument markieren, ohne es zu öffnen; ein schon geöffnetes (ganze Ansicht) wechselt mit
+  const select = (id: number) => { if (!beside && !mobile && !(detail && current != null)) setDetail(false); setCurrent(id) }
   const searchInput = useRef<HTMLInputElement>(null)
   const [docText, setDocText] = useState<string | null>(null)
   const [treeData, setTreeData] = useState<Record<number, Node[]>>({})
@@ -344,7 +375,9 @@ export default function DmsView() {
   const loadState = useCallback(() => {
     api.get<{ differing: number }>('/api/dms/paperless/status').then(r => setPlDiff(r.differing)).catch(() => {})
     // Abzeichen in der linken Leiste mitziehen
-    return api.get<State>('/api/dms/state').then(st => { setState(st); window.dispatchEvent(new Event('dmoffice:dmsstatus')) }).catch(fail)
+    return api.get<State>('/api/dms/state').then(st => {
+      setState(st); window.dispatchEvent(new Event('dmoffice:dmsstatus'))
+    }).catch(fail)
   }, [fail])
   // Tresor anderswo geöffnet oder geschlossen (Kopfzeile, Dateien, Einstellungen): Schloss und Zähler nachziehen
   useEffect(() => {
@@ -405,16 +438,19 @@ export default function DmsView() {
   }, [loadState, loadEntries, loadList, loadTree, treeData])
 
   useEffect(() => { loadState(); loadEntries() }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  // Sprung zu einem Dokument (#/dms/doc/<id>, etwa aus der Dateiablage): Inbox oder alle Dokumente, das Dokument geöffnet
+  // Sprung zu einem Dokument (#/dms/doc/<id>, etwa aus der Dateiablage; #/dms/doc/<id>/tresor: Dokument im Tresor, gesperrt erst entsperren):
+  // Inbox oder alle Dokumente, das Dokument geöffnet
   const jump = useRef<Doc | null>(null)
   useEffect(() => {
-    const go = () => {
-      const m = /^#\/dms\/doc\/(\d+)/.exec(location.hash)
+    const go = async () => {
+      const m = /^#\/dms\/doc\/(\d+)(\/tresor)?/.exec(location.hash)
       if (!m) return
       history.replaceState(history.state, '', '#/dms')
-      api.get<Doc>('/api/dms/docs/' + m[1]).then(d => {
+      const tresor = !!m[2]
+      if (tresor && !(await requestTresorOpen())) return
+      api.get<Doc>('/api/dms/docs/' + m[1] + areaQ(tresor)).then(d => {
         jump.current = d
-        const want: Nav = { kind: d.inbox ? 'inbox' : 'all' }
+        const want: Nav = { kind: tresor ? (d.inbox ? 'tresorInbox' : 'tresor') : d.inbox ? 'inbox' : 'all' }
         if (nav.kind === want.kind && docs) { setDocs(x => x && !x.some(y => y.id === d.id) ? [d, ...x] : x); setCurrentRaw(d.id); setDetail(true); jump.current = null }
         else setNavRaw(want)
       }).catch(fail)
@@ -561,7 +597,7 @@ export default function DmsView() {
     setConfirming(true)
     return change(ids, { confirm: true, batch: ids.length > 1 }).then(() => {
       if (isInbox || nav.kind === 'paperless') { setDocs(d => d?.filter(x => !ids.includes(x.id)) ?? null); setTotal(n => Math.max(0, n - ids.length)); setChecked(new Set()) }
-      if (next) setCurrent(next.id)
+      if (next) next.id === null ? setCurrent(null) : select(next.id)
     }).finally(() => setConfirming(false))
   }
   const confirmIcon = confirming ? <ArrowSync20Regular className={s.spin} /> : <Checkmark20Regular />
@@ -571,10 +607,11 @@ export default function DmsView() {
     try {
       await api.post('/api/dms/paperless/take', { ids })
       setDocs(d => d?.filter(x => !ids.includes(x.id)) ?? null); setTotal(n => Math.max(0, n - ids.length)); setChecked(new Set())
-      if (next) setCurrent(next.id)
+      if (next) next.id === null ? setCurrent(null) : select(next.id)
       loadState(); loadEntries(); Object.keys(treeData).forEach(k => loadTree(Number(k)))
     } catch (e) { fail(e) }
   }
+  const noUndo = () => false
   const remove = async (ids: number[]) => {
     const chosen = (docs ?? []).filter(d => ids.includes(d.id))
     const external = chosen.filter(d => d.mount).length
@@ -590,7 +627,10 @@ export default function DmsView() {
         : external === n
           ? (one ? t('1 Dokument liegt in einem externen Ordner und wird dort samt Original gelöscht.')
             : t('{n} Dokumente liegen in einem externen Ordner und werden dort samt Original gelöscht.', { n }))
-          : (one ? t('1 Dokument kommt mit seiner Datei in den Papierkorb der Dateiablage. Dort lässt es sich samt Angaben wiederherstellen.')
+          : (!featureOn('filearea') // [feature:desktop] Desktop: die Ablage und ihr Papierkorb sind unsichtbar
+            ? (one ? t('1 Dokument wird mit seiner Datei gelöscht.') : t('{n} Dokumente werden mit ihren Dateien gelöscht.', { n }))
+              + (noUndo() ? ' ' + t('Das lässt sich nicht rückgängig machen.') : undoAllOn() ? ' ' + t('Direkt danach lässt sich das Löschen rückgängig machen.') : '')
+            : one ? t('1 Dokument kommt mit seiner Datei in den Papierkorb der Dateiablage. Dort lässt es sich samt Angaben wiederherstellen.')
             : t('{n} Dokumente kommen mit ihren Dateien in den Papierkorb der Dateiablage. Dort lassen sie sich samt Angaben wiederherstellen.', { n }))
             + (external ? ' ' + (external === 1 ? t('1 davon liegt in einem externen Ordner und wird dort samt Original gelöscht.')
               : t('{n} davon liegen in einem externen Ordner und werden dort samt Original gelöscht.', { n: external })) : '')
@@ -607,7 +647,7 @@ export default function DmsView() {
     } catch (e) { fail(e) }
   }
   const setFixed = async (list: Doc[], on: boolean) => {
-    const note = inTresor ? ' ' + t('Im Tresor gilt die Fixierung für alle Wege in dmOffice, solange der Tresor offen ist. Die verschlüsselten Dateien lassen sich außerhalb von dmOffice verändern.')
+    const note = inTresor ? ' ' + t('Im Tresor gilt die Fixierung für alle Wege in dmOffice, solange der Tresor entsperrt ist. Die verschlüsselten Dateien lassen sich außerhalb von dmOffice verändern.')
       : list.some(d => d.mount) ? ' ' + t('In externen Ordnern gilt die Fixierung nur innerhalb von dmOffice. Außerhalb von dmOffice lassen sich die Dateien weiterhin ändern.') : ''
     if (!await askConfirm(on ? t('Dokument fixieren') : t('Fixierung aufheben'),
       (on ? t('Das Dokument lässt sich dann nicht mehr ändern oder löschen, bis die Fixierung bewusst aufgehoben wird. Angaben wie Titel und Tags bleiben änderbar, auch verschieben lässt es sich weiterhin.') + note
@@ -775,6 +815,15 @@ export default function DmsView() {
   const unknownKind = (level: string, key: string | null, tresor: boolean): Kind | null =>
     key === null && !tresor && (level === 'correspondent' || level === 'doctype' || level === 'tag') ? level : null
   const navUnknown = nav.kind === 'tree' && nav.path.length ? unknownKind(nav.path[nav.path.length - 1].level, nav.path[nav.path.length - 1].key, !!nav.tresor) : null
+  // [feature:dmsreclass]
+  // Neu einordnen: „Unbekannt“, ein Eintrag als Sammelstelle (etwa ein Korrespondent „Unbekannt“) oder markierte Dokumente; nur Ablage, nie Tresor
+  const [reclass, setReclass] = useState<{ field: Exclude<Kind, 'role'> | null; entry: Entry | null; ids: number[] | null } | null>(null)
+  const reclassOn = featureOn('dmsreclass')
+  const reclassItem = (field: Kind, entry: Entry | null) => reclassOn && field !== 'role' ? [{ label: t('Neu einordnen …'), onClick: () => setReclass({ field, entry, ids: null }) }] : []
+  const navEntry = nav.kind === 'tree' && !nav.tresor && nav.path.length ? byId.get(nav.path[nav.path.length - 1].key ?? '') : undefined
+  const navCollect = navEntry && navEntry.kind !== 'role' ? navEntry : undefined
+  const reclassAt = (ids: number[] | null) => setReclass({ field: (navUnknown ?? navCollect?.kind ?? null) as Exclude<Kind, 'role'> | null, entry: navUnknown ? null : navCollect ?? null, ids })
+  // [/feature:dmsreclass]
   const act = useEntryActions(entries, () => { loadEntries(); loadList(); Object.keys(treeData).forEach(k => loadTree(Number(k))) },
     aiOn ? (kind, entry) => setAiStart({ kind, entry }) : undefined)
   const [treePicked, setTreePicked] = useState<Set<string>>(new Set())
@@ -789,15 +838,26 @@ export default function DmsView() {
       {...(drop ?? {})}
       {...(entry ? { ...entryDrop(entry, key, toggle), onContextMenu: (e: React.MouseEvent) => {
         const list = treePicked.has(entry.id) && treePicked.size > 1 ? entries.filter(x => treePicked.has(x.id)) : null
-        act.openMenu(e, entry.kind, entry, list ? [{ label: t('{n} Einträge löschen', { n: list.length }), onClick: async () => { if (await act.removeMany(list)) setTreePicked(new Set()) } }] : undefined)
+        // [feature:dmsreclass]
+        const extra = [...(list ? [{ label: t('{n} Einträge löschen', { n: list.length }), onClick: async () => { if (await act.removeMany(list)) setTreePicked(new Set()) } }] : []),
+          ...(Number(key.split('|')[0]) < TRESOR_TREE ? reclassItem(entry.kind, entry) : [])]
+        act.openMenu(e, entry.kind, entry, extra.length ? extra : undefined)
+        // [feature:dmsreclass:else]
+        // act.openMenu(e, entry.kind, entry, list ? [{ label: t('{n} Einträge löschen', { n: list.length }), onClick: async () => { if (await act.removeMany(list)) setTreePicked(new Set()) } }] : undefined)
+        // [/feature:dmsreclass]
       } } : menu ? { onContextMenu: menu } : {})}>
       {/* Baum: Platz für den Pfeil immer frei, das Symbol steht bei allen Einträgen an derselben Stelle */}
       {(toggle || inTree) && <span onClick={toggle ? e => { e.stopPropagation(); toggle.on() } : undefined} style={{ display: 'inline-flex', width: 16, flexShrink: 0 }}>{toggle && (toggle.open ? <ChevronDown16Regular /> : <ChevronRight16Regular />)}</span>}
       {icon}
       {/* Schmale Leiste: abgeschnittene Beschriftung beim Darüberfahren ganz zeigen */}
       <span className={nv.name} title={label}>{label}</span>
+      {/* [feature:dmsreclass] */}
       {entry && <Button className="dm-more" appearance="transparent" size="small" icon={<MoreHorizontal20Regular />} aria-label={t('Weitere Aktionen')}
-        onClick={e => act.openMenu(e, entry.kind, entry)} />}
+        onClick={e => act.openMenu(e, entry.kind, entry, Number(key.split('|')[0]) < TRESOR_TREE && reclassItem(entry.kind, entry).length ? reclassItem(entry.kind, entry) : undefined)} />}
+      {/* [feature:dmsreclass:else] */}
+      {/* {entry && <Button className="dm-more" appearance="transparent" size="small" icon={<MoreHorizontal20Regular />} aria-label={t('Weitere Aktionen')} */}
+      {/*   onClick={e => act.openMenu(e, entry.kind, entry)} />} */}
+      {/* [/feature:dmsreclass] */}
       {count !== null && <span className={nv.count}>{count}</span>}
     </div>
   )
@@ -814,7 +874,11 @@ export default function DmsView() {
       const label = keyName(n.level, n.key, n.name)
       const row = navRow(id, active, <Folder20Regular style={tresorTree ? { color: OPEN_COLOR } : undefined} />, label, n.count,
         () => setNav({ kind: 'tree', tree: i % TRESOR_TREE, path: p, tresor: tresorTree }), depth,
-        toggle, entry, (k => k ? (e: React.MouseEvent) => act.openMenu(e, k, null) : undefined)(unknownKind(n.level, n.key, tresorTree)), entry ? undefined : period ? periodDrop(period, label, id, toggle) : hoverOpen(id, toggle), true)
+        // [feature:dmsreclass]
+        toggle, entry, (k => k ? (e: React.MouseEvent) => act.openMenu(e, k, null, reclassItem(k, null).length ? reclassItem(k, null) : undefined) : undefined)(unknownKind(n.level, n.key, tresorTree)), entry ? undefined : period ? periodDrop(period, label, id, toggle) : hoverOpen(id, toggle), true)
+        // [feature:dmsreclass:else]
+        // toggle, entry, (k => k ? (e: React.MouseEvent) => act.openMenu(e, k, null) : undefined)(unknownKind(n.level, n.key, tresorTree)), entry ? undefined : period ? periodDrop(period, label, id, toggle) : hoverOpen(id, toggle), true)
+        // [/feature:dmsreclass]
       return [row, ...(isOpen ? treeRows(i, n.children, p, depth + 1) : [])]
     })
 
@@ -847,21 +911,18 @@ export default function DmsView() {
   const side = (
     <SidePane as="aside" className={mergeClasses(s.side, nv.pane)} open={sidePane} onClose={closeSide} width={{ key: 'dms.side', def: 240 }}>
       {/* Zwei Bereiche: Ablage und Tresor. Gezeigt werden nur Dokumente und Bäume des gewählten; Dokumente auf den anderen ziehen = dorthin verschieben */}
-      {state?.tresor && <div className={s.areas}>
-        <button type="button" className={mergeClasses(s.area, !inTresor && s.areaFiles)} onClick={() => switchArea(false)} {...areaDrop('area-files', false)}
-          style={dropOn === 'area-files' ? { outline: `2px solid ${tokens.colorBrandStroke1}` } : undefined}>
-          <Folder20Regular />{t('Ablage')}
-        </button>
-        <button type="button" className={mergeClasses(s.area, inTresor && s.areaTresor)} onClick={() => switchArea(true)} {...areaDrop('area-tresor', true)}
-          onContextMenu={e => tresorMenu.open(e, null)} title={state.tresorOpen ? undefined : t('Tresor öffnen')}
-          style={dropOn === 'area-tresor' ? { outline: `2px solid ${OPEN_COLOR}` } : undefined}>
-          {state.tresorOpen ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}{t('Tresor')}
-          {!state.tresorOpen && !!state.tresorWaiting && <span className={nv.count}>{state.tresorWaiting}</span>}
-        </button>
-      </div>}
+      {state?.tresor && <AreaSwitch>
+        <AreaButton tone="brand" active={!inTresor} icon={<Folder20Regular />} label={t('Ablage')} onClick={() => switchArea(false)} {...areaDrop('area-files', false)}
+          style={dropOn === 'area-files' ? { outline: `2px solid ${tokens.colorBrandStroke1}` } : undefined} />
+        <AreaButton tone="green" active={inTresor} label={t('Tresor')} onClick={() => switchArea(true)} {...areaDrop('area-tresor', true)}
+          icon={state.tresorOpen ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}
+          trailing={!state.tresorOpen && !!state.tresorWaiting && <span className={nv.count}>{state.tresorWaiting}</span>}
+          onContextMenu={e => tresorMenu.open(e, null)} title={state.tresorOpen ? undefined : t('Tresor entsperren')}
+          style={dropOn === 'area-tresor' ? { outline: `2px solid ${OPEN_COLOR}` } : undefined} />
+      </AreaSwitch>}
       <ContextMenu at={tresorMenu.ctx?.at} onClose={tresorMenu.close}>
         <MenuItem icon={state?.tresorOpen ? <LockClosed20Regular /> : <LockOpen20Regular />} onClick={toggleTresor}>
-          {state?.tresorOpen ? t('Tresor schließen') : t('Tresor öffnen')}
+          {state?.tresorOpen ? t('Tresor sperren') : t('Tresor entsperren')}
         </MenuItem>
       </ContextMenu>
       <div className={mergeClasses(nv.section, !state?.tresor && nv.first)}>{t('Dokumente')}</div>
@@ -935,14 +996,19 @@ export default function DmsView() {
 
   const listBody = () => {
     if (docs === null) return <Spinner style={{ margin: 24 }} />
-    if (docs.length === 0) return (
+    const nothing = docs.length === 0 && (!query && !isQueue ? (
+      <EmptyState icon={<DocumentText20Regular />} title={isInbox ? t('Die Inbox ist leer') : t('Noch keine Dokumente')}
+        text={t('Dokumente kommen über Hochladen, Ziehen und Ablegen hierher oder über eine Quelle (überwachter Ordner).')}
+        action={{ label: t('Hochladen'), icon: <ArrowUpload20Regular />, onClick: () => fileInput.current?.click() }}>
+        {isInbox && !!waiting && <Text size={200} className={s.muted}>{waiting === 1 ? t('1 Dokument wartet noch auf die Verarbeitung (Warteschlange).') : t('{n} Dokumente warten noch auf die Verarbeitung (Warteschlange).', { n: waiting })}</Text>}
+      </EmptyState>
+    ) : (
       <div className={s.empty}>
         <DocumentText20Regular />
-        <Text>{isInbox ? t('Die Inbox ist leer.') : isQueue ? t('Die Warteschlange ist leer.') : query ? t('Nichts gefunden.') : t('Noch keine Dokumente.')}</Text>
-        {isInbox && !!waiting && <Text size={200} className={s.muted}>{waiting === 1 ? t('1 Dokument wartet noch auf die Verarbeitung (Warteschlange).') : t('{n} Dokumente warten noch auf die Verarbeitung (Warteschlange).', { n: waiting })}</Text>}
-        {isInbox && <Text size={200} className={s.muted}>{t('Dokumente kommen über Hochladen, Ziehen und Ablegen hierher oder über eine Quelle (überwachter Ordner).')}</Text>}
+        <Text>{isQueue ? t('Die Warteschlange ist leer.') : t('Nichts gefunden.')}</Text>
       </div>
-    )
+    ))
+    if (tiles && nothing) return nothing
     // Mit dmsinline wie in der Galerie und in Finanzen: Einzelklick markiert (mit Strg dazu, mit Umschalt bis hierher), Doppelklick öffnet;
     // auf dem Handy öffnet ein Tippen
     // Klick auf ein Dokument: Ist etwas markiert, schaltet er nur die Markierung um (die Großansicht bleibt zu - öffnen per Doppelklick
@@ -958,7 +1024,8 @@ export default function DmsView() {
       }
       if (e?.shiftKey && lastCheck.current != null) { shiftNext.current = true; check(d, true); return }
       lastCheck.current = d.id
-      setCurrent(d.id); setDetail(true)
+      // Wie in allen Tabellen: Klick wählt aus, Doppelklick öffnet. Mit Detailbereich neben der Liste zeigt der Klick ihn, auf dem Handy öffnet das Antippen.
+      if (beside || mobile) { setCurrent(d.id); setDetail(true) } else select(d.id)
     }
     const open = (d: Doc) => { if (painter) return; setCurrent(d.id); setDetail(true); if (beside) setFull(true) }
     // Gedrückt halten: Maus → Lupe, Finger → Auswahl beginnen; Bewegen vorher bricht ab (dann ist es Ziehen bzw. Rollen)
@@ -1027,7 +1094,7 @@ export default function DmsView() {
         }
         // Rolle: die geltende normal, eine frühere Version blass mit Hinweis
         case 'role': return <span className={mergeClasses(s.cell, !!d.role && !d.roleCurrent && s.auto)} title={d.role && !d.roleCurrent ? t('Frühere Version') : undefined}>{d.role ? byId.get(d.role)?.name : ''}</span>
-        case 'imported': return <span className={s.cell}>{d.imported ? new Date(d.imported).toLocaleString(lang === 'en' ? 'en-GB' : 'de-DE', { dateStyle: 'short', timeStyle: 'short' }) : ''}</span>
+        case 'imported': return <span className={s.cell}>{fmtStamp(d.imported)}</span>
         case 'name': return <span className={s.cell} title={d.originalName}>{d.originalName}</span>
         case 'type': return <span className={s.cell} title={d.mime ?? undefined}>{typeLabel(d.mime, d.originalName)}</span>
         case 'size': return <span className={s.cell} style={{ textAlign: 'right' }}>{d.size ? fmtSize(d.size) : ''}</span>
@@ -1076,7 +1143,8 @@ export default function DmsView() {
     )
     return (
       <div className={s.list}>
-        <div className={mergeClasses(s.row, s.thead)} style={mobile ? undefined : { gridTemplateColumns: grid.template, minWidth: 'max-content' }} onContextMenu={grid.openMenu}>
+        <TableFrame inset empty={nothing}>
+        <div className={mergeClasses('dm-thead', s.row, s.thead)} style={mobile ? undefined : { gridTemplateColumns: grid.template, minWidth: 'max-content' }} onContextMenu={grid.openMenu}>
           <Checkbox checked={allChecked ? true : checked.size ? 'mixed' : false} onChange={() => setChecked(allChecked ? new Set() : new Set(all.map(d => d.id)))} />
           {mobile ? <span>{t('Titel')}</span> : grid.cells}
         </div>
@@ -1087,6 +1155,7 @@ export default function DmsView() {
             {(mobile ? ['title'] : grid.cols.map(c => c.key)).map(k => <span key={k} style={{ display: 'contents' }}>{cell(d, k)}</span>)}
           </div>
         ))}
+        </TableFrame>
         {more}
       </div>
     )
@@ -1143,7 +1212,7 @@ export default function DmsView() {
         const a = list.findIndex(d => d.id === anchor)
         setChecked(new Set(list.slice(Math.min(a, i), Math.max(a, i) + 1).map(d => d.id)))
       } else lastCheck.current = next.id
-      setCurrent(next.id)
+      select(next.id)
       return
     }
     const one = current != null ? list.find(d => d.id === current) ?? null : null
@@ -1177,15 +1246,11 @@ export default function DmsView() {
       onShow={e => setNav({ kind: 'entry', entry: e })} />
     return (
       <>
-        <div className={s.head}>
-          <span className={s.title}>{heading}<Text className={s.muted} style={{ marginLeft: 8, fontWeight: 400 }}>{total || ''}</Text></span>
-          <Input input={{ ref: searchInput }} className={s.search} contentBefore={<Search20Regular />} placeholder={t('Inhalt und Titel durchsuchen')} value={query} onChange={(_, d) => setQuery(d.value)}
-            contentAfter={query ? <Button appearance="transparent" size="small" icon={<Dismiss20Regular />} aria-label={t('Suche leeren')} onClick={() => setQuery('')} /> : undefined} />
-        </div>
+        <ListHead className={s.head} title={heading} count={total} search={{ value: query, onChange: setQuery, placeholder: t('Inhalt und Titel durchsuchen'), inputRef: searchInput }} />
         {/* Vor dem geschlossenen Tresor Wartendes: in der Inbox und Warteschlange der Dateiablage sichtbar, mit Knopf zum Öffnen */}
         {(nav.kind === 'inbox' || nav.kind === 'queue') && state?.tresor && !state.tresorOpen && !!state.tresorWaiting && <MessageBar intent="info" style={{ margin: '0 20px 8px' }}>
-          <MessageBarBody>{state.tresorWaiting === 1 ? t('1 Datei wartet, bis der Tresor geöffnet ist.') : t('{n} Dateien warten, bis der Tresor geöffnet ist.', { n: state.tresorWaiting })}</MessageBarBody>
-          <MessageBarActions><Button size="small" icon={<LockOpen20Regular />} onClick={toggleTresor}>{t('Tresor öffnen')}</Button></MessageBarActions>
+          <MessageBarBody>{state.tresorWaiting === 1 ? t('1 Datei wartet, bis der Tresor entsperrt ist.') : t('{n} Dateien warten, bis der Tresor entsperrt ist.', { n: state.tresorWaiting })}</MessageBarBody>
+          <MessageBarActions><Button size="small" icon={<LockOpen20Regular />} onClick={toggleTresor}>{t('Tresor entsperren')}</Button></MessageBarActions>
         </MessageBar>}
         {/* Markiert: die Aktionen an Stelle der Filterzeile, gleich hoch - die Liste darunter bleibt, wo sie ist */}
         {painter ? <div className={s.batch}>
@@ -1195,7 +1260,7 @@ export default function DmsView() {
           <Text size={200} className={s.muted}>{t('Beenden: Esc oder „Angaben übertragen“ im Menüband')}</Text>
         </div>
         : checked.size > 0 ? <BatchBar ids={ids} entries={entries} onChange={body => change(ids, { ...body, batch: true })} onClear={() => setChecked(new Set())} />
-        : <div className={s.filters}>
+        : <div className={`${s.filters} dm-card dm-card-box dm-filterbar dm-filterbar-inset`}>
           <Text size={200} className={s.muted}>{t('Dokumentdatum')}</Text>
           <Dropdown size="small" style={{ minWidth: 150 }} placeholder={t('Zeitraum')} value={presetLabel(range)}
             selectedOptions={PRESETS.filter(p => presetRange(p).docFrom === range.docFrom && !range.docTo)} onOptionSelect={(_, d) => setRange(presetRange(d.optionValue as Preset))}>
@@ -1251,10 +1316,14 @@ export default function DmsView() {
             <RibbonDivider />
             {doc.hasOriginal && <RibbonButton icon={<ArrowDownload20Regular />} label={t('Original herunterladen')}
               onClick={() => { const a = document.createElement('a'); a.href = `/api/dms/docs/${doc.id}/original` + areaQ(inTresor); a.click() }} />}
-            {doc.path && !inTresor && <RibbonButton icon={<FolderOpen20Regular />} label={t('In Dateien zeigen')} onClick={() => {
-              const dir = (doc.path!.includes('/') ? doc.path!.slice(0, doc.path!.lastIndexOf('/')) : '').split('/').map(encodeURIComponent).join('/')
+            {doc.path && !inTresor && featureOn('filearea') && <RibbonButton icon={<FolderOpen20Regular />} label={t('In Dateien zeigen')} onClick={() => {
+              const p = doc.path!
+              const dir = (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '').split('/').map(encodeURIComponent).join('/')
               location.hash = doc.mount ? '#/files/:ext/' + encodeURIComponent(doc.mount) + (dir ? '/' + dir : '') : '#/files/' + dir
             }} />}
+            {/* [feature:household] */}
+            {featureOn('household') && !inTresor && doc.state !== 'queued' && <HouseholdDmsButton doc={doc} />}
+            {/* [/feature:household] */}
             <RibbonButton icon={<DocumentText20Regular />} label={t('Erkannter Text')}
               onClick={() => api.get<{ text: string }>(`/api/dms/docs/${doc.id}/text` + areaQ(inTresor)).then(r => setDocText(r.text)).catch(fail)} />
             <RibbonButton icon={<Dismiss20Regular />} label={t('Schließen')} onClick={closeDoc} />
@@ -1262,6 +1331,10 @@ export default function DmsView() {
           <RibbonDivider />
           </>}
           {aiOn && navUnknown && <RibbonButton icon={<Sparkle20Regular />} label={t('Mit KI einordnen')} onClick={() => setAiStart({ kind: navUnknown, entry: null })} />}
+          {/* [feature:dmsreclass] */}
+          {reclassOn && !inTresor && (navUnknown || navCollect || checked.size > 0) && <RibbonButton icon={<ArrowRepeatAll20Regular />} label={t('Neu einordnen')}
+            title={t('Regeln erneut anwenden und die übrigen Dokumente auf Wunsch mit KI einordnen')} onClick={() => reclassAt(checked.size ? [...checked] : null)} />}
+          {/* [/feature:dmsreclass] */}
           <RibbonButton icon={<TextBulletListTree20Regular />} label={t('Neuer Baum')} onClick={() => setEditTree('new')} />
           <RibbonButton icon={<ArrowSync20Regular />} label={t('Aktualisieren')} onClick={refresh} />
           <RibbonButton icon={<Settings20Regular />} label={t('Quellen und Ablageprofile')} onClick={() => { location.hash = '#/settings/dms-sources' }} />
@@ -1283,7 +1356,7 @@ export default function DmsView() {
           {pane ? <Menu>
             <MenuTrigger disableButtonEnhancement><RibbonButton icon={<PanelRight20Regular />} label={t('Detailbereich')} /></MenuTrigger>
             <MenuPopover>
-              <MenuList checkedValues={{ dp: [pane] }} onCheckedValueChange={(_, d) => update({ dmsDetail: d.checkedItems[0] as 'right' | 'bottom' | 'off' })}>
+              <MenuList checkedValues={{ dp: [pane] }} onCheckedValueChange={(_, d) => pickDetail(d.checkedItems[0] as 'right' | 'bottom' | 'off')}>
                 <MenuItemRadio name="dp" value="right">{t('Rechts anzeigen')}</MenuItemRadio>
                 <MenuItemRadio name="dp" value="bottom">{t('Unten anzeigen')}</MenuItemRadio>
                 <MenuItemRadio name="dp" value="off">{t('Ausblenden')}</MenuItemRadio>
@@ -1291,6 +1364,11 @@ export default function DmsView() {
             </MenuPopover>
           </Menu>
           : <RibbonButton icon={<PanelRight20Regular />} label={t('Detailbereich')} pressed={detail} onClick={() => setDetail(d => !d)} />}
+          {/* [feature:dmspreview] */}
+          {previewFeat && !mobile && <RibbonButton icon={<DocumentOnePage20Regular />} label={t('Vorschau')} pressed={previewOn}
+            title={t('Zeigt Vorschau und Angaben des ausgewählten Dokuments in einer eigenen Spalte rechts neben der Liste.')}
+            onClick={() => update(previewOn ? { dmsPreview: false } : { dmsPreview: true, ...(beside ? { dmsDetail: 'off' as const } : {}) })} />}
+          {/* [/feature:dmspreview] */}
         </>} />
       <input ref={fileInput} type="file" multiple hidden onChange={e => { if (e.target.files) upload(e.target.files); e.target.value = '' }} />
       <div className={s.root}>
@@ -1325,12 +1403,19 @@ export default function DmsView() {
         if (pane === 'bottom') return <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
           <div style={{ display: 'flex', minWidth: 0, minHeight: 0, ...(sideEl && listH.height != null ? { height: listH.height, flex: 'none' } : { flex: 1 }) }}>{mainEl}</div>
           {sideEl && listH.handle()}{sideEl}</div>
+        // [feature:dmspreview]
+        if (previewOn && nav.kind !== 'manage' && nav.kind !== 'ai') return <>{mainEl}{previewW.handle('left')}
+          <DmsPreview doc={checked.size > 1 ? null : doc} picked={checked.size} tresor={inTresor} entries={entries} fieldDefs={fieldDefs} width={previewW.width}
+            onOpen={() => { if (doc) { setCurrent(doc.id); setDetail(true) } }} /></>
+        // [/feature:dmspreview]
         return <>{mainEl}{pane === 'right' && sideEl && detailW.handle('left')}{sideEl}</>
         })()}
         </>}
       </div>
       {/* Fester Platz unter dem Arbeitsbereich: erscheint nach dem Laden, ohne die Liste zu verschieben */}
-      {state && !state.ocr && <Text size={200} className={s.muted} style={{ padding: '4px 20px' }}>{t('Text in Scans und Bildern wird auf diesem Server nicht erkannt. Das lässt sich in der Verwaltung einrichten.')}</Text>}
+      {state && !state.ocr && (
+        showMissing() && <Text size={200} className={s.muted} style={{ padding: '4px 20px' }}>{
+          t('Text in Scans und Bildern wird auf diesem Server nicht erkannt. Das lässt sich in der Verwaltung einrichten.')}</Text>)}
       {docText !== null && <Dialog open onOpenChange={(_, d) => { if (!d.open) setDocText(null) }}>
         <DialogSurface style={{ maxWidth: 760 }}>
           <DialogBody>
@@ -1347,7 +1432,7 @@ export default function DmsView() {
           const list = (docs ?? []).filter(d => ids.includes(d.id))
           const one = list.length === 1 ? list[0] : null
           return <>
-            {one && <MenuItem icon={<FolderOpen20Regular />} onClick={() => setCurrent(one.id)}>{t('Öffnen')}</MenuItem>}
+            {one && <MenuItem icon={<FolderOpen20Regular />} onClick={() => { setCurrent(one.id); setDetail(true); if (beside) setFull(true) }}>{t('Öffnen')}</MenuItem>}
             {inline && one && one.state !== 'queued' && <MenuItem icon={<PaintBrush20Regular />} onClick={() => { setPainter(one); setChecked(new Set()) }}>{t('Angaben übertragen')}</MenuItem>}
             {/* Angaben setzen wie in der Leiste bei Mehrfachauswahl (ctxall); mehrere Dokumente fragen in change() nach */}
             {featureOn('ctxall') && list.length > 0 && (() => {
@@ -1365,6 +1450,9 @@ export default function DmsView() {
             })()}
             {list.some(d => d.inbox) && <MenuItem icon={<Checkmark20Regular />} onClick={() => confirm(list.filter(d => d.inbox).map(d => d.id))}>{t('Bestätigen')}</MenuItem>}
             <MenuItem icon={<FolderArrowRight20Regular />} onClick={() => refile(ids)}>{t('Nach Vorgabe ablegen')}</MenuItem>
+            {/* [feature:dmsreclass] */}
+            {reclassOn && !inTresor && <MenuItem icon={<ArrowRepeatAll20Regular />} onClick={() => reclassAt(ids)}>{t('Neu einordnen …')}</MenuItem>}
+            {/* [/feature:dmsreclass] */}
             {featureOn('dmsrework') && list.some(d => !d.inbox && d.state === 'done') && <MenuItem icon={<MailInbox20Regular />} onClick={() => toInbox(ids)}>{t('Zurück in die Inbox')}</MenuItem>}
             {state?.tresor && <MenuItem icon={inTresor ? <LockOpen20Regular /> : <LockClosed20Regular />} onClick={() => moveArea(ids)}>
               {inTresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')}</MenuItem>}
@@ -1381,6 +1469,11 @@ export default function DmsView() {
       {fieldsOpen && <DmsFieldsDialog entries={entries} onClose={() => setFieldsOpen(false)} />}
       {aiStart && <AiStartDialog kind={aiStart.kind} entry={aiStart.entry} entries={entries} service={state?.aiService ?? null} onClose={() => setAiStart(null)}
         onStarted={() => { setAiStart(null); setNav({ kind: 'ai' }) }} />}
+      {/* [feature:dmsreclass] */}
+      {reclass && <ReclassDialog field={reclass.field} entry={reclass.entry} ids={reclass.ids} entries={entries} aiOn={aiOn} service={state?.aiService ?? null}
+        onClose={() => setReclass(null)} onChanged={() => { loadState(); loadEntries(); loadList(); Object.keys(treeData).forEach(k => loadTree(Number(k))) }}
+        onAiStarted={() => { setReclass(null); setChecked(new Set()); setNav({ kind: 'ai' }) }} />}
+      {/* [/feature:dmsreclass] */}
       {peek && <PeekView peek={peek} tresor={inTresor} onCount={n => setPeek(p => p && { ...p, count: n })} />}
       {moving && <MoveAreaDialog docs={moving} toTresor={!inTresor} onClose={() => setMoving(null)}
         onMoved={text => { setMoving(null); notify(text); setChecked(new Set()); setCurrent(null); refresh() }} />}
@@ -1614,7 +1707,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
     if (doc.state !== 'done') return
     api.get<typeof dates>(`/api/dms/docs/${doc.id}/dates` + areaQ(tresor)).then(setDates).catch(() => {})
   }, [doc.id, doc.state, tresor])
-  const dayText = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString()
+  const dayText = (iso: string) => fmtIsoDay(iso)
   const inline = doc.fileId || doc.mount ? contentUrl(doc, tresor, true) : null
   const isPdf = doc.mime === 'application/pdf' || doc.path?.toLowerCase().endsWith('.pdf')
   const isImage = doc.mime?.startsWith('image/')
@@ -1723,7 +1816,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
         {single('correspondent', shown('correspondent', doc.correspondent), doc.autoCorrespondent && !('correspondent' in pending))}
         {single('doctype', shown('doctype', doc.doctype), doc.autoDoctype && !('doctype' in pending))}
         <Field label={t('Rolle')} hint={doc.role && !doc.roleCurrent && doc.roleReplaced
-          ? t('Frühere Version – ersetzt am {date}', { date: new Date(doc.roleReplaced).toLocaleDateString() }) : undefined}>
+          ? t('Frühere Version – ersetzt am {date}', { date: fmtIsoDay(doc.roleReplaced) }) : undefined}>
           <Dropdown value={'role' in pending ? fullName(entries, shown('role', doc.role) ?? '') : doc.role ? (doc.roleCurrent ? t('Gilt als: {role}', { role: fullName(entries, doc.role) }) : fullName(entries, doc.role)) : ''}
             placeholder={t('(keine)')} selectedOptions={[shown('role', doc.role) ?? '']} onOptionSelect={(_, d) => setRole(d.optionValue ?? '')}>
             <Option value="">{t('(keine)')}</Option>
@@ -1786,13 +1879,18 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
         {doc.state === 'error' && <div className={s.actions}>
           <Button icon={<ArrowSync20Regular />} onClick={() => api.post(`/api/dms/docs/${doc.id}/retry` + areaQ(tresor)).then(onReload).catch(fail)}>{t('Erneut verarbeiten')}</Button>
         </div>}
+        {/* [feature:hhitems] */}
+        {doc.state !== 'queued' && <InventoryOfDoc doc={doc.id} tresor={!!tresor} />}
+        {/* [/feature:hhitems] */}
         <Text size={200} className={s.muted} style={{ overflowWrap: 'anywhere' }}>
           {/* Ort immer mit Speicher, hervorgehoben (Tresor grün wie überall): Ablage und Tresor haben beide einen Ordner „DMS“ - ohne Angabe
               führte der Pfad an die falsche Stelle */}
           {doc.path && <><span style={{ fontWeight: 600, color: !doc.mount && tresor ? OPEN_COLOR : tokens.colorNeutralForeground1 }}>
-            {doc.mount ? t('Externer Ordner') : tresor ? t('Tresor') : t('Meine Dateien')}</span>{' › '}</>}
-          {[doc.path ? doc.path.split('/').join(' › ') : null, fmtSize(doc.size), doc.archive ? (doc.pdfA ? t('Durchsuchbare PDF/A') : t('Durchsuchbare PDF')) : null,
-            doc.manual ? t('Von Hand abgelegt') : null, t('Importiert {when}', { when: new Date(doc.imported).toLocaleString() }), doc.originalName].filter(Boolean).join(' · ')}
+            {doc.mount ? t('Externer Ordner') : tresor ? t('Tresor') : ownStore(t('Meine Dateien')) /* [feature:desktop] */}</span>{' › '}</>}
+          {[doc.path ? (doc.mount ? doc.path :
+            doc.path
+          ).split('/').join(' › ') : null, fmtSize(doc.size), doc.archive ? (doc.pdfA ? t('Durchsuchbare PDF/A') : t('Durchsuchbare PDF')) : null,
+            doc.manual ? t('Von Hand abgelegt') : null, t('Importiert {when}', { when: fmtStamp(doc.imported) }), doc.originalName].filter(Boolean).join(' · ')}
         </Text>
         {/* Übernehmen und Verwerfen gehören zum Formular: feste Fußleiste. Herunterladen usw. stehen in der Menüleiste.
             In der Inbox steht hier auch „Bestätigen“ - dasselbe wie im Menüband (offene Änderungen übernehmen, bestätigen, nach dem Ordnermuster
@@ -1809,7 +1907,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
   )
   const dialogs = <>
       {editing && <OfficeEditor name={fileName} onClose={() => { setEditing(false); onReload() }}
-        open={() => api.post<OfficeSession>('/api/office/open?lang=' + lang, tresor ? { path: '', tresor: doc.fileId, view: mode === 'view' || undefined } : { path: doc.path, view: mode === 'view' || undefined })} />}
+        open={() => api.post<OfficeSession>('/api/office/open?lang=' + lang, tresor ? { path: '', tresor: doc.fileId, view: mode === 'view' || undefined } : { path: doc.path, dms: true, view: mode === 'view' || undefined })} />}
       {text !== null && <Dialog open onOpenChange={(_, d) => { if (!d.open) setText(null) }}>
         <DialogSurface style={{ maxWidth: 760 }}>
           <DialogBody>
@@ -1847,7 +1945,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
         {inline && isPdf ? <PdfPages doc={doc} tresor={tresor} className={s.pages} entries={entries} onChange={onChange} onEntriesChanged={onEntriesChanged} />
           : inline && isImage ? <img src={inline} alt="" /> : noPreview}
       </div>
-      {layout === 'bottom' ? <div style={{ flex: 1, minWidth: 0, overflowY: 'auto' }}>{form}</div> : form}
+      {layout === 'bottom' ? <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', scrollPaddingTop: 56, scrollPaddingBottom: 140 }}>{form}</div> : form}
       {dialogs}
     </aside>
   )

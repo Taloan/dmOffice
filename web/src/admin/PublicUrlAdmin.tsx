@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react'
 import { api, server } from '../api'
 import { useApp } from '../App'
 import { t, tError } from '../i18n'
-import { AdminHeading } from './AdminHeading'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { useAdminDraft } from './draft' // [feature:savemode]
+import { ADMIN_FORM_WIDTH } from './AdminPage'
 
 interface State { value: string; env: string | null; envValid: boolean; effective: string; request: string }
 
@@ -55,9 +56,8 @@ export function PublicUrlAdmin() {
   const wrong = check(shown)
   const plain = !wrong && /^http:\/\//i.test(shown.trim())
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
-      <AdminHeading first>{t('Öffentliche Adresse')}</AdminHeading>
-      <Text>{t('Unter dieser Adresse öffnen Empfänger Links, die dmOffice verschickt oder zum Weitergeben anzeigt: Abmeldelinks im Newsletter, Freigabelinks, Bestätigungsmails und Einladungen. Ohne Eintrag gilt die Adresse, unter der dmOffice gerade aufgerufen wird.')}</Text>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: ADMIN_FORM_WIDTH }}>
+      <AdminHeading first hint={t('Unter dieser Adresse öffnen Empfänger Links, die dmOffice verschickt oder zum Weitergeben anzeigt: Abmeldelinks im Newsletter, Freigabelinks, Bestätigungsmails und Einladungen. Ohne Eintrag gilt die Adresse, unter der dmOffice gerade aufgerufen wird.')}>{t('Öffentliche Adresse')}</AdminHeading>
       <Field label={t('Öffentliche Adresse des Servers')} validationState={wrong || error ? 'error' : undefined} validationMessage={wrong ?? error ?? undefined}
         hint={locked ? t('Vorgegeben über die Umgebungsvariable DMOFFICE_PUBLIC_URL.') : t('Nur Protokoll, Rechnername und Port, etwa https://office.example.de')}>
         <Input value={shown} readOnly={locked} placeholder="https://office.example.de" onChange={(_, d) => change(d.value)} style={{ maxWidth: 480 }} />
@@ -67,6 +67,6 @@ export function PublicUrlAdmin() {
       {!draft.on && !locked && <div><Button appearance="primary" disabled={own == null || own === st.value || !!wrong} onClick={() => commit(own ?? '')}>{t('Speichern')}</Button></div>}
       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Aktuell gilt: {url}', { url: st.effective })}</Text>
       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Die Anmeldung über einen Identitätsanbieter (OIDC) und Rückrufe anderer Dienste verwenden die Adresse, unter der dmOffice aufgerufen wird.')}</Text>
-    </div>
+    </AdminCards>
   )
 }

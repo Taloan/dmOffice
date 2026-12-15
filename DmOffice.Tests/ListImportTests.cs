@@ -23,6 +23,16 @@ public class ListImportTests
         Assert.Equal("TL", items.Single(x => x.Name == "Edelsüßpaprika").Unit);
     }
 
+    /// <summary>Kennzeichen ohne schließendes Gegenstück: Abbruch nach der Zeitgrenze statt quadratischer Laufzeit.</summary>
+    [Fact]
+    public void Praepariertes_Html_rechnet_nicht_endlos()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var text = string.Concat(Enumerable.Repeat("ALAutocompleteSuggestionItemName\"><span>", 100_000));
+        try { ListImport.Parse(text); } catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(20), $"dauerte {sw.Elapsed}");
+    }
+
     [Fact]
     public void Einfache_Liste_und_nur_neue_werden_uebernommen()
     {

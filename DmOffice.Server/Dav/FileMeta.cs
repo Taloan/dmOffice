@@ -146,8 +146,9 @@ public static class FileMeta
             }
         }
         // Wieder hier (geöffnet, zurückgeholt): jetzt lesen
-        var back = db.Query($"SELECT f.path, f.etag, f.blob FROM files f JOIN file_meta m ON m.path = f.path WHERE f.is_dir = 0 AND m.etag = ('away:' || f.etag) AND f.blob IS NOT NULL",
-            r => (Path: r.GetString(0), Etag: r.GetString(1), Blob: r.GetString(2))).Where(x => db.Blobs.Exists(x.Blob)).ToList();
+        var back = db.Query($"SELECT f.path, f.etag, f.blob FROM files f JOIN file_meta m ON m.path = f.path WHERE f.is_dir = 0 AND m.etag = ('away:' || f.etag)",
+            r => (Path: r.GetString(0), Etag: r.GetString(1), Blob: r.IsDBNull(2) ? null : r.GetString(2)))
+            .Where(x => x.Blob == null || db.Blobs.Exists(x.Blob)).ToList();
         foreach (var (path, etag, _) in back)
         {
             if (ct.IsCancellationRequested) break;
@@ -160,6 +161,7 @@ public static class FileMeta
         }
         return done;
     }
+
 
     /// <summary>
     /// Inhalt nur im Storage Extender: nur den Merker setzen. Schon gelesene Angaben bleiben stehen - sonst löschte ein

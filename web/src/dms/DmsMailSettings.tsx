@@ -1,4 +1,5 @@
 // DMS: Mailordner als Quelle (Server: Dms/DmsMailSources.cs) - wie die E-Mail-Regeln von paperless, mit den Konten von dmOffice.
+import { Box } from '../admin/AdminHeading'
 import {
   Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Radio, RadioGroup,
   SpinButton, Switch, Text, Tooltip, makeStyles, tokens, MenuItem, MenuDivider, Tab, TabList,
@@ -10,11 +11,12 @@ import { useApp } from '../App'
 import { lang, t } from '../i18n'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
 import { Hint } from '../settings/parts'
+import { AdminTable } from '../admin/AdminTable'
 import { Entry, Profile } from './model'
 import { EntrySelect } from './EntrySelect'
 import { FilterSelect } from '../shell/FilterSelect'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
-import { dblOpen } from '../shell/rowOpen' // [feature:rowdblopen]
+import { fmtStamp } from '../shell/hooks'
 
 interface Account { id: string; name: string; folders: { path: string; name: string }[] }
 interface MailSource {
@@ -66,33 +68,34 @@ export function DmsMailSourcesSettings({ embedded }: { embedded?: boolean }) {
       act(() => api.del(`/api/dms/mail-sources/${x.id}`))
   }
   const status = (x: MailSource) => x.error ? t('Fehler: {error}', { error: t(x.error) })
-    : x.lastRun ? t('Zuletzt geprüft {when}: {n} Dokumente, insgesamt {total}', { when: new Date(x.lastRun).toLocaleString(), n: x.lastCount, total: x.total })
+    : x.lastRun ? t('Zuletzt geprüft {when}: {n} Dokumente, insgesamt {total}', { when: fmtStamp(x.lastRun), n: x.lastCount, total: x.total })
     : t('Noch nicht geprüft.')
+  const folderText = (x: MailSource) => `${accounts.find(a => a.id === x.account)?.name ?? x.account} › ${x.folder}`
+  const afterText = (x: MailSource) => x.action === 'move' && x.actionFolder ? t('danach nach „{folder}“ verschieben', { folder: x.actionFolder }) : actionLabel(x.action)
   return (
     <>
-      <Text size={400} weight="semibold">{t('Mailordner')}</Text>
+      <Box title={t('Mailordner')}>
       <Hint>{t('DMS überwacht Ordner der in dmOffice eingerichteten Mailkonten und legt Anhänge oder ganze Mails ab, die zu den Filtern passen. Verarbeitete Mails merkt sich die Quelle; beim Ändern der Quelle wird das vergessen, schon Abgelegtes erkennt das DMS am Inhalt.')}</Hint>
       {accounts.length === 0 && <Text className={s.muted}>{t('Kein Mailkonto eingerichtet.')}</Text>}
-      <div className={s.list}>
-        {list?.sort((a, b) => a.order - b.order).map(x => (
-          <div key={x.id} className={s.row} onContextMenu={ctxall ? e => menu.open(e, x) : undefined}
-            {...dblOpen(() => setEdit(x))} // [feature:rowdblopen]
-          >
-            <div className={s.name}>
-              <Text weight="semibold">{x.name}</Text>
-              <Text size={200} className={s.muted}>{accounts.find(a => a.id === x.account)?.name ?? x.account} › {t('Ordner „{folder}“', { folder: x.folder })} · {scopeLabel(x.scope)} · {x.action === 'move' && x.actionFolder
-                ? t('danach nach „{folder}“ verschieben', { folder: x.actionFolder }) : actionLabel(x.action)}</Text>
-              <Text size={200} className={s.muted}>{status(x)}</Text>
-            </div>
-            <Tooltip content={t('Im Hintergrund regelmäßig prüfen')} relationship="label">
-              <Switch checked={x.active} onChange={(_, d) => act(() => api.put(`/api/dms/mail-sources/${x.id}`, { ...x, active: d.checked }))} />
-            </Tooltip>
+      <AdminTable<MailSource> id="dms.mailsources" rows={[...list ?? []].sort((a, b) => a.order - b.order)} rowKey={x => x.id}
+        empty={list ? t('Noch keine Mailordner.') : undefined}
+        onRowContextMenu={ctxall ? (e, x) => menu.open(e, x) : undefined}
+        onRowOpen={x => setEdit(x)} // [feature:rowdblopen]
+        cols={[
+          { key: 'name', label: () => t('Name'), width: 120, sort: x => x.name, render: x => <Text weight="semibold">{x.name}</Text> },
+          { key: 'folder', label: () => t('Ordner'), width: 100, sort: folderText, render: folderText },
+          { key: 'scope', label: () => t('Übernommen wird'), width: 110, sort: x => scopeLabel(x.scope), render: x => scopeLabel(x.scope) },
+          { key: 'after', label: () => t('Danach'), width: 90, sort: afterText, render: afterText },
+          { key: 'status', label: () => t('Status'), width: 0, render: status },
+          { key: 'active', label: () => t('Aktiv'), width: 64, sort: x => x.active ? 0 : 1, render: x => <Tooltip content={t('Im Hintergrund regelmäßig prüfen')} relationship="label">
+            <Switch checked={x.active} onChange={(_, d) => act(() => api.put(`/api/dms/mail-sources/${x.id}`, { ...x, active: d.checked }))} />
+          </Tooltip> },
+          { key: 'actions', label: () => t('Aktionen'), width: 120, fixed: true, render: x => <div style={{ display: 'flex' }}>
             <Tooltip content={t('Jetzt prüfen')} relationship="label"><Button appearance="subtle" icon={<ArrowSync20Regular />} onClick={() => act(() => api.post(`/api/dms/mail-sources/${x.id}/run`))} /></Tooltip>
             <Tooltip content={t('Bearbeiten')} relationship="label"><Button appearance="subtle" icon={<Edit20Regular />} onClick={() => setEdit(x)} /></Tooltip>
             <Tooltip content={t('Löschen')} relationship="label"><Button appearance="subtle" icon={<Delete20Regular />} onClick={() => remove(x)} /></Tooltip>
-          </div>
-        ))}
-      </div>
+          </div> },
+        ]} />
       {menu.ctx && (() => {
         const x = menu.ctx.data
         return (
@@ -105,7 +108,7 @@ export function DmsMailSourcesSettings({ embedded }: { embedded?: boolean }) {
           </ContextMenu>
         )
       })()}
-      {list?.length === 0 && accounts.length > 0 && <Text className={s.muted}>{t('Noch keine Mailordner.')}</Text>}
+      </Box>
       <RibbonActions><RibbonButton icon={<Add20Regular />} label={t('Neuer Mailordner')} disabled={accounts.length === 0} onClick={() => setEdit('new')} /></RibbonActions>
       {edit && <EditMailSource source={edit === 'new' ? null : edit} accounts={accounts} profiles={profiles} entries={entries}
         onClose={saved => { setEdit(null); if (saved) load() }} />}

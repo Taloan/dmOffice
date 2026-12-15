@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
-import { AdminHeading } from '../admin/AdminHeading'
+import { AdminHeading, AdminCards } from '../admin/AdminHeading'
 import { Hint } from './parts'
 import { useAdminDraft } from '../admin/draft' // [feature:savemode]
 import { askConfirm } from '../shell/context' // [feature:savemode]
@@ -13,9 +13,21 @@ import { featureOn } from '../api' // [feature:modplugins]
 /** Hauptschalter eines Moduls (Server: Features.Modules). released: in dieser Version freigeschaltet. */
 export interface ModuleState { id: string; on: boolean; released: boolean }
 
-const names: Record<string, () => string> = { audio: () => t('Audiothek'), dms: () => 'DMS',
+const names: Record<string, () => string> = { audio: () => t('Audiothek'),
+  // [feature:modgroups]
+  dms: () => featureOn('modgroups') ? t('Dokumente') : 'DMS',
+  // [feature:modgroups:else]
+  // dms: () => 'DMS',
+  // [/feature:modgroups]
+  emergency: () => t('Notfallzugang'), // [feature:modgroups]
   journal: () => t('Tagebuch'), // [feature:journal]
+  household: () => t('household|Haushalt'), // [feature:household]
+  headlines: () => t('Schlagzeilen'), // [feature:headlines]
 }
+// [feature:adminapps]
+/** Anzeigename eines Moduls (Verwaltung → Apps). */
+export const moduleName = (id: string) => names[id]?.() ?? id
+// [/feature:adminapps]
 
 /** Eingebaute Photo-Engine. external: läuft auf einem anderen Rechner (PHOTO_ENGINE_URL), der Schalter wirkt dann nicht. */
 interface EngineState { builtIn: boolean; external: boolean; on: boolean; running: boolean }
@@ -66,7 +78,7 @@ export function ModulesAdmin() {
   // const engineOn = (e: EngineState) => e.on
   // [/feature:savemode]
   return (
-    <>
+    <AdminCards>
       <AdminHeading>{t('Module')}</AdminHeading>
       {list?.filter(m => m.released).map(m => (
         <Switch key={m.id} checked={modOn(m)} disabled={busy} label={t('{name} aktiviert', { name: names[m.id]?.() ?? m.id })} onChange={(_, d) => flip(m.id, d.checked)} />
@@ -89,6 +101,6 @@ export function ModulesAdmin() {
           </>}
       </>}
       {featureOn('modplugins') && featureOn('plugins') && <ModulePlugins />} {/* [feature:modplugins] */}
-    </>
+    </AdminCards>
   )
 }

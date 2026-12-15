@@ -39,8 +39,8 @@ public static class AlbumLinksApi
         }
         var album = store.Get(h.Link.Album);
         if (album == null) return (null, Gone("Diesen Link gibt es nicht (mehr)."));
-        // Besitzer gelöscht oder ohne Dateiablage: wie ein Link, den es nicht gibt
-        try { if (FileStore.FilesOff(http.RequestServices.GetRequiredService<Spaces>().Get(album.Owner).Db)) return (null, Gone("Diesen Link gibt es nicht (mehr).")); }
+        // Besitzer gelöscht: wie ein Link, den es nicht gibt
+        try { http.RequestServices.GetRequiredService<Spaces>().Get(album.Owner); }
         catch (KeyNotFoundException) { return (null, Gone("Diesen Link gibt es nicht (mehr).")); }
         if (h.Link.Expired(DateTime.UtcNow)) return (null, Gone("Dieser Link ist abgelaufen.", 410));
         // Vor dem Passwort nichts über das Album (Name, Besitzer, Fotos): nur, dass ein Passwort nötig ist
@@ -169,6 +169,8 @@ public static class AlbumLinksApi
         {
             var (a, error) = Resolve(http, token);
             if (a == null) return error!;
+            // Höchstens die große Vorschau: size=0 hieße volle Auflösung (Original auch ohne Download-Recht, belegt den Entwicklungsplatz)
+            if (size is { } s) size = s <= 0 ? DmOffice.Dav.Thumbs.Large : DmOffice.Dav.Thumbs.Snap(s);
             return await AlbumApi.Thumb(http, PhotoOf(http, a, k), spaces, config, size);
         });
 

@@ -117,6 +117,10 @@ public sealed class BlobStore
     /// <summary>Aus S3 Geholtes hier ablegen (sonst nur durchreichen, siehe <see cref="FetchWithoutKeeping"/>).</summary>
     public static bool KeepFetched => !Transient.Value;
 
+    /// <summary>Läuft gerade eine Hintergrundarbeit, die nichts auf Dauer herunterladen darf (<see cref="WithoutFetch"/> oder
+    /// <see cref="FetchWithoutKeeping"/>)? Gilt auch für Dateien im Ordner der Ablage, deren Inhalt nur in dmOffice Cloud liegt.</summary>
+    public static bool Background => NoFetch.Value || Transient.Value;
+
     /// <summary>Benutzer, dem dieser Speicher gehoert (der Ordnername, siehe DataPaths.UserBlobs).</summary>
     public string Owner => Path.GetFileName(Dir);
 

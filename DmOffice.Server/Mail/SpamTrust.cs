@@ -111,7 +111,7 @@ public static class JunkLearn
     public static readonly TimeSpan Wait = TimeSpan.FromDays(3);
     private const int PerRun = 150;
 
-    private static void Ensure(UserDb db) =>
+    internal static void Ensure(UserDb db) =>
         db.Exec("CREATE TABLE IF NOT EXISTS spam_moved (key TEXT PRIMARY KEY, at INTEGER NOT NULL)");
 
     /// <summary>dmOffice hat diese Mail selbst nach Junk verschoben - nicht daraus lernen.</summary>

@@ -6,7 +6,7 @@ namespace DmOffice.Core;
 /// <summary>
 /// Kennung proxyconfirm: X-Forwarded-For/-Proto/-Host gelten nur von bestätigten Reverse-Proxys (Verwaltung → Sicherheit) und von
 /// dieser Maschine selbst. Absender mit solchen Kopfzeilen werden festgehalten und dort zum Bestätigen gezeigt. Neue Proxys gelten
-/// erst nach ausdrücklicher Bestätigung; früher „automatisch übernommene“ Einträge bleiben gültig.
+/// erst nach ausdrücklicher Bestätigung; früher automatisch übernommene Einträge brauchen ebenfalls eine Bestätigung.
 /// Liste in &lt;Daten&gt;/proxies.json. Gilt nicht, wenn DMOFFICE_TRUSTED_PROXIES gesetzt ist (dann allein diese Liste).
 /// </summary>
 public sealed class ProxyConfirm
@@ -32,6 +32,7 @@ public sealed class ProxyConfirm
 
     public DateTime LearnUntil { get; private set; }
 
+
     /// <param name="legacy">Netze der bisherigen Regel (nur in der Übernahmezeit).</param>
     public ProxyConfirm(string file, IReadOnlyList<IPNetwork> legacy, DateTime? now = null)
     {
@@ -47,7 +48,7 @@ public sealed class ProxyConfirm
             return;
         }
         LearnUntil = s.LearnUntil;
-        foreach (var e in s.Proxies ?? []) _all[e.Address] = e;
+        foreach (var e in s.Proxies ?? []) _all[e.Address] = e.State == Auto ? e with { State = Seen, By = null, Since = null } : e;
     }
 
     /// <summary>Keine automatische Übernahme mehr: jeder neue Proxy braucht eine Bestätigung.</summary>
@@ -73,7 +74,7 @@ public sealed class ProxyConfirm
         lock (_lock)
         {
             _all.TryGetValue(key, out var e);
-            var trusted = e?.State is Auto or Confirmed;
+            var trusted = e?.State == Confirmed;
             var changed = false;
             if (e == null)
             {

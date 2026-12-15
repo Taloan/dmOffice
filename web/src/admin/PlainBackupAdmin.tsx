@@ -1,20 +1,24 @@
+import { AdminCards, AdminHeading } from './AdminHeading'
 import { Switch, Text, makeStyles, tokens } from '@fluentui/react-components'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
 import { locale, t } from '../i18n'
 import { ColDef, useGridColumns } from '../shell/GridColumns'
+import { fmtStamp } from '../shell/hooks'
 import { askConfirm } from '../shell/context' // [feature:savemode]
 import { useAdminDraft } from './draft' // [feature:savemode]
+import { TableFrame } from '../shell/Table'
+import { LinkedText } from '../shell/LinkedText'
 
 interface Row { login: string; displayName: string; on: boolean; lastRun: string | null; lastOk: string | null; lastError: string | null; fails: number; running: boolean }
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '980px', marginTop: '24px' },
   muted: { color: tokens.colorNeutralForeground3 },
-  table: { display: 'flex', flexDirection: 'column', overflowX: 'auto', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium },
+  table: { display: 'flex', flexDirection: 'column' },
   row: { display: 'grid', alignItems: 'center', gap: '8px', padding: '6px 10px', borderBottom: `1px solid ${tokens.colorNeutralStroke3}`, minHeight: '32px' },
-  head: { fontWeight: 600, color: tokens.colorNeutralForeground2, backgroundColor: tokens.colorNeutralBackground2, height: '32px', padding: '0 10px' },
+  head: { height: '32px', padding: '0 10px' },
   cell: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
   bad: { color: tokens.colorPaletteRedForeground1 },
 })
@@ -28,7 +32,7 @@ const COLS: Record<string, ColDef> = {
   error: { label: () => t('Fehler'), width: 260, sort: 'error' },
 }
 const DEFAULT = ['name', 'on', 'lastRun', 'error']
-const when = (iso: string | null) => iso ? new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) : ''
+const when = (iso: string | null) => fmtStamp(iso)
 
 /**
  * Verwaltung → Für Benutzer freigeben → Benutzer-Datenexport: freischalten oder sperren (Vorgabe: frei), dazu der Stand je Person. Ziel und
@@ -73,16 +77,16 @@ export function PlainBackupAdmin() {
     return grid.sort?.desc ? -c : c
   })
   return (
-    <div className={s.root}>
-      <Text size={200} className={s.muted}>{t('Mit dem Datenexport kann jeder Benutzer seine Daten entschlüsselt und lesbar an einem eigenen Ziel ablegen. Eingerichtet wird der Datenexport unter Einstellungen → Konto → Datenexport.')}</Text>
+    <AdminCards className={s.root}>
+      <AdminHeading first hint={<LinkedText text={t('Mit dem Datenexport kann jeder Benutzer seine Daten entschlüsselt und lesbar an einem eigenen Ziel ablegen. Eingerichtet wird der [Datenexport] von jedem Benutzer in seinen Einstellungen.')} href="#/settings/plainbackup" />}>{t('Benutzer-Datenexport')}</AdminHeading>
       {/* [feature:savemode] */}
       <Switch checked={!!shown} onChange={(_, d) => draft.on ? draft.set(d.checked) : set(d.checked)} label={t('Benutzer dürfen den Datenexport einrichten')} />
       {/* [feature:savemode:else] */}
       {/* <Switch checked={allowed} onChange={(_, d) => set(d.checked)} label={t('Benutzer dürfen den Datenexport einrichten')} /> */}
       {/* [/feature:savemode] */}
       {!shown && <Text size={200} className={s.muted}>{t('Gesperrt: eingerichtete Datenexporte ruhen, ihre Einstellungen und Ziele bleiben unberührt.')}</Text>}
-      <div className={s.table}>
-        <div className={`${s.row} ${s.head}`} style={{ gridTemplateColumns: grid.template, minWidth: 'max-content' }} onContextMenu={grid.openMenu}>{grid.cells}</div>
+      <TableFrame className={s.table} empty={rows.length === 0 ? t('Keine Benutzer.') : undefined}>
+        <div className={`dm-thead ${s.row} ${s.head}`} style={{ gridTemplateColumns: grid.template, minWidth: 'max-content' }} onContextMenu={grid.openMenu}>{grid.cells}</div>
         {grid.columnMenu}
         {sorted.map(r => (
           <div key={r.login} className={s.row} style={{ gridTemplateColumns: grid.template, minWidth: 'max-content' }}>
@@ -99,8 +103,7 @@ export function PlainBackupAdmin() {
             })}
           </div>
         ))}
-        {rows.length === 0 && <Text className={s.muted} style={{ padding: 10 }}>{t('Keine Benutzer.')}</Text>}
-      </div>
-    </div>
+      </TableFrame>
+    </AdminCards>
   )
 }

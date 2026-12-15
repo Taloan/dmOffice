@@ -73,7 +73,7 @@ function useServerSettings() {
   useEffect(() => { api.get('/api/settings/').then(setSettings).catch(fail) }, [fail])
   const save = async (p: any) => {
     setSettings((x: any) => ({ ...x, ...p }))
-    try { await api.put('/api/settings/general', p) } catch (e) { fail(e) }
+    try { await api.put('/api/settings/general', p); window.dispatchEvent(new Event('dmoffice:generalsettings')) } catch (e) { fail(e) }
   }
   return { settings, save }
 }
@@ -325,7 +325,7 @@ export function InstallSettings() {
       </Section>
       {featureOn('linkhandler') && <TabPart label={t('Programm für Links')}><LinkHandlerSection last /></TabPart>}
       {/* Demo-Server: die App gibt es dort nur über den Play-Test */}
-      {!demoMode.on && <Section title={t('Android-App (APK)')} hint={own?.available
+      {!demoMode.on && featureOn('mobileapp') && <Section title={t('Android-App (APK)')} hint={own?.available
         ? t('Die dmOffice-App für Android 8 und neuer, direkt von diesem Server. Updates holt sich die App ebenfalls von hier.')
         : t('Die eigene dmOffice-App für Android 8 und neuer: Kalender und Aufgaben mit Widgets auf dem Startbildschirm. Sie liegt nicht im Play Store, sondern als APK-Datei auf GitHub.')} last>
         {own?.available && <Text size={200} style={{ display: 'block', marginBottom: 8 }}>{own.matches

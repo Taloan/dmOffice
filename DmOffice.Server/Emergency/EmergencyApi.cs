@@ -21,6 +21,40 @@ public static class EmergencyApi
     public record AdminBody(bool Accounts);
     public record FilesBody(List<long> Ids);
     public record CodeBody(string Code);
+    // [feature:emergrant]
+    /// <summary>Sofort gewähren: Passwort (und Code) oder Signatur des Biometrie-Schlüssels über die Challenge.</summary>
+    public record GrantBody(string? Password = null, string? Code = null, string? KeyId = null, string? Signature = null);
+    public record BioKeyBody(string PublicKey, string? Device, string? Password = null, string? Code = null);
+    public record DisabledBody(bool Disabled);
+
+    /// <summary>Einmal-Challenges für die Biometrie-Bestätigung: Anfrage+Benutzer → (Nonce, gültig bis).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Nonce, DateTime Until)> Challenges = new();
+
+    /// <summary>Signierter Text: an Anfrage und Nonce gebunden, damit eine Signatur nur genau einmal für genau diese Anfrage gilt.</summary>
+    public static string GrantMessage(string requestId, string nonce) => $"dmoffice-emergency-grant:{requestId}:{nonce}";
+
+    /// <summary>Prüft die ECDSA-Signatur (P-256, SHA-256, DER) mit dem gespeicherten öffentlichen Schlüssel.</summary>
+    internal static bool VerifyBio(string publicKeySpki, string message, string signature)
+    {
+        try
+        {
+            using var ec = System.Security.Cryptography.ECDsa.Create();
+            ec.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKeySpki), out _);
+            return ec.VerifyData(System.Text.Encoding.UTF8.GetBytes(message), Convert.FromBase64String(signature),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.Rfc3279DerSequence);
+        }
+        catch (Exception e) when (e is FormatException or System.Security.Cryptography.CryptographicException) { return false; }
+    }
+
+    private static IResult AdminInBrowser() => Results.Json(new
+    {
+        error = "Ein Notfallpaket mit Verwaltungsrechten kann nur im Browser mit deinem Passwort sofort gewährt werden.", browser = true,
+    }, statusCode: 403);
+
+    /// <summary>Challenge verbrauchen (einmal verwendbar, zwei Minuten gültig).</summary>
+    private static string? TakeChallenge(string requestId, string user) =>
+        Challenges.TryRemove(requestId + "|" + user, out var c) && c.Until > DateTime.UtcNow ? c.Nonce : null;
+    // [/feature:emergrant]
 
     /// <summary>Falsche Notfallcodes je Person und Paket - nach fünf Fehlversuchen eine Stunde Pause.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (int N, DateTime Since)> Tries = new();
@@ -34,19 +68,47 @@ public static class EmergencyApi
         store.Package(id) is { } p && store.RequestsOf(id).Any(r => r.Requester == me && r.State == EmergencyRequest.Granted) ? p : null;
 
     /// <summary>Privater Schlüssel aus dem Notfallcode - null: falsch oder zu viele Fehlversuche.</summary>
-    internal static byte[]? Unlock(EmergencyPackage p, string me, string code, EmergencyStore store)
+    /// <param name="http">Anfrage - für die Adresse (Alarm bei Fehlversuchen, Schalter emeralarm).</param>
+    internal static byte[]? Unlock(EmergencyPackage p, string me, string code, EmergencyStore store, HttpContext? http = null)
     {
         var k = me + "/" + p.Id;
-        if (Tries.TryGetValue(k, out var t) && t.N >= MaxTries && DateTime.UtcNow - t.Since < TimeSpan.FromHours(1)) return null;
-        var key = EmergencyContent.PrivateFromCode(p, code ?? "");
-        if (key != null) { Tries.TryRemove(k, out _); return key; }
-        Tries.AddOrUpdate(k, (1, DateTime.UtcNow), (_, o) => DateTime.UtcNow - o.Since > TimeSpan.FromHours(1) ? (1, DateTime.UtcNow) : (o.N + 1, o.Since));
-        store.Logged(p.Id, null, me, "Falscher Notfallcode");
+        var locked = Tries.TryGetValue(k, out var t) && t.N >= MaxTries && DateTime.UtcNow - t.Since < TimeSpan.FromHours(1);
+        // [feature:emeralarm]
+        // Adresse nach einem Alarm gebremst: der Code wird gar nicht erst geprüft
+        var alarmOn = Features.On(Features.EmergencyAlarm);
+        var ip = http == null ? null : Auth.IpKey(http.Connection.RemoteIpAddress);
+        if (alarmOn && !locked && !EmergencyAlarm.MayTry(ip, DateTime.UtcNow)) locked = true;
+        // [/feature:emeralarm]
+        if (!locked)
+        {
+            var key = EmergencyContent.PrivateFromCode(p, code ?? "");
+            if (key != null) { Tries.TryRemove(k, out _); return key; }
+            Tries.AddOrUpdate(k, (1, DateTime.UtcNow), (_, o) => DateTime.UtcNow - o.Since > TimeSpan.FromHours(1) ? (1, DateTime.UtcNow) : (o.N + 1, o.Since));
+            store.Logged(p.Id, null, me, "Falscher Notfallcode");
+        }
+        // [feature:emeralarm]
+        // Jeder Fehlversuch zählt für den Alarm - auch während der Sperre je Benutzer oder der Bremse je Adresse
+        if (alarmOn)
+        {
+            if (http != null && ip is not null and not "?")
+                SecurityCenter.Shared?.Suspicious(ip, "notfallcode", EmergencyAlarm.IsSlowed(ip, DateTime.UtcNow) ? 10 : 2, http.Request.Method, http.Request.Path.Value ?? "",
+                    http.Request.Headers.UserAgent, "falscher Notfallcode");
+            if (EmergencyAlarm.Failed(p, ip, DateTime.UtcNow) is { } alarm)
+            {
+                store.Logged(p.Id, null, "dmoffice", $"Alarm: {alarm.Count} Fehlversuche mit dem Notfallcode in 10 Minuten von {alarm.Ips.Count} Adresse(n) – diese Adressen werden gebremst");
+                http?.RequestServices.GetService<EmergencyService>()?.Alarmed(p, alarm);
+            }
+        }
+        // [/feature:emeralarm]
         return null;
     }
 
     /// <summary>Fehlertext zum falschen Notfallcode (auch für die Seite hinter dem Link).</summary>
-    internal static string WrongCodeText(string package, string me, string lang = "de") =>
+    internal static string WrongCodeText(string package, string me, string lang = "de", HttpContext? http = null) =>
+        // [feature:emeralarm]
+        Features.On(Features.EmergencyAlarm) && http != null && EmergencyAlarm.IsSlowed(Auth.IpKey(http.Connection.RemoteIpAddress), DateTime.UtcNow)
+            ? (lang == "en" ? "Too many wrong emergency codes were entered. Please wait a few minutes before trying again." : "Es wurden zu viele falsche Notfallcodes eingegeben. Bitte warte ein paar Minuten, bevor du es erneut versuchst.") :
+        // [/feature:emeralarm]
         Tries.TryGetValue(me + "/" + package, out var t) && t.N >= MaxTries
             ? (lang == "en" ? "Too many wrong emergency codes. You can try again in one hour." : "Der Notfallcode wurde zu oft falsch eingegeben. In einer Stunde ist eine neue Eingabe möglich.")
             : (lang == "en" ? "The emergency code is not correct." : "Der Notfallcode stimmt nicht.");
@@ -57,10 +119,14 @@ public static class EmergencyApi
         : $"Für dieses Notfallpaket gibt es noch keinen Notfallcode. Deshalb kann es nicht angefordert werden. Bitte wende dich an {owner}.";
 
     /// <summary>Nur für Tests: Fehlversuche vergessen.</summary>
-    internal static void ResetTries() => Tries.Clear();
+    internal static void ResetTries()
+    {
+        Tries.Clear();
+        EmergencyAlarm.Reset(); // [feature:emeralarm]
+    }
 
-    private static IResult WrongCode(string package, string me) =>
-        Results.Json(new { error = WrongCodeText(package, me) }, statusCode: 403);
+    private static IResult WrongCode(string package, string me, HttpContext http) =>
+        Results.Json(new { error = WrongCodeText(package, me, "de", http) }, statusCode: 403);
 
     /// <summary>Was eine Notfallsitzung nicht darf: Zugang und Sicherheit des Besitzers aendern, den Notfallzugang selbst verwalten, die Verwaltung.</summary>
     public static bool Blocked(string path, string method)
@@ -77,6 +143,10 @@ public static class EmergencyApi
         // Keine Tickets: die Anfrage dahinter liefe ohne Notfall-Kennung und damit ohne diese Sperren
         if (Starts(p, "/api/tickets")) return true;
         if (!get && (Starts(p, "/api/emergency") || Starts(p, "/api/settings/app-passwords"))) return true;
+        // [feature:emergrant]
+        // Wie der Besitzer bestätigt und auf welchen Geräten er Schlüssel hat, geht eine Notfallsitzung nichts an
+        if (Starts(p, "/api/emergency/confirm") || Starts(p, "/api/emergency/biokeys")) return true;
+        // [/feature:emergrant]
         // Notfallcode und Notfalltext des Besitzers nicht über eine Notfallsitzung
         if (Starts(p, "/api/emergency/packages") && (p.EndsWith("/code", StringComparison.OrdinalIgnoreCase) || p.EndsWith("/text", StringComparison.OrdinalIgnoreCase))) return true;
         // Nichts, was nach dem Zurücknehmen weiter Daten nach außen gibt: Weiterleitungen, Datensicherung, externe Ziele, Links
@@ -128,7 +198,18 @@ public static class EmergencyApi
         {
             var me = http.Space().User.Id;
             var session = http.User.FindFirstValue(SessionClaim) is { } rid && store.Request(rid) is { } r ? new { requester = svc.Name(r.Requester), owner = svc.Name(me) } : null;
-            return new { count = session != null ? 0 : store.ToDecide(me).Count, session };
+            // [feature:emergrant]
+            // Gewährte Zugänge auf meine Notfallpakete - eigenes rotes Abzeichen, damit ein heimlich gewährter Zugang auffällt
+            var granted = session == null && Features.On(Features.EmergencyGrant)
+                ? store.GrantedFor(me).Select(g => store.Package(g.Package) is { } p ? new
+                {
+                    g.Id, package = p.Id, packageName = p.Name, requesterName = svc.Name(g.Requester), since = g.Decided, p.Account, p.Disabled,
+                } : null).Where(x => x != null).ToList()
+                : null;
+            return new { count = session != null ? 0 : store.ToDecide(me).Count, session, granted };
+            // [feature:emergrant:else]
+            // return new { count = session != null ? 0 : store.ToDecide(me).Count, session };
+            // [/feature:emergrant]
         });
 
         api.MapGet("", (HttpContext http, EmergencyStore store, EmergencyService svc, FolderShareStore shares, EmergencyContent content) =>
@@ -147,6 +228,7 @@ public static class EmergencyApi
                 return new
                 {
                     p.Id, p.Name, p.Account, p.Admin, p.WaitDays, p.Requesters, p.ExtraVetoers, p.NoVeto,
+                    p.Disabled, // [feature:emergrant]
                     // Personen ohne Konto mit ihrem Link (nur hier, für den Besitzer)
                     // In einer Notfallsitzung nie die Links der Benutzer ohne Konto
                     contacts = p.Contacts.Select(c => new { c.Id, c.Name, c.Email, token = inSession ? null : store.TokenOf(c), c.UserId, c.PasswordSet }),
@@ -182,6 +264,93 @@ public static class EmergencyApi
             config.Update(c => c.EmergencyAccounts = body.Accounts);
             return Results.Ok(new { accounts = body.Accounts });
         });
+
+        // [feature:emergrant]
+        // Wie sich der Besitzer beim sofortigen Gewähren bestätigt: Passwort/Code/Anbieter - und welche Biometrie-Schlüssel er hat
+        api.MapGet("/confirm", (HttpContext http, UserStore users, EmergencyStore store) =>
+        {
+            if (!Features.On(Features.EmergencyGrant) || users.ById(http.Space().User.Id) is not { } u) return Results.NotFound();
+            if (http.User.FindFirst(SessionClaim) != null) return Results.Json(new { error = "Im Notfallzugang nicht erlaubt." }, statusCode: 403);
+            return Results.Ok(new { mode = Auth.ConfirmMode(u), bioKeys = store.BioKeysOf(u.Id, u.Stamp).Select(k => new { k.Id, k.Device, k.Created }) });
+        });
+
+        // Biometrie-Schlüssel der App anmelden - nur mit Passwort (und Code), sonst könnte jeder am entsperrten Handy einen eigenen hinterlegen
+        api.MapPost("/biokeys", (BioKeyBody body, HttpContext http, UserStore users, EmergencyStore store) =>
+        {
+            if (!Features.On(Features.EmergencyGrant) || users.ById(http.Space().User.Id) is not { } u) return Results.NotFound();
+            if (Auth.Confirm(users, u, body.Password, body.Code, needCode: true, http) is { } refused) return refused;
+            try
+            {
+                using var ec = System.Security.Cryptography.ECDsa.Create();
+                ec.ImportSubjectPublicKeyInfo(Convert.FromBase64String(body.PublicKey), out _);
+                if (ec.KeySize != 256) return Results.BadRequest(new { error = "Dieser Schlüssel wird nicht unterstützt." });
+            }
+            catch (Exception e) when (e is FormatException or System.Security.Cryptography.CryptographicException)
+            { return Results.BadRequest(new { error = "Dieser Schlüssel wird nicht unterstützt." }); }
+            var k = store.AddBioKey(u.Id, body.PublicKey, body.Device ?? "", u.Stamp);
+            // Jede Registrierung fällt auf: Protokoll, Pukki (Push) und Mail an sich selbst
+            SecurityNotice.Important(http.RequestServices, u.Id, $"Bestätigen mit dem Fingerabdruck für „Sofort gewähren“ im Notfallzugang eingerichtet ({k.Device})");
+            return Results.Ok(new { k.Id });
+        });
+
+        api.MapDelete("/biokeys/{id}", (string id, HttpContext http, EmergencyStore store) =>
+        {
+            if (!Features.On(Features.EmergencyGrant)) return Results.NotFound();
+            store.RemoveBioKey(http.Space().User.Id, id);
+            SecurityNotice.Own(http.RequestServices, http.Space().User.Id, "Bestätigen mit dem Fingerabdruck für den Notfallzugang auf einem Gerät entfernt");
+            return Results.Ok();
+        });
+
+        // Challenge für die Biometrie: die App signiert sie mit dem Schlüssel, den nur ein starker Fingerabdruck freigibt
+        api.MapPost("/requests/{id}/challenge", (string id, HttpContext http, EmergencyStore store) =>
+        {
+            if (!Features.On(Features.EmergencyGrant)) return Results.NotFound();
+            var me = http.Space().User.Id;
+            if (store.Request(id) is not { State: EmergencyRequest.Open } r || store.Package(r.Package) is not { } pkg || pkg.Owner != me)
+                return Results.NotFound(new { error = "Diese Anfrage ist nicht mehr offen." });
+            if (pkg.Admin) return AdminInBrowser();
+            var nonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+            Challenges[id + "|" + me] = (nonce, DateTime.UtcNow.AddMinutes(2));
+            return Results.Ok(new { nonce, message = GrantMessage(id, nonce) });
+        });
+
+        // Sofort gewähren - nur der Besitzer, bestätigt mit Passwort (und Code) oder starker Biometrie der App
+        api.MapPost("/requests/{id}/grant", (string id, GrantBody body, HttpContext http, UserStore users, EmergencyStore store, EmergencyService svc) =>
+        {
+            if (!Features.On(Features.EmergencyGrant) || users.ById(http.Space().User.Id) is not { } u) return Results.NotFound();
+            if (store.Request(id) is not { State: EmergencyRequest.Open } open || store.Package(open.Package) is not { } pkg || pkg.Owner != u.Id)
+                return Results.NotFound(new { error = "Diese Anfrage ist nicht mehr offen." });
+            // Verwaltungsrechte weitergeben: nur im Browser mit Passwort (und Code), nie per Biometrie oder aus der App
+            if (pkg.Admin && (body.KeyId != null || ViaDevice(http))) return AdminInBrowser();
+            if (body.KeyId != null)
+            {
+                var nonce = TakeChallenge(id, u.Id);
+                if (nonce == null || store.BioKey(u.Id, body.KeyId, u.Stamp) is not { } key || body.Signature == null || !VerifyBio(key.PublicKey, GrantMessage(id, nonce), body.Signature))
+                    return Results.BadRequest(new { error = "Die Bestätigung mit dem Fingerabdruck ist fehlgeschlagen. Bitte versuche es erneut oder bestätige mit deinem Passwort.", bio = true });
+            }
+            else if (Auth.Confirm(users, u, body.Password, body.Code, needCode: true, http) is { } refused) return refused;
+            EmergencyRequest r;
+            try { r = store.GrantNow(id, u.Id); }
+            catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
+            svc.GrantedNow(store.Package(r.Package)!, r);
+            return Results.Ok();
+        });
+
+        // Notfallpaket deaktivieren (auch am Handy, z. B. aus dem Abzeichen) oder wieder aktivieren (nur im Browser, wie alle Änderungen)
+        api.MapPost("/packages/{id}/disabled", (string id, DisabledBody body, HttpContext http, EmergencyStore store, EmergencyService svc) =>
+        {
+            if (!Features.On(Features.EmergencyGrant) || Own(http, store, id) is not { } p) return Results.NotFound();
+            if (!body.Disabled && ViaDevice(http)) return Results.Json(new { error = DeviceError }, statusCode: 403);
+            foreach (var r in store.SetDisabled(p.Owner, id, body.Disabled)) svc.Ended(p, r);
+            // Deaktivieren beendet auch gewährte Zugänge dieses Pakets - wie „Zugriff beenden“ bei jedem einzelnen
+            if (body.Disabled)
+                foreach (var g in store.GrantedOf(id))
+                    try { svc.Revoked(p, store.Revoke(g.Id, p.Owner)); }
+                    catch (InvalidOperationException) { /* gleichzeitig schon beendet */ }
+            return Results.Ok();
+        });
+        // [/feature:emergrant]
+
 
         // Gewählte Ordner (Kennungen aus dem Ordnerbrowser): Pfad, ob teilbar, und mit wem schon geteilt (sie dürfen widersprechen).
         // Ohne ids: wie bisher alle eigenen Ordner bis drei Ebenen tief
@@ -301,7 +470,7 @@ public static class EmergencyApi
         {
             var me = http.Space().User.Id;
             if (Granted(store, id, me) is not { } p) return Results.NotFound(new { error = "Kein gewährter Notfallzugang." });
-            if (Unlock(p, me, body.Code, store) is not { } key) return WrongCode(p.Id, me);
+            if (Unlock(p, me, body.Code, store, http) is not { } key) return WrongCode(p.Id, me, http);
             p = content.Refresh(p);
             return Results.Ok(new
             {
@@ -314,7 +483,7 @@ public static class EmergencyApi
         {
             var me = http.Space().User.Id;
             if (Granted(store, id, me) is not { } p) return Results.NotFound(new { error = "Kein gewährter Notfallzugang." });
-            if (Unlock(p, me, http.Request.Headers["X-Notfallcode"].ToString(), store) is not { } key) return WrongCode(p.Id, me);
+            if (Unlock(p, me, http.Request.Headers["X-Notfallcode"].ToString(), store, http) is not { } key) return WrongCode(p.Id, me, http);
             var f = p.Files.FirstOrDefault(x => x.Id == file);
             if (f == null) return Results.NotFound(new { error = "Diese Datei gibt es im Paket nicht." });
             store.Logged(p.Id, null, me, $"Datei „{f.Name}“ heruntergeladen");
@@ -340,7 +509,7 @@ public static class EmergencyApi
             var me = http.Space().User.Id;
             if (store.Package(id) is not { } p || !EmergencyStore.MayAsk(p, me)) return Results.NotFound(new { error = "Diesen Notfallzugang gibt es nicht oder er ist nicht für dich." });
             if (p.PublicKey == null) return Results.BadRequest(new { error = NoCodeText(svc.Name(p.Owner)) });
-            if (Unlock(p, me, body.Code, store) == null) return WrongCode(p.Id, me);
+            if (Unlock(p, me, body.Code, store, http) == null) return WrongCode(p.Id, me, http);
             var r = store.Ask(id, me);
             svc.Asked(store.Package(id)!, r);
             return Results.Ok(new { r.Id, r.Due });
@@ -356,7 +525,7 @@ public static class EmergencyApi
         api.MapPost("/requests/{id}/withdraw", (string id, HttpContext http, EmergencyStore store, EmergencyService svc) =>
         {
             store.Withdraw(id, http.Space().User.Id);
-            svc.ClearSettled();
+            svc.ClearSettled(); // [feature:emergrant]
             return Results.Ok();
         });
 

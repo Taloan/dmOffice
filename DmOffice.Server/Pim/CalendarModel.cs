@@ -426,9 +426,12 @@ public static class CalendarModel
             var dest = PimStore.Find(db, move) ?? throw new KeyNotFoundException("Kalender nicht gefunden.");
             PimStore.Put(db, dest, uri, data, zone: zone);
             PimStore.Delete(db, coll, uri);
+            DmOffice.Plugins.PimEvents.Changed(space, coll.Id, uri); // [feature:pimext]
+            DmOffice.Plugins.PimEvents.Changed(space, dest.Id, uri); // [feature:pimext]
             return dest.Id + "/" + uri;
         }
         PimStore.Put(db, coll, uri, data, ifMatch: etag, zone: zone);
+        DmOffice.Plugins.PimEvents.Changed(space, coll.Id, uri); // [feature:pimext]
         return coll.Id + "/" + uri;
     }
 
@@ -440,6 +443,7 @@ public static class CalendarModel
         if (instance == null)
         {
             PimStore.Delete(db, coll, uri);
+            DmOffice.Plugins.PimEvents.Changed(space, coll.Id, uri); // [feature:pimext]
             return;
         }
         // Ein Vorkommen: EXDATE an der Serie, ein etwaiges eigenes Vorkommen entfernen
@@ -452,6 +456,7 @@ public static class CalendarModel
         vcal.Children.RemoveAll(e => e.Name == "VEVENT" && e.Get("RECURRENCE-ID") is { } p && Ics.Time(p, space.Zone, out _) == when);
         Touch(master, !Invited(space, master));
         PimStore.Put(db, coll, uri, vcal.ToString(), ifMatch: obj.Etag, zone: space.Zone);
+        DmOffice.Plugins.PimEvents.Changed(space, coll.Id, uri); // [feature:pimext]
     }
 
     private static Component NewOverride(Component vcal, Component master, Prop rid)
@@ -844,10 +849,13 @@ public static class CalendarModel
             var dest = PimStore.Find(db, move) ?? throw new KeyNotFoundException();
             PimStore.Put(db, dest, uri, data, zone: zone);
             PimStore.Delete(db, coll, uri);
+            DmOffice.Plugins.PimEvents.Changed(space, coll.Id, uri); // [feature:pimext]
+            DmOffice.Plugins.PimEvents.Changed(space, dest.Id, uri); // [feature:pimext]
             return dest.Id + "/" + uri;
         }
         PimStore.Put(db, coll, uri, data, ifMatch: etag, zone: zone);
         // Projekte: jede Änderung von außen (Aufgaben, Kalender, Pukki) rechnet den Plan gleich neu, nicht erst beim Öffnen
+        DmOffice.Plugins.PimEvents.Changed(space, coll.Id, uri); // [feature:pimext]
         return coll.Id + "/" + uri;
     }
 }

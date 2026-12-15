@@ -44,14 +44,15 @@ public static partial class Blocklists
     /// <summary>Fragt die eingeschalteten Listen und merkt sich die Treffer zur Mail. Gibt die Kennungen der Treffer zurück.</summary>
     public static async Task<List<string>> CheckAsync(UserDb db, MimeMessage m, IEnumerable<string> lists, string? spamhausKey, CancellationToken ct)
     {
-        var on = All.Where(l => lists.Contains(l.Id)).ToList();
+        // Spamhaus-Listen nur mit Zugangsschlüssel: über öffentliche DNS-Server antwortet Spamhaus nicht
+        var on = All.Where(l => lists.Contains(l.Id) && (l.Dqs == null || !string.IsNullOrEmpty(spamhausKey))).ToList();
         if (on.Count == 0) return [];
         var ip = SenderIp(m);
         var domains = Domains(m);
         var hits = new List<string>();
         foreach (var l in on)
         {
-            var zone = l.Dqs != null && !string.IsNullOrEmpty(spamhausKey) ? string.Format(l.Dqs, spamhausKey) : l.Zone;
+            var zone = l.Dqs != null ? string.Format(l.Dqs, spamhausKey) : l.Zone;
             List<string> names = l.Kind == Kind.Ip
                 ? ip == null ? [] : [Reverse(ip) + "." + zone]
                 : domains.Select(d => d + "." + zone).ToList();

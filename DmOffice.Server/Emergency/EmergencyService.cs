@@ -12,6 +12,7 @@ namespace DmOffice.Emergency;
 public sealed class EmergencyService(IServiceProvider services, EmergencyStore store, ILogger<EmergencyService> log) : BackgroundService
 {
     public const string DenyKey = "emergency-deny";
+    public const string GrantKey = "emergency-grant"; // [feature:emergrant]
     private static readonly TimeSpan RemindEvery = TimeSpan.FromHours(20);
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -19,7 +20,7 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
         // Release-Liste: in dieser Version nicht freigeschaltet - nichts im Hintergrund
         if (!DmOffice.Core.Features.On(DmOffice.Core.Features.Emergency)) return;
         try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { return; }
-        ClearSettled();
+        ClearSettled(); // [feature:emergrant]
         while (!ct.IsCancellationRequested)
         {
             try { Tick(DateTime.UtcNow); }
@@ -78,6 +79,10 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
                 : (first ? "⚠️ " : "⚠️ Erinnerung: ") + $"{Name(r.Requester)} hat {whose} „{p.Name}“ angefordert. "
                     + $"Wenn niemand bis {When(v, r.Due)} bestätigt, dass kein Notfall vorliegt, bekommt {Name(r.Requester)} Zugriff auf {Content(p)}.";
             var actions = new List<ChatAction> { new(DenyKey, en ? "No emergency" : "Kein Notfall", r.Id) };
+            // [feature:emergrant]
+            // Nur der Besitzer kann sofort gewähren - die App und das Web fragen dafür Passwort oder Fingerabdruck ab
+            if (v == p.Owner && DmOffice.Core.Features.On(DmOffice.Core.Features.EmergencyGrant)) actions.Add(new(GrantKey, en ? "Grant now" : "Sofort gewähren", r.Id));
+            // [/feature:emergrant]
             Tell(v, text, actions);
         }
     }
@@ -90,11 +95,16 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
         foreach (var v in store.Vetoers(p).Where(v => v != r.Requester && v != r.DecidedBy))
             Tell(v, En(v) ? $"{by} has confirmed that there is no emergency – the request from {Name(r.Requester)} for “{p.Name}” is settled."
                 : $"{by} hat bestätigt, dass kein Notfall vorliegt – die Anfrage von {Name(r.Requester)} für „{p.Name}“ ist erledigt.");
-        ClearSettled();
+        ClearSettled(); // [feature:emergrant]
     }
 
-    private void Granted(EmergencyPackage p, EmergencyRequest r)
+    private void Granted(EmergencyPackage p, EmergencyRequest r) => Granted(p, r, now: false);
+
+    /// <param name="now">Vom Besitzer sofort gewährt statt nach Ablauf der Frist.</param>
+    private void Granted(EmergencyPackage p, EmergencyRequest r, bool now)
     {
+        var why = now ? $"{Name(p.Owner)} hat dir für den Notfallzugang „{p.Name}“ sofort Zugriff gegeben."
+            : $"Die Frist für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist abgelaufen, ohne dass jemand widersprochen hat.";
         var how = new List<string>();
         if (p.Folders.Count > 0) how.Add("die Ordner stehen in der Dateiablage unter „Mit mir geteilt“");
         if (p.HasText || p.Files.Count > 0) how.Add("Notfalltext und Dateien öffnest du mit dem Notfallcode unter Einstellungen → Notfallzugang");
@@ -102,44 +112,91 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
         if (r.MadeAdmin) how.Add("du hast jetzt Verwaltungsrechte");
         // Person ohne Konto: jetzt hat sie eins - das Passwort legt sie über ihren Link fest
         if (store.ContactByUser(r.Requester) is { } pc && !pc.Contact.PasswordSet && users().ById(r.Requester) is { } u)
-            Mail(pc.Package, pc.Contact, $"Die Frist für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist abgelaufen, ohne dass jemand widersprochen hat. "
+            Mail(pc.Package, pc.Contact, why + " "
                 + $"Du hast jetzt Zugriff auf {Content(p)}.\n\nDafür hat dmOffice ein Konto für dich angelegt, Anmeldename: {u.Login}. "
                 + "Über deinen Link kannst du mit dem Notfallcode dein Passwort festlegen und dich danach anmelden.");
-        var why = $"Die Frist für den Notfallzugang „{p.Name}“ von {Name(p.Owner)} ist abgelaufen, ohne dass jemand widersprochen hat.";
         if (En(r.Requester))
         {
+            var whyEn = now ? $"{Name(p.Owner)} has given you immediate access to the emergency access “{p.Name}”."
+                : $"The waiting period for the emergency access “{p.Name}” from {Name(p.Owner)} has ended without anyone objecting.";
             var howEn = new List<string>();
             if (p.Folders.Count > 0) howEn.Add("the folders are in File storage under “Shared with me”");
             if (p.HasText || p.Files.Count > 0) howEn.Add("open the emergency text and files with the emergency code under Settings → Emergency access");
             if (p.Account) howEn.Add("open the account under Settings → Emergency access");
             if (r.MadeAdmin) howEn.Add("you now have admin rights");
-            Tell(r.Requester, $"The waiting period for the emergency access “{p.Name}” from {Name(p.Owner)} has ended without anyone objecting. "
+            Tell(r.Requester, whyEn + " "
                 + $"You now have access to {ContentEn(p)}" + (howEn.Count > 0 ? " – " + string.Join("; ", howEn) : "") + ".");
         }
         else Tell(r.Requester, why + " "
             + $"Du hast jetzt Zugriff auf {Content(p)}" + (how.Count > 0 ? " – " + string.Join("; ", how) : "") + ".");
         foreach (var v in store.Vetoers(p).Where(v => v != r.Requester))
             Tell(v, En(v)
-                ? $"The waiting period has ended: {Name(r.Requester)} now has access to “{p.Name}” ({ContentEn(p)}). "
-                    + "The access can be ended under Settings → Emergency access."
+                ? now
+                    ? (v == p.Owner ? $"You have given {Name(r.Requester)} immediate access to “{p.Name}” ({ContentEn(p)})." : $"{Name(p.Owner)} has given {Name(r.Requester)} immediate access to “{p.Name}” ({ContentEn(p)}).")
+                        + " The access can be ended under Settings → Emergency access."
+                    : $"The waiting period has ended: {Name(r.Requester)} now has access to “{p.Name}” ({ContentEn(p)}). "
+                        + "The access can be ended under Settings → Emergency access."
+                : now
+                ? (v == p.Owner ? $"Du hast {Name(r.Requester)} sofort Zugriff auf „{p.Name}“ gegeben ({Content(p)})." : $"{Name(p.Owner)} hat {Name(r.Requester)} sofort Zugriff auf „{p.Name}“ gegeben ({Content(p)}).")
+                    + " Beenden lässt sich der Zugriff unter Einstellungen → Notfallzugang."
                 : $"Die Frist ist abgelaufen: {Name(r.Requester)} hat jetzt Zugriff auf „{p.Name}“ ({Content(p)}). "
                     + "Beenden lässt sich der Zugriff unter Einstellungen → Notfallzugang.");
+        ClearSettled(); // [feature:emergrant]
+    }
+
+    // [feature:emergrant]
+    /// <summary>Der Besitzer hat sofort gewährt (bestätigt mit Passwort oder Biometrie).</summary>
+    public void GrantedNow(EmergencyPackage p, EmergencyRequest r) => Granted(p, r, now: true);
+
+    /// <summary>Paket deaktiviert: offene Anfragen sind beendet.</summary>
+    public void Ended(EmergencyPackage p, EmergencyRequest r)
+    {
+        Tell(r.Requester, En(r.Requester) ? $"{Name(p.Owner)} has deactivated the emergency package “{p.Name}”. Your request has therefore ended."
+            : $"{Name(p.Owner)} hat das Notfallpaket „{p.Name}“ deaktiviert. Deine Anfrage ist damit beendet.");
         ClearSettled();
     }
 
     /// <summary>
-    /// Knopf „Kein Notfall“ aus Pukkis Nachrichten nehmen, sobald über die Anfrage entschieden ist
+    /// Knöpfe „Kein Notfall“ und „Sofort gewähren“ aus Pukkis Nachrichten nehmen, sobald über die Anfrage entschieden ist
     /// (auch in älteren Erinnerungen); das Ergebnis steht in Pukkis nächster Nachricht.
     /// </summary>
     public void ClearSettled()
     {
         try
         {
-            services.GetRequiredService<ChatStore>().ClearActions("\"emergency-", a => a.Key == DenyKey
+            services.GetRequiredService<ChatStore>().ClearActions("\"emergency-", a => (a.Key == DenyKey || a.Key == GrantKey)
                 && store.Request(a.Data ?? "")?.State != EmergencyRequest.Open);
         }
         catch (Exception e) { log.LogWarning(e, "Notfallzugang: Knöpfe entschiedener Anfragen nicht entfernt"); }
     }
+
+    /// <summary>Knopf „Sofort gewähren“ ohne Bestätigung (ältere App): auf die Einstellungen verweisen.</summary>
+    public const string GrantFromChatText = "Zum sofortigen Gewähren musst du dich bestätigen. Das geht unter [Einstellungen → Notfallzugang](#/settings/emergency) oder in der aktuellen App.";
+    // [/feature:emergrant]
+
+    // [feature:emeralarm]
+    /// <summary>Viele falsche Notfallcodes zu einem Paket in kurzer Zeit: Besitzer und Verwaltung erfahren es (Pukki, also auch per Push).</summary>
+    public void Alarmed(EmergencyPackage p, EmergencyAlarm.Alarm a)
+    {
+        log.LogWarning("Notfallzugang: Alarm für Paket {Package} von {Owner} - {Count} falsche Notfallcodes in 10 Minuten von {Ips} Adresse(n): {List}",
+            p.Id, Name(p.Owner), a.Count, a.Ips.Count, string.Join(", ", a.Ips));
+        Tell(p.Owner, En(p.Owner)
+            ? $"🚨 A wrong emergency code was entered {a.Count} times in the last 10 minutes for your emergency package “{p.Name}”. "
+                + "This may be an attempt to guess the emergency code. dmOffice is now slowing down the connections involved; your authorized users can still request access. "
+                + "If someone requests the emergency access although there is no emergency, confirm with “No emergency”. The log is under Settings → Emergency access."
+            : $"🚨 Zu deinem Notfallpaket „{p.Name}“ wurde in den letzten 10 Minuten {a.Count}-mal vergeblich ein Notfallcode eingegeben. "
+            + "Das kann ein Versuch sein, den Notfallcode zu erraten. dmOffice bremst die beteiligten Verbindungen jetzt stärker; deine Berechtigten können weiterhin anfordern. "
+            + "Fordert jemand den Notfallzugang an, obwohl kein Notfall vorliegt, bestätigst du mit „Kein Notfall“. Das Protokoll steht unter Einstellungen → Notfallzugang.");
+        foreach (var admin in users().All().Where(u => u.IsAdmin && u.Id != p.Owner))
+            Tell(admin.Id, En(admin.Id)
+                ? $"🚨 Security: A wrong emergency code was entered {a.Count} times in the last 10 minutes for the emergency package “{p.Name}” of {Name(p.Owner)} "
+                    + $"({a.Ips.Count} {(a.Ips.Count == 1 ? "address" : "addresses")}: {string.Join(", ", a.Ips)}). dmOffice is now slowing down these addresses. "
+                    + $"{Name(p.Owner)} has been notified. Details are under Admin → Security."
+                : $"🚨 Sicherheit: Zum Notfallpaket „{p.Name}“ von {Name(p.Owner)} wurde in den letzten 10 Minuten {a.Count}-mal vergeblich ein Notfallcode eingegeben "
+                + $"({a.Ips.Count} {(a.Ips.Count == 1 ? "Adresse" : "Adressen")}: {string.Join(", ", a.Ips)}). dmOffice bremst diese Adressen jetzt stärker. "
+                + $"{Name(p.Owner)} wurde benachrichtigt. Einzelheiten stehen unter Verwaltung → Sicherheit.");
+    }
+    // [/feature:emeralarm]
 
     public void Revoked(EmergencyPackage p, EmergencyRequest r)
     {

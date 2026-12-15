@@ -2,9 +2,10 @@ import { makeStyles, mergeClasses, Spinner, Text, tokens } from '@fluentui/react
 import { Folder48Regular } from '@fluentui/react-icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { fmtSize } from '../api'
-import { locale, t } from '../i18n'
+import { t } from '../i18n'
 import { Item, viewKind } from './common'
 import { PdfPagesView } from './Viewer'
+import { fmtStamp } from '../shell/hooks'
 
 /** Zwei Fenster im Dateibereich (Kennung dualpane): beide Fenster sind vollständige Dateiansichten (FilesView, das rechte mit pane);
  *  hier Rahmen, Aktivieren und die Tasten wie im Midnight Commander. */
@@ -12,6 +13,10 @@ import { PdfPagesView } from './Viewer'
 /** Zusätzliche Kennungen beim Ziehen: aus welchem Fenster der Zug kommt (das andere nimmt ihn dann auch auf der freien Fläche an) */
 export const DRAG_PANE1 = 'application/x-dmoffice-pane1'
 export const DRAG_PANE2 = 'application/x-dmoffice-pane2'
+/** Gezogene Einträge aus „Meine Dateien“ (Pfade als JSON) */
+export const FILES_DRAG = 'application/x-dmoffice-files'
+/** Gezogene Einträge aus einem externen Ordner ({ mount, paths } als JSON) */
+export const EXT_DRAG = 'application/x-dmoffice-ext'
 
 const useStyles = makeStyles({
   box: { flex: 1, display: 'flex', minWidth: 0, minHeight: 0, border: '2px solid transparent', borderRadius: tokens.borderRadiusMedium, boxSizing: 'border-box' },
@@ -94,7 +99,7 @@ export function QuickView({ item, src }: { item: Item | null; src: (i: Item) => 
   }, [url, kind])
   const muted = { color: tokens.colorNeutralForeground3 }
   if (!item) return <div className={s.quick}><Text style={muted}>{t('Schnellansicht: keine Datei gewählt.')}</Text></div>
-  const when = item.modified ? new Date(item.modified).toLocaleString(locale) : ''
+  const when = fmtStamp(item.modified)
   return (
     <div className={s.quick} aria-label={t('Schnellansicht')}>
       <div className={s.quickHead}>

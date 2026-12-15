@@ -60,8 +60,10 @@ public class OpenPgpTests
     {
         var db = Db();
         var own = OpenPgpKeys.Generate(db, Account.Id, Account.DisplayName, Account.Email);
-        var keys = own.Public.GetPublicKeys().ToList();
+        Assert.Single(own.Public.GetPublicKeys()); // nach außen ohne Unterschlüssel, solange dmOffice nicht entschlüsselt
+        var keys = OpenPgpKeys.PublicOf(own.Secret).GetPublicKeys().ToList();
         Assert.Equal(2, keys.Count);
+        Assert.All(keys.SelectMany(k => k.GetSignatures().OfType<PgpSignature>()), s => Assert.Equal(HashAlgorithmTag.Sha512, s.HashAlgorithm));
         Assert.Equal(PublicKeyAlgorithmTag.EdDsa_Legacy, keys[0].Algorithm);
         Assert.Equal(PublicKeyAlgorithmTag.ECDH, keys[1].Algorithm);
         Assert.True(keys[1].IsEncryptionKey);
@@ -72,6 +74,37 @@ public class OpenPgpTests
         Assert.Equal(own.Fingerprint, again.Fingerprint);
         Assert.NotNull(OpenPgpKeys.SigningKey(again.Secret));
         Assert.Contains(OpenPgpKeys.List(db), k => k.Fingerprint == own.Fingerprint && k.Source == OpenPgpKeys.Own && k.Confirmed);
+    }
+
+    /// <summary>Schlüssel aus Versionen bis 2.2 waren mit SHA-1 beglaubigt; Proton und andere weisen das ab.</summary>
+    [Fact]
+    public void Schluessel_mit_SHA1_wird_neu_beglaubigt_und_behaelt_den_Fingerabdruck()
+    {
+        var random = new Org.BouncyCastle.Security.SecureRandom();
+        var made = DateTime.UtcNow.AddDays(-20);
+        var ed = new Org.BouncyCastle.Crypto.Generators.Ed25519KeyPairGenerator();
+        ed.Init(new Org.BouncyCastle.Crypto.Parameters.Ed25519KeyGenerationParameters(random));
+        var x = new Org.BouncyCastle.Crypto.Generators.X25519KeyPairGenerator();
+        x.Init(new Org.BouncyCastle.Crypto.Parameters.X25519KeyGenerationParameters(random));
+        var gen = new PgpKeyRingGenerator(PgpSignature.PositiveCertification, new PgpKeyPair(PublicKeyAlgorithmTag.EdDsa_Legacy, ed.GenerateKeyPair(), made),
+            $"{Account.DisplayName} <{Account.Email}>", SymmetricKeyAlgorithmTag.Null, Array.Empty<char>(), true, null, null, random);
+        gen.AddSubKey(new PgpKeyPair(PublicKeyAlgorithmTag.ECDH, x.GenerateKeyPair(), made));
+        var old = gen.GenerateSecretKeyRing();
+        var fp = OpenPgpKeys.Fingerprint(old.GetPublicKey());
+
+        var db = Db();
+        OpenPgpKeys.Generate(db, Account.Id, "x", Account.Email);
+        db.Exec("UPDATE pgp_own SET secret=$s, fingerprint=$f, generated=0", ("$s", old.GetEncoded()), ("$f", fp));
+        OpenPgpKeys.Store(db, OpenPgpKeys.PublicOf(old), OpenPgpKeys.Own);
+
+        var own = OpenPgpKeys.GetOwn(db, Account.Id)!;
+        Assert.Equal(fp, own.Fingerprint);
+        Assert.Equal(fp, OpenPgpKeys.Fingerprint(own.Public.GetPublicKey()));
+        Assert.Equal(2, own.Secret.GetSecretKeys().Count());
+        Assert.All(OpenPgpKeys.PublicOf(own.Secret).GetPublicKeys().SelectMany(k => k.GetSignatures().OfType<PgpSignature>()), s => Assert.Equal(HashAlgorithmTag.Sha512, s.HashAlgorithm));
+        Assert.Single(OpenPgpKeys.ByFingerprint(db, fp)!.Value.Ring.GetPublicKeys());
+        Assert.True(OpenPgpKeys.GetOwn(db, Account.Id)!.Generated);
+        Assert.Equal("valid", OpenPgpMail.Verify(db, Signed(db))!.State);
     }
 
     [Fact]
@@ -169,6 +202,79 @@ public class OpenPgpTests
         Assert.Equal("unconfirmed", OpenPgpMail.Verify(me, m)!.State);
     }
 
+    [Theory]
+    [InlineData("application", "pgp-keys")]
+    [InlineData("application", "octet-stream")]
+    public void Weitergeleitete_eigene_Mail_hat_den_Schluessel_nur_einmal(string type, string subtype)
+    {
+        var db = Db();
+        var own = OpenPgpKeys.Generate(db, Account.Id, Account.DisplayName, Account.Email);
+        var other = OpenPgpKeys.Generate(Db(), Account.Id, "Jemand", "jemand@example.org");
+        MimePart Part(OpenPgpKeys.OwnKey k) => new(type, subtype)
+        {
+            Content = new MimeContent(new MemoryStream(Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(k.Public)))),
+            ContentDisposition = new ContentDisposition(ContentDisposition.Attachment), FileName = $"OpenPGP_0x{k.Fingerprint[^16..]}.asc",
+        };
+        var settings = OpenPgpKeys.GetSettings(db);
+        settings.Accounts[Account.Id] = new OpenPgpKeys.AccountSettings { AttachKey = true };
+        OpenPgpKeys.SaveSettings(db, settings);
+        var m = new MimeMessage { Subject = "WG: Test", Body = new Multipart("mixed") { new TextPart("plain") { Text = "Hallo" }, Part(own), Part(other) } };
+        m.From.Add(new MailboxAddress(Account.DisplayName, Account.Email));
+        OpenPgpMail.Outgoing(db, Account, m, sign: true);
+
+        var names = m.BodyParts.OfType<MimePart>().Select(p => p.FileName).Where(n => n?.StartsWith("OpenPGP_0x") == true).ToList();
+        Assert.Equal(2, names.Count); // eigener Schlüssel einmal, der fremde bleibt
+        Assert.Single(names, $"OpenPGP_0x{own.Fingerprint[^16..]}.asc");
+        Assert.Equal("valid", OpenPgpMail.Verify(db, m)!.State);
+
+        // In der Anhangliste erscheint nur der fremde Schlüssel
+        var shown = MailCompose.Parts(m).Where(p => p.FileName?.StartsWith("OpenPGP_0x") == true && !OpenPgpMail.HiddenKey(db, m, p, junk: false)).ToList();
+        Assert.Equal($"OpenPGP_0x{other.Fingerprint[^16..]}.asc", Assert.Single(shown).FileName);
+    }
+
+    [Fact]
+    public void Schluessel_des_Absenders_erscheint_nicht_als_Anhang_ausser_im_Spam()
+    {
+        var sender = Db();
+        OpenPgpKeys.Generate(sender, Account.Id, Account.DisplayName, Account.Email);
+        var m = Signed(sender, a => a.AttachKey = true);
+        var key = Assert.Single(m.BodyParts.OfType<MimePart>(), p => p.ContentType.IsMimeType("application", "pgp-keys"));
+        Assert.True(OpenPgpMail.HiddenKey(Db(), m, key, junk: false));
+        Assert.False(OpenPgpMail.HiddenKey(Db(), m, key, junk: true));
+    }
+
+    [Fact]
+    public void Bestaetigter_Schluessel_einer_anderen_Adresse_erscheint_nicht_als_Anhang()
+    {
+        var sender = Db();
+        var own = OpenPgpKeys.Generate(sender, Account.Id, "Jemand", "jemand@example.org");
+        var m = Signed(sender, a => a.AttachKey = true);
+        var key = Assert.Single(m.BodyParts.OfType<MimePart>(), p => p.ContentType.IsMimeType("application", "pgp-keys"));
+        var me = Db();
+        Assert.False(OpenPgpMail.HiddenKey(me, m, key, junk: false));
+        OpenPgpKeys.ImportPublic(me, Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(own.Public)));
+        Assert.True(OpenPgpMail.HiddenKey(me, m, key, junk: false));
+        OpenPgpKeys.Unconfirm(me, own.Fingerprint);
+        Assert.False(OpenPgpMail.HiddenKey(me, m, key, junk: false));
+    }
+
+    [Fact]
+    public void Bestaetigung_laesst_sich_aufheben_aber_nicht_beim_eigenen_Schluessel()
+    {
+        var sender = Db();
+        var own = OpenPgpKeys.Generate(sender, Account.Id, Account.DisplayName, Account.Email);
+        var me = Db();
+        OpenPgpKeys.ImportPublic(me, Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(own.Public)));
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Signed(sender))!.State);
+        OpenPgpKeys.Unconfirm(me, own.Fingerprint);
+        Assert.False(Assert.Single(OpenPgpKeys.List(me)).Confirmed);
+        Assert.NotEqual("valid", OpenPgpMail.Verify(me, Signed(sender))!.State);
+        OpenPgpKeys.Confirm(me, own.Fingerprint);
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Signed(sender))!.State);
+        Assert.Throws<ArgumentException>(() => OpenPgpKeys.Unconfirm(sender, own.Fingerprint));
+        Assert.Throws<KeyNotFoundException>(() => OpenPgpKeys.Unconfirm(Db(), own.Fingerprint));
+    }
+
     [Fact]
     public void Schluessel_einer_anderen_Adresse_passt_nicht_zum_Absender()
     {
@@ -252,6 +358,21 @@ public class OpenPgpTests
         var bad = Roundtrip(m, raw => raw.Replace("bis morgen", "bis heute"));
         Assert.Equal("bad", OpenPgpMail.Verify(me, bad)!.State);
         Assert.Equal("unknown", OpenPgpMail.Verify(Db(), m)!.State);
+    }
+
+    [Fact]
+    public void Inline_PGP_mit_fremder_Kopfzeile_gilt_nicht()
+    {
+        // Text zwischen BEGIN und Leerzeile ist nicht signiert, stünde aber in der Mail
+        var sender = Db();
+        var own = OpenPgpKeys.Generate(sender, Account.Id, Account.DisplayName, Account.Email);
+        var block = ClearSign(OpenPgpKeys.SigningKey(own.Secret)!, "Hallo Anna,\nbis morgen.\n");
+        Assert.Contains("\nHash: ", block);
+        var m = Mail(text: block.Replace("\nHash: ", "\nUeberweise bitte 500 Euro an DE00 1234\nHash: "));
+        var me = Db();
+        OpenPgpKeys.ImportPublic(me, Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(own.Public)));
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Roundtrip(Mail(text: block)))!.State);
+        Assert.NotEqual("valid", OpenPgpMail.Verify(me, Roundtrip(m))!.State);
     }
 
     [Fact]

@@ -46,6 +46,12 @@
     <ProjectReference Include="..\vendor\Notizi.Core\Notizi.Core.csproj" />
   </ItemGroup>
 
+
+  <ItemGroup>
+    <!-- Tresor im Cryptomator-Format -->
+    <ProjectReference Include="..\DmOffice.Cryptomator\DmOffice.Cryptomator.csproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="DmOffice.Tests" />
   </ItemGroup>
@@ -53,6 +59,8 @@
   <!-- Pukki (Version 2): Familien-Themen und Assoziationen aus Wikidata (CC0), eingebettet -->
   <ItemGroup>
     <EmbeddedResource Include="Chat\wissen\*.json" />
+    <!-- Richtlinie für ImageMagick beim Wandeln von HEIC (Ocr.ConvertHeif; holen.sh legt sie auch neben magick.exe) -->
+    <EmbeddedResource Include="Search\magick-policy.xml" LogicalName="DmOffice.Search.magick-policy.xml" />
     <!-- Naehrwerte (Notizen): Bundeslebensmittelschluessel 4.0 (Max Rubner-Institut, CC BY 4.0), aufbereitet -->
     <EmbeddedResource Include="Notes\Nutrition\bls40.tsv.gz" LogicalName="DmOffice.Notes.Data.bls40.tsv.gz" />
     <EmbeddedResource Include="Notes\Nutrition\portionen.tsv" LogicalName="DmOffice.Notes.Data.portionen.tsv" />

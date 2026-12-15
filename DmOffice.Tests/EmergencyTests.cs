@@ -372,6 +372,101 @@ public class EmergencyTests : IClassFixture<SharedCalendarFixture>
         }
     }
 
+    // [feature:emergrant]
+    /// <summary>
+    /// Sofort gewähren über gefälschte Aufrufe: nur der Besitzer, nur mit Passwort oder gültiger Biometrie-Signatur,
+    /// Signatur nur einmal und nur für genau diese Anfrage, nicht aus der Notfallsitzung, nicht bei ausgeschaltetem Schalter.
+    /// </summary>
+    [Fact]
+    public async Task Sofort_gewaehren_nur_bestaetigt_vom_Besitzer()
+    {
+        var store = Get<EmergencyStore>();
+        var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Sofort", Account = true, Requesters = [Id("ben"), Id("cleo")], WaitDays = 30 });
+        var r = store.Ask(p.Id, Id("ben"));
+        var other = store.Ask(p.Id, Id("cleo"));
+        var anna = await Browser("anna");
+        var ben = await Browser("ben");
+        string url = $"/api/emergency/requests/{r.Id}";
+        try
+        {
+            // Ohne Bestätigung, mit falschem Passwort, vom Anfragenden selbst: nichts
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync(url + "/grant", new { })).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync(url + "/grant", new { password = "falsch" })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await ben.PostAsJsonAsync(url + "/grant", new { password = "geheim-123456" })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await ben.PostAsync(url + "/challenge", null)).StatusCode);
+            // Ein Fremder mit eigenem Biometrie-Schlüssel: der Schlüssel gilt nur für sein eigenes Konto
+            using var benKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+            var benReg = await ben.PostAsJsonAsync("/api/emergency/biokeys", new { publicKey = Convert.ToBase64String(benKey.ExportSubjectPublicKeyInfo()), device = "x", password = "geheim-123456" });
+            Assert.Equal(HttpStatusCode.OK, benReg.StatusCode);
+            var benKeyId = (await Json(benReg)).GetProperty("id").GetString()!;
+            Assert.Equal(EmergencyRequest.Open, store.Request(r.Id)!.State);
+
+            // Biometrie-Schlüssel anmelden geht nur mit Passwort
+            using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+            var spki = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync("/api/emergency/biokeys", new { publicKey = spki, device = "Handy" })).StatusCode);
+            var reg = await anna.PostAsJsonAsync("/api/emergency/biokeys", new { publicKey = spki, device = "Handy", password = "geheim-123456" });
+            Assert.Equal(HttpStatusCode.OK, reg.StatusCode);
+            var keyId = (await Json(reg)).GetProperty("id").GetString()!;
+            string Sign(string msg) => Convert.ToBase64String(key.SignData(System.Text.Encoding.UTF8.GetBytes(msg),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.Rfc3279DerSequence));
+
+            // Signatur ohne Challenge, mit fremdem Schlüssel, für eine andere Anfrage, mit erfundener Nonce: abgelehnt
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync(url + "/grant", new { keyId, signature = Sign(EmergencyApi.GrantMessage(r.Id, "x")) })).StatusCode);
+            var nonce = (await Json(await anna.PostAsync(url + "/challenge", null))).GetProperty("nonce").GetString()!;
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync(url + "/grant", new { keyId = benKeyId, signature = Convert.ToBase64String(benKey.SignData(
+                System.Text.Encoding.UTF8.GetBytes(EmergencyApi.GrantMessage(r.Id, nonce)), System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.Rfc3279DerSequence)) })).StatusCode);
+            // Die Challenge ist damit verbraucht - auch die richtige Signatur geht jetzt nicht mehr
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync(url + "/grant", new { keyId, signature = Sign(EmergencyApi.GrantMessage(r.Id, nonce)) })).StatusCode);
+            nonce = (await Json(await anna.PostAsync(url + "/challenge", null))).GetProperty("nonce").GetString()!;
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync(url + "/grant", new { keyId, signature = Sign(EmergencyApi.GrantMessage(other.Id, nonce)) })).StatusCode);
+            Assert.Equal(EmergencyRequest.Open, store.Request(r.Id)!.State);
+
+            // Schalter aus: der Endpunkt gibt es nicht
+            var before = Features.InReleaseOff.ToList();
+            Features.Set(before.Append(Features.EmergencyGrant));
+            try { Assert.Equal(HttpStatusCode.NotFound, (await anna.PostAsJsonAsync(url + "/grant", new { password = "geheim-123456" })).StatusCode); }
+            finally { Features.Set(before); }
+            Assert.Equal(EmergencyRequest.Open, store.Request(r.Id)!.State);
+
+            // Richtig signiert: gewährt; eine zweite Verwendung derselben Signatur geht ins Leere
+            nonce = (await Json(await anna.PostAsync(url + "/challenge", null))).GetProperty("nonce").GetString()!;
+            var sig = Sign(EmergencyApi.GrantMessage(r.Id, nonce));
+            Assert.Equal(HttpStatusCode.OK, (await anna.PostAsJsonAsync(url + "/grant", new { keyId, signature = sig })).StatusCode);
+            Assert.Equal(EmergencyRequest.Granted, store.Request(r.Id)!.State);
+            Assert.Equal(HttpStatusCode.NotFound, (await anna.PostAsJsonAsync(url + "/grant", new { keyId, signature = sig })).StatusCode);
+
+            // Abzeichen: Anna sieht den gewährten Zugang
+            var granted = (await Json(await anna.GetAsync("/api/emergency/badge"))).GetProperty("granted");
+            Assert.Contains(granted.EnumerateArray(), g => g.GetProperty("id").GetString() == r.Id);
+
+            // Ben im Konto von Anna: kann die zweite Anfrage nicht sofort gewähren, keinen Schlüssel anmelden, nichts deaktivieren
+            Assert.Equal(HttpStatusCode.OK, (await ben.PostAsync($"/api/auth/emergency/{r.Id}", null)).StatusCode);
+            var o = $"/api/emergency/requests/{other.Id}";
+            Assert.Equal(HttpStatusCode.Forbidden, (await ben.PostAsJsonAsync(o + "/grant", new { password = "geheim-123456" })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ben.PostAsync(o + "/challenge", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ben.PostAsJsonAsync("/api/emergency/biokeys", new { publicKey = spki, password = "geheim-123456" })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ben.PostAsJsonAsync($"/api/emergency/packages/{p.Id}/disabled", new { disabled = false })).StatusCode);
+            Assert.Equal(EmergencyRequest.Open, store.Request(other.Id)!.State);
+
+            // Deaktivieren am Handy geht, beendet offene Anfragen; Aktivieren nur im Browser; deaktiviert lässt sich nichts anfordern
+            Assert.Equal(HttpStatusCode.OK, (await _fx.As("anna").PostAsJsonAsync($"/api/emergency/packages/{p.Id}/disabled", new { disabled = true })).StatusCode);
+            Assert.Equal(EmergencyRequest.Denied, store.Request(other.Id)!.State);
+            Assert.Throws<InvalidOperationException>(() => store.Ask(p.Id, Id("cleo")));
+            Assert.Equal(HttpStatusCode.Forbidden, (await _fx.As("anna").PostAsJsonAsync($"/api/emergency/packages/{p.Id}/disabled", new { disabled = false })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await anna.PostAsJsonAsync($"/api/emergency/packages/{p.Id}/disabled", new { disabled = false })).StatusCode);
+            Assert.False(store.Package(p.Id)!.Disabled);
+        }
+        finally
+        {
+            foreach (var x in store.RequestsOf(p.Id).Where(x => x.State is EmergencyRequest.Granted or EmergencyRequest.Open)) store.Revoke(x.Id, Id("anna"));
+            store.Delete(Id("anna"), p.Id);
+            foreach (var who in new[] { "anna", "ben" }) foreach (var k in store.BioKeysOf(Id(who))) store.RemoveBioKey(Id(who), k.Id);
+        }
+    }
+    // [/feature:emergrant]
+
+    // [feature:emergrant]
     [Fact]
     public void Knoepfe_verschwinden_nach_der_Entscheidung()
     {
@@ -389,6 +484,170 @@ public class EmergencyTests : IClassFixture<SharedCalendarFixture>
         Assert.False(Buttons());
         store.Delete(Id("anna"), p.Id);
     }
+
+    private List<string> PukkiTexts(string login)
+    {
+        var chat = Get<DmOffice.Chat.ChatStore>();
+        return DmOffice.Chat.Pukki.RoomOf(chat, Id(login)) is { } room ? chat.Messages(Id(login), room, limit: 50).Select(m => m.Text ?? "").ToList() : new();
+    }
+
+    private static string SignWith(System.Security.Cryptography.ECDsa key, string msg) => Convert.ToBase64String(key.SignData(System.Text.Encoding.UTF8.GetBytes(msg),
+        System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.Rfc3279DerSequence));
+
+    /// <summary>
+    /// Sicherheitspunkte 2.3: jede Registrierung meldet sich beim Besitzer, „Überall abmelden“ (neuer Stempel) macht Schlüssel ungültig,
+    /// ein Schlüssel aus einem alten Stempel gilt nicht, /confirm zeigt in der Notfallsitzung nichts, Notfallpaket deaktivieren beendet
+    /// auch gewährte Zugänge, ein Paket mit Verwaltungsrechten lässt sich nur im Browser mit Passwort sofort gewähren.
+    /// </summary>
+    [Fact]
+    public async Task Sofort_gewaehren_Schluessel_Deaktivieren_und_Verwaltung()
+    {
+        var store = Get<EmergencyStore>();
+        var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Stempel", Account = true, Requesters = [Id("ben"), Id("cleo")], WaitDays = 30 });
+        var admin = store.Save(Id("anna"), new EmergencyPackage { Name = "Verwaltung", Admin = true, Requesters = [Id("dora")], WaitDays = 30 });
+        var anna = await Browser("anna");
+        using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var spki = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+        try
+        {
+            // Registrierung fällt auf: Pukki meldet sie dem Besitzer; „Überall abmelden“ löscht den Schlüssel
+            var dora = await Browser("dora");
+            var reg = await dora.PostAsJsonAsync("/api/emergency/biokeys", new { publicKey = spki, device = "Pixel Test", password = "geheim-123456" });
+            Assert.Equal(HttpStatusCode.OK, reg.StatusCode);
+            var doraKey = (await Json(reg)).GetProperty("id").GetString()!;
+            Assert.Contains(PukkiTexts("dora"), t => t.Contains("Fingerabdruck") && t.Contains("Pixel Test"));
+            var keys = (await Json(await dora.GetAsync("/api/emergency/confirm"))).GetProperty("bioKeys");
+            Assert.Contains(keys.EnumerateArray(), k => k.GetProperty("id").GetString() == doraKey);
+            Assert.Equal(HttpStatusCode.OK, (await dora.PostAsync("/api/auth/logout-all", null)).StatusCode);
+            Assert.Empty(store.BioKeysOf(Id("dora")));
+            Assert.Equal(0, (await Json(await dora.GetAsync("/api/emergency/confirm"))).GetProperty("bioKeys").GetArrayLength());
+
+            // Schlüssel aus einem alten Stempel (etwa Passwort durch die Verwaltung neu gesetzt): gilt nicht und verschwindet
+            store.AddBioKey(Id("anna"), spki, "alt", "alter-stempel");
+            var r = store.Ask(p.Id, Id("ben"));
+            var url = $"/api/emergency/requests/{r.Id}";
+            var stale = store.BioKeysOf(Id("anna")).Single().Id;
+            var nonce = (await Json(await anna.PostAsync(url + "/challenge", null))).GetProperty("nonce").GetString()!;
+            Assert.Equal(HttpStatusCode.BadRequest, (await anna.PostAsJsonAsync(url + "/grant", new { keyId = stale, signature = SignWith(key, EmergencyApi.GrantMessage(r.Id, nonce)) })).StatusCode);
+            Assert.Empty(store.BioKeysOf(Id("anna")));
+            Assert.Equal(EmergencyRequest.Open, store.Request(r.Id)!.State);
+
+            // Neu registriert: gewährt per Fingerabdruck
+            var keyId = (await Json(await anna.PostAsJsonAsync("/api/emergency/biokeys", new { publicKey = spki, device = "Pixel Test", password = "geheim-123456" }))).GetProperty("id").GetString()!;
+            nonce = (await Json(await anna.PostAsync(url + "/challenge", null))).GetProperty("nonce").GetString()!;
+            Assert.Equal(HttpStatusCode.OK, (await anna.PostAsJsonAsync(url + "/grant", new { keyId, signature = SignWith(key, EmergencyApi.GrantMessage(r.Id, nonce)) })).StatusCode);
+            Assert.Equal(EmergencyRequest.Granted, store.Request(r.Id)!.State);
+
+            // In der Notfallsitzung: keine Gerätenamen
+            var ben = await Browser("ben");
+            Assert.Equal(HttpStatusCode.OK, (await ben.PostAsync($"/api/auth/emergency/{r.Id}", null)).StatusCode);
+            var inSession = await ben.GetAsync("/api/emergency/confirm");
+            Assert.Equal(HttpStatusCode.Forbidden, inSession.StatusCode);
+            Assert.DoesNotContain("Pixel", await inSession.Content.ReadAsStringAsync());
+
+            // Notfallpaket deaktivieren (am Handy): der gewährte Zugang endet mit, die offene Anforderung auch
+            var open = store.Ask(p.Id, Id("cleo"));
+            Assert.Equal(HttpStatusCode.OK, (await _fx.As("anna").PostAsJsonAsync($"/api/emergency/packages/{p.Id}/disabled", new { disabled = true })).StatusCode);
+            Assert.Equal(EmergencyRequest.Revoked, store.Request(r.Id)!.State);
+            Assert.Equal(EmergencyRequest.Denied, store.Request(open.Id)!.State);
+            Assert.DoesNotContain((await Json(await anna.GetAsync("/api/emergency/badge"))).GetProperty("granted").EnumerateArray(), g => g.GetProperty("id").GetString() == r.Id);
+
+            // Paket mit Verwaltungsrechten: nicht per Fingerabdruck, nicht aus der App - nur im Browser mit Passwort
+            var a = store.Ask(admin.Id, Id("dora"));
+            var au = $"/api/emergency/requests/{a.Id}";
+            var ch = await anna.PostAsync(au + "/challenge", null);
+            Assert.Equal(HttpStatusCode.Forbidden, ch.StatusCode);
+            Assert.True((await Json(ch)).GetProperty("browser").GetBoolean());
+            Assert.Equal(HttpStatusCode.Forbidden, (await anna.PostAsJsonAsync(au + "/grant", new { keyId, signature = "eA==" })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await _fx.As("anna").PostAsJsonAsync(au + "/grant", new { password = "geheim-123456" })).StatusCode);
+            Assert.Equal(EmergencyRequest.Open, store.Request(a.Id)!.State);
+            Assert.Equal(HttpStatusCode.OK, (await anna.PostAsJsonAsync(au + "/grant", new { password = "geheim-123456" })).StatusCode);
+            Assert.Equal(EmergencyRequest.Granted, store.Request(a.Id)!.State);
+        }
+        finally
+        {
+            foreach (var pkg in new[] { p, admin })
+            {
+                foreach (var x in store.RequestsOf(pkg.Id).Where(x => x.State is EmergencyRequest.Granted or EmergencyRequest.Open)) store.Revoke(x.Id, Id("anna"));
+                store.Delete(Id("anna"), pkg.Id);
+            }
+            store.ForgetBioKeys(Id("anna"));
+            store.ForgetBioKeys(Id("dora"));
+        }
+    }
+    // [/feature:emergrant]
+
+    // [feature:emeralarm]
+    /// <summary>Schwelle Berechtigte × 3 + Puffer in zehn Minuten über alle Adressen; danach nur die beteiligten Adressen gebremst, nie alle.</summary>
+    [Fact]
+    public void Alarm_Schwelle_und_Bremse_nur_fuer_beteiligte_Adressen()
+    {
+        EmergencyAlarm.Reset();
+        try
+        {
+            var p = new EmergencyPackage { Id = "alarm-" + Guid.NewGuid().ToString("N")[..6], Requesters = ["a", "b"], Contacts = [new EmergencyContact { Id = "k", Name = "K" }] };
+            Assert.Equal(3 * 3 + EmergencyAlarm.Buffer, EmergencyAlarm.Threshold(p));
+            var t0 = DateTime.UtcNow;
+            // Älter als zehn Minuten: zählt nicht mit
+            for (var i = 0; i < 13; i++) Assert.Null(EmergencyAlarm.Failed(p, "1.1.1." + i, t0.AddMinutes(-20).AddSeconds(i)));
+            for (var i = 0; i < 13; i++) Assert.Null(EmergencyAlarm.Failed(p, i % 2 == 0 ? "2.2.2.2" : "3.3.3.3", t0.AddSeconds(i)));
+            Assert.False(EmergencyAlarm.IsSlowed("2.2.2.2", t0.AddSeconds(13)));
+            var alarm = EmergencyAlarm.Failed(p, "4.4.4.4", t0.AddSeconds(20));
+            Assert.NotNull(alarm);
+            Assert.Equal(14, alarm!.Count);
+            Assert.Equal(new[] { "2.2.2.2", "3.3.3.3", "4.4.4.4" }, alarm.Ips.Order());
+            Assert.False(EmergencyAlarm.IsSlowed("1.1.1.0", t0.AddSeconds(21)));
+            // Kein zweiter Alarm in der nächsten Stunde; neue Adressen mit Fehlversuch werden mitgebremst
+            Assert.Null(EmergencyAlarm.Failed(p, "5.5.5.5", t0.AddSeconds(30)));
+            Assert.True(EmergencyAlarm.IsSlowed("5.5.5.5", t0.AddSeconds(31)));
+            // Gebremst heißt: eine Prüfung je Abstand, nicht gesperrt; fremde Adressen prüfen frei
+            Assert.False(EmergencyAlarm.MayTry("2.2.2.2", t0.AddSeconds(40)));
+            Assert.True(EmergencyAlarm.MayTry("2.2.2.2", t0.AddSeconds(21) + EmergencyAlarm.SlowStep));
+            Assert.False(EmergencyAlarm.MayTry("2.2.2.2", t0.AddSeconds(22) + EmergencyAlarm.SlowStep));
+            Assert.True(EmergencyAlarm.MayTry("9.9.9.9", t0.AddSeconds(40)));
+            // Nach Ablauf der Bremse wieder frei
+            Assert.True(EmergencyAlarm.MayTry("3.3.3.3", t0.AddHours(2)));
+        }
+        finally { EmergencyAlarm.Reset(); }
+    }
+
+    /// <summary>Über die Schnittstelle: viele falsche Codes lösen eine Nachricht an Besitzer und Verwaltung aus; der richtige Code bleibt
+    /// für die übrigen Berechtigten nutzbar (keine Sperre für alle).</summary>
+    [Fact]
+    public async Task Alarm_bei_Fehlversuchen_meldet_Besitzer_und_Verwaltung()
+    {
+        EmergencyApi.ResetTries();
+        var store = Get<EmergencyStore>();
+        // Besitzerin Cleo (keine Verwaltungsrechte), Anna verwaltet; berechtigt Ben und Dora → Schwelle 11
+        var p = store.Save(Id("cleo"), new EmergencyPackage { Name = "Alarmtest-" + Guid.NewGuid().ToString("N")[..4], Account = true, Requesters = [Id("ben"), Id("dora")], WaitDays = 30 });
+        try
+        {
+            var code = Keys(Id("cleo"), p.Id);
+            var threshold = EmergencyAlarm.Threshold(store.Package(p.Id)!);
+            Assert.Equal(11, threshold);
+            for (var i = 0; i < threshold; i++)
+            {
+                Assert.DoesNotContain(PukkiTexts("cleo"), t => t.Contains(p.Name) && t.Contains("vergeblich"));
+                Assert.Equal(HttpStatusCode.Forbidden, (await _fx.As("ben").PostAsJsonAsync($"/api/emergency/packages/{p.Id}/request", new { code = "AAAA-AAAA-AAAA-AAAA-AAAA" })).StatusCode);
+            }
+            Assert.Single(PukkiTexts("cleo"), t => t.Contains(p.Name) && t.Contains("vergeblich"));
+            Assert.Single(PukkiTexts("anna"), t => t.Contains(p.Name) && t.Contains("vergeblich"));
+            Assert.Contains(store.LogOf(p.Id), l => l.What.StartsWith("Alarm:"));
+            // Weitere Fehlversuche: kein zweiter Alarm
+            await _fx.As("ben").PostAsJsonAsync($"/api/emergency/packages/{p.Id}/request", new { code = "AAAA-AAAA-AAAA-AAAA-AAAA" });
+            Assert.Single(PukkiTexts("cleo"), t => t.Contains(p.Name) && t.Contains("vergeblich"));
+            // Ben ist durch seine eigene Sperre draußen, Dora kommt mit dem richtigen Code weiter
+            Assert.Equal(HttpStatusCode.Forbidden, (await _fx.As("ben").PostAsJsonAsync($"/api/emergency/packages/{p.Id}/request", new { code })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await _fx.As("dora").PostAsJsonAsync($"/api/emergency/packages/{p.Id}/request", new { code })).StatusCode);
+        }
+        finally
+        {
+            foreach (var x in store.RequestsOf(p.Id).Where(x => x.State is EmergencyRequest.Granted or EmergencyRequest.Open)) store.Revoke(x.Id, Id("cleo"));
+            store.Delete(Id("cleo"), p.Id);
+            EmergencyApi.ResetTries();
+        }
+    }
+    // [/feature:emeralarm]
 
     [Theory]
     [InlineData("/api/auth/password", "POST", true)]
@@ -409,6 +668,105 @@ public class EmergencyTests : IClassFixture<SharedCalendarFixture>
     [InlineData("/api/auth/sessions", "GET", false)]
     [InlineData("/api/auth/logout", "POST", false)]
     [InlineData("/api/tickets", "POST", true)]
+    [InlineData("/api/emergency/requests/x/grant", "POST", true)] // [feature:emergrant]
+    [InlineData("/api/emergency/biokeys", "POST", true)] // [feature:emergrant]
+    [InlineData("/api/emergency/confirm", "GET", true)] // [feature:emergrant]
     public void Notfallsitzung_darf_Sicherheit_nicht_aendern(string path, string method, bool blocked) =>
         Assert.Equal(blocked, EmergencyApi.Blocked(path, method));
+    /// <summary>Zählt ein Widerspruch nicht mehr, haben die übrigen ab dann wieder die volle Frist, nicht die alte (womöglich abgelaufene).</summary>
+    [Fact]
+    public async Task Ungueltiger_Widerspruch_oeffnet_mit_neuer_Frist()
+    {
+        var path = "Frist-" + Guid.NewGuid().ToString("N")[..6];
+        var folder = await Folder("anna", path);
+        Assert.Equal(HttpStatusCode.OK, (await _fx.As("anna").PutAsJsonAsync("/api/files/shares", new { path, members = new[] { Id("ben") }, readOnly = Array.Empty<string>() })).StatusCode);
+        var store = Get<EmergencyStore>();
+        var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Frist", Folders = [folder], Requesters = [Id("cleo")], WaitDays = 1 });
+        try
+        {
+            var r = store.Ask(p.Id, Id("cleo"));
+            store.Deny(r.Id, Id("ben"));
+            // Ben darf nicht mehr widersprechen, die Frist wird länger: die alte (1 Tag) gilt nicht mehr, die übrigen haben die neue
+            store.Save(Id("anna"), new EmergencyPackage { Id = p.Id, Name = "Frist", Folders = [folder], Requesters = [Id("cleo")], NoVeto = [Id("ben")], WaitDays = 5 });
+            var reopened = store.Request(r.Id)!;
+            Assert.Equal(EmergencyRequest.Open, reopened.State);
+            Assert.True(reopened.Due > DateTime.UtcNow.AddDays(4.9));
+            Get<EmergencyService>().Tick(DateTime.UtcNow.AddDays(2));
+            Assert.Equal(EmergencyRequest.Open, store.Request(r.Id)!.State);
+        }
+        finally { store.Delete(Id("anna"), p.Id); }
+    }
+
+    /// <summary>Wer aus dem Paket genommen wird, dessen offene Anfrage endet - sie wird nicht mehr gewährt.</summary>
+    [Fact]
+    public void Entfernter_Anfragender_bekommt_keinen_Zugriff()
+    {
+        var store = Get<EmergencyStore>();
+        var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Entfernt", Account = true, Requesters = [Id("cleo"), Id("dora")], WaitDays = 1 });
+        try
+        {
+            var r = store.Ask(p.Id, Id("dora"));
+            store.Save(Id("anna"), new EmergencyPackage { Id = p.Id, Name = "Entfernt", Account = true, Requesters = [Id("cleo")], WaitDays = 1 });
+            Assert.Equal(EmergencyRequest.Withdrawn, store.Request(r.Id)!.State);
+            Get<EmergencyService>().Tick(DateTime.UtcNow.AddDays(2));
+            Assert.NotEqual(EmergencyRequest.Granted, store.Request(r.Id)!.State);
+        }
+        finally { store.Delete(Id("anna"), p.Id); }
+    }
+
+    /// <summary>Wer über ein Paket Mitglied der Ordnerfreigabe wurde, darf bei genau diesem Paket nicht widersprechen.</summary>
+    [Fact]
+    public async Task Gewaehrter_Zugang_gibt_kein_Widerspruchsrecht_im_selben_Paket()
+    {
+        var folder = await Folder("anna", "Veto-" + Guid.NewGuid().ToString("N")[..6]);
+        var store = Get<EmergencyStore>();
+        var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Veto", Folders = [folder], Requesters = [Id("cleo"), Id("dora")], WaitDays = 1 });
+        try
+        {
+            var cleo = store.Ask(p.Id, Id("cleo"));
+            Get<EmergencyService>().Tick(DateTime.UtcNow.AddDays(2));
+            Assert.Equal(EmergencyRequest.Granted, store.Request(cleo.Id)!.State);
+            Assert.Contains(Id("cleo"), Get<FolderShareStore>().Of(Id("anna"), folder)!.Members);
+            Assert.DoesNotContain(Id("cleo"), store.Vetoers(store.Package(p.Id)!));
+            var dora = store.Ask(p.Id, Id("dora"));
+            Assert.Throws<UnauthorizedAccessException>(() => store.Deny(dora.Id, Id("cleo")));
+            Assert.Throws<UnauthorizedAccessException>(() => store.Revoke(dora.Id, Id("cleo")));
+            store.Revoke(cleo.Id, Id("anna"));
+        }
+        finally { store.Delete(Id("anna"), p.Id); }
+    }
+
+    /// <summary>Aus einer Notfallsitzung keine Anhänge und Verweise - ein Ordner-Verweis gälte über das Zurücknehmen hinaus.</summary>
+    [Fact]
+    public async Task Notfallsitzung_verschickt_keine_Verweise()
+    {
+        var folder = await Folder("anna", "Verweis-" + Guid.NewGuid().ToString("N")[..6]);
+        var store = Get<EmergencyStore>();
+        var p = store.Save(Id("anna"), new EmergencyPackage { Name = "Verweis", Account = true, Requesters = [Id("ben")], WaitDays = 1 });
+        var r = store.Ask(p.Id, Id("ben"));
+        Get<EmergencyService>().Tick(DateTime.UtcNow.AddDays(2));
+        try
+        {
+            var room = Get<DmOffice.Chat.ChatStore>().OpenDirect(Id("anna"), Id("ben"));
+            var b = await Browser("ben");
+            Assert.Equal(HttpStatusCode.OK, (await b.PostAsync($"/api/auth/emergency/{r.Id}", null)).StatusCode);
+            var withRef = new { text = "Ordner", refs = new[] { new { type = "folder", fileId = folder } } };
+            Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsJsonAsync($"/api/chat/rooms/{room}/messages", withRef)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsync($"/api/chat/rooms/{room}/upload?name=a.txt", new StringContent("x"))).StatusCode);
+            // Text ohne Anhang geht weiter
+            Assert.Equal(HttpStatusCode.OK, (await b.PostAsJsonAsync($"/api/chat/rooms/{room}/messages", new { text = "Hallo" })).StatusCode);
+            // Anna selbst darf den Ordner verschicken - und eine Notfallsitzung ihn nicht weiterleiten oder wieder freigeben
+            var own = await (await Browser("anna")).PostAsJsonAsync($"/api/chat/rooms/{room}/messages", withRef);
+            Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+            var msg = (await Json(own)).GetProperty("id").GetInt64();
+            Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsJsonAsync($"/api/chat/messages/{msg}/forward", new { rooms = new[] { room } })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync($"/api/chat/messages/{msg}/refs/0", new { revoke = false })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync($"/api/chat/messages/{msg}/refs/0", new { revoke = true })).StatusCode);
+        }
+        finally
+        {
+            store.Revoke(r.Id, Id("anna"));
+            store.Delete(Id("anna"), p.Id);
+        }
+    }
 }

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using DmOffice.Core;
+using DmOffice.Dashboard;
 using DmOffice.Dav;
 using DmOffice.Mail;
 using DmOffice.Pim;
@@ -124,5 +125,48 @@ public class DashboardTests : IClassFixture<ChatFixture>
         Assert.Equal(account.Id, m.GetProperty("account").GetString());
         Assert.Equal("Übersicht", m.GetProperty("accountName").GetString());
         Assert.Equal("Hallo Übersicht", m.GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void Speichern_mit_altem_Stand_behaelt_anderswo_hinzugefuegte_und_geaenderte_Widgets()
+    {
+        var dir = Directory.CreateTempSubdirectory("dashmerge");
+        try
+        {
+            var db = new UserDb(Path.Combine(dir.FullName, "u.db"), new byte[32], "t");
+            DashboardStore.Save(db, new Layout { Widgets = [new() { Id = "a", Type = "today" }, new() { Id = "b", Type = "notes" }, new() { Id = "c", Type = "mail" }] });
+            var stale = DashboardStore.Visible(DashboardStore.Of(db));
+
+            // Anderswo: Widget d dazu, b umbenannt, c entfernt
+            DashboardStore.Save(db, new Layout
+            {
+                Widgets = [new() { Id = "a", Type = "today" }, new() { Id = "b", Type = "notes", Title = "Ideen" }, new() { Id = "d", Type = "files" }],
+                Base = DashboardStore.Of(db).Widgets,
+            });
+
+            // Der Reiter mit altem Stand ändert nur a
+            DashboardStore.Save(db, new Layout
+            {
+                Widgets = [new() { Id = "a", Type = "today", Size = 3 }, stale.Widgets[1], stale.Widgets[2]],
+                Base = stale.Widgets,
+            });
+            var now = DashboardStore.Of(db).Widgets;
+            Assert.Equal(["a", "b", "d"], now.Select(w => w.Id));
+            Assert.Equal(3, now[0].Size);
+            Assert.Equal("Ideen", now[1].Title);
+            Assert.Null(DashboardStore.Of(db).Base);
+
+            // Entfernt der Reiter ein Widget, ist es weg; ohne base gilt die gesendete Zusammenstellung wie bisher
+            var fresh = DashboardStore.Of(db).Widgets;
+            DashboardStore.Save(db, new Layout { Widgets = fresh.Where(w => w.Id != "d").ToList(), Base = fresh });
+            Assert.Equal(["a", "b"], DashboardStore.Of(db).Widgets.Select(w => w.Id));
+            DashboardStore.Save(db, new Layout { Widgets = [new() { Id = "a", Type = "today" }] });
+            Assert.Equal(["a"], DashboardStore.Of(db).Widgets.Select(w => w.Id));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { dir.Delete(true); } catch (IOException) { }
+        }
     }
 }

@@ -2,33 +2,38 @@ import { sendFiles } from './chunked'
 import { useUploadTask } from './UploadBar'
 import {
   Breadcrumb, BreadcrumbButton, BreadcrumbDivider, BreadcrumbItem, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle,
-  Field, Input, makeStyles, Radio, RadioGroup, Select, Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, mergeClasses, MessageBar, MessageBarBody, Spinner, Table, TableBody, TableCell,
+  Field, Input, makeStyles, Radio, RadioGroup, Select, MenuDivider, MenuItem, mergeClasses, MessageBar, MessageBarBody, Spinner, Table, TableBody, TableCell,
   TableCellLayout, TableHeader, TableHeaderCell, TableRow, Text, tokens,
 } from '@fluentui/react-components'
 import {
   ArrowClockwise20Regular, ArrowDownload20Regular, Copy20Regular, Folder20Regular, FolderArrowRight20Regular, Search20Regular, ArrowUpload20Regular, Delete20Regular, FolderAdd20Regular, MoreHorizontal20Regular, Rename20Regular,
 } from '@fluentui/react-icons'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, featureOn, fmtSize, q } from '../api'
+import { api, ApiError, featureOn, fmtSize, q } from '../api'
 import { SftpFields, isSftp } from './SftpFields'
 import { ensureSftpTrust, sftpHostOf, sftpHostText, SftpTrustButton, type SftpHost } from './SftpTrust' // [feature:sftptrust]
 import { useApp } from '../App'
 import { t, tError } from '../i18n'
-import { extOf, fmtWhen, type Item, KindIcon, kindLabel, kindOf, type Source, viewKind } from './common'
+import { extOf, fmtWhen, type Item, KindIcon, kindLabel, kindOf, parentOf, inside, type Source, touchOnly, viewKind } from './common'
 import { COLS, ColHead, type ColKey, type ColPref, ColumnMenu, cleanCols } from './FileColumns'
 import { entriesOf, readEntries, type Upload } from './FilesView'
 import { Viewer } from './Viewer'
 import { usePrefs } from '../prefs'
 import { TopFolderChoice } from './TopFolderChoice'
 import { BrowseDialog } from './ImportProfiles'
+import { movable, pathLock } from './pathLock'
 import { ExternalHits } from './ExternalSearch'
 import { useDebounced } from '../shell/hooks'
 import { locale } from '../i18n'
 import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
-import { useFileClip } from './clip'
-import { useTransfer } from './TransferDialog'
+import { type FileClip, useFileClip } from './clip'
+import { type TransferArgs, useTransfer } from './TransferDialog'
+import { EXT_DRAG, FILES_DRAG } from './DualPane'
 import { ClipboardPaste20Regular, Cut20Regular, FolderArrowUp20Regular, FolderOpen20Regular } from '@fluentui/react-icons'
 import { MicrosoftSignIn } from '../settings/AccountsSettings'
+import { useExtFolderOps } from './extFolderOps'
+import type { Choice } from './Dialogs'
+import { TableFrame } from '../shell/Table'
 
 /** available: gerade erreichbar (der Server prüft es beim Laden der Liste) */
 export interface ExternalMount { id: string; name: string; kind: 'folder' | 'webdav' | 'onedrive' | 'pcloud'; readOnly: boolean; search?: boolean; available?: boolean; account?: string | null; access?: string | null; path?: string | null; /** WebDAV-Ziel mit sftp://-Adresse */ sftp?: boolean; /** Warum nicht erreichbar (letzte Prüfung) */ why?: string | null }
@@ -40,6 +45,8 @@ const useStyles = makeStyles({
   crumbs: { flex: 1, minWidth: '120px', overflowX: 'auto', scrollbarWidth: 'none', '::-webkit-scrollbar': { display: 'none' } },
   list: { flex: 1, overflow: 'auto', padding: '0 16px 16px' },
   drop: { outline: `2px dashed ${tokens.colorBrandStroke1}`, outlineOffset: '-6px' },
+  // Ordner, über dem gerade etwas gezogen wird
+  target: { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: '-2px' },
   row: { cursor: 'default' },
   tiles: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(var(--tile, 132px), 1fr))', gap: '8px', paddingTop: '8px' },
   tile: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', padding: '8px 6px', borderRadius: tokens.borderRadiusMedium, cursor: 'pointer',
@@ -58,6 +65,87 @@ const useStyles = makeStyles({
 
 const join = (a: string, b: string) => (a ? a + '/' + b : b)
 
+/** Wird gerade etwas aus dmOffice gezogen (aus einem externen Ordner oder aus „Meine Dateien“)? */
+export const innerDrag = (e: React.DragEvent) => e.dataTransfer.types.includes(EXT_DRAG) || e.dataTransfer.types.includes(FILES_DRAG)
+/** Die gezogenen Einträge wie ein Eintrag der Zwischenablage: verschieben, mit Strg oder Alt kopieren; null ohne Einträge aus dmOffice */
+export function draggedClip(e: React.DragEvent): FileClip | null {
+  const cut = !(e.ctrlKey || e.altKey)
+  try {
+    const x = e.dataTransfer.getData(EXT_DRAG)
+    if (x) { const d = JSON.parse(x) as { mount: string; paths: string[] }; return { mount: d.mount, paths: d.paths, cut } }
+    const own = e.dataTransfer.getData(FILES_DRAG)
+    if (own) return { mount: null, paths: JSON.parse(own) as string[], cut }
+  } catch { /* unbekannter Inhalt */ }
+  return null
+}
+/**
+ * Einträge in einen Ordner eines externen Ordners legen (Einfügen, Ziehen und Ablegen): aus demselben externen Ordner direkt,
+ * sonst (Ablage, anderer externer Ordner) überträgt der Server im Hintergrund. quiet: Unsinniges (in sich selbst) still übergehen.
+ * true: im externen Ordner hat sich etwas geändert.
+ */
+export async function putIntoExt(c: FileClip, mount: string, target: string, io: {
+  start: (a: TransferArgs) => unknown; notify: (title: string, body?: string, intent?: 'info') => void
+  /** Namensgleichheit am Ziel: Rückfrage (useConflict); ohne bricht der Server mit Fehler ab */
+  conflict?: ConflictAsk
+  /** Was wohin verschoben wurde (alter, neuer Pfad) */
+  moved?: (moves: [string, string][]) => void
+}, quiet = false): Promise<boolean> {
+  // Feste Ordner (pathLock.ts): in geschlossene Ordner nichts, Feste werden nicht verschoben
+  if (pathLock(mount)?.closed(target)) throw new Error(t('Dieser Ordner ist schreibgeschützt.'))
+  const src = pathLock(c.mount)
+  if (c.cut && src) {
+    const free = movable(src, c.paths, x => x)
+    if (!free.length) throw new Error(c.paths.some(src.closed) ? t('Dieser Ordner ist schreibgeschützt.') : t('Dieser Ordner gehört zu dmOffice Desktop und bleibt an seinem Platz.'))
+    c = { ...c, paths: free }
+  }
+  if (c.mount !== mount) { await io.start({ fromMount: c.mount, paths: c.paths, toMount: mount, to: target, move: c.cut }); return false }
+  if (c.paths.some(p => target === p || target.startsWith(p + '/'))) {
+    if (quiet) return false
+    throw new Error(t('Ein Ordner lässt sich nicht in sich selbst verschieben oder kopieren.'))
+  }
+  // Verschieben in den Ordner, in dem es schon liegt: nichts zu tun
+  const paths = c.cut ? c.paths.filter(p => parentOf(p) !== target) : c.paths
+  if (!paths.length) return false
+  const r = await extMoveCopy(mount, paths, target, !c.cut, io.conflict)
+  if (r.moves.length) io.moved?.(r.moves)
+  if (r.done) io.notify(c.cut ? t('{n} verschoben', { n: r.done }) : t('{n} kopiert', { n: r.done }), r.skipped ? t('{n} übersprungen', { n: r.skipped }) : undefined)
+  else if (r.skipped) io.notify(t('{n} übersprungen', { n: r.skipped }), undefined, 'info')
+  return r.done > 0
+}
+
+export type ConflictAsk = { start: () => void; resolve: (name: string, folder: boolean, more: boolean) => Promise<Choice | null> }
+
+/**
+ * Verschieben bzw. Kopieren innerhalb eines externen Ordners, Eintrag für Eintrag. Gibt es den Namen am Ziel schon, fragt conflict
+ * (Ersetzen, Beide behalten, Überspringen); Abbrechen hört auf, Erledigtes bleibt erledigt. Ohne conflict: Fehler wie bisher.
+ */
+export async function extMoveCopy(mount: string, paths: string[], target: string, copy: boolean, conflict?: ConflictAsk) {
+  const moves: [string, string][] = []
+  let done = 0, skipped = 0
+  conflict?.start()
+  for (const p of paths) {
+    const name = p.split('/').pop()!
+    // Kopieren in den Ordner, in dem es schon liegt: eine Kopie daneben (wie im Explorer), ohne Rückfrage
+    let mode: Choice | undefined = copy && parentOf(p) === target ? 'rename' : undefined
+    for (;;) {
+      try {
+        const r = copy
+          ? await api.post<{ paths: string[]; skipped: number }>('/api/files/external/copy', { mount, paths: [p], to: target, conflict: mode })
+          : await api.post<{ path: string; skipped: boolean }>('/api/files/external/move', { mount, from: p, to: join(target, name), conflict: mode })
+        if ('paths' in r ? r.skipped > 0 : r.skipped) skipped++
+        else { done++; if (!('paths' in r)) moves.push([p, r.path]) }
+        break
+      } catch (e) {
+        if (!conflict || mode || !(e instanceof ApiError && e.status === 409 && e.data?.conflict)) throw e
+        const c = await conflict.resolve(name, !!e.data?.folder, paths.length > 1)
+        if (!c) return { moves, done, skipped }
+        mode = c
+      }
+    }
+  }
+  return { moves, done, skipped }
+}
+
 // Kennung exttable: Spalten der Tabelle wie in der Dateiliste (FileColumns), gemerkt unter tableCols['files-external'];
 // ein Eintrag „name“ darin hält die Breite der Namensspalte
 const EXT_TABLE = 'files-external'
@@ -74,9 +162,13 @@ export interface ExtRibbon {
   count: number; anyFile: boolean; one: boolean; readOnly: boolean; busy: boolean; canPaste: boolean; canUploadDir: boolean
   newFolder: () => void; uploadFiles: () => void; uploadDir: () => void; open: () => void; download: () => void; rename: () => void; remove: () => void
   cut: () => void; copy: () => void; paste: () => void; moveTo: () => void; refresh: () => void
+  /** Nichts markiert, geöffneter Ordner (nicht die Wurzel) änderbar: die Befehle wirken auf ihn (Kennung ribbonfolder) */
+  folder?: boolean
 }
 
-export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, look, onLook, paneKey, focusReq, ribbon, onRibbonState }: {
+export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, look, onLook, paneKey, focusReq, ribbon, onRibbonState, onListed,
+  dragMark, otherMark, onChanged, reload,
+}: {
   mount: ExternalMount; path: string; onPath: (p: string) => void
   /** Menüband des Dateibereichs: hier stehen alle Befehle (Hochladen, Neuer Ordner, Aktualisieren …), im Inhalt keine Knöpfe */
   ribbon: React.MutableRefObject<ExtRibbon | null>
@@ -94,6 +186,14 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
   vaultPanel?: (root: string, raw: () => void) => React.ReactNode
   /** … schon offen: dorthin */
   onVaultOpen?: (root: string) => void
+  /** Geladene Liste: Namen der Unterordner (Ordnerbaum der Desktop-Ablage übernimmt neue und gelöschte Ordner) */
+  onListed?: (path: string, dirs: string[]) => void
+  /** Zwei Fenster: Kennung dieses Fensters beim Ziehen (DRAG_PANE1/2) und die des anderen - von dort nimmt auch die freie Fläche an */
+  dragMark?: string; otherMark?: string
+  /** Hier wurde etwas verschoben oder kopiert: das andere Fenster lädt neu */
+  onChanged?: () => void
+  /** Ändert sich der Wert, wird die Liste neu geladen (im anderen Fenster wurde etwas geändert) */
+  reload?: number
 }) {
   const s = useStyles()
   const { fail, notify } = useApp()
@@ -114,15 +214,21 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
   const [readOnly, setReadOnly] = useState(mount.readOnly)
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [ask, setAsk] = useState<{ kind: 'mkdir' } | { kind: 'rename'; item: Entry } | null>(null)
-  const [name, setName] = useState('')
   const file = useRef<HTMLInputElement>(null)
   // Mehrfachauswahl wie in „Meine Dateien“: Namen im aktuellen Ordner; Strg-Klick schaltet um, Umschalt-Klick nimmt den Bereich
   const [selected, setSelected] = useState<string[]>([])
   const anchor = useRef<string | null>(null)
-  const [picker, setPicker] = useState<'move' | 'copy' | null>(null)
   // Zwischenablage gemeinsam mit „Meine Dateien“ und anderen externen Ordnern
   const [clip, setClip] = useFileClip()
+  // Neuer Ordner, Umbenennen, Löschen, Zwischenablage, Verschieben/Kopieren nach … (gemeinsam mit dem Ordnerbaum, extFolderOps)
+  const ops = useExtFolderOps(mount.id, {
+    // Der geöffnete Ordner wurde umbenannt, verschoben oder gelöscht: zum neuen Pfad bzw. zum übergeordneten Ordner
+    moved: (from, to) => { if (inside(from, path)) onPath(to === null ? parentOf(from) : to + path.slice(from.length)) },
+    changed: () => { load(); onChanged?.() },
+    // Neuer Ordner hier: danach markiert (wie in „Meine Dateien“)
+    created: p => { if (parentOf(p) === path) { const n = p.slice(p.lastIndexOf('/') + 1); anchor.current = n; setSelected([n]) } },
+  })
+  const renameAsk = (i: Entry) => ops.rename(join(path, i.name))
   const cm = useContextMenu<Entry | null>()
   const xfer = useTransfer()
   useEffect(() => { setSelected([]); anchor.current = null }, [mount.id, path])
@@ -140,10 +246,13 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
   const desc = look?.desc ?? prefs.fileSortDesc ?? false
   const tilePx = look?.tilePx ?? (prefs.fileTile === 'small' ? '96px' : prefs.fileTile === 'large' ? '220px' : '132px')
   // Liste kommt aus dem Zwischenspeicher des Servers; „Aktualisieren“ holt sie am Speicher frisch
-  const load = useCallback((fresh = false) => {
-    if (fresh) setItems(null)
+  // quiet: frisch laden, aber die Liste bis zur Antwort stehen lassen (Nachladen von außen, ohne Flackern und ohne Auswahl zu verlieren)
+  const load = useCallback((fresh = false, quiet = false) => {
+    if (fresh && !quiet) setItems(null)
     api.get<{ readOnly: boolean; items: Entry[]; vault?: { root: string; unlocked: boolean } | null }>('/api/files/external/list?' + q({ mount: mount.id, path, fresh: fresh || undefined }))
-      .then(r => { setLoadErr(null); setItems(r.items); setVault(r.vault ?? null); setReadOnly(r.readOnly); setSelected(sel => sel.filter(n => r.items.some(i => i.name === n))) })
+      .then(r => {
+        setLoadErr(null); setItems(r.items); setVault(r.vault ?? null); setReadOnly(r.readOnly); setSelected(sel => sel.filter(n => r.items.some(i => i.name === n)))
+      })
       // [feature:sftptrust]
       .catch(e => {
         // Fingerabdruck nicht bestätigt: eigener Text und Knopf zum Bestätigen an der Meldung
@@ -185,6 +294,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     cursor.current = i.name
   }
   const plain = (e: React.MouseEvent) => !e.ctrlKey && !e.metaKey && !e.shiftKey
+  // Ordnername: Doppelklick öffnet nur einmal (sonst trifft der zweite Klick die alte Zeile im neuen Ordner: „Ziel/Ziel/Ziel“)
   const thumbOf = (i: Entry) => '/api/files/external/thumb?' + q({ mount: mount.id, path: join(path, i.name), v: i.modified ?? '' })
 
   // ---------------- Spalten (exttable) ----------------
@@ -234,52 +344,48 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     const list = shown.filter(x => !x.isDir).map(asItem).filter(x => viewKind(x))
     setViewer({ list, index: Math.max(0, list.findIndex(x => x.path === it.path)) })
   }
+  // Drei Punkte an der Zeile: dasselbe Menü wie der Rechtsklick, unter dem Knopf
   const menu = (i: Entry) => (
-    <Menu>
-      <MenuTrigger disableButtonEnhancement><Button appearance="subtle" size="small" icon={<MoreHorizontal20Regular />} aria-label={t('Mehr')} onClick={e => e.stopPropagation()} /></MenuTrigger>
-      <MenuPopover>
-        <MenuList>
-          {!i.isDir && <MenuItem icon={<ArrowDownload20Regular />} onClick={() => download(i)}>{t('Herunterladen')}</MenuItem>}
-          {!readOnly && <MenuItem icon={<Rename20Regular />} onClick={() => { setName(i.name); setAsk({ kind: 'rename', item: i }) }}>{t('Umbenennen')}</MenuItem>}
-          {!readOnly && <MenuItem icon={<Delete20Regular />} onClick={() => remove([i])}>{t('Löschen')}</MenuItem>}
-        </MenuList>
-      </MenuPopover>
-    </Menu>
+    <Button appearance="subtle" size="small" icon={<MoreHorizontal20Regular />} aria-label={t('Mehr')} onClick={e => {
+      const r = e.currentTarget.getBoundingClientRect()
+      if (!selected.includes(i.name)) { anchor.current = i.name; setSelected([i.name]) }
+      cm.open({ clientX: r.left, clientY: r.bottom, preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation() }, i)
+    }} />
   )
   useEffect(() => { load() }, [load])
+  useEffect(() => { if (reload) load(true, true) }, [reload]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Große Dateien in Teilen (sendFiles), mit Fortschritt und Abbrechen
   const up = useUploadTask()
-  const upload = async (files: FileList | File[]) => {
-    if (!files.length || up.busy) return
-    setBusy(true)
-    try {
-      if (await up.run((onProgress, signal) => sendFiles('/api/files/external/upload?' + q({ mount: mount.id, path }), Array.from(files).map(file => ({ file })), onProgress, signal)) !== undefined)
-        notify(t('Hochgeladen'))
-    } catch (e) { fail(e) } finally { setBusy(false); load() }
-  }
-  // Ordner hochladen (exttable): je Unterordner ein Aufruf; der Speicher legt fehlende Ordner beim Schreiben an
+  const upload = async (files: FileList | File[]) => uploadTree(Array.from(files).map(file => ({ file, rel: file.name })))
+  // Ordner hochladen (exttable) und einzelne Dateien: je Unterordner und Art (Ersetzen, Beide behalten) ein Aufruf; der Speicher legt
+  // fehlende Ordner beim Schreiben an. Belegte Namen fragen vorher nach wie in „Meine Dateien“
   const uploadTree = async (list: Upload[]) => {
     if (!list.length || up.busy) return
     setBusy(true)
     try {
-      const byDir = new Map<string, File[]>()
-      for (const u of list) {
-        const at = u.rel.lastIndexOf('/'), dir = at < 0 ? '' : u.rel.slice(0, at)
-        byDir.set(dir, [...(byDir.get(dir) ?? []), u.file])
+      const modes = await ops.uploadModes(list.map(u => join(path, u.rel)))
+      if (!modes) return
+      const todo = list.map((u, n) => ({ ...u, mode: modes[n] })).filter(u => u.mode !== 'skip')
+      if (!todo.length) { notify(t('Nichts hochgeladen – alles übersprungen'), undefined, 'info'); return }
+      const groups = new Map<string, { dir: string; mode: string; files: File[] }>()
+      for (const u of todo) {
+        const at = u.rel.lastIndexOf('/'), dir = at < 0 ? '' : u.rel.slice(0, at), key = u.mode + '|' + dir
+        if (!groups.has(key)) groups.set(key, { dir, mode: u.mode, files: [] })
+        groups.get(key)!.files.push(u.file)
       }
-      // Wie upload: große Dateien in Teilen; Fortschritt über alle Ordner zusammen
-      const total = list.reduce((n, u) => n + u.file.size, 0)
+      // Große Dateien in Teilen; Fortschritt über alle Aufrufe zusammen
+      const total = todo.reduce((n, u) => n + u.file.size, 0)
       const ok = await up.run(async (onProgress, signal) => {
         let before = 0, done = 0
-        for (const [dir, files] of byDir) {
-          await sendFiles('/api/files/external/upload?' + q({ mount: mount.id, path: dir ? join(path, dir) : path }), files.map(file => ({ file })),
-            p => onProgress({ bytes: before + p.bytes, total, done: done + p.done, count: list.length, name: p.name }), signal)
+        for (const { dir, mode, files } of groups.values()) {
+          await sendFiles('/api/files/external/upload?' + q({ mount: mount.id, path: dir ? join(path, dir) : path, conflict: mode }), files.map(file => ({ file })),
+            p => onProgress({ bytes: before + p.bytes, total, done: done + p.done, count: todo.length, name: p.name }), signal)
           before += files.reduce((n, f) => n + f.size, 0); done += files.length
         }
         return true
       })
-      if (ok) notify(t('Hochgeladen'))
+      if (ok) notify(t('Hochgeladen'), todo.length < list.length ? t('{n} übersprungen', { n: list.length - todo.length }) : undefined)
     } catch (e) { fail(e) } finally { setBusy(false); load() }
   }
   const download = (i: Entry) => {
@@ -288,52 +394,75 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     a.download = i.name
     a.click()
   }
-  const remove = async (list: Entry[]) => {
-    if (!list.length) return
-    const i = list[0]
-    const text = list.length > 1 ? t('{n} Einträge löschen?', { n: list.length })
-      : i.isDir ? t('Ordner „{name}“ mit allem darin löschen?', { name: i.name }) : t('„{name}“ löschen?', { name: i.name })
-    if (!await askConfirm('', text, t('Löschen'))) return
-    try { await api.post('/api/files/external/delete', { mount: mount.id, paths: list.map(x => join(path, x.name)) }); setSelected([]); load() } catch (e) { fail(e) }
-  }
+  const remove = (list: Entry[]) => ops.remove(list.map(i => ({ path: join(path, i.name), isDir: i.isDir })))
+  // Feste Ordner (pathLock.ts, Ablage von dmOffice Desktop); mv: in der Liste gibt es etwas, das sich ändern lässt
+  const lock = pathLock(mount.id)
+  const mv = (list: Entry[]) => movable(lock, list, i => join(path, i.name)).length > 0
   // Mehrere Dateien: nacheinander, sonst lässt der Browser nur die erste durch; Ordner nicht
   const downloadAll = (list: Entry[]) => list.filter(i => !i.isDir).forEach((i, n) => setTimeout(() => download(i), n * 400))
-  // Verschieben bzw. Kopieren in einen Ordner desselben externen Ordners
-  const transfer = async (target: string, mode: 'move' | 'copy') => {
-    const list = sel
-    setPicker(null)
-    if (!list.length || target === path) return
-    if (list.some(i => target === join(path, i.name) || target.startsWith(join(path, i.name) + '/'))) { fail(new Error(t('Ein Ordner lässt sich nicht in sich selbst verschieben oder kopieren.'))); return }
-    setBusy(true)
-    try {
-      if (mode === 'copy') await api.post('/api/files/external/copy', { mount: mount.id, paths: list.map(i => join(path, i.name)), to: target })
-      else for (const i of list) await api.post('/api/files/external/move', { mount: mount.id, from: join(path, i.name), to: join(target, i.name) })
-      notify(mode === 'copy' ? t('Kopiert') : t('Verschoben'))
-      setSelected([])
-    } catch (e) { fail(e) } finally { setBusy(false); load() }
-  }
-  const toClip = (list: Entry[], cut: boolean) => {
-    if (!list.length) return
-    setClip({ mount: mount.id, paths: list.map(i => join(path, i.name)), cut })
-    notify(cut ? t('{n} ausgeschnitten – mit Einfügen (Strg+V) ablegen', { n: list.length }) : t('{n} kopiert – mit Einfügen (Strg+V) ablegen', { n: list.length }), undefined, 'info')
-  }
+  const toClip = (list: Entry[], cut: boolean) => ops.toClip(list.map(i => join(path, i.name)), cut)
+  const pickFor = (list: Entry[], mode: 'move' | 'copy') => ops.pick(list.map(i => join(path, i.name)), mode)
   // Einfügen: aus demselben externen Ordner wie bisher, sonst (Ablage, anderer externer Ordner) überträgt der Server im Hintergrund
   const paste = async (target: string) => {
     const c = clip
     if (!c || readOnly) return
     if (c.cut) setClip(null)
-    if (c.mount === mount.id) {
-      if (c.paths.some(p => target === p || target.startsWith(p + '/'))) { fail(new Error(t('Ein Ordner lässt sich nicht in sich selbst verschieben oder kopieren.'))); return }
-      setBusy(true)
-      try {
-        if (!c.cut) await api.post('/api/files/external/copy', { mount: mount.id, paths: c.paths, to: target })
-        else for (const p of c.paths) await api.post('/api/files/external/move', { mount: mount.id, from: p, to: join(target, p.split('/').pop()!) })
-        notify(c.cut ? t('Verschoben') : t('Kopiert'))
-      } catch (e) { fail(e) } finally { setBusy(false); load() }
-      return
-    }
-    xfer.start({ fromMount: c.mount, paths: c.paths, toMount: mount.id, to: target, move: c.cut })
+    await put(c, target)
   }
+  // Einfügen und Ablegen: aus demselben externen Ordner direkt, sonst im Hintergrund (TransferDialog)
+  const put = async (c: FileClip, target: string, quiet = false) => {
+    if (c.mount !== mount.id) { await putIntoExt(c, mount.id, target, { start: xfer.start, notify }); return }
+    setBusy(true)
+    try { if (await putIntoExt(c, mount.id, target, { start: xfer.start, notify, conflict: ops.conflict }, quiet)) onChanged?.() } catch (e) { fail(e) } finally { setBusy(false); load() }
+  }
+  // ---------------- Ziehen und Ablegen ----------------
+  // Wie in „Meine Dateien“: gezogen wird die Auswahl oder die gezogene Zeile; auf reinen Touch-Geräten nicht (dort wischt man)
+  const touch = touchOnly()
+  const [overRow, setOverRow] = useState<string | null>(null)
+  const dragStart = (e: React.DragEvent, i: Entry) => {
+    const names = selected.includes(i.name) ? selected : [i.name]
+    if (!selected.includes(i.name)) { anchor.current = i.name; setSelected([i.name]) }
+    e.dataTransfer.setData(EXT_DRAG, JSON.stringify({ mount: mount.id, paths: names.map(n => join(path, n)) }))
+    if (dragMark) e.dataTransfer.setData(dragMark, '1')
+    // Eine Datei auf den Desktop oder in den Explorer ziehen (Chrome/Edge): der Browser lädt sie angemeldet herunter
+    if (names.length === 1 && !i.isDir) {
+      const url = new URL('/api/files/external/download?' + q({ mount: mount.id, path: join(path, i.name) }), location.origin).href
+      e.dataTransfer.setData('DownloadURL', `application/octet-stream:${i.name.replace(/:/g, '_')}:${url}`)
+    }
+    e.dataTransfer.effectAllowed = 'copyMove'
+  }
+  // Ablegen auf einen Ordner: Einträge aus dmOffice und Dateien vom Gerät (wie im Explorer in diesen Ordner)
+  const fromDevice = (e: React.DragEvent) => e.dataTransfer.types.includes('Files') && !innerDrag(e)
+  const dnd = (i: Entry) => ({
+    draggable: !touch,
+    onDragStart: (e: React.DragEvent) => dragStart(e, i),
+    ...(i.isDir ? {
+      onDragOver: (e: React.DragEvent) => {
+        // Schreibgeschützter Ordner: auch die freie Fläche nimmt es hier nicht an (Zeiger „geht nicht“)
+        if (!readOnly && lock?.closed(join(path, i.name))) { e.stopPropagation(); setOverRow(null); return }
+        if (readOnly || !(innerDrag(e) || fromDevice(e))) return
+        e.preventDefault(); e.stopPropagation(); setOverRow(i.name)
+      },
+      onDragLeave: () => setOverRow(o => (o === i.name ? null : o)),
+      onDrop: (e: React.DragEvent) => {
+        if (readOnly || lock?.closed(join(path, i.name))) { e.preventDefault(); e.stopPropagation(); setOverRow(null); setDragging(false); return }
+        if (fromDevice(e)) {
+          e.preventDefault(); e.stopPropagation(); setOverRow(null); setDragging(false)
+          const entries = table ? entriesOf(e.dataTransfer) : []
+          const into = (l: Upload[]) => uploadTree(l.map(u => ({ ...u, rel: i.name + '/' + u.rel })))
+          if (entries.length) readEntries(entries).then(into).catch(fail)
+          else void into(Array.from(e.dataTransfer.files).map(file => ({ file, rel: file.name })))
+          return
+        }
+        if (!innerDrag(e)) return
+        e.preventDefault(); e.stopPropagation(); setOverRow(null); setDragging(false)
+        const c = draggedClip(e)
+        if (c) void put(c, join(path, i.name), true)
+      },
+    } : {}),
+  })
+  /** Ablegen auf der freien Fläche: Dateien vom Gerät, mit zwei Fenstern auch Einträge aus dem anderen Fenster */
+  const takesHere = (e: React.DragEvent) => !readOnly && (e.dataTransfer.types.includes('Files') || (!!otherMark && e.dataTransfer.types.includes(otherMark) && innerDrag(e)))
   // Tastatur in der Liste (exttable): Pfeile, Pos1/Ende, Enter, F2, Rücktaste, F5
   const columns = () => {
     const kids = Array.from(rootRef.current?.querySelector('[data-tiles]')?.children ?? []) as HTMLElement[]
@@ -362,7 +491,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     else if (e.key === 'Home') moveFocus(-shown.length, e.shiftKey)
     else if (e.key === 'End') moveFocus(shown.length, e.shiftKey)
     else if (e.key === 'Enter' && one) open(one)
-    else if (e.key === 'F2' && one && !readOnly) { setName(one.name); setAsk({ kind: 'rename', item: one }) }
+    else if (e.key === 'F2' && one && !readOnly) renameAsk(one)
     else if (e.key === 'Backspace' && path) onPath(parts.slice(0, -1).join('/'))
     else if (e.key === 'F5') load(true)
     else return false
@@ -382,36 +511,34 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     else if (e.key === 'Escape' && selected.length) setSelected([])
     else if (e.key === 'Delete' && sel.length && !readOnly) remove(sel)
   }
-  const submit = async () => {
-    const n = name.trim()
-    if (!n || !ask) return
-    try {
-      if (ask.kind === 'mkdir') await api.post('/api/files/external/mkdir', { mount: mount.id, path: join(path, n) })
-      else await api.post('/api/files/external/move', { mount: mount.id, from: join(path, ask.item.name), to: join(path, n) })
-      setAsk(null); load()
-    } catch (e) { fail(e) }
-  }
   const parts = path ? path.split('/') : []
+  const curDir = false
   // Befehle für das Menüband (bei jedem Zeichnen aktuell); neu gezeichnet wird es nur, wenn sich der Stand ändert
   ribbon.current = {
-    count: sel.length, anyFile: sel.some(i => !i.isDir), one: sel.length === 1, readOnly, busy, canPaste: !!clip && !readOnly, canUploadDir: table,
-    newFolder: () => { setName(''); setAsk({ kind: 'mkdir' }) },
+    count: sel.length, anyFile: sel.some(i => !i.isDir), one: sel.length === 1, readOnly, busy: busy || ops.busy, canPaste: !!clip && !readOnly, canUploadDir: table,
+    folder: curDir,
+    newFolder: () => ops.mkdir(path),
     uploadFiles: () => file.current?.click(),
     uploadDir: () => dirInput.current?.click(),
     open: () => { if (sel.length === 1) open(sel[0]) },
     download: () => downloadAll(sel),
-    rename: () => { if (sel.length === 1) { setName(sel[0].name); setAsk({ kind: 'rename', item: sel[0] }) } },
-    remove: () => { if (sel.length) remove(sel) },
-    cut: () => toClip(sel, true), copy: () => toClip(sel, false), paste: () => paste(path),
-    moveTo: () => { if (sel.length) setPicker('move') },
+    rename: () => { if (sel.length === 1) renameAsk(sel[0]); else if (curDir) ops.rename(path) },
+    remove: () => { if (sel.length) remove(sel); else if (curDir) ops.remove([{ path, isDir: true }]) },
+    cut: () => { if (sel.length) toClip(sel, true); else if (curDir) ops.toClip([path], true) },
+    copy: () => { if (sel.length) toClip(sel, false); else if (curDir) ops.toClip([path], false) },
+    paste: () => paste(path),
+    moveTo: () => { if (sel.length) pickFor(sel, 'move'); else if (curDir) ops.pick([path], 'move') },
     refresh: () => load(true),
   }
-  const ribbonKey = [sel.length, sel.some(i => !i.isDir), readOnly, busy, !!clip].join('|')
+  const ribbonKey = [sel.length, sel.some(i => !i.isDir), readOnly, busy || ops.busy, !!clip, curDir,
+  ].join('|')
   useEffect(() => { onRibbonState?.(ribbonKey) }, [ribbonKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { ribbon.current = null; onRibbonState?.('') }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const drop = (e: React.DragEvent) => {
-    e.preventDefault(); setDragging(false)
-    if (readOnly) return
+    e.preventDefault(); setDragging(false); setOverRow(null)
+    if (!takesHere(e)) return
+    // Aus dem anderen Fenster: in den aktuellen Ordner
+    if (innerDrag(e)) { const c = draggedClip(e); if (c) void put(c, path, true); return }
     // Ordner vom Desktop (exttable): die Einträge noch im drop-Ereignis abholen
     const entries = table ? entriesOf(e.dataTransfer) : []
     if (entries.length) readEntries(entries).then(uploadTree).catch(fail)
@@ -421,10 +548,12 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
   // Cryptomator-Tresor in diesem Ordner: wie in „Meine Dateien“ erst das Passwort
   if (vault && !vault.unlocked && !raw && vaultPanel) return <>{vaultPanel(vault.root, () => setRaw(true))}</>
 
+  const emptyText =
+    readOnly ? t('Leer.') : t('Leer. Dateien hierher ziehen oder „Hochladen“.')
   return (
     <>
     <div ref={rootRef} className={mergeClasses(s.root, dragging && s.drop)} tabIndex={table ? 0 : -1} style={{ outline: 'none' }} onKeyDown={keys}
-      onDragOver={e => { if (!readOnly && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
+      onDragOver={e => { if (takesHere(e)) { e.preventDefault(); setDragging(true) } }}
       onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false) }}
       onDrop={drop}>
       <div className={s.head}>
@@ -460,10 +589,10 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
               {loadHost && (me.isAdmin || mount.kind !== 'folder') && <SftpTrustButton refTo={{ mount: mount.id }} onTrusted={() => load(true)} />}
               {/* [/feature:sftptrust] */}
             </div>
-          ) : shown.length === 0 ? <Text className={s.muted} style={{ display: 'block', padding: 16 }}>{readOnly ? t('Leer.') : t('Leer. Dateien hierher ziehen oder „Hochladen“.')}</Text> : tiles ? (
+          ) : shown.length === 0 && tiles ? <Text className={s.muted} style={{ display: 'block', padding: 16 }}>{emptyText}</Text> : tiles ? (
           <div className={s.tiles} data-tiles style={{ ['--tile' as any]: tilePx }}>
             {shown.map(i => (
-              <div key={i.name} data-entry data-name={i.name} className={mergeClasses(s.tile, selected.includes(i.name) && s.tileSel)} title={i.name} aria-selected={selected.includes(i.name)}
+              <div key={i.name} data-entry data-name={i.name} className={mergeClasses(s.tile, selected.includes(i.name) && s.tileSel, overRow === i.name && s.target)} title={i.name} aria-selected={selected.includes(i.name)} {...dnd(i)}
                 onContextMenu={e => { if (!selected.includes(i.name)) setSelected([i.name]); cm.open(e, i) }}
                 onDoubleClick={() => open(i)}
                 onClick={e => { if (i.isDir && plain(e) && !selected.length) onPath(join(path, i.name)); else click(e, i) }}>
@@ -473,7 +602,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
                 <span className={s.tileMenu} onClick={e => e.stopPropagation()}>{menu(i)}</span>
                 <div className={s.thumb}>
                   {!i.isDir && kindOf({ name: i.name, isDir: false } as any) === 'image'
-                    ? <img src={thumbOf(i)} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    ? <img src={thumbOf(i)} alt="" loading="lazy" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                         onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
                     : <KindIcon item={{ name: i.name, isDir: i.isDir }} large />}
                 </div>
@@ -483,7 +612,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
           </div>
         ) : table ? (
           <>
-          <Table size="small" aria-label={mount.name} style={{ minWidth: 36 + (nameWidth ?? 220) + colCfg.reduce((n, c) => n + c.width, 0) + 44 }}>
+          <TableFrame scroll={false} empty={!shown.length && emptyText}><Table size="small" aria-label={mount.name} style={{ minWidth: 36 + (nameWidth ?? 220) + colCfg.reduce((n, c) => n + c.width, 0) + 44 }}>
             <TableHeader onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setColMenu({ x: e.clientX, y: e.clientY }) }}>
               <TableRow>
                 <TableHeaderCell style={{ width: 36 }}>
@@ -506,7 +635,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
             </TableHeader>
             <TableBody>
               {shown.map(i => (
-                <TableRow key={i.name} data-entry data-name={i.name} className={s.row} appearance={selected.includes(i.name) ? 'brand' : 'none'} aria-selected={selected.includes(i.name)}
+                <TableRow key={i.name} data-entry data-name={i.name} className={mergeClasses(s.row, overRow === i.name && s.target)} appearance={selected.includes(i.name) ? 'brand' : 'none'} aria-selected={selected.includes(i.name)} {...dnd(i)}
                   onContextMenu={e => { if (!selected.includes(i.name)) setSelected([i.name]); cm.open(e, i) }}
                   onClick={e => click(e, i)} onDoubleClick={() => open(i)}>
                   <TableCell onClick={e => { e.stopPropagation(); toggle(i) }} onDoubleClick={e => e.stopPropagation()}>
@@ -514,7 +643,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
                   </TableCell>
                   <TableCell style={{ minWidth: 0, overflow: 'hidden' }}>
                     <TableCellLayout truncate title={i.name} media={<KindIcon item={{ name: i.name, isDir: i.isDir }} />}>
-                      {i.isDir ? <a href="#" onClick={e => { e.preventDefault(); if (!plain(e)) return; e.stopPropagation(); onPath(join(path, i.name)) }} style={{ color: 'inherit', textDecoration: 'none' }}>{i.name}</a> : i.name}
+                      {i.isDir ? <a href="#" draggable={false} onClick={e => { e.preventDefault(); if (!plain(e)) return; e.stopPropagation(); if (e.detail < 2) onPath(join(path, i.name)) }} onDoubleClick={e => e.stopPropagation()} style={{ color: 'inherit', textDecoration: 'none' }}>{i.name}</a> : i.name}
                     </TableCellLayout>
                   </TableCell>
                   {colCfg.map(c => (
@@ -526,11 +655,11 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
                 </TableRow>
               ))}
             </TableBody>
-          </Table>
+          </Table></TableFrame>
           <ColumnMenu cols={colCfg} onChange={c => saveCols(c)} at={colMenu} onClose={() => setColMenu(null)} keys={EXT_KEYS} defaults={EXT_DEFAULT} />
           </>
         ) : (
-          <Table size="small" aria-label={mount.name}>
+          <TableFrame scroll={false} empty={!shown.length && emptyText}><Table size="small" aria-label={mount.name}>
             <TableHeader>
               <TableRow>
                 <TableHeaderCell style={{ width: 36 }}>
@@ -545,7 +674,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
             </TableHeader>
             <TableBody>
               {shown.map(i => (
-                <TableRow key={i.name} data-entry className={s.row} appearance={selected.includes(i.name) ? 'brand' : 'none'} aria-selected={selected.includes(i.name)}
+                <TableRow key={i.name} data-entry className={mergeClasses(s.row, overRow === i.name && s.target)} appearance={selected.includes(i.name) ? 'brand' : 'none'} aria-selected={selected.includes(i.name)} {...dnd(i)}
                   onContextMenu={e => { if (!selected.includes(i.name)) setSelected([i.name]); cm.open(e, i) }}
                   onClick={e => click(e, i)} onDoubleClick={() => open(i)}>
                   <TableCell onClick={e => { e.stopPropagation(); toggle(i) }} onDoubleClick={e => e.stopPropagation()}>
@@ -553,7 +682,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
                   </TableCell>
                   <TableCell>
                     <TableCellLayout media={<KindIcon item={{ name: i.name, isDir: i.isDir }} />}>
-                      {i.isDir ? <a href="#" onClick={e => { e.preventDefault(); if (!plain(e)) return; e.stopPropagation(); onPath(join(path, i.name)) }} style={{ color: 'inherit', textDecoration: 'none' }}>{i.name}</a> : i.name}
+                      {i.isDir ? <a href="#" draggable={false} onClick={e => { e.preventDefault(); if (!plain(e)) return; e.stopPropagation(); if (e.detail < 2) onPath(join(path, i.name)) }} onDoubleClick={e => e.stopPropagation()} style={{ color: 'inherit', textDecoration: 'none' }}>{i.name}</a> : i.name}
                     </TableCellLayout>
                   </TableCell>
                   <TableCell>{i.modified ? fmtWhen(i.modified, locale) : ''}</TableCell>
@@ -562,7 +691,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
                 </TableRow>
               ))}
             </TableBody>
-          </Table>
+          </Table></TableFrame>
         )}
       </div>
       {xfer.dialog}
@@ -574,40 +703,24 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
           return <>
             {i?.isDir && <MenuItem icon={<FolderOpen20Regular />} onClick={() => onPath(join(path, i.name))}>{t('Öffnen')}</MenuItem>}
             {table && i && !i.isDir && list.length === 1 && viewKind(asItem(i)) && <MenuItem icon={<FolderOpen20Regular />} onClick={() => open(i)}>{t('Öffnen')}</MenuItem>}
-            {!i && !readOnly && <MenuItem icon={<FolderAdd20Regular />} onClick={() => { setName(''); setAsk({ kind: 'mkdir' }) }}>{t('Neuer Ordner')}</MenuItem>}
+            {!i && !readOnly && <MenuItem icon={<FolderAdd20Regular />} onClick={() => ops.mkdir(path)}>{t('Neuer Ordner')}</MenuItem>}
             {table && !i && !readOnly && <MenuItem icon={<ArrowUpload20Regular />} onClick={() => file.current?.click()}>{t('Dateien hochladen')}</MenuItem>}
             {table && !i && !readOnly && <MenuItem icon={<FolderArrowUp20Regular />} onClick={() => dirInput.current?.click()}>{t('Ordner hochladen')}</MenuItem>}
-            {list.length === 1 && !readOnly && <MenuItem icon={<Rename20Regular />} secondaryContent={table ? 'F2' : undefined} onClick={() => { setName(list[0].name); setAsk({ kind: 'rename', item: list[0] }) }}>{t('Umbenennen')}</MenuItem>}
+            {list.length === 1 && !readOnly && mv(list) && <MenuItem icon={<Rename20Regular />} secondaryContent={table ? 'F2' : undefined} onClick={() => renameAsk(list[0])}>{t('Umbenennen')}</MenuItem>}
             {list.some(x => !x.isDir) && <MenuItem icon={<ArrowDownload20Regular />} onClick={() => downloadAll(list)}>{t('Herunterladen')}</MenuItem>}
-            {list.length > 0 && !readOnly && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => toClip(list, true)}>{t('Ausschneiden')}</MenuItem>}
+            {mv(list) && !readOnly && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => toClip(list, true)}>{t('Ausschneiden')}</MenuItem>}
             {list.length > 0 && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => toClip(list, false)}>{t('Kopieren')}</MenuItem>}
-            {clip && !readOnly && (!i || i.isDir) && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={i ? undefined : t('Strg+V')} onClick={() => paste(target)}>{i ? t('Hier einfügen') : t('Einfügen')}</MenuItem>}
-            {list.length > 0 && !readOnly && <MenuItem icon={<FolderArrowRight20Regular />} onClick={() => setPicker('move')}>{t('Verschieben nach …')}</MenuItem>}
-            {list.length > 0 && !readOnly && <MenuItem icon={<Copy20Regular />} onClick={() => setPicker('copy')}>{t('Kopieren nach …')}</MenuItem>}
+            {clip && !readOnly && (!i || i.isDir) && !lock?.closed(target) && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={i ? undefined : t('Strg+V')} onClick={() => paste(target)}>{i ? t('Hier einfügen') : t('Einfügen')}</MenuItem>}
+            {mv(list) && !readOnly && <MenuItem icon={<FolderArrowRight20Regular />} onClick={() => pickFor(list, 'move')}>{t('Verschieben nach …')}</MenuItem>}
+            {list.length > 0 && !readOnly && <MenuItem icon={<Copy20Regular />} onClick={() => pickFor(list, 'copy')}>{t('Kopieren nach …')}</MenuItem>}
             {!i && <MenuItem icon={<ArrowClockwise20Regular />} onClick={() => load(true)}>{t('Aktualisieren')}</MenuItem>}
-            {list.length > 0 && !readOnly && <MenuDivider />}
-            {list.length > 0 && !readOnly && <MenuItem icon={<Delete20Regular />} onClick={() => remove(list)}>{t('Löschen')}</MenuItem>}
+            {mv(list) && !readOnly && <MenuDivider />}
+            {mv(list) && !readOnly && <MenuItem icon={<Delete20Regular />} onClick={() => remove(list)}>{t('Löschen')}</MenuItem>}
           </>
         })()}
       </ContextMenu>
-      {picker && <BrowseDialog mount={mount.id} start={path}
-        title={picker === 'move' ? t('{n} verschieben nach …', { n: sel.length }) : t('{n} kopieren nach …', { n: sel.length })}
-        onClose={() => setPicker(null)} onPick={target => transfer(target, picker)} />}
       {up.bar}
-      <Dialog open={!!ask} onOpenChange={(_, d) => { if (!d.open) setAsk(null) }}>
-        <DialogSurface>
-          <form onSubmit={e => { e.preventDefault(); submit() }}>
-            <DialogBody>
-              <DialogTitle>{ask?.kind === 'mkdir' ? t('Neuer Ordner') : t('Umbenennen')}</DialogTitle>
-              <DialogContent><Field label={t('Name')}><Input value={name} onChange={(_, d) => setName(d.value)} autoFocus /></Field></DialogContent>
-              <DialogActions>
-                <Button onClick={() => setAsk(null)}>{t('Abbrechen')}</Button>
-                <Button appearance="primary" type="submit" disabled={!name.trim()}>{t('OK')}</Button>
-              </DialogActions>
-            </DialogBody>
-          </form>
-        </DialogSurface>
-      </Dialog>
+      {ops.ui}
     </div>
     {/* Außerhalb der Liste: die Tasten der Vorschau sollen nicht in der Liste ankommen */}
     {viewer && (

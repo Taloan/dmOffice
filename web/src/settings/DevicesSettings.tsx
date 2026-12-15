@@ -1,3 +1,5 @@
+import { AdminCards, AdminHeading } from '../admin/AdminHeading'
+import { LinkedText } from '../shell/LinkedText'
 import {
   Button, Card, Field, Input, Switch, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text,
   makeStyles, tokens, MessageBar, MessageBarBody, Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, Spinner,
@@ -10,11 +12,14 @@ import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { copyText } from '../shell/browser'
 import { useSort } from '../shell/sort'
-import { t, locale, tError } from '../i18n'
+import { t, tError } from '../i18n'
 import { ContextMenu, askConfirm, askPassword, askText, useContextMenu } from '../shell/context'
+import { fmtDay, fmtIsoDay, fmtStamp } from '../shell/hooks'
 import { useAutoSave } from './autosave' // [feature:savemode]
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { Section, showTab, usePageTab } from './parts'
+import { TableFrame } from '../shell/Table'
+import { dblOpen } from '../shell/rowOpen'
 
 const useStyles = makeStyles({
   urls: { display: 'grid', gridTemplateColumns: '160px 1fr auto', gap: '6px 12px', alignItems: 'center', padding: '14px 16px', '@media (max-width: 767px)': { gridTemplateColumns: 'minmax(0, 1fr) auto', padding: '10px', '& > :nth-child(3n+1)': { gridColumn: '1 / -1' } } },
@@ -24,7 +29,7 @@ const useStyles = makeStyles({
   form: { display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '480px' },
   steps: { margin: 0, paddingLeft: '18px', lineHeight: '1.7' },
   qr: { display: 'block', margin: '0 auto', width: '240px', height: '240px', borderRadius: tokens.borderRadiusMedium, backgroundColor: '#fff', padding: '8px', boxSizing: 'border-box' },
-  pairBox: { display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px 16px', maxWidth: '720px' },
+  pairBox: { display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px 16px', maxWidth: '1100px' },
   manual: { display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '2px 12px', fontSize: '12px', color: tokens.colorNeutralForeground3 },
 })
 
@@ -77,7 +82,7 @@ export function DevicesSettings() {
     setPairing(true)
     try {
       const origin = String(dav.server).replace(/\/dav\/?$/, '')
-      const r = await api.post('/api/settings/app-passwords', { name: t('Handy-App') + ' · ' + new Date().toLocaleDateString(locale), ...c })
+      const r = await api.post('/api/settings/app-passwords', { name: t('Handy-App') + ' · ' + fmtDay(new Date()), ...c })
       const uri = pairUri(origin, dav.login, r.password, me?.displayName || dav.login, dav.serverKey)
       setPair({ uri, token: r.password, qr: await QRCode.toDataURL(uri, { width: 480, margin: 1 }) })
       load()
@@ -118,7 +123,7 @@ export function DevicesSettings() {
           {row(t('Server (allg.)'), dav.server)}
           {row('CalDAV', dav.caldav)}
           {row('CardDAV', dav.carddav)}
-          {me.files !== false && row(t('WebDAV (Dateien)'), dav.webdav)}
+          {row(t('WebDAV (Dateien)'), dav.webdav)}
           {row('notizi', dav.notizi)}
         </Card>
       )}
@@ -129,7 +134,7 @@ export function DevicesSettings() {
         <li><b>Thunderbird</b>: {t('Neuer Kalender → Im Netzwerk → CalDAV-Adresse; Adressbuch → CardDAV-Adresse.')}</li>
         <li><b>notizi</b>: {t('Einstellungen → Sync → Verbindung hinzufügen → WebDAV, Adresse „notizi“ von oben, Benutzer und App-Passwort.')}</li>
       </ul>
-      {dav && me.files !== false && <NetworkDrive url={dav.webdav} login={dav.login} copy={copy} />}
+      {dav && <NetworkDrive url={dav.webdav} login={dav.login} copy={copy} />}
       </Section>}
 
       {tab === 'phone' && <Section title={t('Handy-App koppeln')} last>
@@ -156,15 +161,16 @@ export function DevicesSettings() {
         <Input placeholder={t('Name, z. B. Pixel 8 oder Laptop')} value={name} onChange={(_, d) => setName(d.value)} style={{ flex: 1 }} />
         <Button appearance="primary" icon={<Key20Regular />} type="submit">{t('Erstellen')}</Button>
       </form>
-      {list.length > 0 && (
+        <TableFrame empty={list.length === 0 && t('Noch keine App-Passwörter.')}>
         <Table size="small">
           <TableHeader><TableRow><TableHeaderCell {...header('name')}>{t('Gerät')}</TableHeaderCell><TableHeaderCell {...header('created')}>{t('Erstellt')}</TableHeaderCell><TableHeaderCell {...header('lastUsed')}>{t('Zuletzt benutzt')}</TableHeaderCell><TableHeaderCell /></TableRow></TableHeader>
           <TableBody>
             {sorted.map(p => (
-              <TableRow key={p.id} onContextMenu={ctxall ? e => menu.open(e, p) : undefined}>
-                <TableCell>{p.name}{p.scope === 'notizi' && <Text size={200} className={s.muted}> · {t('nur notizi-Ordner')}</Text>}</TableCell>
-                <TableCell>{new Date(p.created).toLocaleDateString(locale)}</TableCell>
-                <TableCell>{p.lastUsed ? new Date(p.lastUsed).toLocaleString(locale) : t('noch nie')}</TableCell>
+              <TableRow key={p.id} {...dblOpen(() => rename(p))} onContextMenu={ctxall ? e => menu.open(e, p) : undefined}>
+                <TableCell>{p.name}{p.scope === 'notizi' && <Text size={200} className={s.muted}> · {t('nur notizi-Ordner')}</Text>}
+                </TableCell>
+                <TableCell>{fmtIsoDay(p.created)}</TableCell>
+                <TableCell>{p.lastUsed ? fmtStamp(p.lastUsed) : t('noch nie')}</TableCell>
                 <TableCell style={{ whiteSpace: 'nowrap' }}>
                   <Button appearance="subtle" icon={<Edit20Regular />} onClick={() => rename(p)} title={t('Umbenennen')} aria-label={t('Umbenennen')} />
                   <Button appearance="subtle" icon={<Delete20Regular />} onClick={() => revoke(p)} title={t('Widerrufen')} aria-label={t('Widerrufen')} />
@@ -173,7 +179,7 @@ export function DevicesSettings() {
             ))}
           </TableBody>
         </Table>
-      )}
+        </TableFrame>
       </Section>}
       {menu.ctx && <ContextMenu at={menu.ctx.at} onClose={menu.close}>
         <MenuItem icon={<Edit20Regular />} onClick={() => rename(menu.ctx!.data)}>{t('Umbenennen')}</MenuItem>
@@ -263,6 +269,7 @@ export function NotesSettings() {
       // Die Datenbank waehlt dmOffice selbst (die erste, zu der das Passwort passt); gewechselt wird im Notizen-Bereich
       const sent = { enabled, root }, sentPassword = password
       await api.put('/api/settings/notizi', { enabled, root, dbFolder: data.dbFolder ?? '', e2eePassword: password || undefined })
+      window.dispatchEvent(new Event('dmoffice:notessettings'))
       setPassword(x => x === sentPassword ? '' : x)
       // [feature:savemode]
       if (!auto) notify(t('Gespeichert'))
@@ -291,17 +298,15 @@ export function NotesSettings() {
     </>
   )
   return (
-    <>
-      <Text>
-        {t('Mit notizi für Windows lassen sich Notizen verschlüsselt über dmOffice zwischen PC und Browser abgleichen.')}{' '}
+    <AdminCards>
+      <AdminHeading first hint={<>
+        {t('Mit notizi für Windows lassen sich Notizen verschlüsselt über dmOffice zwischen Windows und Browser abgleichen.')}{' '}
         <a href="https://notizi.de" target="_blank" rel="noopener noreferrer">{t('Mehr auf notizi.de')}</a>
-      </Text>
+      </>}>{t('Abgleich mit notizi')}</AdminHeading>
 
-      <Text weight="semibold">{t('1. notizi installieren')}</Text>
-      <Text>{t('Am PC von notizi.de herunterladen und einmal starten – Version 1.5 oder neuer.')}</Text>
+      <AdminHeading hint={t('Unter Windows von notizi.de herunterladen und einmal starten – Version 1.5 oder neuer.')}>{t('1. notizi installieren')}</AdminHeading>
 
-      <Text weight="semibold">{t('2. In notizi mit dmOffice verbinden')}</Text>
-      <Text>{t('dmOffice legt dafür einen eigenen Zugang an, der nur den Notizen-Ordner sieht.')}</Text>
+      <AdminHeading hint={t('dmOffice legt dafür einen eigenen Zugang an, der nur den Notizen-Ordner sieht.')}>{t('2. In notizi mit dmOffice verbinden')}</AdminHeading>
       {!conn ? (
         <RibbonActions><RibbonButton primary icon={<Key20Regular />} label={t('notizi verbinden')} onClick={connect} /></RibbonActions>
       ) : (
@@ -315,7 +320,7 @@ export function NotesSettings() {
               {row(t('login|Benutzer'), conn.login)}
               {row(t('Passwort'), conn.password)}
             </div>
-            <Text size={200} className={s.muted}>{t('Der QR-Code bleibt hier stehen, bis du die Seite verlässt – scanne ihn mit allen Geräten, auf denen notizi läuft. Jeder Code ist ein eigener Zugang; ältere bleiben gültig und lassen sich unter „Geräte & Sync“ einzeln entfernen.')}</Text>
+            <Text size={200} className={s.muted}><LinkedText text={t('Der QR-Code bleibt hier stehen, bis die Seite verlassen wird, und kann mit allen Geräten gescannt werden, auf denen notizi läuft. Jeder Code ist ein eigener Zugang; ältere bleiben gültig und lassen sich bei den [App-Passwörtern] einzeln entfernen.')} href="#/settings/devices/passwords" /></Text>
             <Text size={200} className={s.muted}>{t('Sobald sich ein notizi-Zugang angemeldet hat, sehen andere Zugänge (Explorer, Nextcloud, DAVx⁵) den Notizen-Ordner nicht mehr – auch ein allgemeines App-Passwort, das notizi bisher benutzt hat.')}</Text>
             <div><Button size="small" icon={<Key20Regular />} onClick={connect}>{t('Neuen Zugang anlegen')}</Button></div>
           </div>
@@ -323,7 +328,7 @@ export function NotesSettings() {
       )}
       <Text>{t('Dort wird auch ein E2EE-Passwort festgelegt; damit sind die Notizen verschlüsselt, bevor sie dmOffice erreichen. Das E2EE-Passwort wird in Schritt 3 noch einmal gebraucht. Danach in notizi einmal abgleichen.')}</Text>
 
-      <Text weight="semibold">{t('3. Hier einschalten')}</Text>
+      <AdminHeading>{t('3. Hier einschalten')}</AdminHeading>
       <form className={s.form} onSubmit={e => { e.preventDefault(); if (!auto) save() }}>
         <Switch label={t('Notizen einschalten')} checked={enabled} onChange={(_, d) => setEnabled(d.checked)} />
         <Field label={t('E2EE-Passwort')} hint={data.hasPassword ? t('leer lassen: bleibt') : t('dasselbe wie in notizi')}>
@@ -342,12 +347,12 @@ export function NotesSettings() {
       </form>
       {data.status?.error && <MessageBar intent="error"><MessageBarBody>{tError(data.status.error)}</MessageBarBody></MessageBar>}
       {data.status?.lastRun && !data.status.error && (
-        <MessageBar intent="success"><MessageBarBody>{t('Zuletzt abgeglichen {time}: {report}', { time: new Date(data.status.lastRun).toLocaleString(locale), report: data.status.report })}</MessageBarBody></MessageBar>
+        <MessageBar intent="success"><MessageBarBody>{t('Zuletzt abgeglichen {time}: {report}', { time: fmtStamp(data.status.lastRun), report: data.status.report })}</MessageBarBody></MessageBar>
       )}
       <Text size={200} className={s.muted}>
         {t('dmOffice ist dabei ein weiteres Gerät wie das Handy: Texte und Listen lassen sich hier bearbeiten, Tabellen, Bilder und Codeblöcke bleiben unverändert.')}
       </Text>
-    </>
+    </AdminCards>
   )
 }
 
@@ -379,12 +384,10 @@ function NetworkDrive({ url, login, copy }: { url: string; login: string; copy: 
           <b>Linux</b>: {t('Im Dateimanager (Nautilus, Dolphin) als Adresse:')} {code(davs)}
         </li>
       </ul>
-      <MessageBar intent="info" layout="multiline">
-        <MessageBarBody>
-          {t('Windows lädt über WebDAV höchstens 50 MB pro Datei. Für größere Dateien einmal in einer PowerShell als Administrator:')}
-          <div style={{ marginTop: 6 }}>{code(webClientFix)}</div>
-        </MessageBarBody>
-      </MessageBar>
+      <div>
+        <Text>{t('Windows lädt über WebDAV höchstens 50 MB pro Datei. Für größere Dateien einmal in einer PowerShell als Administrator:')}</Text>
+        <div style={{ marginTop: 6 }}>{code(webClientFix)}</div>
+      </div>
     </>
   )
 }

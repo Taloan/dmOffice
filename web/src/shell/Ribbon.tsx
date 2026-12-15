@@ -1,10 +1,14 @@
-import { Button, Menu, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
-import { ChevronLeft20Regular, ChevronRight20Regular, ChevronUp16Regular, Eye20Regular, Navigation20Regular, Pin16Regular, SlideText20Regular } from '@fluentui/react-icons'
-import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { Button, Menu, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { ChevronLeft20Regular, ChevronRight20Regular, ChevronUp16Regular, Eye20Regular, MoreHorizontal20Regular, Navigation20Regular, Pin16Regular, SlideText20Regular } from '@fluentui/react-icons'
+import { Children, createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '../i18n'
+import { featureOn } from '../api' // [feature:ribboncustom]
+import { MenuDivider } from '@fluentui/react-components' // [feature:ribboncustom]
+import { CustomizableRibbon, RibbonArea, RibbonEditorAction, RibbonEditorHost, type RibbonEditorTabs } from './RibbonCustomization' // [feature:ribboncustom]
 import { usePrefs } from '../prefs'
 import { useIsMobile } from './mobile'
+import { InRibbonMenu } from './RibbonCommands'
 
 // Menueband wie in Office: Symbol oben, Beschriftung darunter (bis zu zwei Zeilen), Gruppen mit Trennstrich.
 // Bricht nicht um - wird es zu eng, schieben Pfeile links/rechts die Leiste weiter (wie "Scrollband rechts" in Outlook).
@@ -62,20 +66,45 @@ const useStyles = makeStyles({
  * Reiterzeile und Menueband; je Bereich einstellbar wie in Office: immer anzeigen oder nur, wenn die Maus darueber ist
  * (oder ein Reiter angeklickt wird). Doppelklick auf einen Reiter schaltet um.
  */
-export function RibbonFrame({ area, tabs, children }: { area: string; tabs: React.ReactNode; children: React.ReactNode }) {
+export function RibbonFrame({ area, tabs, children,
+  editorTabs, // [feature:ribboncustom]
+}: {
+  area: string; tabs: React.ReactNode; children: React.ReactNode
+  editorTabs?: RibbonEditorTabs // [feature:ribboncustom]
+}) {
   const s = useStyles()
   const { prefs, update } = usePrefs()
   const hide = !!prefs.ribbonHide?.[area]
   const [peek, setPeek] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  // Eingeblendet schließt das Menüband nach der Mausposition, nicht nach mouseleave: In dmOffice Desktop (WebView2) kam
+  // mouseleave auf dem Weg vom Reiter zu den Knöpfen, obwohl die Maus über dem Menüband war. Offene Menüs (Portal) zählen als drinnen.
+  const frameRef = useRef<HTMLDivElement>(null)
+  const floatRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!hide || !peek) return
+    const within = (el: HTMLElement | null, x: number, y: number) => {
+      if (!el) return false
+      const r = el.getBoundingClientRect()
+      return x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4
+    }
+    const onMove = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null
+      const inside = within(frameRef.current, e.clientX, e.clientY) || within(floatRef.current, e.clientX, e.clientY)
+        || !!(target && (frameRef.current?.contains(target) || target.closest('[data-portal-node]')))
+      if (inside) { window.clearTimeout(timer.current); timer.current = undefined }
+      else if (timer.current === undefined) timer.current = window.setTimeout(() => { timer.current = undefined; setPeek(false) }, 300)
+    }
+    document.addEventListener('pointermove', onMove, true)
+    return () => document.removeEventListener('pointermove', onMove, true)
+  }, [hide, peek])
   const setHide = (v: boolean) => { setPeek(false); update({ ribbonHide: { ...prefs.ribbonHide, [area]: v } }) }
   const onTab = (e: React.MouseEvent) => !!(e.target as HTMLElement).closest('[role=tab]')
   const label = hide ? t('Menüband immer anzeigen') : t('Menüband nur beim Darüberfahren anzeigen')
   return (
-    <div className={s.frame}
-      onMouseEnter={() => { window.clearTimeout(timer.current); if (hide) setPeek(true) }}
-      onMouseLeave={() => { if (hide) timer.current = window.setTimeout(() => setPeek(false), 300) }}
+    <div className={s.frame} ref={frameRef}
+      onMouseEnter={() => { window.clearTimeout(timer.current); timer.current = undefined; if (hide) setPeek(true) }}
       onClick={e => { if (hide && onTab(e)) setPeek(true) }}
       onDoubleClick={e => { if (onTab(e)) setHide(!hide) }}>
       <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
@@ -84,7 +113,15 @@ export function RibbonFrame({ area, tabs, children }: { area: string; tabs: Reac
           <Button className={s.pin} size="small" appearance="subtle" icon={hide ? <Pin16Regular /> : <ChevronUp16Regular />} onClick={() => setHide(!hide)} />
         </Tooltip>
       </div>
-      {(!hide || peek) && <div className={hide ? s.floating : undefined}>{children}</div>}
+      {/* [feature:ribboncustom] */}
+      <RibbonArea.Provider value={area}>
+      <RibbonEditorHost area={area} tabs={featureOn('ribboncustom') ? editorTabs : undefined}>
+      {/* [/feature:ribboncustom] */}
+      {(!hide || peek) && <div ref={floatRef} className={hide ? s.floating : undefined}>{children}</div>}
+      {/* [feature:ribboncustom] */}
+      </RibbonEditorHost>
+      </RibbonArea.Provider>
+      {/* [/feature:ribboncustom] */}
     </div>
   )
 }
@@ -92,6 +129,8 @@ export function RibbonFrame({ area, tabs, children }: { area: string; tabs: Reac
 export function Ribbon({ children, className, wrapClassName }: { children: React.ReactNode; className?: string; wrapClassName?: string }) {
   const s = useStyles()
   const mobile = useIsMobile()
+  const area = useContext(RibbonArea) // [feature:ribboncustom]
+  const editorAction = useContext(RibbonEditorAction) // [feature:ribboncustom]
   const bar = useRef<HTMLDivElement>(null)
   const [edge, setEdge] = useState({ left: false, right: false })
   const check = useCallback(() => {
@@ -111,7 +150,13 @@ export function Ribbon({ children, className, wrapClassName }: { children: React
   const by = (dir: number) => bar.current?.scrollBy({ left: dir * Math.max(120, bar.current.clientWidth * 0.6) })
   return (
     <div className={mergeClasses(s.wrap, wrapClassName)}>
-      <div ref={bar} role="toolbar" className={mergeClasses(s.ribbon, mobile && s.mobileRibbon, className)} onScroll={check}>{children}</div>
+      <div ref={bar} role="toolbar" className={mergeClasses(s.ribbon, mobile && s.mobileRibbon, className)} onScroll={check}>
+        {/* [feature:ribboncustom] */}
+        {area && featureOn('ribboncustom') ? <CustomizableRibbon area={area} fallbackMenu={editorAction ? undefined : onCustomize => <RibbonDisplayMenu onCustomize={onCustomize} />}>{children}</CustomizableRibbon> : children}
+        {/* [feature:ribboncustom:else] */}
+        {/* {children} */}
+        {/* [/feature:ribboncustom] */}
+      </div>
       {edge.left && <Button className={s.scroll} style={{ left: 2 }} appearance="subtle" icon={<ChevronLeft20Regular />}
         onClick={() => by(-1)} aria-label={t('Menüband links')} title={t('Menüband links')} />}
       {edge.right && <Button className={s.scroll} style={{ right: 2 }} appearance="subtle" icon={<ChevronRight20Regular />}
@@ -138,31 +183,52 @@ export function RibbonTabs({ tabs, value, onChange }: { tabs: [string, string][]
  */
 const shownTabs = new Map<string, 'start' | 'view'>()
 
-export function RibbonHeader({ area, start, view, before, after, onMenu }: {
+export function RibbonHeader({ area, start, view, before, after, onMenu, viewBelow, startHidden }: {
   area: string; start: React.ReactNode; view: React.ReactNode; before?: React.ReactNode; after?: React.ReactNode
   /** Handy: Knopf links, der die Navigationsspalte aufklappt */
   onMenu?: () => void
+  /** Zeile unter dem Menüband im Reiter „Ansicht“ (etwa Filter); klappt mit dem Menüband ein */
+  viewBelow?: React.ReactNode
+  /** „Start“ hätte keine Knöpfe: nur „Ansicht“ zeigen. start bleibt unsichtbar eingehängt (Ziel für RibbonActions). */
+  startHidden?: boolean
 }) {
-  const [tab, setTabState] = useState<'start' | 'view'>(() => shownTabs.get(area) ?? 'start')
+  const [tabState, setTabState] = useState<'start' | 'view'>(() => shownTabs.get(area) ?? 'start')
+  const tab = startHidden ? 'view' : tabState
+  const parked = startHidden ? <div style={{ display: 'none' }}>{start}</div> : null
   const setTab = (v: 'start' | 'view') => { shownTabs.set(area, v); setTabState(v) }
   const mobile = useIsMobile()
+  const editorTabs: RibbonEditorTabs = [[t('ribbon|Start'), start], [t('Ansicht'), view]] // [feature:ribboncustom]
+  const below = tab === 'view' && viewBelow ? viewBelow : null
   if (mobile) return (
-    <MobileRibbonRow onMenu={onMenu} view={tab === 'view'} onView={() => setTab(tab === 'view' ? 'start' : 'view')}
-      before={before} after={after}>
-      {tab === 'view' ? view : start}
-    </MobileRibbonRow>
+    <>
+      <MobileRibbonRow onMenu={onMenu} view={tab === 'view'} onView={() => setTab(tab === 'view' ? 'start' : 'view')}
+        before={before} after={after}
+        area={area} editorTabs={editorTabs} // [feature:ribboncustom]
+      >
+        {tab === 'view' ? view : start}
+        {/* [feature:ribboncustom] */}
+        {tab === 'view' && featureOn('ribboncustom') && <RibbonDisplayMenu />}
+        {/* [/feature:ribboncustom] */}
+      </MobileRibbonRow>
+      {below}
+      {parked}
+    </>
   )
   return (
-    <RibbonFrame area={area} tabs={
+    <RibbonFrame area={area}
+      editorTabs={editorTabs} // [feature:ribboncustom]
+      tabs={
       <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
         {before}
         <div style={{ flex: 1, minWidth: 0 }}>
-          <RibbonTabs tabs={[['start', t('ribbon|Start')], ['view', t('Ansicht')]]} value={tab}
+          <RibbonTabs tabs={startHidden ? [['view', t('Ansicht')]] : [['start', t('ribbon|Start')], ['view', t('Ansicht')]]} value={tab}
             onChange={v => setTab(v as 'start' | 'view')} />
         </div>
         {after}
       </div>}>
-      <Ribbon>{tab === 'view' ? <>{view}<RibbonDivider /><RibbonDisplayMenu /></> : start}</Ribbon>
+      <Ribbon>{tab === 'view' ? <>{view && <>{view}<RibbonDivider /></>}<RibbonDisplayMenu /></> : start}</Ribbon>
+      {below}
+      {parked}
     </RibbonFrame>
   )
 }
@@ -171,7 +237,10 @@ export function RibbonHeader({ area, start, view, before, after, onMenu }: {
  * Menueband auf dem Handy: eine Zeile mit Menue-Knopf (Navigationsspalte), den Knoepfen nur als Symbol
  * (seitlich wischbar) und rechts dem Umschalter zwischen Start und Ansicht.
  */
-export function MobileRibbonRow({ onMenu, view, onView, before, after, children }: {
+export function MobileRibbonRow({ onMenu, view, onView, before, after, children,
+  area, editorTabs, // [feature:ribboncustom]
+}: {
+  area?: string; editorTabs?: RibbonEditorTabs // [feature:ribboncustom]
   onMenu?: () => void; view?: boolean; onView?: () => void; before?: React.ReactNode; after?: React.ReactNode; children: React.ReactNode
 }) {
   const s = useStyles()
@@ -179,7 +248,15 @@ export function MobileRibbonRow({ onMenu, view, onView, before, after, children 
     <div className={s.mobileRow}>
       {onMenu && <Button appearance="subtle" icon={<Navigation20Regular />} onClick={onMenu} aria-label={t('Ordnerbereich')} title={t('Ordnerbereich')} />}
       {before}
+      {/* [feature:ribboncustom] */}
+      <RibbonArea.Provider value={area}>
+      <RibbonEditorHost area={area} tabs={featureOn('ribboncustom') ? editorTabs : undefined}>
+      {/* [/feature:ribboncustom] */}
       <Ribbon wrapClassName={s.mobileWrap}>{children}</Ribbon>
+      {/* [feature:ribboncustom] */}
+      </RibbonEditorHost>
+      </RibbonArea.Provider>
+      {/* [/feature:ribboncustom] */}
       {after}
       {onView && <Button appearance={view ? 'primary' : 'subtle'} icon={<Eye20Regular />} onClick={onView}
         aria-label={t('Ansicht')} title={t('Ansicht')} aria-pressed={view} style={{ marginRight: 4 }} />}
@@ -202,8 +279,12 @@ export function useSidePane(area: string): [boolean, () => void, () => void] {
 }
 
 /** Menueband: Symbole und Text, nur Symbole oder nur Text - fuer alle Bereiche gleich. */
-export function RibbonDisplayMenu() {
+export function RibbonDisplayMenu({
+  onCustomize, // [feature:ribboncustom]
+}: { onCustomize?: () => void } = {}) {
   const { prefs, update } = usePrefs()
+  const editorAction = useContext(RibbonEditorAction) // [feature:ribboncustom]
+  const customize = onCustomize ?? editorAction // [feature:ribboncustom]
   return (
     <Menu>
       <MenuTrigger disableButtonEnhancement><RibbonButton icon={<SlideText20Regular />} label={t('Menüband')} /></MenuTrigger>
@@ -212,6 +293,9 @@ export function RibbonDisplayMenu() {
           <MenuItemRadio name="labels" value="both">{t('Symbole und Text')}</MenuItemRadio>
           <MenuItemRadio name="labels" value="icons">{t('Nur Symbole')}</MenuItemRadio>
           <MenuItemRadio name="labels" value="text">{t('Nur Text')}</MenuItemRadio>
+          {/* [feature:ribboncustom] */}
+          {customize && <><MenuDivider /><MenuItem onClick={customize}>{t('Menüband anpassen')}</MenuItem></>}
+          {/* [/feature:ribboncustom] */}
         </MenuList>
       </MenuPopover>
     </Menu>
@@ -260,6 +344,9 @@ export const RibbonButton = forwardRef<HTMLButtonElement, Props>(function Ribbon
   const mobile = useIsMobile()
   const labels = usePrefs().prefs.ribbonLabels ?? 'both'
   const mode = mobile ? 'icons' : labels
+  const inMenu = useContext(InRibbonMenu)
+  if (inMenu) return <MenuItem {...(rest as React.ComponentProps<typeof MenuItem>)} ref={ref as React.Ref<HTMLDivElement>}
+    className={className} icon={icon} subText={sub}>{label}</MenuItem>
   return (
     <Button ref={ref} appearance={primary ? 'primary' : 'subtle'} className={mergeClasses(s.button, mode === 'icons' && s.iconsOnly, mode === 'text' && s.textOnly, pressed && s.pressed, className)} title={label} aria-pressed={pressed} {...(rest as any)}>
       {mode !== 'text' && <span className={s.icon} style={!primary && !rest.disabled && tintOf(icon) ? { color: tintOf(icon) } : undefined}>{icon}</span>}
@@ -269,14 +356,31 @@ export const RibbonButton = forwardRef<HTMLButtonElement, Props>(function Ribbon
   )
 })
 
+export function RibbonMoreMenu({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  if (!Children.count(children)) return null
+  return <Menu open={open} onOpenChange={(_, data) => setOpen(data.open)}
+    surfaceMotion={{ children: (Motion, props) => <Motion {...props} unmountOnExit={false} /> }}>
+    <MenuTrigger disableButtonEnhancement><RibbonButton icon={<MoreHorizontal20Regular />} label={t('Mehr')} /></MenuTrigger>
+    {/* Custom dates and follow-up dialogs must stay mounted when their parent menu closes. */}
+    <MenuPopover style={{ display: open ? undefined : 'none', maxHeight: '70vh', overflowY: 'auto' }}>
+      <MenuList><InRibbonMenu.Provider value>{children}</InRibbonMenu.Provider></MenuList>
+    </MenuPopover>
+  </Menu>
+}
+
 /**
  * Knöpfe eines Abschnitts im Menüband (Reiter „Start“): Der Bereich legt `<div ref={setSlot} style={{ display: 'contents' }} />`
  * ins Band und stellt das Element über RibbonSlot bereit; die Seite des Abschnitts zeigt ihre Aktionen mit <RibbonActions>.
  * Aktionen gehören immer ins Menüband, nie als Knopfleiste in den Inhalt.
  */
 export const RibbonSlot = createContext<HTMLElement | null>(null)
+/** Zählt, wie viele RibbonActions gerade eingehängt sind (Einstellungen: leeren Reiter „Start“ nicht zeigen). */
+export const RibbonSlotUse = createContext<((delta: number) => void) | null>(null)
 export function RibbonActions({ children }: { children: React.ReactNode }) {
   const el = useContext(RibbonSlot)
+  const use = useContext(RibbonSlotUse)
+  useEffect(() => { if (!use) return; use(1); return () => use(-1) }, [use])
   return el ? createPortal(<>{children}<RibbonDivider /></>, el) : null
 }
 

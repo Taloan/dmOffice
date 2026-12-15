@@ -615,7 +615,10 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
         </Tooltip>}
         <span className={s.sep} />
         {kind === 'image' && onPhotoEdit && (/\.jpe?g$/i.test(item.name) || rawEdit && RAW.test(item.name)) && !cropping && <Tooltip content={t('Foto bearbeiten')} relationship="label">
-          <Button appearance="transparent" className={s.btn} icon={<ImageEdit20Regular />} onClick={() => { setZoom(false); setScale(1); setCropping(true) }}>{featureOn('enhancebtn') && !mobile ? t('Bearbeiten') : undefined}</Button>
+          <Button appearance="transparent" className={s.btn} icon={<ImageEdit20Regular />} onClick={() => {
+            setZoom(false); setScale(1)
+            setCropping(true)
+          }}>{featureOn('enhancebtn') && !mobile ? t('Bearbeiten') : undefined}</Button>
         </Tooltip>}
         {featureOn('enhancebtn') && kind === 'image' && onEnhance && !cropping && <Button appearance="transparent" className={s.btn} icon={<Wand20Regular />} disabled={!(/\.jpe?g$/i.test(item.name) || rawEdit && RAW.test(item.name))} onClick={() => onEnhance(item)}>{mobile ? undefined : t('Verbessern')}</Button>}
         {canEdit && edit === null && <Button appearance="transparent" className={s.btn} icon={<Edit20Regular />} onClick={() => setEdit(text!.body)}>{mobile ? undefined : t('Bearbeiten')}</Button>}
@@ -662,8 +665,8 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
       )}
       {/* Nach dem Speichern die Vorschau mit neuem Stand zeigen (die Originaldatei-Adresse trägt keinen Stand) */}
       {/* Der Editor arbeitet auf dem Original (orig=1) und lädt gemerkte Einstellungen selbst */}
-      {cropping && onPhotoEdit ? <PhotoEditor src={source.thumb(item, 1600) + '&orig=1'} path={item.path} onCancel={() => setCropping(false)}
-        onApply={async st => { if (onPhotoSettings) await onPhotoSettings(item, st); setCropping(false); setOriginal(false) }}
+        {cropping && onPhotoEdit ? <PhotoEditor src={source.thumb(item, 1600) + '&orig=1'} path={item.path} onCancel={() => setCropping(false)}
+          onApply={async st => { if (onPhotoSettings) await onPhotoSettings(item, st); setCropping(false); setOriginal(false) }}
         // [feature:lenscorr]
         onExport={async st => { await onPhotoEdit(item, st.rotate, st.crop, false, st.adjust, st.lens); setCropping(false); setOriginal(false) }}
         // [feature:lenscorr:else]

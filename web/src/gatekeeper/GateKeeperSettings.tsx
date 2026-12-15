@@ -15,6 +15,7 @@ import { ExplorerTable, selectCol, type ExplorerCol } from '../sdk'
 import { Hint, Section, SectionTabs } from '../settings/parts'
 import { type GkCheck, type GkHit, type GkRule, type GkState, type GkStats, actionText, checkText, fmtNum, fmtUnix } from './model'
 import { GkCountsTable } from './GkCounts'
+import { LinkedText } from '../shell/LinkedText'
 
 // Einstellungen → GateKeeper (Kennung gatekeeper, 2.2, docs/gatekeeper-konzept.md): drei Seiten – Übersicht, Eigene Regeln,
 // Statistik. Ein/Aus und die Auswahl der Apps gibt es nur in der Android-App; sie bleiben auf dem Handy. Wie in den übrigen Einstellungen wird sofort gespeichert; Aktionen stehen im Menüband über dem Inhalt.
@@ -83,7 +84,7 @@ export function GateKeeperOverview() {
           : t('Filterlisten kann ein Admin in der Verwaltung unter GateKeeper eintragen. Bis dahin wendet GateKeeper nur deine eigenen Regeln an.')}</Text>
       </Section>
       <Section title={t('Auf dem Handy')} last>
-        <Text>{t('Die Verbindung zum Server stellt die Android-App von dmOffice her. Du kannst sie unter Allgemein → Apps installieren von deinem Server herunterladen. In der App kannst du GateKeeper aktivieren und die Apps auswählen, die gefiltert werden sollen. Die Auswahl wird ausschließlich auf dem Handy gespeichert.')}</Text>
+        <Text><LinkedText text={t('Die Verbindung zum Server stellt die Android-App von dmOffice her. Du kannst sie unter [Apps installieren] von deinem Server herunterladen. In der App kannst du GateKeeper aktivieren und die Apps auswählen, die gefiltert werden sollen. Die Auswahl wird ausschließlich auf dem Handy gespeichert.')} href="#/settings/install" /></Text>
       </Section>
       </SectionTabs>
     </>
@@ -168,7 +169,7 @@ export function GateKeeperRules() {
   return (
     <>
       <GkRibbon onReload={load}>
-        <RibbonButton icon={<Add20Regular />} label={t('Neue Regel')} onClick={() => setAdding(true)} />
+        <RibbonButton primary icon={<Add20Regular />} label={t('Neue Regel')} onClick={() => setAdding(true)} />
         <RibbonButton icon={<Prohibited20Regular />} label={t('gk|Sperren')} disabled={!picked.some(r => r.action !== 'block')} onClick={() => setAction(picked, 'block')} />
         <RibbonButton icon={<CheckmarkCircle20Regular />} label={t('Erlauben')} disabled={!picked.some(r => r.action !== 'allow')} onClick={() => setAction(picked, 'allow')} />
         <RibbonButton icon={<Delete20Regular />} label={t('Entfernen')} disabled={!picked.length} onClick={() => remove(picked)} />
@@ -186,13 +187,9 @@ export function GateKeeperRules() {
         </Text>}
       </Section>
       <Section title={t('Eigene Regeln')} last>
-        {rules.length === 0
-          ? <Text className={s.muted}>{t('Noch keine eigenen Regeln. „Neue Regel“ im Menüband legt eine an; in der Statistik wird aus einer gesperrten Adresse mit „Erlauben“ eine Regel.')}</Text>
-          : <>
-            <SearchBox placeholder={t('Regeln suchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ maxWidth: 360 }} />
-            <ExplorerTable id="gatekeeper.rules" cols={cols} rows={shown} rowKey={r => r.domain} initialSort={{ col: 'domain', desc: false }} />
-            {shown.length === 0 && <Text className={s.muted}>{t('Keine passenden Regeln.')}</Text>}
-          </>}
+        <SearchBox placeholder={t('Regeln suchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ maxWidth: 360 }} />
+        <ExplorerTable id="gatekeeper.rules" cols={cols} rows={shown} rowKey={r => r.domain} initialSort={{ col: 'domain', desc: false }}
+          empty={rules.length ? t('Keine passenden Regeln.') : t('Noch keine eigenen Regeln. „Neue Regel“ im Menüband legt eine an; in der Statistik wird aus einer gesperrten Adresse mit „Erlauben“ eine Regel.')} />
       </Section>
       {adding && <RuleDialog initial={{ domain: '', action: 'block' }} onClose={saved => { setAdding(false); if (saved) load() }} />}
     </>
@@ -257,13 +254,9 @@ export function GateKeeperStats() {
       </GkRibbon>
       <Hint>{t('Datenschutz: GateKeeper speichert auf dem Server nur Zähler und die gesperrten Adressen, keine Inhalte. Welche Apps über GateKeeper laufen, speichert nur das Handy.')}</Hint>
       <Section title={t('Gesperrte Adressen')} hint={t('„Erlauben“ im Menüband legt für die gewählten Adressen eine eigene Regel an.')}>
-        {stats.hits.length === 0
-          ? <Text className={s.muted}>{t('Noch keine gesperrten Adressen.')}</Text>
-          : <>
-            <SearchBox placeholder={t('Adressen suchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ maxWidth: 360 }} />
-            <ExplorerTable id="gatekeeper.hits" cols={cols} rows={shown} rowKey={h => h.domain} initialSort={{ col: 'last', desc: true }} />
-            {shown.length === 0 && <Text className={s.muted}>{t('Keine passenden Adressen.')}</Text>}
-          </>}
+        <SearchBox placeholder={t('Adressen suchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ maxWidth: 360 }} />
+        <ExplorerTable id="gatekeeper.hits" cols={cols} rows={shown} rowKey={h => h.domain} initialSort={{ col: 'last', desc: true }}
+          empty={stats.hits.length ? t('Keine passenden Adressen.') : t('Noch keine gesperrten Adressen.')} />
       </Section>
       <Section title={t('Verlauf')} last>
         <div className={s.bar}>
@@ -278,7 +271,7 @@ export function GateKeeperStats() {
             c: fmtNum(stats.totals.connections), d: fmtNum(stats.totals.dns), b: fmtNum(stats.totals.blocked) })}
             {' · '}{t('Datenverkehr {a}, eingespart etwa {b}', { a: fmtSize(stats.totals.traffic ?? 0), b: fmtSize(stats.totals.saved ?? 0) })}</Text>
         </div>
-        {stats.days.length > 0 && <ExplorerTable id="gatekeeper.days" cols={dayCols} rows={stats.days} rowKey={d => d.day} initialSort={{ col: 'day', desc: true }} />}
+        <ExplorerTable id="gatekeeper.days" empty={t('Keine Einträge.')} cols={dayCols} rows={stats.days} rowKey={d => d.day} initialSort={{ col: 'day', desc: true }} />
       </Section>
     </>
   )

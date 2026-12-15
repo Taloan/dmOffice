@@ -142,7 +142,6 @@ public static partial class ChatApi
             var me = http.Space();
             var r = RefAt(http, chat, id, i);
             if (r.EffectiveMode == ChatRef.Show && r.Owner != me.User.Id) throw new UnauthorizedAccessException("Nur gezeigt – speichern ist nicht erlaubt.");
-            if (FileStore.FilesOff(me.Db)) throw new InvalidOperationException("Die Dateiablage ist für dich abgeschaltet.");
             var (owner, _, full) = OpenFolder(http, chat, spaces, id, i, body.Path);
             var f = FileStore.Get(owner.Db, full);
             if (f == null || f.IsDir) throw new KeyNotFoundException("Nicht mehr verfügbar.");

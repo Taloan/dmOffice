@@ -2,6 +2,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown20Regular, ChevronRight20Regular, Key20Regular } from '@fluentui/react-icons'
 import { api, featureOn, fmtSize } from '../api'
+import { fmtStamp, fmtDayTime, fmtIsoDay } from '../shell/hooks'
 import { isSftp } from '../files/SftpFields' // [feature:sftptrust]
 import { ensureSftpTrust } from '../files/SftpTrust' // [feature:sftptrust]
 import { FormerTargets } from './FormerTargets'
@@ -10,7 +11,7 @@ import { useApp } from '../App'
 import { lang, locale, t, tError } from '../i18n'
 import { copyText, saveText } from '../shell/browser'
 import { AdminCol, AdminTable } from './AdminTable'
-import { AdminHeading } from './AdminHeading'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { Target, TargetFields, TargetValues, valuesOf } from './TargetFields'
 import { useShows, useAdminPart } from './AdminPage' // [feature:adminclean]
 import { TargetForm } from './TargetForm' // [feature:adminclean]
@@ -20,6 +21,7 @@ import { ArrowSync20Regular, Play20Regular } from '@fluentui/react-icons' // [fe
 import { useRef } from 'react'
 import { useAdminSave } from './draft'
 import { askConfirm } from '../shell/context'
+import { ADMIN_FORM_WIDTH } from './AdminPage'
 type CorePatch = Partial<{ enabled: boolean; at: string; keepCount: number; everyHours: number; scheduleKind: 'every' | 'cron'; everyCount: number; everyUnit: Unit; weekday: number; cron: string }>
 type FilesPatch = Partial<{ enabled: boolean; own: boolean; days: number; forever: boolean }>
 // [/feature:savemode]
@@ -37,7 +39,7 @@ interface StorageState {
 }
 interface Stand { name: string; created: string; bytes: number; files: boolean | null }
 
-const when = (v: string) => new Date(v).toLocaleString(locale)
+const when = (v: string) => fmtStamp(v)
 /** Zeitplan aus den Einstellungen - ohne neuen Zeitplan aus dem festen Abstand abgeleitet */
 const scheduleOf = (c: CoreState): Schedule => c.scheduleKind
   ? { kind: c.scheduleKind, count: c.everyCount ?? 1, unit: c.everyUnit ?? 'd', weekday: c.weekday ?? 1, cron: c.cron ?? '0 3 * * *' }
@@ -186,7 +188,7 @@ export function BackupStrategy() {
   }
   const profileFile = () => [
     t('dmOffice – Wiederherstellungsschlüssel ({host})', { host: location.host }),
-    t('Erstellt {time}', { time: new Date().toLocaleString(locale) }),
+    t('Erstellt {time}', { time: fmtDayTime(new Date()) }),
     t('Nur zusammen mit dem Hauptschlüssel (DMOFFICE_MASTER_KEY) nutzbar. Beim Wiederherstellen auf einem neuen Server unter „Aus dem Core-Backup wiederherstellen“ einlesen.'),
     '', profile ?? '', ''].join('\n')
 
@@ -205,7 +207,7 @@ export function BackupStrategy() {
   )
   const row = (from: React.ReactNode, to: string, off?: boolean) => (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 20px minmax(0,1fr)', gap: 8, alignItems: 'center' }}>
-      <Text size={200} style={off ? muted : undefined}>{from}</Text><Text size={200} style={muted}>{off ? '–' : '→'}</Text><Text size={200} style={off ? muted : undefined}>{to}</Text>
+      <Text style={off ? muted : undefined}>{from}</Text><Text style={muted}>{off ? '–' : '→'}</Text><Text style={off ? muted : undefined}>{to}</Text>
     </div>
   )
   const coreWhere = core.own ? placeOf(core) : storagePlace
@@ -220,14 +222,14 @@ export function BackupStrategy() {
   )
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: tabbed ? undefined : 720 }}>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: tabbed ? undefined : ADMIN_FORM_WIDTH }}>
       {shows('overview') && <FormerTargets purposes={['backup', 'files']} />}
       {shows('overview') && <>
-      {!tabbed && <AdminHeading first>{t('Übersicht')}</AdminHeading>}
+      <AdminHeading first>{t('Backup-Status')}</AdminHeading>
       {core.enabled && core.status.lastError && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Core-Backup gescheitert: {error}', { error: core.status.lastError })}</MessageBarBody></MessageBar>}
       {files.enabled && files.status.lastError && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Files-Backup gescheitert: {error}', { error: tError(files.status.lastError) })}</MessageBarBody></MessageBar>}
-      {core.status.otherServer && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Am Ziel des Core-Backups speichert noch ein anderer dmOffice-Server (zuletzt {when}). Solange löscht dieser Server dort keine alten Stände, die eingestellte Zahl gilt also nicht.', { when: new Date(core.status.otherServer).toLocaleString(locale) })}{!tabbed && <div style={{ marginTop: 6 }}><Button size="small" onClick={forgetOther}>{t('Das war dieser Server vor einem Umzug')}</Button></div>}</MessageBarBody></MessageBar>}
-      {core.holdDeletes && core.status.lastRun && <Text size={200}>{t('Das Löschen am Ziel ist pausiert, bis das Core-Backup wieder durchläuft.')}</Text>}
+      {core.status.otherServer && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Am Ziel des Core-Backups speichert noch ein anderer dmOffice-Server (zuletzt {when}). Solange löscht dieser Server dort keine alten Stände, die eingestellte Zahl gilt also nicht.', { when: fmtStamp(core.status.otherServer) })}{!tabbed && <div style={{ marginTop: 6 }}><Button size="small" onClick={forgetOther}>{t('Das war dieser Server vor einem Umzug')}</Button></div>}</MessageBarBody></MessageBar>}
+      {core.holdDeletes && core.status.lastRun && <Text>{t('Das Löschen am Ziel ist pausiert, bis das Core-Backup wieder durchläuft.')}</Text>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
         {tile(t('Core-Backup'), coreState, coreBad, [
           core.status.lastRun ? t('Zuletzt: {when}', { when: when(core.status.lastRun) }) : null,
@@ -235,13 +237,13 @@ export function BackupStrategy() {
         {tile(t('Files-Backup'), filesState, filesBad, [
           files.enabled && files.status.lastRun ? t('Zuletzt: {when}', { when: when(files.status.lastRun) }) : null,
           files.enabled && files.status.count > 0 ? t('{size} am Ziel', { size: fmtSize(files.status.bytes) }) : null])}
-        {tile(t('Vollständig zurück bis'), oldest ? new Date(oldest).toLocaleDateString(locale) : '–', false, [oldest ? t('Älteste Version mit allen Dateien') : null])}
+        {tile(t('Vollständig zurück bis'), oldest ? fmtIsoDay(oldest) : '–', false, [oldest ? t('Älteste Version mit allen Dateien') : null])}
       </div>
       {files.status.running && files.status.total > 0 && <>
-        <Text size={200}>{t('Files-Backup: {done} von {total} geprüft · {n} übertragen', { done: files.status.done.toLocaleString(locale), total: files.status.total.toLocaleString(locale), n: files.status.uploaded.toLocaleString(locale) })}</Text>
+        <Text>{t('Files-Backup: {done} von {total} geprüft · {n} übertragen', { done: files.status.done.toLocaleString(locale), total: files.status.total.toLocaleString(locale), n: files.status.uploaded.toLocaleString(locale) })}</Text>
         <ProgressBar value={Math.min(1, files.status.done / files.status.total)} thickness="medium" />
       </>}
-      {files.restore?.running && <Text size={200}>{t('Holt Dateien aus dem Files-Backup: {restored} von {missing}', { restored: files.restore.restored, missing: files.restore.missing })}</Text>}
+      {files.restore?.running && <Text>{t('Holt Dateien aus dem Files-Backup: {restored} von {missing}', { restored: files.restore.restored, missing: files.restore.missing })}</Text>}
       {files.restore && !files.restore.running && files.restore.notThere + files.restore.failed > 0 && <MessageBar intent="warning"><MessageBarBody>{t('Nach der Wiederherstellung fehlen {n} Dateien auch im Files-Backup.', { n: files.restore.notThere + files.restore.failed })}</MessageBarBody></MessageBar>}
       {files.restore?.error && <MessageBar intent="warning"><MessageBarBody>{files.restore.error}</MessageBarBody></MessageBar>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -250,9 +252,9 @@ export function BackupStrategy() {
         {row(t('Hauptschlüssel'), t('Beim Administrator'), true)}
         {row(t('Externe Ordner'), t('Nicht enthalten'), true)}
       </div>
-      <MessageBar intent="warning" layout="multiline" style={{ maxWidth: 720 }}><MessageBarBody>{t('Ohne den DMOFFICE_MASTER_KEY aus der Container-Vorlage lässt sich kein Backup öffnen.')}</MessageBarBody></MessageBar>
+      <MessageBar intent="warning" layout="multiline" style={{ maxWidth: ADMIN_FORM_WIDTH }}><MessageBarBody>{t('Ohne den DMOFFICE_MASTER_KEY aus der Container-Vorlage lässt sich kein Backup öffnen.')}</MessageBarBody></MessageBar>
       {/* [feature:adminclean] */}
-      {tabbed && core.status.otherServer && <RibbonActions><RibbonButton icon={<ArrowSync20Regular />} label={t('Das war dieser Server vor einem Umzug')} onClick={forgetOther} /></RibbonActions>}
+      {tabbed && core.status.otherServer && <RibbonActions><RibbonButton primary icon={<ArrowSync20Regular />} label={t('Das war dieser Server vor einem Umzug')} onClick={forgetOther} /></RibbonActions>}
       {/* [/feature:adminclean] */}
       </>}
       {shows('core') && <>
@@ -290,16 +292,16 @@ export function BackupStrategy() {
           onClick={() => api.post('/api/admin/storage/backup/run').then(() => { notify(t('Backup gestartet')); setSt(o => (o ? { ...o, backup: { ...o.backup, status: { ...o.backup.status, running: true } } } : o)) }).catch(fail)}>
           {core.status.running ? t('Sichert …') : t('Jetzt sichern')}</Button>}
         {/* [feature:adminclean] */}
-        {tabbed && <RibbonActions><RibbonButton icon={<Play20Regular />} disabled={!!core.blocked || core.status.running} label={core.status.running ? t('Sichert …') : t('Jetzt sichern')}
+        {tabbed && <RibbonActions><RibbonButton primary icon={<Play20Regular />} disabled={!!core.blocked || core.status.running} label={core.status.running ? t('Sichert …') : t('Jetzt sichern')}
           onClick={() => api.post('/api/admin/storage/backup/run').then(() => { notify(t('Backup gestartet')); setSt(o => (o ? { ...o, backup: { ...o.backup, status: { ...o.backup.status, running: true } } } : o)) }).catch(fail)} /></RibbonActions>}
         {/* [/feature:adminclean] */}
       </div>
-      {stands && stands.length > 0 && <>
+      {stands && <>
         <Text weight="semibold" size={300} style={{ marginTop: 6 }}>{t('Versionen')}</Text>
-        <AdminTable id="backup-stands" cols={cols} rows={stands} rowKey={r => r.name} initialSort={{ col: 'created', desc: true }} />
+        <AdminTable id="backup-stands" empty={t('Keine Einträge.')} cols={cols} rows={stands} rowKey={r => r.name} initialSort={{ col: 'created', desc: true }} />
       </>}
       {core.configured && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+        <>
           {tabbed ? <AdminHeading>{t('Wiederherstellung')}</AdminHeading> : <Button appearance="transparent" icon={restoreOpen ? <ChevronDown20Regular /> : <ChevronRight20Regular />} style={{ alignSelf: 'flex-start', padding: 0, minWidth: 0, fontWeight: tokens.fontWeightSemibold, fontSize: tokens.fontSizeBase500, lineHeight: tokens.lineHeightBase500 }} onClick={() => setRestoreOpen(x => !x)}>{t('Wiederherstellung')}</Button>}
           {(restoreOpen || tabbed) && <>
             <Text size={200}>{t('Nur auf ein leeres dmOffice, mit dem Hauptschlüssel. Einzelne Dateien holt das Werkzeug restore-tool.')} <Link href={docUrl()} target="_blank" rel="noreferrer">{t('Anleitung')}</Link></Text>
@@ -311,7 +313,7 @@ export function BackupStrategy() {
             {tabbed && <RibbonActions><RibbonButton icon={<Key20Regular />} label={t('Wiederherstellungsschlüssel erstellen')} onClick={makeProfile} /></RibbonActions>}
             {/* [/feature:adminclean] */}
           </>}
-        </div>
+        </>
       )}
       </>}
       {shows('files') && <>
@@ -362,6 +364,6 @@ export function BackupStrategy() {
           </DialogSurface>
         </Dialog>
       )}
-    </div>
+    </AdminCards>
   )
 }

@@ -7,6 +7,7 @@ import { t } from '../i18n'
 import { moneyText } from './money'
 import { askConfirm } from '../shell/context'
 import { areaQ, Doc, Entry, fullName } from './model'
+import { fmtIsoDay, fmtStamp } from '../shell/hooks'
 
 /** Angaben eines Dokuments zu einem Zeitpunkt (Server: DmsHistory.Meta) */
 interface Meta { title: string; docDate: string | null; correspondent: string | null; doctype: string | null; tags: string[]; amount: number | null }
@@ -23,7 +24,7 @@ const useStyles = makeStyles({
 /** Was sich zwischen zwei Ständen geändert hat: je Angabe alter und neuer Wert, lesbar */
 function diff(a: Meta, b: Meta, entries: Entry[]): { label: string; from: string; to: string }[] {
   const name = (id: string | null) => (id ? fullName(entries, id) || t('(gelöscht)') : '–')
-  const day = (d: string | null) => (d ? new Date(d + 'T00:00').toLocaleDateString() : '–')
+  const day = (d: string | null) => (fmtIsoDay(d) || '–')
   const tags = (l: string[]) => (l.length ? l.map(id => name(id)).join(', ') : '–')
   const out: { label: string; from: string; to: string }[] = []
   if (a.title !== b.title) out.push({ label: t('Titel'), from: a.title || '–', to: b.title || '–' })
@@ -68,7 +69,7 @@ export function DmsVersions({ doc, entries, tresor, onRestored }: { doc: Doc; en
                   {list.map(v => (
                     <div key={v.id} className={s.item}>
                       <div className={s.head}>
-                        <Text weight="semibold">{new Date(v.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</Text>
+                        <Text weight="semibold">{fmtStamp(v.at)}</Text>
                         <Button size="small" icon={<ArrowUndo20Regular />} onClick={() => restore(v)}>{t('Wiederherstellen')}</Button>
                       </div>
                       {diff(v.before, v.after, entries).map(d => (

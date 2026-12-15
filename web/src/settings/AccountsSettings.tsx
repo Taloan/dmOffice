@@ -1,17 +1,20 @@
 import {
-  Button, Card, CardHeader, Dropdown, Field, Input, Option, SpinButton, Switch, Text, makeStyles, tokens, Spinner, MessageBar, MessageBarBody,
+  Button, Card, CardHeader, Dropdown, Field, Input, Option, SpinButton, Switch, Text, makeStyles, tokens, Spinner, MessageBar, MessageBarBody, mergeClasses,
   Avatar, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, MenuItem, MenuDivider
 } from '@fluentui/react-components'
 import { Add20Regular, Copy20Regular, Delete20Regular, Edit20Regular, PlugConnected20Regular, Star20Filled, Star20Regular } from '@fluentui/react-icons'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, defaultAccount, featureOn, type Folder } from '../api'
 import { useApp } from '../App'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
 import { locale, t, tError } from '../i18n'
 import { RichEditor, RichEditorHandle } from '../shell/RichEditor'
 import { copyText } from '../shell/browser'
+import { fmtStamp } from '../shell/hooks'
 import { MailAccountActive, MailAccountActiveHint, type OffNote } from './MailAccountActive' // [feature:mailaccountoff]
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
+import { TableFrame } from '../shell/Table'
+import { Box } from '../admin/AdminHeading'
 
 const useStyles = makeStyles({
   grid: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px 16px', '@media (max-width: 767px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
@@ -102,6 +105,7 @@ function CleanupDrop({ days, onChange }: { days: number; onChange: (d: number) =
   )
 }
 
+
 const blank: AccountForm = {
   name: '', email: '', displayName: '', imapHost: '', imapPort: 993, imapSecurity: 'Ssl', imapUser: '', smtpHost: '', smtpPort: 465,
   smtpSecurity: 'Ssl', smtpUser: '', signature: '', language: 'de', acceptAnyCertificate: false, saveSentCopy: true, syncMonths: 12, maxCachedMb: 50, trashDays: 30, junkDays: 30, focusedInbox: true,
@@ -169,13 +173,22 @@ export function AccountsSettings() {
   const ctxall = featureOn('ctxall')
   const offOn = featureOn('mailaccountoff') // [feature:mailaccountoff]
 
+  const rank = (a: AccountForm) => {
+    if (choose && a === standard) return 0
+    if (offOn && a.disabled) return 2 // [feature:mailaccountoff]
+    return 1
+  }
+  const sortedAccounts = accounts && [...accounts].sort((a, b) => rank(a) - rank(b)
+    || (a.name || a.email).localeCompare(b.name || b.email, locale, { sensitivity: 'base' })
+    || a.email.localeCompare(b.email, locale, { sensitivity: 'base' }))
+
   if (edit) return <AccountEditor initial={edit} microsoft={!!msDomains} onDone={() => { setEdit(null); changed() }} />
   if (wizard) return <AccountWizard onManual={f => { setWizard(false); setEdit(f) }} onDone={() => { setWizard(false); changed() }} />
   return (
     <>
       <div className={s.cards}>
-        {accounts?.map(a => (
-          <Card key={a.id} size="small" onContextMenu={ctxall ? e => menu.open(e, a) : undefined}>
+        {sortedAccounts?.map(a => (
+          <Card key={a.id} size="small" className="dm-card dm-card-own" onContextMenu={ctxall ? e => menu.open(e, a) : undefined}>
             <CardHeader image={<Avatar name={a.name} color="colorful" />}
               // [feature:mailaccountoff]
               header={<Text weight="semibold" style={a.disabled ? { color: tokens.colorNeutralForeground3 } : undefined}>{a.name}{a.disabled ? ' · ' + t('deaktiviert') : ''}</Text>}
@@ -303,13 +316,21 @@ interface GraphState {
  * Kalender, Kontakte und Aufgaben eines Microsoft-Kontos abgleichen (Microsoft Graph, in beide Richtungen).
  * Eigene Anmeldung mit eigenem Token - die Mail-Anmeldung bleibt davon unberuehrt.
  */
-function GraphConnect({ accountId }: { accountId: string }) {
+function GraphConnect({ accountId, frame }: { accountId: string; frame: (title: string, body: ReactNode) => ReactNode }) {
   const { fail, notify } = useApp()
   const [state, setState] = useState<GraphState | null>(null)
   const [signIn, setSignIn] = useState(false)
   const url = `/api/settings/accounts/${accountId}/graph`
   const load = () => api.get(url).then(setState).catch(fail)
   useEffect(() => { load() }, [accountId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Sammlungen angelegt, abgeglichen oder entfernt: Kalender, Kontakte und Aufgaben (bleiben geladen) holen ihre Listen neu
+  const seen = useRef<string | null>(null)
+  useEffect(() => {
+    if (!state) return
+    const now = state.links.map(l => `${l.collection}:${l.lastSync ?? ''}`).join('|')
+    if (seen.current !== null && seen.current !== now) window.dispatchEvent(new Event('dmoffice:pim-collections'))
+    seen.current = now
+  }, [state])
   // Stand nachladen: alle 3 s, solange ein Abgleich angestossen ist, ein Bereich noch eingerichtet wird oder etwas wartet;
   // sonst alle 15 s
   const busyUntil = useRef(0)
@@ -340,9 +361,9 @@ function GraphConnect({ accountId }: { accountId: string }) {
 
   if (!state) return null
   const kindLabel = (k: GraphLinkState['kind']) => k === 'calendar' ? t('Kalender') : k === 'contacts' ? t('Kontakte') : t('Aufgaben')
-  return (
+  // Eigener Abschnitt des Kontoeditors (frame), erst wenn der Stand geladen ist - kein leerer Kasten
+  return frame(t('Kalender, Kontakte und Aufgaben'), (
     <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <Text weight="semibold" style={{ marginTop: 8 }}>{t('Kalender, Kontakte und Aufgaben')}</Text>
       {!state.connected ? <>
         <Text>{t('Termine, Kontakte und To-Do-Listen dieses Microsoft-Kontos in dmOffice abgleichen – Änderungen gehen in beide Richtungen. Mail-Kategorien gehen danach ebenfalls über diese Verbindung.')}</Text>
         <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Microsoft fragt bei der Anmeldung nach Lese- und Schreibzugriff auf Kalender, Kontakte, Aufgaben und Mails – auf die Mails nur, um Kategorien zu setzen und zu lesen.')}</Text>
@@ -356,6 +377,7 @@ function GraphConnect({ accountId }: { accountId: string }) {
           <Switch label={t('Aufgaben')} checked={state.tasks} onChange={(_, d) => toggle('tasks', d.checked)} />
         </div>
         {/* Stand als Tabelle: je Sammlung eine Zeile, Fehler rot, Konflikte darunter */}
+        <TableFrame>
         <Table size="small">
           <TableHeader><TableRow>
             <TableHeaderCell style={{ width: 120 }}>{t('Bereich')}</TableHeaderCell>
@@ -368,7 +390,7 @@ function GraphConnect({ accountId }: { accountId: string }) {
               <TableCell>{t('Mail-Kategorien')}</TableCell>
               <TableCell>{state.mail.lastError
                 ? <span style={{ color: tokens.colorPaletteRedForeground1 }}>{tError(state.mail.lastError)}</span>
-                : state.mail.lastSync ? t('zuletzt abgeglichen: {when}', { when: new Date(state.mail.lastSync).toLocaleString(locale) }) : t('noch nicht abgeglichen')}</TableCell>
+                : state.mail.lastSync ? t('zuletzt abgeglichen: {when}', { when: fmtStamp(state.mail.lastSync) }) : t('noch nicht abgeglichen')}</TableCell>
             </TableRow>
             {/* Eingeschaltet, aber noch keine Sammlung: der erste Abgleich laeuft noch (oder Microsoft liefert dafuer nichts) */}
             {(['calendar', 'contacts', 'tasks'] as const).filter(k => state[k === 'calendar' ? 'calendars' : k] && !state.links.some(l => l.kind === k)).map(k =>
@@ -380,7 +402,7 @@ function GraphConnect({ accountId }: { accountId: string }) {
                 <TableCell>
                   {l.lastError
                     ? <span style={{ color: tokens.colorPaletteRedForeground1 }}>{tError(l.lastError)}</span>
-                    : l.lastSync ? t('zuletzt abgeglichen: {when}', { when: new Date(l.lastSync).toLocaleString(locale) }) : t('noch nicht abgeglichen')}
+                    : l.lastSync ? t('zuletzt abgeglichen: {when}', { when: fmtStamp(l.lastSync) }) : t('noch nicht abgeglichen')}
                   {l.pending > 0 && <> · {t('{n} Änderungen warten', { n: l.pending })}</>}
                   {l.conflicts.slice(0, 3).map((c, i) => <div key={i} style={{ color: tokens.colorNeutralForeground3 }}>{tError(c)}</div>)}
                 </TableCell>
@@ -388,6 +410,7 @@ function GraphConnect({ accountId }: { accountId: string }) {
             ))}
           </TableBody>
         </Table>
+        </TableFrame>
         <div style={{ display: 'flex', gap: 8 }}>
           <Button size="small" onClick={sync}>{t('Jetzt abgleichen')}</Button>
           {signIn
@@ -397,7 +420,7 @@ function GraphConnect({ accountId }: { accountId: string }) {
         </div>
       </>}
     </div>
-  )
+  ))
 }
 
 /** Wie der gefundene Anbieter anmeldet - liefert /accounts/discover mit. */
@@ -472,8 +495,7 @@ function AccountWizard({ onManual, onDone }: { onManual: (f: AccountForm) => voi
   )
 
   if (!found) return (
-    <>
-      <Text size={400} weight="semibold">{t('Konto hinzufügen')}</Text>
+    <Box title={t('Konto hinzufügen')}>
       <Text>{t('Server, Ports und die Art der Anmeldung ermittelt dmOffice anhand der E-Mail-Adresse.')}</Text>
       <form className={s.grid} onSubmit={e => { e.preventDefault(); if (validEmail && !busy) next() }}>
         <Field label={t('E-Mail-Adresse')} className={s.full}>
@@ -486,13 +508,12 @@ function AccountWizard({ onManual, onDone }: { onManual: (f: AccountForm) => voi
           <Button disabled={busy} onClick={onDone}>{t('Abbrechen')}</Button>
         </div>
       </form>
-    </>
+    </Box>
   )
 
   const d = found.settings
   return (
-    <>
-      <Text size={400} weight="semibold">{t('Konto hinzufügen')}</Text>
+    <Box title={t('Konto hinzufügen')}>
       <Text weight="semibold">{email.trim()}</Text>
       <MessageBar intent="info">
         <MessageBarBody>
@@ -535,7 +556,7 @@ function AccountWizard({ onManual, onDone }: { onManual: (f: AccountForm) => voi
           <Button disabled={busy} onClick={onDone}>{t('Abbrechen')}</Button>
         </div>
       </form>
-    </>
+    </Box>
   )
 }
 
@@ -578,24 +599,39 @@ function AccountEditor({ initial, microsoft, onDone }: { initial: AccountForm; m
   }
 
   const secDrop = (value: string, onChange: (v: string) => void) => (
-    <Dropdown disabled={managed} value={security.find(x => x[0] === value)?.[1]} selectedOptions={[value]} onOptionSelect={(_, d) => onChange(d.optionValue!)}>
+    <Dropdown style={{ minWidth: 0, width: '100%' }} disabled={managed} value={security.find(x => x[0] === value)?.[1]} selectedOptions={[value]} onOptionSelect={(_, d) => onChange(d.optionValue!)}>
       {security.map(([k, l]) => <Option key={k} value={k}>{l}</Option>)}
     </Dropdown>
   )
 
+  // [feature:boxdepth]
+  const boxed = featureOn('boxdepth')
+  // [feature:boxdepth:else]
+  // const boxed = false
+  // [/feature:boxdepth]
+  // Ein Abschnitt des Formulars: als Kasten mit Kopfstreifen, ohne die Kennung boxdepth als Zwischenüberschrift
+  const part = (title: string | null, children: ReactNode) => boxed
+    ? <div className={mergeClasses('dm-card dm-card-section', s.full)}>
+      <Text weight="semibold" className="dm-card-title">{title ?? (a.id ? t('Konto bearbeiten') : t('Konto hinzufügen'))}</Text>
+      <div className={s.grid}>{children}</div>
+    </div>
+    : <>{title && <Text className={s.section}>{title}</Text>}{children}</>
+
   return (
     <>
-      <Text size={400} weight="semibold">{a.id ? t('Konto bearbeiten') : t('Konto hinzufügen')}</Text>
+      {!boxed && <Text size={400} weight="semibold">{a.id ? t('Konto bearbeiten') : t('Konto hinzufügen')}</Text>}
       <form className={s.grid} onSubmit={e => { e.preventDefault(); save() }}>
+        {part(null, <>
         <Field label={t('E-Mail-Adresse')}><Input type="email" disabled={managed} value={a.email} onChange={(_, d) => onEmail(d.value)} autoFocus /></Field>
         <Field label={t('Absendername')}><Input value={a.displayName} onChange={(_, d) => set({ displayName: d.value })} /></Field>
         <Field label={t('Kontoname (in der Ordnerliste)')} className={s.full}><Input value={a.name} placeholder={a.email} onChange={(_, d) => set({ name: d.value })} /></Field>
+        </>)}
 
-        <Text className={s.section}>{t('Posteingang (IMAP)')}</Text>
+        {part(t('Posteingang (IMAP)'), <>
         <Field label={t('Server')}><Input disabled={managed} value={a.imapHost} onChange={(_, d) => set({ imapHost: d.value })} /></Field>
         <div style={{ display: 'flex', gap: 8 }}>
-          <Field label={t('Port')} style={{ width: 100 }}><Input type="number" disabled={managed} value={String(a.imapPort)} onChange={(_, d) => set({ imapPort: Number(d.value) })} /></Field>
-          <Field label={t('Verschlüsselung')} style={{ flex: 1 }}>{secDrop(a.imapSecurity, v => set({ imapSecurity: v, imapPort: v === 'Ssl' ? 993 : 143 }))}</Field>
+          <Field label={t('Port')} style={{ width: 100 }}><Input type="number" style={{ width: '100%', minWidth: 0 }} input={{ style: { width: '100%', minWidth: 0 } }} disabled={managed} value={String(a.imapPort)} onChange={(_, d) => set({ imapPort: Number(d.value) })} /></Field>
+          <Field label={t('Verschlüsselung')} style={{ flex: 1, minWidth: 0 }}>{secDrop(a.imapSecurity, v => set({ imapSecurity: v, imapPort: v === 'Ssl' ? 993 : 143 }))}</Field>
         </div>
         <Field label={t('login|Benutzer')}><Input disabled={managed} value={a.imapUser} onChange={(_, d) => set({ imapUser: d.value })} /></Field>
         {(microsoft || isMs) && !managed && (
@@ -620,18 +656,21 @@ function AccountEditor({ initial, microsoft, onDone }: { initial: AccountForm; m
             <Input type="password" value={a.imapPassword} onChange={(_, d) => set({ imapPassword: d.value })} autoComplete="new-password" />
           </Field>
         )}
-        {isMs && microsoft && a.id && initial.hasOAuth && <GraphConnect accountId={a.id} />}
+        </>)}
 
-        <Text className={s.section}>{t('Postausgang (SMTP)')}</Text>
+        {part(t('Postausgang (SMTP)'), <>
         <Field label={t('Server')}><Input disabled={managed} value={a.smtpHost} onChange={(_, d) => set({ smtpHost: d.value })} /></Field>
         <div style={{ display: 'flex', gap: 8 }}>
-          <Field label={t('Port')} style={{ width: 100 }}><Input type="number" disabled={managed} value={String(a.smtpPort)} onChange={(_, d) => set({ smtpPort: Number(d.value) })} /></Field>
-          <Field label={t('Verschlüsselung')} style={{ flex: 1 }}>{secDrop(a.smtpSecurity, v => set({ smtpSecurity: v, smtpPort: v === 'Ssl' ? 465 : 587 }))}</Field>
+          <Field label={t('Port')} style={{ width: 100 }}><Input type="number" style={{ width: '100%', minWidth: 0 }} input={{ style: { width: '100%', minWidth: 0 } }} disabled={managed} value={String(a.smtpPort)} onChange={(_, d) => set({ smtpPort: Number(d.value) })} /></Field>
+          <Field label={t('Verschlüsselung')} style={{ flex: 1, minWidth: 0 }}>{secDrop(a.smtpSecurity, v => set({ smtpSecurity: v, smtpPort: v === 'Ssl' ? 465 : 587 }))}</Field>
         </div>
         <Field label={t('login|Benutzer')} hint={t('leer: wie IMAP')}><Input disabled={managed} value={a.smtpUser} onChange={(_, d) => set({ smtpUser: d.value })} /></Field>
         {!isMs && !managed && <Field label={t('Passwort')} hint={t('leer: wie IMAP')}><Input type="password" value={a.smtpPassword} onChange={(_, d) => set({ smtpPassword: d.value })} autoComplete="new-password" /></Field>}
+        </>)}
 
-        <Text className={s.section}>{t('Synchronisieren')}</Text>
+        {isMs && microsoft && a.id && initial.hasOAuth && <GraphConnect accountId={a.id} frame={part} />}
+
+        {part(t('Synchronisieren'), <>
         {/* Feste Zeilen: was je nach Speichermodus erscheint, hat eine eigene Zelle - so rutscht nichts nach */}
         <Field label={t('Zeitraum')} hint={t('was hier offline liegt und durchsucht wird')}>
           <Dropdown value={period(a.syncMonths)}
@@ -685,16 +724,16 @@ function AccountEditor({ initial, microsoft, onDone }: { initial: AccountForm; m
           checked={a.inUnified !== false} onChange={(_, d) => set({ inUnified: d.checked })} />}
         <Switch className={s.full} label={t('Selbstsignierte Zertifikate annehmen')} checked={a.acceptAnyCertificate} onChange={(_, d) => set({ acceptAnyCertificate: d.checked })} />
 
-        {initial.id && <>
-          <Text className={s.section}>{t('Ordner')}</Text>
+        </>)}
+
+        {initial.id && part(t('Ordner'), <>
           <Text size={200} className={s.full} style={{ color: tokens.colorNeutralForeground3 }}>
             {t('Welcher Ordner beim Anbieter wofür verwendet wird, wenn die automatische Zuordnung nicht passt oder ein Ordner fehlt.')}</Text>
           <FolderMapEditor account={initial.id} map={a.folderMap ?? {}} onChange={m => set({ folderMap: m })} />
-        </>}
+        </>)}
 
 
-        <Text className={s.section}>{t('Signatur')}</Text>
-        <div className={`${s.full} ${s.sig}`}><RichEditor ref={sig} initial={a.signature} minimal /></div>
+        {part(t('Signatur'), <div className={mergeClasses(s.full, s.sig)}><RichEditor ref={sig} initial={a.signature} minimal /></div>)}
 
         {test && (
           <MessageBar intent={test.imap === 'ok' && test.smtp === 'ok' ? 'success' : 'error'} className={s.full}>

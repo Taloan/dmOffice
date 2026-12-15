@@ -87,6 +87,7 @@ public static partial class PukkiParse
 
     public static When Parse(string text, DateTime now)
     {
+        if (Pukki.EnglishOn) text = EnglishTimes(text); // [feature:pukkien]
         var today = DateOnly.FromDateTime(now);
         // Satzzeichen am Wortende (Fragezeichen, Ausrufezeichen) stören nur
         var s = " " + Regex.Replace(text.Trim(), @"[?!]+", " ") + " ";
@@ -266,6 +267,7 @@ public static partial class PukkiParse
         var title = Regex.Replace(s, @"\s+", " ").Trim().Trim(',', '-', ':', '–').Trim();
         title = Regex.Replace(title, @"^(?:am|um|an|zum|zur|für|fuer|ab|bis|von|vom)\s+", "", RegexOptions.IgnoreCase).Trim();
         title = Regex.Replace(title, @"\s+(?:am|um|an|ab|bis|von)$", "", RegexOptions.IgnoreCase).Trim().Trim(',', '-', ':').Trim();
+        if (Pukki.EnglishOn) title = EnglishTitle(title); // [feature:pukkien]
         return new When(date, start, end, title, until, repeat, repeatText);
     }
 

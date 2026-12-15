@@ -16,7 +16,14 @@ export const pluginViews = (): (PluginView & { plugin: string })[] => loaded.fla
 // [feature:adminclean]
 export const pluginSettingsPages = () => loaded.filter(p => p.module.settingsPages?.length).map(p => ({ plugin: p.info, pages: p.module.settingsPages! }))
 // [/feature:adminclean]
-export const pluginLabel = (p: PluginInfo) => p.label[lang] ?? p.label.de ?? p.key
+// [feature:modgroups]
+/** Kennung modgroups: Namen der Module (Business), die von plugin.json abweichen - je Modul genau ein Hauptwort. */
+const RENAMED: Record<string, string> = { crm: 'Sales', mailserver: 'Mailadmin' }
+export const moduleRename = (key: string) => featureOn('modgroups') ? RENAMED[key] : undefined
+export const pluginLabel = (p: PluginInfo) => moduleRename(p.key) ?? p.label[lang] ?? p.label.de ?? p.key
+// [feature:modgroups:else]
+// export const pluginLabel = (p: PluginInfo) => p.label[lang] ?? p.label.de ?? p.key
+// [/feature:modgroups]
 
 /** Einmal nach der Anmeldung: Liste holen, Web-Teile laden. Fehler eines Plugins bleiben bei ihm (Konsole), der Rest läuft. */
 export function loadPlugins(): Promise<void> {

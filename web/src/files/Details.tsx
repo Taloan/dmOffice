@@ -2,26 +2,29 @@
 import { rightLabel, rightOf } from '../calendar/ShareDialog'
 import { ChatShared } from '../chat/ChatShared'
 import { Button, Dialog, DialogBody, DialogContent, DialogSurface, DialogTitle, Divider, Field, Input, Spinner, Text, Textarea, Tooltip, makeStyles, tokens } from '@fluentui/react-components'
+import { fmtDayTime, fmtStamp, fmtIsoDay } from '../shell/hooks'
 import {
   ArrowDownload20Regular, Dismiss20Regular, Edit20Regular, FullScreenMaximize16Regular, History20Regular, Link20Regular, Open20Regular, People20Regular, Share20Regular, Star20Filled, Star20Regular,
 } from '@fluentui/react-icons'
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { api, featureOn, fmtSize, q } from '../api'
 import { DmsFileInfo } from '../dms/DmsFileInfo'
-import { locale, t } from '../i18n'
+import { t } from '../i18n'
 import { failedText } from './failedText'
 import { Item, KindIcon, ShownName, Thumb, hasThumb, plainName, kindLabel, kindOf, ownSource, parentOf } from './common'
 import { Link, copyText, linkStatus } from './Dialogs'
 import { extPlace, gallerySource, isExt } from './GalleryFolders'
 import { FilterAttr, Meta, dimsOf, fmtAperture, fmtDuration, fmtExposure, labelColor, labelName, MARK_LABELS } from './PhotoFilter'
 import { askConfirm } from '../shell/context'
+import { PhotoPendingInfo } from './PhotoPendingInfo' // [feature:photodbfirst]
 
 // Minikarte zum Aufnahmeort (dieselbe wie im Chat) - erst geladen, wenn ein Foto Ortsdaten hat
+const noVersions = () => false
 const LocationMap = lazy(() => import('../chat/LocationMap'))
 const PlacePickMap = lazy(() => import('./PlacePickMap'))
 
 /** Datum lesbar - ohne gueltiges Datum ein Strich statt "Invalid Date" */
-const when = (v?: string) => { const d = v ? new Date(v) : null; return d && !isNaN(d.getTime()) ? d.toLocaleString(locale) : '—' }
+const when = (v?: string) => { const d = v ? new Date(v) : null; return d && !isNaN(d.getTime()) ? fmtDayTime(d) : '—' }
 
 const useStyles = makeStyles({
   root: {
@@ -181,7 +184,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
         <div className={s.actions}>
           <Button size="small" icon={<Open20Regular />} onClick={() => onOpen(i)}>{t('Öffnen')}</Button>
           {!i.isDir && onDownload && <Button size="small" icon={<ArrowDownload20Regular />} onClick={() => onDownload([i])}>{t('Herunterladen')}</Button>}
-          {i.path && !info?.owner && <Button size="small" icon={<Share20Regular />} onClick={() => onShare(i)}>{t('Teilen')}</Button>}
+          {i.path && !info?.owner && (featureOn('sharing') || featureOn('publiclinks')) && <Button size="small" icon={<Share20Regular />} onClick={() => onShare(i)}>{t('Teilen')}</Button>}
           {i.path && !info?.owner && !isExt(i) && <Tooltip content={i.favorite ? t('Aus Favoriten entfernen') : t('Zu Favoriten')} relationship="label">
             <Button size="small" icon={i.favorite ? <Star20Filled color="#E8A33D" /> : <Star20Regular />}
               onClick={async () => { await onFavorite(i, !i.favorite); load() }} />
@@ -195,7 +198,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
           <span className={s.val}>{info ? fmtSize(info.size) : isExt(i) ? fmtSize(i.size) : <Spinner size="extra-tiny" />}
             {info && i.isDir && <span className={s.muted}> · {t('{f} Dateien, {d} Ordner', { f: info.files, d: info.folders })}</span>}</span>
           <span className={s.key}>{t('Geändert')}</span><span className={s.val}>{pick([['year'], ['month']], when(info?.item.modified ?? i.modified))}</span>
-          {i.created && <><span className={s.key}>{t('Erstellt')}</span><span className={s.val}>{new Date(i.created).toLocaleString(locale)}</span></>}
+          {i.created && <><span className={s.key}>{t('Erstellt')}</span><span className={s.val}>{fmtStamp(i.created)}</span></>}
           {info?.owner && <><span className={s.key}>{t('Besitzer')}</span><span className={s.val}>{info.owner} · {info.showOnly ? t('nur ansehen') : info.canWrite ? t('du darfst bearbeiten') : t('nur lesen')}</span></>}
           {i.path && !isExt(i) && <><span className={s.key}>{t('Ort')}</span>
             <span className={s.val}><a href="#" onClick={e => { e.preventDefault(); onOpenFolder(parentOf(i.path), i.path) }}>{'/' + parentOf(i.path)}</a></span></>}
@@ -208,6 +211,10 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
                 <button type="button" className={s.hash} onClick={async () => { if (await copyText(info.sha256!)) notify(t('Prüfsumme kopiert')) }}>{info.sha256}</button>
               </Tooltip>
               : <span className={s.muted}>{t('wird noch berechnet')}</span>}</>}
+          {/* [feature:photodbfirst] */}
+          {!i.isDir && kindOf(i) === 'image' && <PhotoPendingInfo path={i.path} keyClass={s.key} valClass={s.val} mutedClass={s.muted}
+            version={[meta?.rating, meta?.title, meta?.description, meta?.keywords, meta?.pick, meta?.label, version].join('|')} />}
+          {/* [/feature:photodbfirst] */}
         </div>
         {/* Titel und Beschreibung wie in Lightroom (dc:title, dc:description): gleich hier bearbeiten */}
         {!i.isDir && kindOf(i) === 'image' && <PhotoInfoEditor key={i.path + '|' + (meta?.title ?? '') + '|' + (meta?.description ?? '') + '|' + (meta?.rating ?? 0)}
@@ -219,7 +226,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
               {meta.keywords.split('\n').map((k, n) => <span key={k}>{n > 0 && ', '}{pick([['keyword', k]], k)}</span>)}</span></>}
             {meta.label && <><span className={s.key}>{t('Farbmarkierung')}</span><span className={s.val}>
               <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 5, marginRight: 6, background: labelColor(meta.label) }} />{pick([['label']], labelName(meta.label))}</span></>}
-            {meta.taken && <><span className={s.key}>{t('Aufgenommen')}</span><span className={s.val}>{pick([['year'], ['month']], new Date(meta.taken).toLocaleString(locale))}</span></>}
+            {meta.taken && <><span className={s.key}>{t('Aufgenommen')}</span><span className={s.val}>{pick([['year'], ['month']], fmtStamp(meta.taken))}</span></>}
             {meta.camera && <><span className={s.key}>{t('Kamera')}</span><span className={s.val}>{pick([['camera']], meta.camera)}</span></>}
             {meta.lens && <><span className={s.key}>{t('Objektiv')}</span><span className={s.val}>{pick([['lens']], meta.lens)}</span></>}
             {meta.focal ? <><span className={s.key}>{t('Brennweite')}</span><span className={s.val}>{pick([['focal']], meta.focal + ' mm')}</span></> : null}
@@ -267,19 +274,19 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
           <Divider style={{ flexGrow: 0 }} />
           <span className={s.section}><Link20Regular style={{ verticalAlign: 'middle' }} /> {t('Freigegeben über {n} Link(s)', { n: info.links.length })}</span>
           {info.links.map(l => (
-            <span key={l.id} className={s.muted}>{linkStatus(l.mode)}{l.expires ? ' · ' + t('bis {date}', { date: new Date(l.expires).toLocaleDateString(locale) }) : ''}{l.hasPassword ? ' · ' + t('mit Passwort') : ''}</span>
+            <span key={l.id} className={s.muted}>{linkStatus(l.mode)}{l.expires ? ' · ' + t('bis {date}', { date: fmtIsoDay(l.expires) }) : ''}{l.hasPassword ? ' · ' + t('mit Passwort') : ''}</span>
           ))}
           <Button size="small" onClick={() => onShare(i)}>{t('Links verwalten')}</Button>
         </>}
-        {info && !i.isDir && !!i.fileId && !info.owner && <ChatShared fileId={i.fileId} />}
+        {info && !i.isDir && !!i.fileId && !info.owner && featureOn('chat') && <ChatShared fileId={i.fileId} />}
         {info && !i.isDir && !!i.fileId && !info.owner && featureOn('dms') && <DmsFileInfo fileId={i.fileId} />}
-        {info && !i.isDir && <>
+        {info && !i.isDir && !noVersions() && <>
           <Divider style={{ flexGrow: 0 }} />
           <span className={s.section}><History20Regular style={{ verticalAlign: 'middle' }} /> {t('Frühere Versionen')}</span>
           {info.versions.length === 0 ? <span className={s.muted}>{t('Noch keine. Beim Überschreiben bleibt der alte Inhalt hier {days} Tage erhalten.', { days: 30 })}</span>
             : info.versions.map(v => (
               <div key={v.id} className={s.version}>
-                <span style={{ flex: 1 }}>{new Date(v.modified).toLocaleString(locale)}<br /><span className={s.muted}>{fmtSize(v.size)}</span></span>
+                <span style={{ flex: 1 }}>{fmtStamp(v.modified)}<br /><span className={s.muted}>{fmtSize(v.size)}</span></span>
                 {!info.showOnly && <Tooltip content={t('Herunterladen')} relationship="label">
                   <Button size="small" appearance="subtle" icon={<ArrowDownload20Regular />} as="a"
                     href={'/api/files/download?' + q({ path: i.path, version: v.id })} />

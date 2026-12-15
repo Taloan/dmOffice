@@ -2,6 +2,7 @@ import {
   Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Menu, MenuDivider, MenuItem, MenuList,
   MenuPopover, MenuTrigger, MessageBar, MessageBarBody, Option, Radio, RadioGroup, SearchBox, Spinner, Switch, Tab, TabList, Text, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
+import { Box } from '../admin/AdminHeading'
 import {
   Add20Regular, Copy20Regular, Delete20Regular, Edit20Regular, Globe20Regular, HourglassHalf20Regular, LockClosed20Regular,
   LockOpen20Regular, PersonAdd20Regular,
@@ -180,10 +181,12 @@ export function CatchallDomainsPage() {
   const activeRow = rows.find(r => r.address === active)
   return (
     <>
-      <Hint>{t('Voraussetzung: Beim Hoster der Domain werden alle Adressen (Catch-all) an ein Postfach weitergeleitet, das dmOffice abruft. Jede Domain gehört zu genau einem Postfach; was für eine Domain gilt, gilt für alle ihre Aliase. Abweichungen für einzelne Aliase über Mailregeln.')}</Hint>
-      {!accounts.length && <Hint>{t('Noch kein E-Mail-Konto eingerichtet.')}</Hint>}
+      <Box title={t('Voraussetzung')} hint={t('Beim Hoster der Domain werden alle Adressen (Catch-all) an ein Postfach weitergeleitet, das dmOffice abruft. Jede Domain gehört zu genau einem Postfach; was für eine Domain gilt, gilt für alle ihre Aliase. Abweichungen für einzelne Aliase lassen sich über Mailregeln festlegen.')}>
+        {!accounts.length && <Hint>{t('Noch kein E-Mail-Konto eingerichtet.')}</Hint>}
+      </Box>
       <div className={s.md}>
-        <div className={s.left}>
+        {/* Ohne Domain bleibt die Spalte weg, sonst steht der Hinweis eingerückt */}
+        <div className={s.left} style={sites.length ? undefined : { display: 'none' }}>
           <RibbonActions><RibbonButton primary icon={<Add20Regular />} label={t('Neue Domain')} disabled={!accounts.length} onClick={() => setNewDomain({ domain: '', account: accounts[0]?.id ?? '' })} /></RibbonActions>
           {sites.length > 0 && <div className={s.list} role="listbox" aria-label={t('Domains')}>
             {sites.map(d => (
@@ -206,7 +209,7 @@ export function CatchallDomainsPage() {
         </div>
 
         <div className={s.right}>
-          {!site ? <Hint>{t('Noch keine Domain. Mit „+ Domain“ eintragen.')}</Hint> : <>
+          {!site ? <Hint>{t('Noch keine Domain vorhanden. Mit „Neue Domain“ kann eine eingetragen werden.')}</Hint> : <>
             <div className={s.head}>
               <Text size={500} weight="semibold">{site.domain}</Text>
               <Button appearance="subtle" icon={<Delete20Regular />} onClick={removeDomain}>{t('Domain entfernen …')}</Button>
@@ -271,7 +274,7 @@ export function CatchallDomainsPage() {
                   onClick={() => { const k = picked.filter(r => r.state !== 'unknown'); setTiming({ addresses: k.map(r => r.address), kind: k[0]?.expireKind ?? 'trash', days: String(k[0]?.expireDays ?? 30) }) }} />
                 <RibbonButton icon={<Delete20Regular />} label={t('Löschen …')} disabled={!anyKnown} onClick={() => remove(picked)} />
               </RibbonActions>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div className="dm-card dm-filterbar" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <Dropdown size="small" value={{ all: t('Alle'), open: t('Angelegt'), unknown: t('Nicht angelegt'), blocked: t('Gesperrt') }[filter]} selectedOptions={[filter]}
                   onOptionSelect={(_, d) => { setFilter(d.optionValue as Filter); setSelected([]) }} style={{ minWidth: 140 }} aria-label={t('Filter')}>
                   <Option value="all">{t('Alle')}</Option>
@@ -302,8 +305,7 @@ export function CatchallDomainsPage() {
                   </ContextMenu>
                 )
               })()}
-              {shown.length === 0 ? <Hint>{rows.length ? t('Keine Aliase für diesen Filter.') : t('Noch keine Aliase. Sobald Post an eine Adresse der Domain kommt, steht sie hier.')}</Hint>
-                : <ExplorerTable<Row> id="catchall.aliases" rows={shown} rowKey={r => r.address} initialSort={{ col: 'last', desc: true }}
+              {<ExplorerTable<Row> empty={rows.length ? t('Keine Aliase für diesen Filter.') : t('Noch keine Aliase. Sobald Post an eine Adresse der Domain kommt, steht sie hier.')} id="catchall.aliases" rows={shown} rowKey={r => r.address} initialSort={{ col: 'last', desc: true }}
                   onRowClick={r => setActive(r.address === active ? null : r.address)} active={active}
                   onRowContextMenu={(e, r) => menu.open(e, r)}
                   cols={[

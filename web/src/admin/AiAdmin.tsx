@@ -1,9 +1,11 @@
-import { Button, Field, Input, MessageBar, MessageBarBody, Radio, RadioGroup, Select, Switch, Text, tokens } from '@fluentui/react-components'
+import { AdminCards, AdminHeading } from './AdminHeading'
+import { Button, Field, Input, Radio, RadioGroup, Select, Switch, Text, tokens } from '@fluentui/react-components'
 import { useAdminPart } from './AdminPage' // [feature:adminclean]
 import { Delete20Regular, PlayCircle20Regular } from '@fluentui/react-icons' // [feature:adminclean]
 import { RibbonActions, RibbonButton } from '../shell/Ribbon' // [feature:adminclean]
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { featureOn } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { useAdminSave } from './draft' // [feature:savemode]
@@ -57,29 +59,8 @@ export function AiAdmin() {
   }
   const muted = { color: tokens.colorNeutralForeground3 }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 640 }}>
-      <Text>{t('Die KI steht nur Benutzern zur Verfügung, die im Reiter „Benutzer“ in der Spalte „KI“ freigeschaltet sind.')}</Text>
-      <MessageBar intent="warning" layout="multiline">
-        <MessageBarBody>
-          <div>{t('An die KI gehen:')}</div>
-          <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
-            <li>{t('Pukki: die Frage, die letzten Nachrichten der Unterhaltung, Datum und Uhrzeit.')}</li>
-            {/* [feature:journal] */}
-            <li>{t('Tagebuch: Datum, Stimmung, Titel und der bisherige Text, dazu nur, was der Benutzer ankreuzt (Bewegung, Termine des Tages, Ort, Wetter, Schlagzeilen).')}</li>
-            {/* [/feature:journal] */}
-            <li>{t('Rezeptsuche: nur der Suchbegriff.')}</li>
-            <li>{t('Rezept-Scan: die Bilder der Seiten und der darauf erkannte Text.')}</li>
-            <li>{t('Fotos, Vorschlag der KI: eine verkleinerte Kopie des Fotos, die Aufnahmedaten und Helligkeitswerte.')}</li>
-            <li>{t('DMS: Dateiname, Absender, Betreff und Text des Dokuments sowie die Liste der Korrespondenten, Dokumenttypen und Tags.')}</li>
-            {/* [feature:dmsaicheck] */}
-            <li>{t('DMS-Prüfung: Titel, Dateiname, Datum, Zuordnungen und Text der geprüften Dokumente.')}</li>
-            {/* [/feature:dmsaicheck] */}
-            {/* [feature:mailaireply] */}
-            <li>{t('Antwort mit KI: Absender, Betreff und Text der Mail, der Name des Mailkontos und die eigene Anweisung.')}</li>
-            {/* [/feature:mailaireply] */}
-          </ul>
-        </MessageBarBody>
-      </MessageBar>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: tabbed ? undefined : 640 }}>
+      <AdminHeading>{t('KI-Anbieter')}</AdminHeading>
       <Field label={t('Anbieter')}>
         <RadioGroup value={provider} onChange={(_, d) => { setProvider(d.value as any); setModel('') }}>
           <Radio value="anthropic" label={t('Claude (Anthropic)')} />
@@ -113,7 +94,7 @@ export function AiAdmin() {
       )}
       {/* [feature:adminclean] */}
       {tabbed && <RibbonActions>
-        <RibbonButton icon={<PlayCircle20Regular />} disabled={!st.configured || busy} label={busy ? t('Frage …') : t('Testen')} onClick={test} />
+        <RibbonButton primary icon={<PlayCircle20Regular />} disabled={!st.configured || busy} label={busy ? t('Frage …') : t('Testen')} onClick={test} />
         {st.hasKey && <RibbonButton icon={<Delete20Regular />} label={t('Schlüssel löschen')} onClick={() => save('')} />}
       </RibbonActions>}
       {/* [/feature:adminclean] */}
@@ -122,7 +103,36 @@ export function AiAdmin() {
         <Button disabled={!st.configured || busy} onClick={test}>{busy ? t('Frage …') : t('Testen')}</Button>
         {st.hasKey && <Button appearance="subtle" onClick={() => save('')}>{t('Schlüssel löschen')}</Button>}
       </div>}
-      <Text size={200} style={muted}>{st.configured ? t('Eingerichtet.') : t('Noch nicht eingerichtet – Pukki antwortet wie bisher ohne KI.')}</Text>
-    </div>
+      <Text size={200} style={muted}>{st.configured ? t('Eingerichtet.') : t('Noch nicht eingerichtet.')}</Text>
+      <AdminHeading>{t('Was an die KI geht')}</AdminHeading>
+          <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
+            <Sent text={t('Pukki: die Frage, die letzten Nachrichten der Unterhaltung, Datum und Uhrzeit.')} />
+            {/* [feature:journal] */}
+            <Sent text={t('Tagebuch: Datum, Stimmung, Titel und bisheriger Text. Bewegung, Termine des Tages, Ort, Wetter und Schlagzeilen nur, wenn der Benutzer sie ankreuzt.')} />
+            {/* [/feature:journal] */}
+            <Sent text={t('Rezeptsuche: nur der Suchbegriff.')} />
+            <Sent text={t('Rezept-Scan: die Bilder der Seiten und der darauf erkannte Text.')} />
+            <Sent text={t('Galerie, Vorschlag der KI: eine verkleinerte Kopie des Fotos, Aufnahmedaten und Helligkeitswerte.')} />
+            <Sent text={t('DMS: Dateiname, Absender, Betreff und Text des Dokuments sowie die Liste der Korrespondenten, Dokumenttypen und Tags.')} />
+            {/* [feature:dmsaicheck] */}
+            <Sent text={t('DMS-Prüfung: Titel, Dateiname, Datum, Zuordnungen und Text der geprüften Dokumente.')} />
+            {/* [/feature:dmsaicheck] */}
+            {/* [feature:mailaireply] */}
+            <Sent text={t('E-Mail, Antwort mit KI: Absender, Betreff und Text der Mail, Name des Mailkontos und die eigene Anweisung.')} />
+            {/* [/feature:mailaireply] */}
+            {/* [feature:household] */}
+            <Sent text={t('Haushalt, Kassenbon: Händler und Artikel sowie die Liste der Kategorien.')} />
+            {/* [/feature:household] */}
+            {/* [feature:hhitemsai] */}
+            {featureOn('hhitems') && featureOn('hhitemsai') && <Sent text={t('Inventar, Vorschläge aus Fotos: eine verkleinerte Kopie der gewählten Fotos und die Liste der Inventar-Kategorien.')} />}
+            {/* [/feature:hhitemsai] */}
+          </ul>
+    </AdminCards>
   )
+}
+
+/** Eintrag der Liste „Was an die KI geht“: Bereich fett, dahinter, was gesendet wird. */
+function Sent({ text }: { text: string }) {
+  const i = text.indexOf(': ')
+  return i < 0 ? <li>{text}</li> : <li><strong>{text.slice(0, i)}</strong>: {text.slice(i + 2)}</li>
 }

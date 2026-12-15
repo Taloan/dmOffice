@@ -85,7 +85,11 @@ export function usePreloadVersion() {
 /** Ansicht der Liste wie beim Klick in der Mailliste (ohne eigenen Filter) */
 const view = () => {
   const sort = currentPrefs.listSort ?? 'newest'
+  // [feature:mailthreads]
   const threads = featureOn('mailthreads') && !!currentPrefs.mailThreads && (sort === 'newest' || sort === 'oldest')
+  // [feature:mailthreads:else]
+  // const threads = false
+  // [/feature:mailthreads]
   return { sort, threads }
 }
 
@@ -236,6 +240,13 @@ if (typeof window !== 'undefined') {
   window.addEventListener('dmoffice:mailaccounts', () => { if (on()) loadAccounts().then(fetchFolders).catch(() => {}) })
   // Favoriten, Sortierung oder Zählweise geändert: andere Ordner vorladen
   window.addEventListener('dmoffice:prefs', () => { if (on() && accounts && folders.size) observe() })
+  // Prio-Posteingang in den Einstellungen umgeschaltet: neu fragen, die Posteingänge mit den passenden Reitern neu vorladen
+  window.addEventListener('dmoffice:mailsettings', () => {
+    focusOn.clear()
+    if (!on() || !accounts) return
+    for (const a of accounts) { const i = inboxOf(a.id); if (i) dirty.add(a.id + '|' + i.path) }
+    void run()
+  })
 }
 
 /** Liste holen und merken; neue ungelesene Mails gegenüber der gemerkten Liste samt Inhalt vorladen */

@@ -76,10 +76,9 @@ export function LensAdmin() {
         <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!active} onClick={remove} />
       </RibbonActions>
       <Text>{t('Regeln vom Admin gelten für alle Benutzer. Eigene Regeln eines Benutzers haben Vorrang. Es gilt jeweils die erste passende Regel.')}</Text>
-      <ExplorerTable id="lens-admin-rules" cols={cols} rows={rules} rowKey={r => r.id} initialSort={{ col: 'order', desc: false }}
+      <ExplorerTable id="lens-admin-rules" empty={t('Noch keine Regeln.')} cols={cols} rows={rules} rowKey={r => r.id} initialSort={{ col: 'order', desc: false }}
         onRowOpen={r => { setActive(r.id); edit(r) }} // [feature:rowdblopen]
         onRowClick={r => setActive(r.id)} active={active} />
-      {rules.length === 0 && <Text style={muted}>{t('Noch keine Regeln.')}</Text>}
     </>}
     {rule && <RuleDialog rule={rule} items={[]} lib={lib} nameOf={nameOf} scope="admin" onClose={() => setRule(null)}
       onSave={async r => {

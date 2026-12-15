@@ -68,10 +68,15 @@ public sealed class WebPushWatcher(WebPush web, Spaces spaces, IServiceProvider 
             if (max > seen) _mailSeen[key] = max;
             if (fresh.Count == 0) continue;
             var m = fresh[0];
-            var from = m.From is { } f ? (string.IsNullOrWhiteSpace(f.Name) ? f.Address : f.Name) : a.Name;
-            var body = (string.IsNullOrWhiteSpace(m.Subject) ? "(ohne Betreff)" : m.Subject) + (fresh.Count > 1 ? $" (+ {fresh.Count - 1} weitere)" : "");
-            await web.Send(space.User.Id, from ?? "Neue E-Mail", body, "/#/mail", "mail-" + a.Id, ct: ct);
+            await SendMailNotice(space, a, m.From, m.Subject, fresh.Count, ct);
         }
+    }
+
+    private Task SendMailNotice(UserSpace space, MailAccount account, Addr? sender, string subject, int count, CancellationToken ct)
+    {
+        var from = sender is { } f ? (string.IsNullOrWhiteSpace(f.Name) ? f.Address : f.Name) : account.Name;
+        var body = (string.IsNullOrWhiteSpace(subject) ? "(ohne Betreff)" : subject) + (count > 1 ? $" (+ {count - 1} weitere)" : "");
+        return web.Send(space.User.Id, from ?? "Neue E-Mail", body, "/#/mail", "mail-" + account.Id, ct: ct);
     }
 
     /// <summary>Erinnerungen, die seit der letzten Runde fällig wurden (eigene und geteilte Kalender).</summary>

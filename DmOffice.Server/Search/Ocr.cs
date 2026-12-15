@@ -15,15 +15,27 @@ public static class Ocr
     public const string Unreadable = "Die PDF-Datei ist beschädigt oder lässt sich nicht lesen.";
     /// <summary>Dasselbe fuer HEIC-Bilder.</summary>
     public const string UnreadableImage = "Das Bild ist beschädigt oder lässt sich nicht lesen.";
-    public sealed record Tools(string? Tesseract, string? PdfToPpm, string? Heif, string Languages, string? Reason)
+    /// <summary>TessData: Ordner der Sprachdaten, wenn Tesseract sie nicht selbst findet (TESSDATA_PREFIX für jeden Aufruf).</summary>
+    public sealed record Tools(string? Tesseract, string? PdfToPpm, string? Heif, string Languages, string? Reason, string? TessData = null)
     {
         public bool Available => Tesseract != null && Reason == null;
     }
 
-    private static readonly Lazy<Tools> Found = new(Detect);
+    private static Lazy<Tools> Found = new(Detect);
 
-    /// <summary>Was im Container vorhanden ist (einmal ermittelt).</summary>
+    /// <summary>Was im Container vorhanden ist (einmal ermittelt, neu nach <see cref="Refresh"/>).</summary>
     public static Tools Current => Found.Value;
+
+    /// <summary>Werkzeuge beim nächsten Zugriff neu suchen - etwa nachdem dmOffice Desktop die Texterkennung eingerichtet hat.</summary>
+    public static void Refresh() => Found = new(Detect);
+
+    /// <summary>Umgebung für einen Aufruf von tesseract: ein Faden (die Warteschlange begrenzt die Parallelität selbst), Sprachdaten.</summary>
+    public static Dictionary<string, string> TesseractEnv(Tools tools)
+    {
+        var env = new Dictionary<string, string> { ["OMP_THREAD_LIMIT"] = "1" };
+        if (tools.TessData != null) env["TESSDATA_PREFIX"] = tools.TessData;
+        return env;
+    }
 
     public static bool Available => Current.Available;
 
@@ -33,16 +45,18 @@ public static class Ocr
     private static Tools Detect()
     {
         var tesseract = Find("tesseract");
+        string? tessdata = null;
         var pdf = Find("pdftoppm");
-        var heif = Find("heif-dec") ?? Find("heif-convert");
+        // Windows (dmOffice Desktop): libheif gibt es dort nicht als Programm, ImageMagick liest HEIC mit derselben Aufrufform (Eingabe, Ausgabe)
+        var heif = Find("heif-dec") ?? Find("heif-convert") ?? (OperatingSystem.IsWindows() ? Find("magick") : null);
         if (tesseract == null) return new(null, pdf, heif, "", "Tesseract ist auf diesem Server nicht installiert.");
         try
         {
-            var (code, output, _) = Run(tesseract, new[] { "--list-langs" }, null, TimeSpan.FromSeconds(20));
+            var (code, output, _) = Run(tesseract, new[] { "--list-langs" }, TesseractEnv(new(tesseract, null, null, "", null, tessdata)), TimeSpan.FromSeconds(20));
             var langs = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
             var use = Wanted.Where(langs.Contains).ToList();
             if (code != 0 || use.Count == 0) return new(null, pdf, heif, "", "Tesseract hat keine Sprachdaten für Deutsch oder Englisch.");
-            return new(tesseract, pdf, heif, string.Join("+", use), null);
+            return new(tesseract, pdf, heif, string.Join("+", use), null, tessdata);
         }
         catch (Exception ex) { return new(null, pdf, heif, "", "Tesseract lässt sich nicht starten: " + ex.Message); }
     }
@@ -78,7 +92,7 @@ public static class Ocr
             {
                 if (tools.Heif == null) throw new NotSupportedException("HEIC lässt sich auf diesem Server nicht lesen.");
                 var png = Path.Combine(dir, "bild.png");
-                var (code, _, err) = Run(tools.Heif, new[] { file, png }, null, timeout, ct);
+                var (code, _, err) = ConvertHeif(tools.Heif, data, file, png, dir, timeout, ct);
                 if (code != 0 || !File.Exists(png)) throw new InvalidOperationException(UnreadableImage);
                 file = png;
             }
@@ -149,11 +163,40 @@ public static class Ocr
             var file = Path.Combine(dir, "bild.heic");
             var png = Path.Combine(dir, "bild.png");
             File.WriteAllBytes(file, data);
-            var (code, _, err) = Run(heif, new[] { file, png }, null, timeout, ct);
+            var (code, _, err) = ConvertHeif(heif, data, file, png, dir, timeout, ct);
             if (code != 0 || !File.Exists(png)) throw new InvalidOperationException(UnreadableImage);
             return File.ReadAllBytes(png);
         }
         finally { Clean(dir); }
+    }
+
+    /// <summary>Ist das HEIC-Werkzeug ImageMagick (Windows, dmOffice Desktop) statt libheif?</summary>
+    internal static bool IsMagick(string tool) => Path.GetFileNameWithoutExtension(tool).Equals("magick", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Richtlinie für ImageMagick (Search/magick-policy.xml): nur HEIC/HEIF lesen, PNG/JPEG schreiben, Grenzen für Speicher und Bildgröße.</summary>
+    internal static readonly Lazy<string> MagickPolicy = new(() =>
+    {
+        using var s = typeof(Ocr).Assembly.GetManifestResourceStream("DmOffice.Search.magick-policy.xml")
+            ?? throw new InvalidOperationException("magick-policy.xml fehlt im Programm.");
+        using var r = new StreamReader(s);
+        return r.ReadToEnd();
+    });
+
+    /// <summary>
+    /// HEIC/HEIF nach PNG oder JPEG (nach der Endung von output). libheif bekommt Eingabe und Ausgabe wie bisher. ImageMagick
+    /// erkennt das Format sonst am Inhalt und läse eine falsch benannte Datei mit einem anderen Decoder: deshalb nur echte
+    /// HEIF-Daten (<see cref="IsHeif"/>), Format fest vorgegeben (heic:, png:/jpeg:) und die eigene Richtlinie aus dem Arbeitsordner
+    /// (MAGICK_CONFIGURE_PATH), die alle anderen Formate, Delegates und @-Dateiangaben sperrt.
+    /// </summary>
+    internal static (int Code, string Output, string Error) ConvertHeif(string tool, byte[] data, string input, string output, string workDir,
+        TimeSpan timeout, CancellationToken ct)
+    {
+        if (!IsMagick(tool)) return Run(tool, new[] { input, output }, null, timeout, ct);
+        if (!IsHeif(data)) return (1, "", "kein HEIF-Bild");
+        File.WriteAllText(Path.Combine(workDir, "policy.xml"), MagickPolicy.Value);
+        var env = new Dictionary<string, string> { ["MAGICK_CONFIGURE_PATH"] = workDir, ["MAGICK_TEMPORARY_PATH"] = workDir };
+        var format = output.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "png:" : "jpeg:";
+        return Run(tool, new[] { "heic:" + input, format + output }, env, timeout, ct);
     }
 
     /// <summary>Beginnt die Datei wie ein HEIC/HEIF-Bild (ISO-Box „ftyp“ mit heic, heix, mif1 …)?</summary>
@@ -210,8 +253,7 @@ public static class Ocr
     private static string Tesseract(string file, TimeSpan timeout, CancellationToken ct, string? format = null, string psm = "3")
     {
         var tools = Current;
-        // Ein Faden je Aufruf: die Warteschlange begrenzt die Parallelitaet selbst
-        var env = new Dictionary<string, string> { ["OMP_THREAD_LIMIT"] = "1" };
+        var env = TesseractEnv(tools);
         var args = new List<string> { file, "stdout", "-l", tools.Languages, "--psm", psm };
         if (format != null) args.Add(format);
         var (code, output, err) = Run(tools.Tesseract!, args, env, timeout, ct);

@@ -106,7 +106,7 @@ public class PukkiActionsTests : IClassFixture<ChatFixture>
         Assert.DoesNotContain("nein", done.GetProperty("text").GetString());
         Assert.Contains("undo", Keys(done));
         // Die Daten des Knopfs bleiben auf dem Server
-        Assert.DoesNotContain("data", done.GetProperty("actions")[0].GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.True(!done.GetProperty("actions")[0].TryGetProperty("data", out var data) || data.ValueKind == System.Text.Json.JsonValueKind.Null);
 
         // Dazwischen eine andere Aktion - der Knopf nimmt trotzdem genau seine zurück
         await Ask("anna", room, "aufgabe Hecke schneiden");
@@ -192,5 +192,20 @@ public class PukkiActionsTests : IClassFixture<ChatFixture>
         Assert.Empty(CalendarModel.Tasks(space, [from.Id]));
         Assert.Equal(2, CalendarModel.Tasks(space, [to.Id]).Count);
         Assert.Empty(Keys(await Reload("cleo", room, added)));
+    }
+
+    [Fact]
+    public void KI_Verlauf_ohne_Coach_und_andere_Pukki_Texte()
+    {
+        ChatMessage M(long id, string sender, string text, string? mood = null, bool deleted = false) =>
+            new(id, 1, sender, DateTime.UtcNow, null, deleted, "text", text, null, [], [], id, Mood: mood);
+        var h = Pukki.AiHistory([
+            M(1, "anna", "Wie wird das Wetter?"),
+            M(2, Pukki.Id, "Dein Gewicht heute: 72 kg"),           // Coach-Hinweis, kein KI-Text
+            M(3, Pukki.Id, "Sonnig.", Pukki.AiMood),
+            M(4, "anna", "gelöscht", deleted: true),
+            M(5, Pukki.Id, "Erinnerung: Tabletten", "checkliste"),
+        ]);
+        Assert.Equal([(true, "Wie wird das Wetter?"), (false, "Sonnig.")], h);
     }
 }

@@ -65,25 +65,44 @@ public class AudioTests : IClassFixture<ChatFixture>
         return fields.Select((f, i) => (f, track[i])).ToDictionary(x => x.f, x => x.Item2);
     }
 
+    // [feature:modgroups]
     [Fact]
-    public async Task Ausgeschaltet_404_nur_die_Verwaltung_schaltet()
+    public async Task Immer_aktiv_alter_Schalter_zaehlt_nicht()
     {
+        // Mit modgroups ist die Audiothek immer aktiv: ein früher gespeicherter Schalter zählt nicht, schalten geht nicht
         var config = _fx.Factory.Services.GetRequiredService<ServerConfig>();
         var wasOff = config.Current.ModulesOff;
         try
         {
             config.Update(s => s.ModulesOff = [Features.Audio]);
-            Assert.Equal(HttpStatusCode.NotFound, (await _fx.As("cleo").GetAsync("/api/audio/tracks")).StatusCode);
-            Assert.False(AudioFolders.Enabled(_fx.Space("cleo").User));
-
-            // Nur die Verwaltung schaltet (Hauptschalter der Module)
-            Assert.NotEqual(HttpStatusCode.OK, (await _fx.As("cleo").PutAsJsonAsync("/api/admin/modules", new { id = "audio", on = true })).StatusCode);
-            config.Update(s => s.ModulesOff = []);
+            Assert.True(Features.On(Features.Audio));
             Assert.Equal(HttpStatusCode.OK, (await _fx.As("cleo").GetAsync("/api/audio/tracks")).StatusCode);
-            Assert.True(AudioFolders.Enabled(_fx.Space("cleo").User));
+            Assert.False(Features.Switchable(Features.Audio));
+            Assert.False(Features.Switchable(Features.Journal));
         }
         finally { config.Update(s => s.ModulesOff = wasOff); }
     }
+    // [feature:modgroups:else]
+    // [Fact]
+    // public async Task Ausgeschaltet_404_nur_die_Verwaltung_schaltet()
+    // {
+    //     var config = _fx.Factory.Services.GetRequiredService<ServerConfig>();
+    //     var wasOff = config.Current.ModulesOff;
+    //     try
+    //     {
+    //         config.Update(s => s.ModulesOff = [Features.Audio]);
+    //         Assert.Equal(HttpStatusCode.NotFound, (await _fx.As("cleo").GetAsync("/api/audio/tracks")).StatusCode);
+    //         Assert.False(AudioFolders.Enabled(_fx.Space("cleo").User));
+    //
+    //         // Nur die Verwaltung schaltet (Hauptschalter der Module)
+    //         Assert.NotEqual(HttpStatusCode.OK, (await _fx.As("cleo").PutAsJsonAsync("/api/admin/modules", new { id = "audio", on = true })).StatusCode);
+    //         config.Update(s => s.ModulesOff = []);
+    //         Assert.Equal(HttpStatusCode.OK, (await _fx.As("cleo").GetAsync("/api/audio/tracks")).StatusCode);
+    //         Assert.True(AudioFolders.Enabled(_fx.Space("cleo").User));
+    //     }
+    //     finally { config.Update(s => s.ModulesOff = wasOff); }
+    // }
+    // [/feature:modgroups]
 
     [Fact]
     public async Task Server_Ordner_wird_fuer_alle_nur_einmal_gelesen()
@@ -313,6 +332,28 @@ public class AudioTests : IClassFixture<ChatFixture>
         Assert.Null(AudioFolders.StoreCover(db, [0xFF, 0xD8, 0x00, 0x01, 0x02]));
         Assert.Null(AudioFolders.StoreCover(db, []));
         Assert.Null(AudioFolders.StoreCover(db, System.Text.Encoding.UTF8.GetBytes("kein Bild")));
+    }
+
+    /// <summary>Ein kleines PNG mit riesigen Abmessungen wird nicht dekodiert (Pixelgrenze aus dem Dateikopf).</summary>
+    [Fact]
+    public void Cover_ueber_Pixelgrenze_wird_nicht_dekodiert()
+    {
+        var db = _fx.Space("ben").Db;
+        AudioFolders.Ensure(db);
+        // gültiger PNG-Kopf 20000 × 20000 (400 MP), Bilddaten fehlen
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52 }
+            .Concat(BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(20000)))
+            .Concat(BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(20000)))
+            .Concat(new byte[] { 8, 0, 0, 0, 0 }).ToArray();
+        var crc = 0xFFFFFFFFu;
+        foreach (var b in png.AsSpan(12))
+        {
+            crc ^= b;
+            for (var k = 0; k < 8; k++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        }
+        crc ^= 0xFFFFFFFFu;
+        png = png.Concat(BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(crc))).ToArray();
+        Assert.Null(AudioFolders.StoreCover(db, png));
     }
 
     [Fact]

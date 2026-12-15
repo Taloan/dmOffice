@@ -122,6 +122,7 @@ public static class GalleryRelink
                 if (f.Length > 0) UserDb.Exec(conn, "DELETE FROM gallery_ext WHERE source = $s AND substr(path, 1, length($f)) <> $f", ("$s", id), ("$f", f));
                 FolderRelink.RenameKeys(conn, "gallery_ext", "path", f, t, "source = $s", ("$s", id));
                 FolderRelink.RenameKeys(conn, "gallery_ext_gps", "path", f, t, "source = $s", ("$s", id));
+                if (FolderRelink.HasTable(conn, "gallery_ext_added")) FolderRelink.RenameKeys(conn, "gallery_ext_added", "path", f, t, "source = $s", ("$s", id)); // [feature:gallerynav]
                 if (oldDenied)
                     UserDb.Exec(conn, "UPDATE gallery_ext SET thumb = NULL, stage = 0 WHERE source = $s AND thumb IS NOT NULL AND length(thumb) = 0", ("$s", id));
                 if (pulled != null)
@@ -132,6 +133,7 @@ public static class GalleryRelink
                     UserDb.Exec(conn, "UPDATE gallery_ext SET thumb = NULL, stage = 0 WHERE source = $s AND thumb IS NOT NULL AND length(thumb) = 0", ("$s", id));
                 }
                 FolderRelink.RenameKeys(conn, "photo_marks", "key", "ext:" + id + "/" + f, "ext:" + id + "/" + t);
+                if (FolderRelink.HasTable(conn, "photo_pending")) FolderRelink.RenameKeys(conn, "photo_pending", "key", "ext:" + id + "/" + f, "ext:" + id + "/" + t); // [feature:photodbfirst]
                 FolderRelink.RenameKeys(conn, "photo_edits", "key", PhotoEdits.KeyOfExt(id + "/" + f), PhotoEdits.KeyOfExt(id + "/" + t));
                 if (FolderRelink.HasTable(conn, "gallery_imagehash")) FolderRelink.RenameKeys(conn, "gallery_imagehash", "id", "ext:" + id + "/" + f, "ext:" + id + "/" + t);
                 UserDb.Exec(conn, "UPDATE gallery_ext_ver SET v = v + 1 WHERE id = 1");

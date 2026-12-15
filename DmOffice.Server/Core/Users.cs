@@ -28,12 +28,6 @@ public sealed class UserRecord
     /// <summary>Speicher fuer Dateien in MB. Null: Vorgabe des Servers, 0: unbegrenzt.</summary>
     public long? FileQuotaMb { get; set; }
 
-    /// <summary>
-    /// Dateiablage abgeschaltet (Admin): kein Bereich "Dateien", WebDAV nur noch fuer den
-    /// Abgleichordner von notizi - die Notizen gehen weiter.
-    /// </summary>
-    public bool FilesOff { get; set; }
-
     /// <summary>Pukki darf fuer diesen Benutzer die KI fragen (Version 2, vom Admin freigegeben).</summary>
     public bool AiAllowed { get; set; }
 

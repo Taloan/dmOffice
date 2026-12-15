@@ -7,6 +7,7 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { t } from '../i18n'
 import { askText } from './context'
+import { resetTextSize } from './clearFormat'
 
 const useStyles = makeStyles({
   wrap: { display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 },
@@ -50,7 +51,42 @@ interface Props {
   headings?: boolean
   /** Eigene Formatleiste zeigen (Standard); aus, wenn die Befehle im Menüband stehen */
   toolbar?: boolean
+  // [feature:hhitems]
+  /** Getippte und eingefügte Webadressen (https://…, www.…) werden zu Links. */
+  autolink?: boolean
+  // [/feature:hhitems]
 }
+
+// [feature:hhitems]
+/** Webadresse im Text: mit https:// oder http:// oder www. am Anfang. */
+const urlPattern = /(?:https?:\/\/|www\.)[^\s<>"]+/gi
+
+/** Satzzeichen am Ende gehören nicht zur Adresse (Klammer nur, wenn sie keine in der Adresse schließt). */
+function urlEnd(url: string): string {
+  let u = url.replace(/[.,;:!?'"»«“”‘’]+$/, '')
+  while (/[)\]}]$/.test(u) && (u.split(/[([{]/).length < u.split(/[)\]}]/).length)) u = u.slice(0, -1).replace(/[.,;:!?'"»«“”‘’]+$/, '')
+  return u
+}
+
+const hrefOf = (url: string) => /^www\./i.test(url) ? 'https://' + url : url
+
+export const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** Reiner Text als HTML: Sonderzeichen geschützt, Webadressen als Links. */
+export function linkifyText(text: string): string {
+  let out = '', at = 0
+  for (const m of text.matchAll(urlPattern)) {
+    const url = urlEnd(m[0])
+    if (!url || /^www\.$/i.test(url)) continue
+    out += escapeHtml(text.slice(at, m.index)) + `<a href="${escapeHtml(hrefOf(url))}">${escapeHtml(url)}</a>`
+    at = m.index! + url.length
+  }
+  return out + escapeHtml(text.slice(at))
+}
+
+/** Reiner Text (etwa eine frühere Notiz) als HTML für den Editor: Zeilenumbrüche bleiben, Webadressen werden Links. */
+export const plainToHtml = (text: string) => linkifyText(text).replace(/\r?\n/g, '<br>')
+// [/feature:hhitems]
 
 /** Bild für eingebetteten Text: höchstens 1600 px, als JPEG (data:-Adresse). */
 export async function smallImage(file: File): Promise<string> {
@@ -107,7 +143,11 @@ export function cleanPasted(html: string): string {
 }
 
 /** Formatierter Text wie in Outlook: contentEditable mit den gaengigen Befehlen. */
-export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEditor({ initial, onChange, onImage, minimal, areaStyle, lang, headings, toolbar = true }, ref) {
+// [feature:hhitems]
+export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEditor({ initial, onChange, onImage, minimal, areaStyle, lang, headings, toolbar = true, autolink = false }, ref) {
+// [feature:hhitems:else]
+// export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEditor({ initial, onChange, onImage, minimal, areaStyle, lang, headings, toolbar = true }, ref) {
+// [/feature:hhitems]
   const s = useStyles()
   const area = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -145,7 +185,11 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
 
   const exec = (cmd: string, value?: string) => {
     area.current?.focus()
-    document.execCommand(cmd, false, value)
+    if (cmd === 'fontSize' && area.current) resetTextSize(area.current, true)
+    // „Normal“ ist die Größe des Textfelds selbst, der Browser würde stattdessen eine feste Größe setzen
+    if (cmd === 'normalSize' && area.current) resetTextSize(area.current, true)
+    else document.execCommand(cmd, false, value)
+    if (cmd === 'removeFormat' && area.current) resetTextSize(area.current)
     onChange?.()
   }
 
@@ -173,10 +217,61 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
     const file = Array.from(e.clipboardData.files).find(f => f.type.startsWith('image/'))
     if (file) { e.preventDefault(); image(file); return }
     const html = e.clipboardData.getData('text/html')
-    if (!html) return
+    // [feature:hhitems]
+    if (!html) {
+      const text = e.clipboardData.getData('text/plain')
+      if (!autolink || !text || !text.match(urlPattern)) return
+      e.preventDefault()
+      exec('insertHTML', plainToHtml(text))
+      return
+    }
+    // [feature:hhitems:else]
+    // if (!html) return
+    // [/feature:hhitems]
     e.preventDefault()
     exec('insertHTML', cleanPasted(html))
   }
+
+  // [feature:hhitems]
+  /** Leerzeichen oder Zeilenumbruch nach einer getippten Webadresse: die Adresse wird ein Link. */
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!autolink || (e.key !== ' ' && e.key !== 'Enter') || e.ctrlKey || e.metaKey || e.altKey) return
+    const sel = window.getSelection()
+    const node = sel?.anchorNode
+    if (!sel || !sel.isCollapsed || !node || node.nodeType !== Node.TEXT_NODE || !area.current?.contains(node)) return
+    if (node.parentElement?.closest('a')) return
+    const before = (node.textContent ?? '').slice(0, sel.anchorOffset)
+    const token = /(\S+)$/.exec(before)?.[1]
+    if (!token) return
+    const lead = token.search(/(?:https?:\/\/|www\.)/i)
+    if (lead < 0 || (lead > 0 && /[\w/]/.test(token[lead - 1]))) return
+    const url = urlEnd(token.slice(lead))
+    if (!url || /^(?:https?:\/\/|www\.)$/i.test(url)) return
+    const start = before.length - token.length + lead
+    const range = document.createRange()
+    range.setStart(node, start)
+    range.setEnd(node, start + url.length)
+    const a = document.createElement('a')
+    a.href = hrefOf(url)
+    range.surroundContents(a)
+    // Einfügemarke hinter den Link (dort, wo sie war), damit weiterer Text nicht zum Link gehört
+    const after = a.nextSibling
+    const caret = document.createRange()
+    if (after && after.nodeType === Node.TEXT_NODE) caret.setStart(after, Math.min(before.length - start - url.length, after.textContent?.length ?? 0))
+    else caret.setStartAfter(a)
+    caret.collapse(true)
+    if (e.key === ' ') {
+      e.preventDefault()
+      const space = document.createTextNode('\u00a0')
+      caret.insertNode(space)
+      caret.setStartAfter(space)
+      caret.collapse(true)
+    }
+    sel.removeAllRanges()
+    sel.addRange(caret)
+    onChange?.()
+  }
+  // [/feature:hhitems]
 
   const btn = (label: string, icon: JSX.Element, cmd: string, value?: string) => (
     <Tooltip content={label} relationship="label">
@@ -207,22 +302,20 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
         {btn(t('Kursiv (Strg+I)'), <TextItalic20Regular />, 'italic')}
         {btn(t('Unterstrichen (Strg+U)'), <TextUnderline20Regular />, 'underline')}
         {!minimal && btn(t('Durchgestrichen'), <TextStrikethrough20Regular />, 'strikeThrough')}
-        {!minimal && (
-          <Menu>
-            <MenuTrigger disableButtonEnhancement>
-              <Tooltip content={t('Schriftgröße')} relationship="label">
-                <Button appearance="subtle" size="small" icon={<TextFontSize20Regular />} onMouseDown={e => e.preventDefault()} />
-              </Tooltip>
-            </MenuTrigger>
-            <MenuPopover>
-              <MenuList>
-                {[[t('Klein'), '2'], [t('Normal'), '3'], [t('Groß'), '5'], [t('Sehr groß'), '6']].map(([l, v]) => (
-                  <MenuItem key={v} onMouseDown={e => e.preventDefault()} onClick={() => exec('fontSize', v)}>{l}</MenuItem>
-                ))}
-              </MenuList>
-            </MenuPopover>
-          </Menu>
-        )}
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Tooltip content={t('Schriftgröße')} relationship="label">
+              <Button appearance="subtle" size="small" icon={<TextFontSize20Regular />} onMouseDown={e => e.preventDefault()} />
+            </Tooltip>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              {[[t('Klein'), '2'], [t('Normal'), ''], [t('Groß'), '5'], [t('Sehr groß'), '6']].map(([l, v]) => (
+                <MenuItem key={v} onMouseDown={e => e.preventDefault()} onClick={() => v ? exec('fontSize', v) : exec('normalSize')}>{l}</MenuItem>
+              ))}
+            </MenuList>
+          </MenuPopover>
+        </Menu>
         <Swatches label={t('Schriftfarbe')} icon={<TextColor20Regular />} values={colors} onPick={c => exec('foreColor', c)} />
         <Swatches label={t('Hervorheben')} icon={<Highlight20Regular />} values={marks} onPick={c => exec('hiliteColor', c)} />
         <Divider vertical style={{ height: 20 }} />
@@ -244,7 +337,9 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
       <input ref={fileInput} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; if (f) image(f); e.target.value = '' }} />
       {/* minHeight 0 inline: .dm-editor (global.css) setzt min-height: 100 % - im festen Rahmen ragte die Fläche sonst um die Formatleiste heraus */}
       <div ref={area} className={`${s.area} dm-editor`} style={{ minHeight: 0, ...areaStyle }} contentEditable suppressContentEditableWarning
-        onInput={() => onChange?.()} onPaste={onPaste} spellCheck lang={lang} />
+        onInput={() => onChange?.()} onPaste={onPaste}
+        onKeyDown={onKeyDown} // [feature:hhitems]
+        spellCheck lang={lang} />
     </div>
   )
 })

@@ -1,11 +1,12 @@
-import { Divider, Tab, TabList, Text, makeStyles, tokens } from '@fluentui/react-components'
-import { Children, cloneElement, createContext, isValidElement, useContext, useState } from 'react'
+import { Divider, Tab, TabList, Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
+import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { RibbonHeader, RibbonSlot, RibbonViewSlot } from '../shell/Ribbon'
+import { RibbonHeader, RibbonSlot, RibbonSlotUse, RibbonViewSlot } from '../shell/Ribbon'
 
 // Gemeinsamer Aufbau der Einstellungen wie in der Verwaltung: oben das Menüband mit „Start“ und „Ansicht“ (SettingsFrame),
-// je Seite Überschrift (Name der Seite) und Reiter, dann der Inhalt. Formulare höchstens 720 px, Tabellen volle Breite.
-const FORM = '720px'
+// je Seite Überschrift (Name der Seite) und Reiter, dann der Inhalt. Kästen höchstens 1100 px, Eingabefelder darin 720 px
+// (global.css), Tabellen volle Breite.
+const FORM = '1100px'
 const useStyles = makeStyles({
   // Alles, was keine Tabelle enthält, bleibt lesbar schmal; Tabellen (auch in Seiten-Rahmen) nutzen die ganze Breite
   section: { display: 'flex', flexDirection: 'column', gap: '10px', '& > *:not(:has(table))': { maxWidth: FORM } },
@@ -21,7 +22,7 @@ const useStyles = makeStyles({
   split: { flex: 1, display: 'flex', minWidth: 0, minHeight: 0, position: 'relative' },
 })
 
-/** Breite des Inhalts: Kinder ohne Tabelle 720 px, mit Tabelle volle Breite (für den Inhaltsbereich der Einstellungen). */
+/** Breite des Inhalts: Kinder ohne Tabelle 1100 px, mit Tabelle volle Breite (für den Inhaltsbereich der Einstellungen). */
 export const formWidth = { '& > *:not(:has(table)):not([role=separator])': { maxWidth: FORM } } as const
 
 /** Überschrift einer Seite; die Einstellungen setzen sie selbst aus dem Seitennamen (SettingsPageHead). */
@@ -40,14 +41,17 @@ export function SettingsFrame({ onMenu, children }: { onMenu?: () => void; child
   const s = useStyles()
   const [band, setBand] = useState<HTMLElement | null>(null)
   const [view, setView] = useState<HTMLElement | null>(null)
+  // Seiten ohne eigene Knöpfe: kein leerer Reiter „Start“
+  const [used, setUsed] = useState(0)
+  const use = useCallback((d: number) => setUsed(n => n + d), [])
   return (
     <div className={s.frame}>
-      <RibbonHeader area="settings" onMenu={onMenu}
+      <RibbonHeader area="settings" onMenu={onMenu} startHidden={used === 0}
         start={<div ref={setBand} className={s.band} />}
         view={<div ref={setView} className={s.slot} />} />
-      <RibbonSlot.Provider value={band}><RibbonViewSlot.Provider value={view}>
+      <RibbonSlot.Provider value={band}><RibbonViewSlot.Provider value={view}><RibbonSlotUse.Provider value={use}>
         <div className={s.split}>{children}</div>
-      </RibbonViewSlot.Provider></RibbonSlot.Provider>
+      </RibbonSlotUse.Provider></RibbonViewSlot.Provider></RibbonSlot.Provider>
     </div>
   )
 }
@@ -92,12 +96,12 @@ export function usePageTab(page: string, tabs: [string, string][]): [string, JSX
 }
 
 /** Ein Abschnitt mit Ueberschrift, durch eine Linie vom naechsten getrennt. */
-export function Section({ title, hint, children, last }: { title: string; hint?: string; children: React.ReactNode; last?: boolean }) {
+export function Section({ title, hint, children, last }: { title: string; hint?: React.ReactNode; children: React.ReactNode; last?: boolean }) {
   const s = useStyles()
   return (
     <>
-      <div className={s.section}>
-        <Text size={400} weight="semibold">{title}</Text>
+      <div className={mergeClasses(s.section, 'dm-card dm-card-section')}>
+        <Text size={400} weight="semibold" className="dm-card-title">{title}</Text>
         {hint && <Text className={s.hint}>{hint}</Text>}
         {children}
       </div>

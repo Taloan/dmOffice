@@ -87,7 +87,7 @@ public static class CryptomatorPaths
         root = Norm(root);
         // Der System-Tresor hat seinen eigenen Weg mit Geräteliste und „Auf allen Geräten schließen“ (/api/tresor/open)
         if (FileStore.InRoot(root, FileStore.SystemVault) || FileStore.InRoot(root, FileStore.OldSystemVault))
-            return Results.BadRequest(new { error = "Den Tresor öffnest du über „Tresor“ in den Dateien." });
+            return Results.BadRequest(new { error = "Den Tresor entsperrst du über „Tresor“ in den Dateien." });
         var failKey = "cmv:" + http.Space().User.Id;
         if (Auth.Blocked(failKey)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
         IVaultFiles files;
@@ -111,7 +111,7 @@ public static class CryptomatorPaths
         if (kid != VaultConfig.MasterkeyKid)
         {
             owned?.Dispose();
-            return Results.BadRequest(new { error = "Dieser Tresor wird über Cryptomator Hub geöffnet - das geht in dmOffice nicht." });
+            return Results.BadRequest(new { error = "Dieser Tresor wird über Cryptomator Hub entsperrt - das geht in dmOffice nicht." });
         }
         CryptomatorVault? vault;
         // scrypt braucht je Entsperren bis 64 MiB: höchstens zwei gleichzeitig, wie beim eingebauten Tresor
@@ -512,7 +512,7 @@ public static class CryptomatorPaths
                 }
                 var level = DmOffice.Dav.Zip.Packed.Contains(Path.GetExtension(e.Name).ToLowerInvariant()) ? CompressionLevel.NoCompression : CompressionLevel.Fastest;
                 var entry = zip.CreateEntry(name, level);
-                entry.LastWriteTime = e.Modified;
+                entry.LastWriteTime = DmOffice.Dav.Zip.EntryTime(e.Modified);
                 using var target = entry.Open();
                 using var s = o.Vault.OpenRead(Abs(inner));
                 s.CopyTo(target);

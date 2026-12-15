@@ -12,7 +12,7 @@ public static class AdminApi
         : [];
 
     public record NewUser(string Login, string DisplayName, string Password, bool IsAdmin);
-    public record EditUser(string? DisplayName, string? Password, bool? IsAdmin, long? FileQuotaMb = null, bool DefaultFileQuota = false, bool? FilesOff = null, bool? AiAllowed = null,
+    public record EditUser(string? DisplayName, string? Password, bool? IsAdmin, long? FileQuotaMb = null, bool DefaultFileQuota = false, bool? AiAllowed = null,
         bool? MailOwnAccounts = null, bool DefaultMailOwnAccounts = false);
     /// <summary>Pukki mit KI. ApiKey: null = unveraendert, "" = loeschen.</summary>
     public record ExternalBody(List<DmOffice.Storage.ExternalFolderDef> Folders, bool WebDavForUsers, bool WebDavPrivate, bool? OneDriveForUsers = null,
@@ -61,7 +61,11 @@ public static class AdminApi
         });
 
         // Hauptschalter der Module: serverweit an/aus. released: in dieser Version freigeschaltet (sonst ohne Wirkung)
-        object Modules() => Features.Modules.Select(id => new { id, on = Features.On(id), released = Features.InRelease(id) }).ToList();
+        // [feature:modgroups]
+        object Modules() => Features.Modules.Where(Features.Switchable).Select(id => new { id, on = Features.On(id), released = Features.InRelease(id) }).ToList();
+        // [feature:modgroups:else]
+        // object Modules() => Features.Modules.Select(id => new { id, on = Features.On(id), released = Features.InRelease(id) }).ToList();
+        // [/feature:modgroups]
         // Eingebaute Photo-Engine: an/aus. external: läuft über PHOTO_ENGINE_URL auf einem anderen Rechner, der Schalter wirkt dann nicht
         object EngineState(ServerConfig config) => new { builtIn = DmOffice.Dav.PhotoEngine.BuiltInAvailable, external = DmOffice.Dav.PhotoEngine.ExternalUrl != null, on = !config.Current.PhotoEngineOff, running = DmOffice.Dav.PhotoEngine.BuiltInRunning };
         api.MapGet("/photo-engine", (ServerConfig config) => EngineState(config));
@@ -74,7 +78,11 @@ public static class AdminApi
         api.MapGet("/modules", Modules);
         api.MapPut("/modules", (ModuleBody body, ServerConfig config) =>
         {
-            if (!Features.Modules.Contains(body.Id)) return Results.BadRequest(new { error = "Unbekanntes Modul." });
+            // [feature:modgroups]
+            if (!Features.Switchable(body.Id)) return Results.BadRequest(new { error = "Unbekanntes Modul." });
+            // [feature:modgroups:else]
+            // if (!Features.Modules.Contains(body.Id)) return Results.BadRequest(new { error = "Unbekanntes Modul." });
+            // [/feature:modgroups]
             config.Update(s =>
             {
                 var off = (s.ModulesOff ?? []).Where(x => x != body.Id).ToList();
@@ -148,7 +156,6 @@ public static class AdminApi
             u.Id, u.Login, u.DisplayName, u.IsAdmin, u.Created, u.TwoFactor,
             size = File.Exists(paths.UserDb(u.Id)) ? new FileInfo(paths.UserDb(u.Id)).Length : 0,
             fileQuotaMb = u.FileQuotaMb,
-            filesOff = u.FilesOff,
             aiAllowed = u.AiAllowed,
             locked = u.LockedOut,
             oidcLinked = u.OidcSubject != null, oidcExpected = Oidc.InviteUntil(u) == null ? u.OidcExpected : null, oidcInvite = Oidc.InviteUntil(u), noOwnPassword = u.NoOwnPassword,
@@ -298,6 +305,7 @@ public static class AdminApi
         api.MapGet("/storage", (ServerConfig config, S3Mirror mirror, S3Backup backup, FilesBackup files) => StorageState(config, mirror, backup, files));
         api.MapPut("/storage", async (StorageBody body, ServerConfig config, S3Mirror mirror, S3Backup backup, FilesBackup files, DataPaths paths, CancellationToken ct) =>
         {
+            if (!Features.On(Features.Extender)) return Results.NotFound();
             if (!string.IsNullOrWhiteSpace(body.Endpoint) && !(Uri.TryCreate(body.Endpoint.Trim(), UriKind.Absolute, out var u) && u.Scheme is "http" or "https"))
                 return Results.BadRequest(new { error = "Die Adresse muss mit http:// oder https:// beginnen." });
             var target = body.Target is "webdav" or "folder" ? body.Target : "s3";
@@ -693,6 +701,7 @@ public static class AdminApi
 
         api.MapPost("/users", (NewUser body, UserStore users) =>
         {
+            if (!Features.On(Features.UserAdmin)) return Results.NotFound();
             var u = users.Create(body.Login, body.DisplayName, body.Password, body.IsAdmin);
             return Results.Ok(new { u.Id });
         });
@@ -714,7 +723,6 @@ public static class AdminApi
                 if (body.IsAdmin is bool a && a != u.IsAdmin) { u.IsAdmin = a; u.NewStamp(); }
                 if (body.DefaultFileQuota) u.FileQuotaMb = null;
                 else if (body.FileQuotaMb is long q) u.FileQuotaMb = q;
-                if (body.FilesOff is bool off) u.FilesOff = off;
                 if (body.AiAllowed is bool ai) u.AiAllowed = ai;
             });
             // Tresor Stufe 1: die Person erfährt es sofort (Pukki, Mail) und es steht in ihrem Sicherheitsprotokoll
@@ -756,6 +764,7 @@ public static class AdminApi
 
         api.MapDelete("/users/{id}", async (string id, HttpContext http, CancellationToken ct) =>
         {
+            if (!Features.On(Features.UserAdmin)) return Results.NotFound();
             if (id == http.User.FindFirstValue(ClaimTypes.NameIdentifier))
                 return Results.BadRequest(new { error = "Das eigene Konto lässt sich hier nicht löschen." });
             DeleteUser(http.RequestServices, id);
@@ -827,6 +836,7 @@ public static class AdminApi
         services.GetRequiredService<DmOffice.Notes.NoteShareStore>().Forget(id);
         services.GetRequiredService<DmOffice.Core.WebPush>().Forget(id);
         services.GetRequiredService<DmOffice.Dav.LinkIndex>().Forget(id);
+        services.GetRequiredService<DmOffice.Household.HouseholdStore>().Forget(id); // [feature:household]
         services.GetRequiredService<DmOffice.GateKeeper.GateKeeperStore>().Forget(id); // [feature:gatekeeper]
         services.GetRequiredService<DmOffice.Mail.ForwardConfirmIndex>().Forget(id);
         services.GetRequiredService<MailSync>().Forget(id);

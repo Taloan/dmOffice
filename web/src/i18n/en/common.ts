@@ -1,6 +1,9 @@
 // Allgemeines, das ueberall vorkommt
 export const common: Record<string, string> = {
   'Speichern': 'Save',
+  // „Position“ hat mehrere Bedeutungen: Rechnungs-/Bonposition, Abspielposition (die Berufsbezeichnung im Kontakt bleibt „Position“ in pim.ts)
+  'item|Position': 'Item',
+  'seek|Position': 'Position',
   'Abbrechen': 'Cancel',
   'Aus der dmOffice-Galerie': 'From the dmOffice gallery',
   'Betrag': 'Amount',
@@ -44,4 +47,5 @@ export const common: Record<string, string> = {
   'Eigenes': 'Own',
   'Foto': 'Photo',
   'Von Hand': 'Manual',
+  'Noch keine App-Passwörter.': 'No app passwords yet.',
 }

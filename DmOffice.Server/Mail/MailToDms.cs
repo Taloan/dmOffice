@@ -24,7 +24,6 @@ public static class MailToDms
         app.MapPost("/api/mail/{acc}/to-dms", async (string acc, ToDmsBody body, HttpContext http, CancellationToken ct) =>
         {
             var space = http.Space();
-            if (Dav.FileStore.FilesOff(space.Db)) return Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403);
             var account = space.Account(acc);
             if (MailApi.Junk(space, acc, body.Folder, body.Uid)) return MailApi.JunkLocked(); // [feature:junklock]
             var message = await MailApi.Load(space, account, body.Folder, body.Uid, pool, ct);
@@ -45,7 +44,7 @@ public static class MailToDms
             }
             var parts = MailCompose.Parts(message);
             var wanted = (body.Parts ?? []).ToHashSet();
-            if (body.Attachments) for (var i = 0; i < parts.Count; i++) if (parts[i].IsAttachment) wanted.Add(i);
+            if (body.Attachments) for (var i = 0; i < parts.Count; i++) if (parts[i].IsAttachment && !OpenPgpMail.IsPgpPart(parts[i])) wanted.Add(i);
             foreach (var index in wanted.Order())
             {
                 if (index < 0 || index >= parts.Count) continue;

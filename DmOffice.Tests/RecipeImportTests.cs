@@ -29,6 +29,15 @@ public class RecipeImportTests : IClassFixture<ChatFixture>
         </script></head><body>…</body></html>
         """;
 
+    /// <summary>Viele ungeschlossene Skript-Tags: nach der Zeitgrenze „kein Rezept“, statt quadratisch lange zu rechnen.</summary>
+    [Fact]
+    public void Praeparierte_Seite_rechnet_nicht_endlos()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(RecipeImport.FromHtml(string.Concat(Enumerable.Repeat("<script ", 300_000)), new Uri("https://example.org/")));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(20), $"dauerte {sw.Elapsed}");
+    }
+
     [Fact]
     public void Liest_das_Rezept_aus_JSON_LD()
     {

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  dmOffice: Richtlinie für ImageMagick, wenn es HEIC-Bilder in PNG oder JPEG wandelt (dmOffice Desktop unter Windows, Ocr.ConvertHeif).
+  Nur diese Formate, keine Delegates, keine Filter, keine indirekten Dateiangaben (@datei), Grenzen für Speicher und Bildgröße.
+  Der Server legt sie bei jedem Aufruf in den Arbeitsordner und setzt MAGICK_CONFIGURE_PATH darauf; holen.sh ersetzt damit
+  die offene policy.xml der Portable-Version neben magick.exe.
+-->
+<policymap>
+  <policy domain="Undefined" rights="none"/>
+  <policy domain="resource" name="memory" value="512MiB"/>
+  <policy domain="resource" name="map" value="1GiB"/>
+  <policy domain="resource" name="disk" value="2GiB"/>
+  <policy domain="resource" name="width" value="20KP"/>
+  <policy domain="resource" name="height" value="20KP"/>
+  <policy domain="resource" name="area" value="200MP"/>
+  <policy domain="resource" name="list-length" value="32"/>
+  <policy domain="resource" name="time" value="180"/>
+  <policy domain="delegate" rights="none" pattern="*"/>
+  <policy domain="filter" rights="none" pattern="*"/>
+  <policy domain="path" rights="none" pattern="@*"/>
+  <policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read" pattern="{HEIC,HEIF}"/>
+  <policy domain="coder" rights="write" pattern="{PNG,JPEG,JPG}"/>
+</policymap>

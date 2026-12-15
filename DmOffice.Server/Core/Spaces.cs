@@ -22,6 +22,11 @@ public sealed class UserSpace
 
     internal void Refresh(UserRecord user) => User = user;
 
+    // [feature:pimext]
+    /// <summary>Die Benutzerbereiche, aus denen dieser stammt (für Ereignisse an Kalendern und Listen, PimEvents).</summary>
+    public Spaces? Home { get; internal set; }
+    // [/feature:pimext]
+
     public UserSettings Settings
     {
         get
@@ -81,6 +86,11 @@ public sealed class Spaces
 
     public event Action<UserSpace>? Opened;
 
+    // [feature:pimext]
+    /// <summary>Verteiler für Änderungen an Kalendern und Listen (in Program.cs nach dem Bauen gesetzt).</summary>
+    public DmOffice.Plugins.PimEventHub? Events { get; set; }
+    // [/feature:pimext]
+
     public Spaces(UserStore users, DataPaths paths, UpdateCenter? update = null)
     {
         _users = users;
@@ -108,7 +118,11 @@ public sealed class Spaces
                 throw new UpdatePendingException("Die Datenänderung ist gescheitert, die Daten sind unverändert: " + ex.Message, "error");
             }
             if (migrating) _update!.Succeeded(id);
-            return new UserSpace(user, db);
+            // [feature:pimext]
+            return new UserSpace(user, db) { Home = this };
+            // [feature:pimext:else]
+            // return new UserSpace(user, db);
+            // [/feature:pimext]
         }));
         // [feature:migrationprogress]
         // Laeuft die Datenaenderung schon, nicht auf ihr Ende warten (Ladekreis, haengende Hintergrunddienste): sofort

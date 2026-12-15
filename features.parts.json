@@ -1,4 +1,101 @@
 {
+  "phish23": {
+    "files": [
+      "DmOffice.Tests/PhishCheck23Tests.cs",
+      "DmOffice.Tests/Fixtures/phish/elster-erstattung.eml"
+    ],
+    "names": [
+      "Phish23",
+      "HiddenFiller",
+      "FillerStart",
+      "hidden-filler",
+      "brandlogo"
+    ]
+  },
+  "hhfolder": {
+    "files": [
+      "DmOffice.Tests/HouseholdFolderTests.cs"
+    ]
+  },
+  "journalnav": {
+    "files": [
+      "web/src/journal/JournalNav.tsx",
+      "web/src/i18n/en/journalnav.ts"
+    ],
+    "names": [
+      "JournalNav",
+      "journalnav",
+      "ByPlace",
+      "journalSearches"
+    ]
+  },
+  "dmspreview": {
+    "files": [
+      "web/src/dms/DmsPreview.tsx",
+      "web/src/i18n/en/dmspreview.ts"
+    ],
+    "names": [
+      "DmsPreview",
+      "dmspreview"
+    ]
+  },
+  "panes3": {
+    "files": [
+      "web/src/i18n/en/panes3.ts"
+    ],
+    "names": [
+      "panes3"
+    ]
+  },
+  "gallerynav": {
+    "files": [
+      "web/src/i18n/en/gallerynav.ts",
+      "web/src/files/GalleryNav.tsx",
+      "DmOffice.Tests/GalleryNavTests.cs"
+    ],
+    "names": [
+      "gallerynav",
+      "GalleryNav"
+    ]
+  },
+  "modgroups": {
+    "files": [
+      "web/src/admin/ModuleGroups.tsx",
+      "web/src/i18n/en/modgroups.ts",
+      "web/src/i18n/docsName.ts"
+    ],
+    "names": [
+      "ModuleGroups",
+      "ModuleCards",
+      "MOD_GROUPS",
+      "docsName",
+      "DOCS_DE",
+      "DOCS_EN"
+    ]
+  },
+  "adminapps": {
+    "files": [
+      "web/src/admin/AppsAdmin.tsx",
+      "web/src/admin/adminSearch.ts",
+      "web/src/i18n/en/adminapps.ts"
+    ],
+    "names": [
+      "AppsAdmin",
+      "useAdminApps",
+      "adminSearch",
+      "ADMIN_INDEX"
+    ]
+  },
+  "ribboncustom": {
+    "files": [
+      "web/src/shell/RibbonCustomization.tsx"
+    ]
+  },
+  "moduleplaces": {
+    "files": [
+      "web/src/shell/PlaceMenu.tsx"
+    ]
+  },
   "journal": {
     "files": [
       "DmOffice.Server/Chat/PukkiJournal.cs",
@@ -32,7 +129,7 @@
     "files": [
       "DmOffice.Server/Mail/MailSnippets.cs",
       "DmOffice.Tests/MailSnippetsTests.cs",
-      "web/src/mail/Snippets.tsx",
+      "web/src/mail/SnippetControls.tsx",
       "web/src/mail/snippets.ts",
       "web/src/i18n/en/mailsnippets.ts"
     ],
@@ -42,6 +139,18 @@
       "SnippetManager",
       "SnippetSettings",
       "useSnippetShortcut"
+    ]
+  },
+  "navgroups": {
+    "files": [
+      "web/src/shell/navgroups.ts",
+      "web/src/shell/NavGroup.tsx",
+      "web/tests/navgroups.test.ts"
+    ],
+    "names": [
+      "NavGroupButton",
+      "navLayout",
+      "resolveNav"
     ]
   },
   "savemode": {
@@ -86,6 +195,126 @@
       "MailAccountOff",
       "MailAccountActive",
       "offNotes"
+    ]
+  },
+  "pimext": {
+    "with": [
+      "projects"
+    ],
+    "files": [
+      "DmOffice.Sdk/Pim.cs",
+      "DmOffice.Server/Plugins/PluginPim.cs",
+      "DmOffice.Tests/PimExtTests.cs"
+    ],
+    "names": [
+      "IPimSession",
+      "PimEventHub",
+      "IListClaimer"
+    ]
+  },
+  "hhitems": {
+    "with": [
+      "hhitemsai"
+    ],
+    "files": [
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/household/InventoryQueue.kt",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/household/InventoryRepo.kt",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/household/InventoryList.kt",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/household/InventoryNew.kt",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/household/InventoryRecord.kt",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/household/InventoryUnit.kt",
+      "apps/mobile/app/src/main/res/values-de/strings_inventory.xml",
+      "apps/mobile/app/src/main/res/values/strings_inventory.xml",
+      "DmOffice.Server/Household/HouseholdInventory.cs",
+      "DmOffice.Server/Household/HouseholdInventoryStore.cs",
+      "DmOffice.Tests/HouseholdInventoryTests.cs",
+      "DmOffice.Tests/HouseholdInventoryApiTests.cs",
+      "docs/inventar-konzept.md",
+      "web/src/household/InventoryPage.tsx",
+      "web/src/household/InventoryCells.tsx",
+      "web/src/household/InventoryDialogs.tsx",
+      "web/src/household/InventoryDms.tsx",
+      "web/src/household/InventoryRecord.tsx",
+      "web/src/household/InventoryTrees.tsx",
+      "web/src/household/inventory.ts",
+      "web/src/i18n/en/inventory.ts",
+      "web/src/shell/VirtualTree.tsx"
+    ],
+    "names": [
+      "HouseholdInventory",
+      "HhInventory",
+      "HhPlace",
+      "InventoryPage",
+      "InventoryDialogs",
+      "InventoryRecord"
+    ]
+  },
+  "hhaiadmin": {
+    "with": [
+      "hhitemsai"
+    ],
+    "files": [
+      "DmOffice.Server/Household/HouseholdAiAdmin.cs",
+      "DmOffice.Tests/HouseholdAiAdminTests.cs",
+      "web/src/admin/HouseholdAdmin.tsx",
+      "web/src/i18n/en/hhaiadmin.ts"
+    ],
+    "names": [
+      "HouseholdAiAdmin",
+      "HouseholdAdmin"
+    ]
+  },
+  "hhitemsai": {
+    "files": [
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/household/InventoryAi.kt",
+      "DmOffice.Server/Household/HouseholdInventoryAi.cs",
+      "DmOffice.Tests/HouseholdInventoryAiTests.cs",
+      "web/src/household/InventoryRecognize.tsx",
+      "web/src/i18n/en/hhitemsai.ts"
+    ],
+    "names": [
+      "HouseholdInventoryAi",
+      "InventoryRecognize"
+    ]
+  },
+  "household": {
+    "with": [
+      "hhitems",
+      "hhaiadmin"
+    ],
+    "files": [
+      "DmOffice.Server/Household/HouseholdApi.cs",
+      "DmOffice.Server/Household/HouseholdBank.cs",
+      "DmOffice.Server/Household/HouseholdReport.cs",
+      "DmOffice.Server/Household/HouseholdStore.cs",
+      "DmOffice.Server/Household/ReceiptImage.cs",
+      "DmOffice.Server/Household/ReceiptParser.cs",
+      "DmOffice.Tests/HouseholdReceiptTests.cs",
+      "DmOffice.Tests/HouseholdStoreTests.cs",
+      "docs/haushalt-konzept.md",
+      "web/src/i18n/en/household.ts",
+      "web/src/household/HouseholdView.tsx",
+      "web/src/household/HouseholdDialogs.tsx",
+      "web/src/household/HouseholdBank.tsx",
+      "web/src/household/model.ts",
+      "DmOffice.Server/Household/ReceiptDocs.cs",
+      "DmOffice.Server/Household/HouseholdPending.cs",
+      "DmOffice.Tests/HouseholdReceiptDocsTests.cs",
+      "web/src/household/HouseholdRecurringBank.tsx",
+      "web/src/household/ToHousehold.tsx",
+      "DmOffice.Tests/HouseholdPendingTests.cs",
+      "docs/haushalt-luecken.md"
+    ],
+    "names": [
+      "HouseholdApi",
+      "HouseholdStore",
+      "HouseholdReport",
+      "ReceiptParser",
+      "ReceiptImage",
+      "HouseholdView",
+      "ReceiptDocs",
+      "HouseholdPending",
+      "ToHousehold"
     ]
   },
   "galmedium": {
@@ -416,6 +645,196 @@
     ],
     "names": [
       "dblOpen"
+    ]
+  },
+  "sharechat": {
+    "files": [
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/ShareChat.kt",
+      "apps/mobile/app/src/main/res/values/strings_sharechat.xml",
+      "apps/mobile/app/src/main/res/values-de/strings_sharechat.xml"
+    ],
+    "names": [
+      "ShareChatCard",
+      "sharedText",
+      "SHARE_CHAT"
+    ]
+  },
+  "journalbook": {
+    "files": [
+      "web/src/journal/JournalBook.tsx",
+      "web/src/i18n/en/journalbook.ts",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/JournalBook.kt",
+      "apps/mobile/app/src/test/kotlin/at/dimes/dmoffice/JournalBookTest.kt",
+      "apps/mobile/app/src/main/res/values/strings_journalbook.xml",
+      "apps/mobile/app/src/main/res/values-de/strings_journalbook.xml",
+      "apps/mobile/app/src/main/res/drawable-nodpi/journalbook_einzel.webp",
+      "apps/mobile/app/src/main/res/drawable-nodpi/journalbook_hell.webp",
+      "apps/mobile/app/src/main/res/drawable-nodpi/journalbook_dunkel.webp",
+      "apps/mobile/app/src/main/res/drawable-nodpi/journalbook_tisch.webp"
+    ],
+    "names": [
+      "JournalBook"
+    ]
+  },
+  "emergrant": {
+    "files": [
+      "web/src/settings/emergencyGrant.tsx",
+      "web/src/i18n/en/emergrant.ts",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/emergency/EmergencyGrantLogic.kt",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/emergency/EmergencyGrant.kt",
+      "apps/mobile/app/src/test/kotlin/at/dimes/dmoffice/EmergencyGrantLogicTest.kt",
+      "apps/mobile/app/src/main/res/values/strings_emergency.xml",
+      "apps/mobile/app/src/main/res/values-de/strings_emergency.xml"
+    ],
+    "names": [
+      "GrantedDialog",
+      "grantNow",
+      "disablePackage",
+      "EmergencyGrantLogic"
+    ]
+  },
+  "emeralarm": {
+    "files": [
+      "DmOffice.Server/Emergency/EmergencyAlarm.cs",
+      "web/src/i18n/en/emeralarm.ts"
+    ],
+    "names": [
+      "EmergencyAlarm"
+    ]
+  },
+  "photodbfirst": {
+    "files": [
+      "DmOffice.Server/Gallery/PhotoPending.cs",
+      "DmOffice.Tests/PhotoPendingTests.cs",
+      "web/src/files/PhotoPendingInfo.tsx",
+      "web/src/i18n/en/photodbfirst.ts"
+    ],
+    "names": [
+      "PhotoPending",
+      "PhotoPendingJob",
+      "PhotoPendingInfo"
+    ]
+  },
+  "headviews": {
+    "files": [
+      "web/src/headlines/HeadlineViews.tsx",
+      "web/src/headlines/stories.ts",
+      "web/tests/headlineStories.test.ts",
+      "web/src/i18n/en/headviews.ts"
+    ]
+  },
+  "headlines": {
+    "files": [
+      "DmOffice.Server/Headlines",
+      "DmOffice.Tests/HeadlinesTests.cs",
+      "web/src/headlines",
+      "web/src/i18n/en/headlines.ts",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/headlines",
+      "apps/mobile/app/src/main/kotlin/at/dimes/dmoffice/ui/HeadlinesScreen.kt",
+      "apps/mobile/app/src/main/res/values/strings_headlines.xml",
+      "apps/mobile/app/src/main/res/values-de/strings_headlines.xml"
+    ],
+    "names": [
+      "HeadlinesApi",
+      "HeadlinesFetch",
+      "HeadlinesReader",
+      "HeadlinesView",
+      "HeadlinesScreen",
+      "HeadlinesRepo"
+    ]
+  },
+  "pukkien": {
+    "files": [
+      "DmOffice.Server/Chat/PukkiEnglish.cs",
+      "DmOffice.Tests/PukkiEnglishTests.cs"
+    ],
+    "names": [
+      "EnglishTimes",
+      "EnglishInput",
+      "EnglishPost"
+    ]
+  },
+  "dmsreclass": {
+    "files": [
+      "DmOffice.Server/Dms/DmsReclass.cs",
+      "DmOffice.Tests/DmsReclassTests.cs",
+      "web/src/dms/DmsReclass.tsx",
+      "web/src/i18n/en/dmsreclass.ts"
+    ],
+    "names": [
+      "DmsReclass",
+      "StartReclass",
+      "ReclassDialog",
+      "SuggestionGroups"
+    ]
+  },
+  "attpreview": {
+    "files": [
+      "web/src/mail/AttPreview.tsx",
+      "web/src/mail/AttChips.tsx",
+      "web/src/mail/ComposeSlot.tsx",
+      "web/src/mail/AttPdf.tsx",
+      "web/src/mail/pdfSelection.ts",
+      "web/src/mail/previewHost.ts",
+      "web/src/i18n/en/attpreview.ts"
+    ],
+    "names": [
+      "AttPreview",
+      "AttChips",
+      "ComposeSlot",
+      "AttPdf",
+      "selectedPdfText",
+      "usePreviewHost",
+      "previewIndex"
+    ]
+  },
+  "maildarktext": {
+    "files": [
+      "web/src/mail/darkText.ts",
+      "web/tests/darkText.test.ts"
+    ],
+    "names": [
+      "darkText",
+      "darkTextOnly"
+    ]
+  },
+  "mailsource": {
+    "files": [
+      "web/src/mail/MailSourceView.tsx"
+    ],
+    "names": [
+      "MailSourceView"
+    ]
+  },
+  "mailfavgroup": {
+    "files": [
+      "web/src/mail/favGroups.ts",
+      "web/tests/favGroups.test.ts"
+    ],
+    "names": [
+      "favoriteGroups",
+      "favGroupOrder"
+    ]
+  },
+  "exportmore": {
+    "files": [
+      "DmOffice.Server/Storage/PlainBackupModules.cs",
+      "DmOffice.Tests/PlainBackupModulesTests.cs",
+      "plugins/crm/server/CrmExport.cs",
+      "plugins/verein/server/VereinExport.cs",
+      "plugins/website/server/SiteExport.cs",
+      "plugins/crm/tests/CrmExportTests.cs",
+      "plugins/verein/tests/VereinExportTests.cs",
+      "plugins/website/tests/WebsiteExportTests.cs"
+    ],
+    "names": [
+      "MoreItems",
+      "MoreAvailable",
+      "MoreAreas",
+      "MoreOffered",
+      "CrmExport",
+      "VereinExport",
+      "SiteExport"
     ]
   }
 }

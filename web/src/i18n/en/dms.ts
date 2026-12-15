@@ -35,7 +35,7 @@ export const dms: Record<string, string> = {
   '{n} Dokumente bekommen „{target}“.': '{n} documents get "{target}".',
   'Das Gelernte geht auf „{target}“ über, „{source}“ wird gelöscht.': 'What was learned is transferred to "{target}", "{source}" is deleted.',
   'Das Gelernte geht auf „{target}“ über, die übrigen Einträge werden gelöscht.': 'What was learned is transferred to "{target}", the other entries are deleted.',
-  'Im Tresor werden die Dokumente beim nächsten Öffnen umgestellt.': 'Documents in the vault are updated the next time it is opened.',
+  'Im Tresor werden die Dokumente beim nächsten Entsperren umgestellt.': 'Documents in the vault are updated the next time it is unlocked.',
   '{kind} zusammenführen': 'Merge {kind}',
   'Mit „{target}“ zusammengeführt': 'Merged into "{target}"',
   'Zusammenführen …': 'Merge …',
@@ -57,7 +57,7 @@ export const dms: Record<string, string> = {
   'Wieder unbestätigt in die Inbox, zum Überarbeiten': 'Back to the inbox as unconfirmed, for revision',
   '1 Datei umbenannt': '1 file renamed',
   '{n} Dateien umbenannt': '{n} files renamed',
-  'Dokumente im Tresor folgen, sobald der Tresor geöffnet ist.': 'Documents in the vault follow as soon as the vault is opened.',
+  'Dokumente im Tresor folgen, sobald der Tresor entsperrt ist.': 'Documents in the vault follow as soon as the vault is unlocked.',
   'Rolle im Dateinamen': 'Role in the file name',
   'Das Dokument, das eine Rolle gerade innehat, trägt den Namen der Rolle in eckigen Klammern im Dateinamen. Das gilt für alle Ablageprofile, in der Dateiablage und im Tresor. Bekommt ein anderes Dokument die Rolle, verliert das bisherige den Zusatz.': 'The document that currently holds a role carries the role name in square brackets in its file name. This applies to all filing profiles, in file storage and in the vault. When another document gets the role, the previous one loses the addition.',
   'Nicht anzeigen': 'Do not show',
@@ -165,6 +165,8 @@ export const dms: Record<string, string> = {
   'Beim Import mit KI einordnen': 'Classify with AI on import',
   'Dabei gehen der erkannte Text (höchstens 8000 Zeichen), Dateiname, bei Mails Absender und Betreff sowie die Namen der Korrespondenten, Dokumenttypen und Tags an: {service}. Ausgenommen sind Dokumente, die in den Tresor abgelegt werden: Von ihnen geht nichts an {service}.':
     'The recognized text (at most 8000 characters), file name, for emails sender and subject, and the names of correspondents, document types and tags are sent to: {service}. Documents filed into the vault are excluded: nothing from them is sent to {service}.',
+  'Dabei gehen der erkannte Text (höchstens 8000 Zeichen), Dateiname, bei Mails Absender und Betreff sowie die Namen der Korrespondenten, Dokumenttypen und Tags an: {service}.':
+    'The recognized text (at most 8000 characters), file name, for emails sender and subject, and the names of correspondents, document types and tags are sent to: {service}.',
   'Keine KI verfügbar: Sie muss in der Verwaltung eingerichtet und für dieses Konto freigegeben sein.': 'No AI available: it has to be set up in the administration and enabled for this account.',
   'Scans und Bilder werden als durchsuchbare PDF/A abgelegt; das Original bleibt im DMS abrufbar.': 'Scans and images are filed as searchable PDF/A; the original remains available in DMS.',
   'Scans und Bilder werden als durchsuchbare PDF abgelegt; PDF/A ist auf diesem Server nicht verfügbar (Ghostscript fehlt).': 'Scans and images are filed as searchable PDF; PDF/A is not available on this server (Ghostscript is missing).',
@@ -185,6 +187,7 @@ export const dms: Record<string, string> = {
   'Die KI schlägt für Dokumente ohne {kind} einen Eintrag vor. Ergebnis: eine Vorschlagsliste - geändert wird erst, was du übernimmst.': 'The AI suggests an entry for documents without {kind}. Result: a list of suggestions - nothing changes until you accept it.',
   'Nur vorhandene Einträge - was nicht passt, bleibt ohne Zuordnung': 'Existing entries only - what does not fit stays unassigned',
   'Auch neue Einträge vorschlagen (mit Oberbegriff) - angelegt erst beim Übernehmen': 'Also suggest new entries (with parent) - created only when accepted',
+  'An {service} gehen je Dokument Titel, Angaben und ein Auszug des Texts. Höchstens 200 Dokumente je Lauf.': 'For each document, the title, details and an excerpt of the text go to {service}. At most 200 documents per run.',
   'An {service} gehen je Dokument Titel, Angaben und ein Auszug des Texts. Höchstens 200 Dokumente je Lauf. Der Tresor geht nie an die KI.': 'For each document, the title, details and an excerpt of the text go to {service}. At most 200 documents per run. The vault never goes to the AI.',
   'die eingerichtete KI': 'the configured AI',
   'Starten': 'Start',
@@ -193,6 +196,10 @@ export const dms: Record<string, string> = {
   'passt': 'fits',
   'Wird beim Übernehmen angelegt': 'Created when accepted',
   'Neu: {name}': 'New: {name}',
+  'Anderen Eintrag wählen': 'Choose another entry',
+  'Neuer Eintrag als Vorschlag …': 'New entry as suggestion …',
+  'Der Eintrag wird beim Übernehmen angelegt.': 'The entry is created when the suggestion is accepted.',
+  'Als Vorschlag setzen': 'Set as suggestion',
   'entfernen': 'remove',
   'Prüfe „{name}“': 'Checking “{name}”',
   'Ordne Dokumente ohne {kind} ein': 'Assigning documents without {kind}',
@@ -344,10 +351,9 @@ export const dms: Record<string, string> = {
   'Verschlüsselte Exporte von paperless-ngx werden nicht unterstützt.': 'Encrypted paperless-ngx exports are not supported.',
   'Unscharf wird zu „Ein Wort“.': 'Fuzzy becomes “Any word”.',
   // Tresor
-  'Tresor (erst einrichten)': 'Vault (set it up first)',
   'Ordner im Tresor': 'Folder in the vault',
-  'Im Tresor: Texterkennung, Volltext und Einordnung nur bei offenem Tresor, nie mit KI. Ist er zu, wird Neues verschlüsselt abgelegt und beim nächsten Öffnen übernommen.':
-    'In the vault: text recognition, full text and classification only while the vault is open, never with AI. If it is closed, new documents are stored encrypted and taken over the next time it is opened.',
+  'Im Tresor: Texterkennung, Volltext und Einordnung nur bei entsperrtem Tresor, nie mit KI. Ist er gesperrt, wird Neues verschlüsselt abgelegt und beim nächsten Entsperren übernommen.':
+    'In the vault: text recognition, full text and classification only while the vault is unlocked, never with AI. If it is locked, new documents are stored encrypted and taken over the next time it is unlocked.',
   '{n} Dokumente werden samt ihren Dateien im Tresor endgültig gelöscht. Der Tresor hat keinen Papierkorb.': '{n} documents and their files in the vault will be deleted permanently. The vault has no recycle bin.',
   '{n} Dokumente werden samt Angaben, Text und Original in den Tresor verschoben und im offenen Bereich endgültig gelöscht (nicht in den Papierkorb).':
     '{n} documents will be moved to the vault together with their details, text and original, and permanently deleted from the open area (not moved to the recycle bin).',
@@ -359,7 +365,7 @@ export const dms: Record<string, string> = {
   'Es gibt kein Ablageprofil mit Ziel Dateiablage.': 'There is no filing profile with your files as target.',
   'Unbekanntes Ziel.': 'Unknown target.',
   'Für dieses Ziel muss zuerst ein Tresor eingerichtet sein.': 'A vault has to be set up first for this target.',
-  'Für die Übernahme in den Tresor muss der Tresor offen sein.': 'The vault has to be open to import into it.',
+  'Für die Übernahme in den Tresor muss der Tresor entsperrt sein.': 'The vault has to be unlocked to import into it.',
   // Mail (dms/MailToDms.tsx, dms/DmsMailSettings.tsx, Dms/DmsMailSources.cs, Mail/MailToDms.cs)
   'Nur Anhänge': 'Attachments only',
   'Ganze Mail': 'Whole email',
@@ -415,7 +421,7 @@ export const dms: Record<string, string> = {
   '{n} Dokumente kommen samt Angaben, Text und Original aus dem Tresor in den offenen Bereich; dort liegen sie unverschlüsselt.': '{n} documents move out of the vault into the open area with their details, text and original; there they are not encrypted.',
   'Es gibt kein Ablageprofil außerhalb des Tresors.': 'There is no filing profile outside the vault.',
   'Unbestätigte liegen dort bis zum Bestätigen im Ordner „{inbox}“.': 'Unconfirmed ones stay in the folder “{inbox}” there until confirmed.',
-  '{n} Dateien warten, bis der Tresor geöffnet ist.': '{n} files are waiting until the vault is opened.',
+  '{n} Dateien warten, bis der Tresor entsperrt ist.': '{n} files are waiting until the vault is unlocked.',
   'Aus dem Dokument übernehmen': 'Take from the document',
   'Feld wählen, dann im Dokument einen Rahmen um den Text ziehen.': 'Choose a field, then draw a frame around the text in the document.',
   'Im Dokument einen Rahmen um den Text ziehen': 'Draw a frame around the text in the document',
@@ -429,7 +435,6 @@ export const dms: Record<string, string> = {
   'Neue Dateien übernimmt das DMS sofort, sobald sie fertig gespeichert sind.': 'DMS takes new files immediately, as soon as they are completely saved.',
   'danach nach „{folder}“ verschieben': 'then move to “{folder}”',
   'Ordner „{folder}“': 'Folder “{folder}”',
-  'Externer Ordner (keiner beschreibbar)': 'External folder (none writable)',
   'Die Dokumente liegen im externen Ordner unverschlüsselt. Das Original einer Archivfassung liegt daneben im Unterordner „Original“. Versionen und Freigabelinks der Dateiablage gibt es dort nicht.': 'The documents are stored unencrypted in the external folder. The original of an archive version is stored next to it in the subfolder “Original”. Versions and share links of the file storage do not exist there.',
   'Angaben in die PDF schreiben: Titel, Korrespondent, Dokumenttyp, Datum und Tags stehen in den Metadaten der Archivfassung und werden nach Änderungen neu geschrieben.':
     'Write details into the PDF: title, correspondent, document type, date and tags are stored in the metadata of the archive version and rewritten after changes.',
@@ -524,6 +529,7 @@ export const dms: Record<string, string> = {
   '{n} lagen schon im Tresor - Kopie in der Ablage gelöscht': '{n} were already in the vault - copy in the files area deleted',
   '{n} lagen schon in der Ablage - Kopie im Tresor gelöscht': '{n} were already in the files area - copy in the vault deleted',
   'Ablage': 'Filing',
+  'Für die Texterkennung in Scans und Bildern kannst du Tesseract auf diesem Gerät installieren. dmOffice Desktop findet es nach dem nächsten Start.': 'For text recognition in scans and images, you can install Tesseract on this device. dmOffice Desktop finds it the next time it starts.',
   'Text in Scans und Bildern wird auf diesem Server nicht erkannt. Das lässt sich in der Verwaltung einrichten.': 'Text in scans and images is not recognised on this server. This can be set up in the administration.',
   '1 Dokument übernommen': '1 document imported',
   '{d} schon vorhanden': '{d} already present',
@@ -538,7 +544,7 @@ export const dms: Record<string, string> = {
   '1 davon ist noch nicht abgelegt und wird endgültig gelöscht.': '1 of them has not been filed yet and will be deleted permanently.',
   '{n} davon sind noch nicht abgelegt und werden endgültig gelöscht.': '{n} of them have not been filed yet and will be deleted permanently.',
   '1 Dokument wartet noch auf die Verarbeitung (Warteschlange).': '1 document is still waiting to be processed (queue).',
-  '1 Datei wartet, bis der Tresor geöffnet ist.': '1 file is waiting until the vault is opened.',
+  '1 Datei wartet, bis der Tresor entsperrt ist.': '1 file is waiting until the vault is unlocked.',
   '1 Dokument verschoben': '1 document moved',
   '1 Dokument im DMS abgelegt': '1 document filed in the DMS',
   '1 Dokument geprüft': '1 document checked',
@@ -587,4 +593,14 @@ export const dms: Record<string, string> = {
   // Nur Dokumente aufnehmen
   'Das DMS nimmt PDF, Office-Dateien, Texte, Mails und Bilder auf.': 'The DMS takes PDF, Office files, texts, emails and images.',
   'Übersprungen: {names}': 'Skipped: {names}',
+  'Regelmäßig prüfen': 'Check regularly',
+  'Übernommen wird': 'Imported',
+  'In Dateien eingebunden': 'Mounted in Files',
+  'Zuletzt aktiv': 'Last active',
+  'Änderung': 'Change',
+  'Durch den Administrator': 'By the administrator',
+  'Ordnerstruktur': 'Folder structure',
+  // Einheitliche Leer-Ansicht (EmptyState)
+  'Die Inbox ist leer': 'The inbox is empty',
+  'Noch keine Dokumente': 'No documents yet',
 }

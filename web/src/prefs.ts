@@ -14,6 +14,8 @@ export interface UiPrefs {
   searchFolders?: boolean                        // Suchordner in der Ordnerleiste zeigen (Ansicht)
   categoryFolders?: boolean                      // Kategorien als Ordner zeigen                         // Aufgaben mit Faelligkeit im Kalender zeigen                           // Sprache der Oberflaeche
   favorites?: string[]                              // "konto|ordnerpfad"
+  favGroup?: 'list' | 'account'                     // Favoriten als Liste oder nach Postfach (Kennung mailfavgroup) // [feature:mailfavgroup]
+  favGroupOrder?: string[]                          // nach Postfach: Reihenfolge der Postfächer, sobald ein Kopf gezogen wurde // [feature:mailfavgroup]
   folderColors?: Record<string, string>
   folderCount?: Record<string, 'unread' | 'total'>
   folderOrder?: Record<string, string[]>           // "konto|elternpfad" -> Reihenfolge der Kinder
@@ -54,6 +56,7 @@ export interface UiPrefs {
   // Die anderen Bereiche: Reiter im Menueband und Navigationsbereich je Bereich ("calendar", "people", ...)
   bookmarks?: { name: string; url: string }[]        // eigene Lesezeichen in der linken Leiste (hoechstens 5)
   ribbonLabels?: 'both' | 'icons' | 'text'           // Menueband: Symbole und Text, nur Symbole, nur Text
+  ribbonLayouts?: Record<string, { order?: string[]; hidden?: string[]; placement?: Record<string, 'ribbon' | 'more'> }> // [feature:ribboncustom]
   ribbonHide?: Record<string, boolean>               // Menueband je Bereich nur beim Darueberfahren zeigen (wie Office)
   sidePane?: Record<string, boolean>
   contactSort?: 'name' | 'family' | 'org'
@@ -90,12 +93,26 @@ export interface UiPrefs {
   photoQuick?: { flags: string[]; stars: number; labels: string[] }  // Galerie: schnelle Filter-Leiste (gezeigte Markierungen P/X/U, Sterne ab, Farben) - bleibt erhalten
   /** Audiothek: Liste oder Kacheln je Bereich ("tracks", "albums", "artists", "genres") */
   audioView?: Record<string, 'list' | 'tiles'>
+  // [feature:headviews]
+  /** Schlagzeilen: Ansicht je Abschnitt ("all", "hidden", Kennung der Quelle); ohne Eintrag die Liste */
+  headlinesView?: Record<string, 'list' | 'tiles' | 'rows' | 'topics'>
+  // [/feature:headviews]
+  // [feature:journalnav]
+  /** Tagebuch: gespeicherte Suchen der linken Spalte (Filter, keine Treffer) */
+  journalSearches?: { id: string; name: string; journal?: number | null; q?: string; tag?: string; mood?: number; place?: string }[]
+  // [/feature:journalnav]
   /** DMS: gespeicherte virtuelle Bäume (Name und Ebenen) */
   dmsTrees?: { name: string; levels: string[] }[]
+  /** Haushalt, Inventar: gespeicherte virtuelle Bäume (Name und Ebenen) */
+  invTrees?: { name: string; levels: string[] }[] // [feature:hhitems]
   /** DMS: Dokumentliste als Liste oder Kacheln, Kachelgröße stufenlos (Regler wie in der Galerie) */
   dmsView?: 'list' | 'tiles'
   /** DMS: Detailbereich rechts, unten oder ausgeblendet (dmskeys) */
   dmsDetail?: 'right' | 'bottom' | 'off'
+  // [feature:dmspreview]
+  /** DMS: Vorschau-Spalte rechts neben der Liste (schließt den Detailbereich aus) */
+  dmsPreview?: boolean
+  // [/feature:dmspreview]
   /** Tabellen (GridColumns): Spalten mit Breite und Sortierung je Tabelle */
   tableCols?: Record<string, { key: string; width: number }[]>
   tableSort?: Record<string, { key: string; desc: boolean }>
@@ -118,6 +135,10 @@ export interface UiPrefs {
   fileNameWidth?: number
   /** Reihenfolge der Bereiche in der Leiste links (mit Umschalt/Strg verschoben); fehlende kommen hinten dran. Mit Kennung railsep auch Trenner („sep:<id>“, shell/railsep.ts) */
   moduleOrder?: string[]
+  // [feature:navgroups]
+  /** Leiste links mit Gruppen (Kennung navgroups, ab 2.3): Einträge in der Reihenfolge, ein Bereich oder eine Gruppe; ohne: Vorgabe */
+  navLayout?: import('./shell/navgroups').NavEntry[]
+  // [/feature:navgroups]
   // [feature:navcolors]
   /** Farben der Symbole in der Leiste links (Kennung navcolors, ab 2.2): Bereich bzw. „g:<Gruppe>“ → Farbe aus der Akzent-Palette; ohne Eintrag die Akzentfarbe */
   navColors?: Record<string, string>
@@ -128,7 +149,8 @@ export interface UiPrefs {
   /** Dateien: Einträge im oberen Bereich der Seitenleiste über „Meine Dateien“ (Kennung navtop); ohne: die Favoriten */
   filesNavTop?: string[]
   /** Dateien: Komfort ein/aus (Einstellungen → Dateien → Bedienung), siehe settings/FilesComfortSettings */
-  filesComfort?: { perFolder?: boolean; collapse?: boolean; highlight?: boolean; dragOpen?: boolean; dragDelay?: number; addressBar?: boolean; commander?: boolean; dualTree?: 'shared' | 'own'; typeAhead?: boolean; tabs?: boolean }
+  filesComfort?: { perFolder?: boolean; collapse?: boolean; highlight?: boolean; dragOpen?: boolean; dragDelay?: number; addressBar?: boolean; commander?: boolean; dualTree?: 'shared' | 'own'; typeAhead?: boolean; tabs?: boolean
+  }
   /** Dateien: zwei Dateilisten nebeneinander (Kennung dualpane); nicht auf dem Handy */
   filesDual?: boolean
   /** Ansicht je Ordner wie im Windows Explorer (Kennung folderviews): Darstellung, Sortierung, Gruppierung, Kachelgröße. Ohne Eintrag gelten die Vorgaben oben. */
@@ -194,7 +216,7 @@ export function usePrefsState() {
   const pending = useRef<Record<string, unknown>>({})
 
   useEffect(() => {
-    api.get<UiPrefs>('/api/settings/ui').then(p => {
+    const load = () => api.get<UiPrefs>('/api/settings/ui').then(p => {
       // vor dem Laden schon geaenderte Felder behalten
       const local = Object.fromEntries(Object.entries(pending.current).map(([k, v]) => [k, v ?? undefined]))
       const next = { ...p, ...local } as UiPrefs
@@ -202,6 +224,7 @@ export function usePrefsState() {
       // Auf einem anderen Geraet die Sprache gewechselt: einmal neu laden
       if (p.language && p.language !== document.documentElement.lang) location.reload()
     }).catch(() => {})
+    load()
   }, [])
 
   const update = useCallback((patch: Partial<UiPrefs>) => {

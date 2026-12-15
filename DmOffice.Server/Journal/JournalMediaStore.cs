@@ -332,7 +332,7 @@ public sealed class JournalFiles(UserSpace space, TresorDb? tresor, bool droppin
             byte[] buffered;
             try { buffered = await DmOffice.Core.ReadLimit.ReadAllAsync(data, TresorJournals.MaxDropBytes, ct); }
             catch (DmOffice.Core.ReadLimit.TooLargeException)
-            { throw new ArgumentException($"Bei geschlossenem Tresor höchstens {TresorJournals.MaxDropBytes / 1024 / 1024} MB je Datei."); }
+            { throw new ArgumentException($"Bei gesperrtem Tresor höchstens {TresorJournals.MaxDropBytes / 1024 / 1024} MB je Datei."); }
             TresorJournals.Drop(space, path, mime, buffered, null);
             return buffered.LongLength;
         }

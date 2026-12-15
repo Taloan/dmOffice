@@ -55,6 +55,28 @@ public class DavHiddenTests : IClassFixture<FilesServerFixture>
     }
 
     [Fact]
+    public async Task Bereichsordner_fehlt_auch_in_WebDAV_und_Nextcloud()
+    {
+        // Wie der Ordner Household, wenn die Person ihn ausblendet: unter Dateien, in Drive und über WebDAV unsichtbar
+        var name = "bereich-" + Guid.NewGuid().ToString("N")[..6];
+        FileStore.EnsureDir(_fx.Db, name);
+        FileStore.Put(_fx.Db, name + "/beleg.pdf", "x"u8.ToArray(), "application/pdf");
+        var key = "test-" + name;
+        DavServer.AlsoHiddenFolders[key] = _ => [name];
+        try
+        {
+            Assert.DoesNotContain(name, await Propfind("/remote.php/webdav/"));
+            Assert.DoesNotContain(name, await Propfind($"/dav/files/{L}/"));
+            Assert.NotEqual((HttpStatusCode)207, (await _fx.Client().SendAsync(new HttpRequestMessage(new HttpMethod("PROPFIND"), $"/remote.php/webdav/{name}/beleg.pdf"))).StatusCode);
+            Assert.NotEqual(HttpStatusCode.OK, (await _fx.Client().GetAsync($"/remote.php/webdav/{name}/beleg.pdf")).StatusCode);
+            // In der Ablage bleibt der Ordner unberührt
+            Assert.NotNull(FileStore.Get(_fx.Db, name + "/beleg.pdf"));
+        }
+        finally { DavServer.AlsoHiddenFolders.TryRemove(key, out _); }
+        Assert.Contains(name, await Propfind("/remote.php/webdav/"));
+    }
+
+    [Fact]
     public async Task Tresor_Ordner_ohne_Tresor_bleibt_ausgeblendet()
     {
         FileStore.EnsureDir(_fx.Db, FileStore.SystemVault);

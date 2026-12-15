@@ -11,7 +11,8 @@ import { fmtLong } from '../shell/hooks'
 import { t } from '../i18n'
 import { tError } from '../i18n' // [feature:mailaccountoff]
 import { snoozeOptions } from './SnoozeMenu'
-import { askConfirm } from '../shell/context'
+import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
+import { pimMenus } from './SenderMenu'
 
 const useStyles = makeStyles({
   root: { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowY: 'auto', padding: '12px 16px', gap: '8px' },
@@ -91,13 +92,18 @@ export function OutboxView({ accounts, version, onChanged }: { accounts: Account
   // [feature:mailaccountoff:else]
   // const email = (id: string) => accounts.find(a => a.id === id)?.email ?? id
   // [/feature:mailaccountoff]
+  const menu = useContextMenu<QueueRow>()
+  const sendNow = (r: QueueRow) => act(() => api.post(`/api/mail/queue/${r.id}/time`, {}))
+  const sendAt = (r: QueueRow, when: Date) => act(() => api.post(`/api/mail/queue/${r.id}/time`, { sendAt: when.toISOString() }))
+  const toDrafts = (r: QueueRow) => act(() => api.post(`/api/mail/queue/${r.id}/to-drafts`), t('In die Entwürfe gelegt'))
+  const remove = async (r: QueueRow) => { if (await askConfirm('', t('Diese Mail nicht senden und löschen?'), t('Löschen'))) act(() => api.post(`/api/mail/queue/${r.id}/cancel`), t('Gelöscht')) }
   if (!rows) return <div className={s.root}><Spinner /></div>
   return (
     <div className={s.root}>
       <Text weight="semibold" size={400}>{t('Postausgang')}</Text>
       {rows.length === 0 && <Text className={s.sub}>{t('Nichts zu senden.')}</Text>}
       {rows.map(r => (
-        <div key={r.id} className={s.row}>
+        <div key={r.id} className={s.row} onContextMenu={pimMenus() && r.state !== 'sending' ? e => menu.open(e, r) : undefined}>
           <Clock20Regular />
           <div className={s.main}>
             <Text weight="semibold" truncate>{r.subject || t('(ohne Betreff)')}</Text>
@@ -112,16 +118,30 @@ export function OutboxView({ accounts, version, onChanged }: { accounts: Account
             {/* [/feature:mailaccountoff] */}
           </div>
           {r.state !== 'sending' && <>
-            <Button size="small" icon={<Send20Regular />} onClick={() => act(() => api.post(`/api/mail/queue/${r.id}/time`, {}))}>{t('Jetzt senden')}</Button>
+            <Button size="small" icon={<Send20Regular />} onClick={() => sendNow(r)}>{t('Jetzt senden')}</Button>
             <SendLaterMenu trigger={<Button size="small" icon={<ChevronDown20Regular />} iconPosition="after">{t('Andere Zeit')}</Button>}
-              onPick={when => act(() => api.post(`/api/mail/queue/${r.id}/time`, { sendAt: when.toISOString() }))} />
+              onPick={when => sendAt(r, when)} />
             <Button size="small" icon={<DocumentEdit20Regular />} title={t('Nicht senden, zurück in die Entwürfe')}
-              onClick={() => act(() => api.post(`/api/mail/queue/${r.id}/to-drafts`), t('In die Entwürfe gelegt'))}>{t('In Entwürfe')}</Button>
+              onClick={() => toDrafts(r)}>{t('In Entwürfe')}</Button>
             <Button size="small" appearance="subtle" icon={<Delete20Regular />} aria-label={t('Löschen')}
-              onClick={async () => { if (await askConfirm('', t('Diese Mail nicht senden und löschen?'), t('Löschen'))) act(() => api.post(`/api/mail/queue/${r.id}/cancel`), t('Gelöscht')) }} />
+              onClick={() => remove(r)} />
           </>}
         </div>
       ))}
+      {menu.ctx && (
+        <ContextMenu at={menu.ctx.at} onClose={menu.close}>
+          <MenuItem icon={<Send20Regular />} onClick={() => { menu.close(); sendNow(menu.ctx!.data) }}>{t('Jetzt senden')}</MenuItem>
+          <Menu>
+            <MenuTrigger disableButtonEnhancement><MenuItem icon={<Clock20Regular />}>{t('Andere Zeit')}</MenuItem></MenuTrigger>
+            <MenuPopover><MenuList>
+              {snoozeOptions().map(o => <MenuItem key={o.label} secondaryContent={o.hint} onClick={() => { menu.close(); sendAt(menu.ctx!.data, o.when) }}>{o.label}</MenuItem>)}
+            </MenuList></MenuPopover>
+          </Menu>
+          <MenuItem icon={<DocumentEdit20Regular />} onClick={() => { menu.close(); toDrafts(menu.ctx!.data) }}>{t('In Entwürfe')}</MenuItem>
+          <MenuDivider />
+          <MenuItem icon={<Delete20Regular />} onClick={() => { menu.close(); remove(menu.ctx!.data) }}>{t('Löschen')}</MenuItem>
+        </ContextMenu>
+      )}
     </div>
   )
 }

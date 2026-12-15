@@ -8,7 +8,7 @@ import { api, featureOn } from '../api'
 import { RibbonActions, RibbonButton, RibbonDivider } from '../shell/Ribbon'
 import { useApp } from '../App'
 import { t } from '../i18n'
-import { AdminHeading } from './AdminHeading'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { useAdminPart } from './AdminPage' // [feature:adminclean]
 import { askConfirm } from '../shell/context'
 import { useAdminDraft } from './draft' // [feature:savemode]
@@ -88,15 +88,15 @@ export function SpamRulesAdmin() {
   }
   const fresh: SpamRule = { id: '', name: '', enabled: true, part: 'subject', header: null, pattern: '', ignoreCase: true, negate: false, action: 'feature' }
   const selIndex = state.rules.findIndex(r => r.id === sel)
+  const intro = t('Sichere Absender gehen immer vor.')
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 820 }}>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 820 }}>
       {/* [feature:adminclean] */}
-      <AdminHeading first={tabbed}>{t('Zusätzliche Erkennungsregeln')}</AdminHeading>
+      <AdminHeading first={tabbed} hint={intro}>{t('Zusätzliche Erkennungsregeln')}</AdminHeading>
       {/* [feature:adminclean:else] */}
-      {/* <AdminHeading>{t('Zusätzliche Erkennungsregeln')}</AdminHeading> */}
+      {/* <AdminHeading hint={intro}>{t('Zusätzliche Erkennungsregeln')}</AdminHeading> */}
       {/* [/feature:adminclean] */}
-      <Text>{t('Eigene reguläre Ausdrücke (.NET) auf Betreff, Absender, Kopfzeilen, Text oder Links. Ein Treffer geht als Merkmal in den lernenden Filter – wie viel er zählt, lernt der Filter aus den Mails jedes Benutzers. Auf Wunsch macht eine Regel die Mail auch direkt „unsicher“ oder zu Junk. Sichere Absender gehen immer vor.')}</Text>
-      <Text size={200} className={s.muted}>{t('Jeder Ausdruck wird beim Speichern geprüft; ungültige oder zu langsame lassen sich nicht speichern. Braucht eine Regel bei einer Mail länger als 0,1 Sekunden, wird sie dort übersprungen. Mitgeliefert sind nur einige eigene Startregeln. Regeln aus anderen Quellen (etwa SpamAssassin) lassen sich einfügen; für deren Lizenz ist der Administrator verantwortlich.')}</Text>
+      <Text size={200} className={s.muted}>{t('Für die Lizenz von Regeln aus anderen Quellen ist verantwortlich, wer sie einfügt.')}</Text>
       {/* [feature:savemode] */}
       <Switch label={t('Zusätzliche Erkennungsregeln verwenden')} checked={allOn} onChange={(_, d) => draft.on ? draft.set({ ...draft.value, on: d.checked }) : save(d.checked, state.rules)} />
       {/* [feature:savemode:else] */}
@@ -152,7 +152,7 @@ export function SpamRulesAdmin() {
         }} />}
       {importing && <ImportDialog onClose={() => setImporting(false)}
         onAdd={async rules => { if (await save(state.on, [...state.rules, ...rules])) { setImporting(false); notify(t('{n} Regeln übernommen', { n: rules.length })) } }} />}
-    </div>
+    </AdminCards>
   )
 }
 

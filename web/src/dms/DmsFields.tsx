@@ -11,6 +11,7 @@ import { askConfirm } from '../shell/context'
 import { moneyText, parseMoney } from './money'
 import type { Entry } from './model'
 import { parseDay } from './DmsPick'
+import { fmtIsoDay } from '../shell/hooks'
 
 export type FieldType = 'text' | 'number' | 'date' | 'money' | 'url'
 export interface DmsField { id: string; name: string; type: FieldType; doctypes: string[]; sort: number }
@@ -43,7 +44,7 @@ export function useDmsFields(): DmsField[] {
 export function fieldText(f: DmsField, value: string | null | undefined): string {
   if (value == null || value === '') return ''
   const loc = lang === 'en' ? 'en-GB' : 'de-DE'
-  if (f.type === 'date') return new Date(value + 'T00:00:00').toLocaleDateString(loc)
+  if (f.type === 'date') return fmtIsoDay(value)
   if (f.type === 'money') return (Number(value) / 100).toLocaleString(loc, { style: 'currency', currency: 'EUR' })
   if (f.type === 'number') return Number(value).toLocaleString(loc, { maximumFractionDigits: 10 })
   return value

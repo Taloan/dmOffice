@@ -1,4 +1,5 @@
 import { DmsMailMenuItem, DmsMailRibbon } from '../dms/MailToDms'
+import { HouseholdMailMenuItem, HouseholdMailRibbon } from '../household/ToHousehold' // [feature:household]
 import {
   Button, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuItemCheckbox, MenuItemRadio, MenuList, MenuPopover, MenuSplitGroup, MenuTrigger, SearchBox, Spinner, Text,
   Tooltip, makeStyles, mergeClasses, tokens, Checkbox, Tab, TabList,
@@ -16,12 +17,13 @@ import {
   Chat20Regular, // [feature:mailthreads]
 } from '@fluentui/react-icons'
 import { ruleFromMail } from './ruleFromMail'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Account, api, composeAccount, defaultAccount, featureOn, Folder, MailItem, Message, q } from '../api'
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Account, api, composeAccount, defaultAccount, featureOn, publicOrigin, Folder, MailItem, Message, q } from '../api'
 import { prefetch } from './messageCache'
 import { fetchFolders, focusKnown, listInFlight, listKeyOf, listUrlOf, lists as listCache, rememberList, settledRound, shownFolder, usePreloadVersion } from './preload'
 import { useApp } from '../App'
-import { MobileRibbonRow, Ribbon, RibbonButton, RibbonDisplayMenu, RibbonDivider, RibbonFrame, RibbonTabs } from '../shell/Ribbon'
+import { MobileRibbonRow, Ribbon, RibbonButton, RibbonDisplayMenu, RibbonDivider, RibbonFrame, RibbonHeader, RibbonMoreMenu, RibbonTabs } from '../shell/Ribbon'
+import { RibbonCommandGroup, type RibbonCommand } from '../shell/RibbonCommands'
 import { useBackClose, useIsMobile } from '../shell/mobile'
 import { TodoBar } from './TodoBar'
 import { CategoryMenuList, CategoryDot, useCategories } from './Categories'
@@ -46,16 +48,26 @@ import { OutboxView } from './Outbox'
 import { NewAliasDialog } from './AliasDialog'
 import { AdoptAliasDialog, CATCHALL_CHANGED, catchallTitle, setAliasBlocked, useCatchall } from './CatchallFolders'
 import { openComposeWindow, openMailWindow } from './MailWindow'
+// [feature:attpreview]
+import { AttPreview } from './AttPreview'
+import { ComposeSlot } from './ComposeSlot'
+import { usePreviewHost } from './previewHost'
+// [/feature:attpreview]
 import { COMPOSE_EVENT, takeCompose } from './handoff'
+import { goPim, usePimLink } from '../shell/pimLinks'
+import { addressEntry, pimMenus, useSenderMenu } from './SenderMenu'
+import { SelectAllOn20Regular, TaskListAdd20Regular } from '@fluentui/react-icons'
 import { EventDialog, EventDraft, guessStart } from '../calendar/EventDialog'
 import type { Collection } from '../api'
 import { locale, t, tError } from '../i18n'
 import { adjustCount, applyPatch, begin, type CountChange, isPending, mailKey, type MailPatch, overlay, pendingNow, type PendingOp, type Shown, usePendingVersion } from './pending'
 import { usePaneHeight, usePaneWidth } from '../shell/Splitter'
 import { hasMore, LIST_MAX, listPlan, listRows, mergeRows } from './listPaging'
-import { askConfirm } from '../shell/context'
-import { ContextMenu } from '../shell/context' // [feature:mailtocolumn]
+import { askConfirm, type At } from '../shell/context'
+import { ContextMenu } from '../shell/context'
 import { undoAllOn } from '../shell/undo'
+import { EmptyState } from '../shell/EmptyState'
+import { Add20Regular, Mail24Regular } from '@fluentui/react-icons'
 
 const useStyles = makeStyles({
   smartBar: { display: 'flex', flexWrap: 'nowrap', gap: '4px', padding: '2px 8px 4px', overflowX: 'auto', flexShrink: 0, scrollbarWidth: 'none', '& > *': { flexShrink: 0, whiteSpace: 'nowrap' } },
@@ -215,6 +227,8 @@ export default function MailView({ status }: { status: any }) {
       focusedTotal: adj('focused', 'total', info.focusedTotal), otherTotal: adj('other', 'total', info.otherTotal) }
   }, [serverFocus, pendingVersion])
   const [search, setSearch] = useState('')
+  /** „E-Mails von …“ (Kennung pimmenus): diese Suche gilt für alle Konten und Ordner, unabhängig vom Suchbereich */
+  const [wideFor, setWideFor] = useState('')
   const searchSort = prefs.searchSort ?? (prefs.searchRelevance ? 'relevance' : 'newest')
   // Reihenfolge der Mailliste eines Ordners (der Server sortiert, damit auch lange Ordner stimmen)
   const listSort = prefs.listSort ?? 'newest'
@@ -253,13 +267,23 @@ export default function MailView({ status }: { status: any }) {
   const composeSeq = useRef(0)
   const composeDirty = useRef(false)
   const composeRef = useRef<ComposeHandle>(null)
+  // [feature:attpreview]
+  // Anhang-Vorschau: eine offene Antwort steht dann rechts neben dem Anhang
+  const pv = usePreviewHost(composeRef, compose?.id)
+  const composeBox = (node: ReactNode) => <ComposeSlot into={pv.slot}>{node}</ComposeSlot>
+  // [feature:attpreview:else]
+  // const composeBox = (node: ReactNode) => node
+  // [/feature:attpreview]
   // Wie in Outlook: woanders hinklicken sichert die angefangene Mail als Entwurf und schliesst sie
+  /** false: Der Entwurf ließ sich nicht sichern und bleibt offen. */
   const leaveCompose = async () => {
-    if (!composeRef.current) return
+    if (!composeRef.current) return true
     const saved = await composeRef.current.flush()
+    if (saved === null) return false
     composeDirty.current = false
     setComposeState(null)
     if (saved) notify(t('Als Entwurf gespeichert'))
+    return true
   }
   // Gerade gesendet: noch ein paar Sekunden zurueckrufbar (auch aus einem eigenen Verfassen-Fenster)
   const [undo, setUndo] = useState<QueuedSend | null>(null)
@@ -279,10 +303,11 @@ export default function MailView({ status }: { status: any }) {
   const recall = async () => {
     const q = undo
     if (!q) return
+    // Erst die angefangene Mail sichern: Gelingt das nicht, bleibt die gesendete im Postausgang
+    if (compose && !await leaveCompose()) return
     setUndo(null)
     try {
       await api.post(`/api/mail/queue/${q.id}/cancel`)
-      if (compose && composeRef.current) await leaveCompose()
       setComposeState({ id: ++composeSeq.current, init: q.snapshot })
       composeDirty.current = true
       notify(t('Zurückgerufen'))
@@ -358,9 +383,15 @@ export default function MailView({ status }: { status: any }) {
   // Auch, wenn der Mailbereich schon offen war: beim Wechsel dorthin nachsehen
   useEffect(() => {
     if (!accounts?.length) return
-    const check = () => {
-      const handed = takeCompose()
-      if (handed) setCompose({ ...handed, account: accounts.some(a => a.id === handed.account) ? handed.account : defaultAccount(accounts)!.id })
+    const check = async () => {
+      // Nur Empfänger: „Neue E-Mail“ aus Kontakten, Übersicht und Chat
+      const to = location.hash.startsWith('#/mail') ? sessionStorage.getItem('dmoffice.compose.to') : null
+      if (to) sessionStorage.removeItem('dmoffice.compose.to')
+      const handed = takeCompose() ?? (to ? { account: '', to: to.split('\n').filter(Boolean), cc: [], bcc: [], subject: '', html: '' } : null)
+      if (!handed) return
+      // Eine angefangene Mail zuerst als Entwurf sichern
+      if (!await leaveCompose()) return
+      setCompose({ ...handed, account: accounts.some(a => a.id === handed.account) ? handed.account : defaultAccount(accounts)!.id })
     }
     check()
     window.addEventListener('hashchange', check)
@@ -368,13 +399,32 @@ export default function MailView({ status }: { status: any }) {
     return () => { window.removeEventListener('hashchange', check); window.removeEventListener(COMPOSE_EVENT, check) }
   }, [accounts])
 
-  // Aus den Kontakten: "E-Mail an ..."
-  useEffect(() => {
-    const to = sessionStorage.getItem('dmoffice.compose.to')
-    if (!to || !accounts?.length) return
-    sessionStorage.removeItem('dmoffice.compose.to')
-    setCompose({ account: defaultAccount(accounts)!.id, to: to.split('\n').filter(Boolean), cc: [], bcc: [], subject: '', html: '' })
-  }, [accounts])
+  // Aus Kontakten, Kalender und dem Menü zu einem Absender: alle E-Mails dieser Adresse
+  const showSearch = async (wanted: string) => {
+    // Sonderzeichen wie + in Adressen lässt die Suche weg; ein Punkt trennt die Wörter an derselben Stelle
+    const text = wanted.replace(/[^\p{L}\p{N}@._:\s-]/gu, '.')
+    if (!await leaveCompose()) return
+    pv.close() // [feature:attpreview]
+    // Postausgang und „Nachfassen“ haben keine Trefferliste
+    if (accounts?.length && (!sel || sel.folder === '__outbox' || sel.folder === '__nudge')) {
+      const start = defaultAccount(accounts)!.id
+      const inbox = folders[start]?.find(f => f.special === 'inbox')
+      if (inbox) setSel({ account: start, folder: inbox.path })
+    }
+    setSimilarTo(null); setFilter(''); setSelected([]); setMessage(null)
+    setWideFor(text); setSearch(text)
+  }
+  usePimLink('mailSearch', !!accounts?.length, showSearch)
+  const senderMails = (address: string) => showSearch('von:' + address)
+  /** Neue E-Mail an eine Adresse aus der angezeigten Mail */
+  const writeTo = async (address: string, name?: string | null) => {
+    if (!accounts?.length) return
+    if (!await leaveCompose()) return
+    pv.close() // [feature:attpreview]
+    setComposeState({ id: ++composeSeq.current, init: { account: composeAccount(sel, accounts), to: [addressEntry(address, name)], cc: [], bcc: [], subject: '', html: '' } })
+  }
+  const pim = pimMenus()
+  const who = useSenderMenu({ onWriteTo: writeTo, onSenderMails: senderMails, canPlan: true })
 
   // Ohne Auswahl: Posteingang des Standard-Mailkontos
   useEffect(() => {
@@ -395,14 +445,20 @@ export default function MailView({ status }: { status: any }) {
   // Beim Oeffnen eines Ordners eine Mail waehlen (Einstellungen -> Allgemein)
   const autoSelect = useRef(true)
   const [openOnFolder, setOpenOnFolder] = useState<'none' | 'first' | 'unread' | 'last'>('last')
-  useEffect(() => { api.get('/api/settings/').then(r => r.openOnFolder && setOpenOnFolder(r.openOnFolder)).catch(() => {}) }, [])
+  useEffect(() => {
+    const load = () => { api.get('/api/settings/').then(r => r.openOnFolder && setOpenOnFolder(r.openOnFolder)).catch(() => {}) }
+    load()
+    // In den Einstellungen geändert: ohne Neuladen der Seite
+    window.addEventListener('dmoffice:mailsettings', load)
+    return () => window.removeEventListener('dmoffice:mailsettings', load)
+  }, [])
   const lastKey = (s: Selection) => `dmoffice.mail.last.${s.account}|${s.folder}`
   // Zusammengesetzte Ordner (Alle Posteingaenge, Suchordner, Kategorien): Mails aus mehreren Konten - ueber die id merken
   const mixedSel = !!sel && (sel.folder.startsWith('sf:') || sel.folder.startsWith('cat:') || sel.folder === '__unified'
     || sel.folder.startsWith('ca:') // [feature:catchalldomains]
   )
   useEffect(() => {
-    if (!autoSelect.current || !sel || searching || loading) return
+    if (!autoSelect.current || !sel || searching || search || loading) return
     // Liste noch leer (zusammengesetzte Ordner laden erst nach dem Wechsel): auf die Mails warten, nicht verbrauchen
     if (!items.length) return
     // Noch die Liste des vorigen Ordners: warten
@@ -526,14 +582,15 @@ export default function MailView({ status }: { status: any }) {
         const inVirtual = sel.folder.startsWith('sf:') || sel.folder.startsWith('cat:') || sel.folder === '__unified'
           || sel.folder.startsWith('ca:') // [feature:catchalldomains]
         const folder = inVirtual ? undefined : scope === 'current' || (scope === 'inboxAll' && !inInbox) ? sel.folder : undefined
-        const params = { q: query, acc: allAccounts ? undefined : sel.account, folder: allAccounts ? undefined : folder, deleted: prefs.searchDeleted ?? true }
+        const wide = allAccounts || (!!wideFor && query === wideFor)
+        const params = { q: query, acc: wide ? undefined : sel.account, folder: wide ? undefined : folder, deleted: prefs.searchDeleted ?? true }
         const r = await api.get<MailItem[]>('/api/mail/search?' + q({ ...params, relevance: searchSort === 'relevance' }))
         if (req !== listReq.current) return
         setItems(visibleOf(r, at))
         setTotal(r.length)
         setMoreRows(false)
         // Schlank: den Text der Mails, deren Inhalt nur beim Anbieter liegt, dort durchsuchen - die Treffer kommen danach dazu
-        if (accounts?.some(a => a.storage === 'slim' && (allAccounts || a.id === sel.account))) {
+        if (accounts?.some(a => a.storage === 'slim' && (wide || a.id === sel.account))) {
           setRemoteSearch(true)
           api.get<MailItem[]>('/api/mail/search/remote?' + q(params)).then(more => {
             if (req !== listReq.current) return
@@ -590,7 +647,7 @@ export default function MailView({ status }: { status: any }) {
         if (n <= 100) remember(key, rows, head!.total, further)
       }
     } catch (e) { if (req === listReq.current) fail(e) } finally { if (req === listReq.current) { setLoading(false); setLoadingMore(false) } }
-  }, [sel, query, similarTo, allAccounts, listFilter, listSort, page, fail, accounts,
+  }, [sel, query, similarTo, allAccounts, wideFor, listFilter, listSort, page, fail, accounts,
     threadsOn, // [feature:mailthreads]
   ])
   // [feature:mailprefetch]
@@ -614,6 +671,11 @@ export default function MailView({ status }: { status: any }) {
   // Zahlen der Reiter: mit Vorladen erst, wenn die Listen beider Reiter hier liegen (preload.ts, auch nach eigenen Änderungen)
   const focusRound = featureOn('mailprefetch') ? 'p' + settledRound() : 'v' + version
   useEffect(() => { loadFocus() }, [loadFocus, focusRound])
+  // Prio-Posteingang in den Einstellungen ein- oder ausgeschaltet: Reiter und Liste gleich anpassen
+  useEffect(() => {
+    window.addEventListener('dmoffice:mailsettings', loadFocus)
+    return () => window.removeEventListener('dmoffice:mailsettings', loadFocus)
+  }, [loadFocus])
   // Nach Relevant/Sonstige verschieben; always: Absender immer dorthin. Verlassen die Mails den offenen Reiter, verschwinden sie gleich
   // und die Zahlen der Reiter wandern mit.
   const focusMove = async (list: MailItem[], focused: boolean, always = false) => {
@@ -634,7 +696,7 @@ export default function MailView({ status }: { status: any }) {
   }
   const moveFocus = (focused: boolean, always = false) => focusMove(selectedItems, focused, always)
 
-  useEffect(() => { loadList(false) }, [sel, query, similarTo, allAccounts, listFilter, listSort, searchSort === 'relevance',
+  useEffect(() => { loadList(false) }, [sel, query, similarTo, allAccounts, wideFor, listFilter, listSort, searchSort === 'relevance',
     threadsOn, // [feature:mailthreads]
   ]) // eslint-disable-line react-hooks/exhaustive-deps
   // Suchordner geaendert: gemerkte Trefferlisten verwerfen und die offene neu laden
@@ -673,11 +735,13 @@ export default function MailView({ status }: { status: any }) {
   /** Mails einer Unterhaltung (neueste zuerst) vom Server holen */
   const loadThread = async (i: MailItem) => {
     if (!i.threadKey) return
+    const selection = selRef.current
+    const folder = selection?.folder.startsWith('ca:') ? selection.folder : i.folder
     try {
       const at = pendingNow()
-      const all = await api.get<MailItem[]>(`/api/mail/${i.account}/conversation?` + q({ key: i.threadKey, folder: i.folder }))
-      setMembers(m => ({ ...m, [i.threadKey!]: overlay(all, at) }))
-    } catch (e) { fail(e) }
+      const all = await api.get<MailItem[]>(`/api/mail/${i.account}/conversation?` + q({ key: i.threadKey, folder }))
+      if (selRef.current === selection) setMembers(m => ({ ...m, [i.threadKey!]: overlay(all, at) }))
+    } catch (e) { if (selRef.current === selection) fail(e) }
   }
   const toggleThread = (i: MailItem) => {
     const key = i.threadKey
@@ -702,10 +766,10 @@ export default function MailView({ status }: { status: any }) {
     } catch (e) { fail(e) }
   }
   // Gewählte Unterhaltung: ihre Mails für den Lesebereich holen
+  const selectedThread = selected.length === 1 ? listItems.find(i => i.id === selected[0] && !i.member) : undefined
   useEffect(() => {
-    const c = selected.length === 1 ? listItems.find(i => i.id === selected[0]) : undefined
-    if (threadList && c && !c.member && (c.threadCount ?? 0) > 1 && c.threadKey && !members[c.threadKey]) loadThread(c)
-  }, [selected, threadList]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (threadList && selectedThread?.threadKey && (selectedThread.threadCount ?? 0) > 1) loadThread(selectedThread)
+  }, [selectedThread?.id, selectedThread?.threadKey, selectedThread?.threadCount, threadList, sel]) // eslint-disable-line react-hooks/exhaustive-deps
   // Anderer Ordner, Filter oder Ansicht: alles zugeklappt
   useEffect(() => { setExpanded(new Set()); setMembers({}) }, [sel, listFilter, threadsOn, query, similarTo])
   // [feature:mailthreads:else]
@@ -1145,6 +1209,8 @@ export default function MailView({ status }: { status: any }) {
 
   // Rechtsklick auf Mails in der Liste
   const [ctx, setCtx] = useState<{ item: MailItem; x: number; y: number } | null>(null)
+  /** Rechtsklick neben die Mails */
+  const [emptyCtx, setEmptyCtx] = useState<At | null>(null)
   /** Die angeklickte Mail laden, falls im Lesebereich noch eine andere steht. */
   const messageFor = async (i: MailItem): Promise<Message> =>
     message && message.account === i.account && message.folder === i.folder && message.uid === i.uid
@@ -1182,6 +1248,17 @@ export default function MailView({ status }: { status: any }) {
     } catch (e) { fail(e) }
   }
 
+  /** Aufgabe aus einer Mail: Betreff als Titel, Absender, Text und Rücklink als Beschreibung. */
+  const taskFrom = async (i: MailItem) => {
+    try {
+      const m = await messageFor(i)
+      if (junkStop(m)) return
+      const link = m.messageId ? `\n\n${publicOrigin()}/#/mail/open/${encodeURIComponent(m.account)}/${encodeURIComponent(m.messageId)}` : ''
+      const from = m.from ? `${t('Von')}: ${m.from.name ? `${m.from.name} <${m.from.address}>` : m.from.address}\n\n` : ''
+      goPim('task', { title: m.subject || t('(ohne Betreff)'), description: from + m.text.trim().slice(0, 4000) + link })
+    } catch (e) { fail(e) }
+  }
+
   const forwardItem = async (i: MailItem) => {
     if (!accounts) return
     try { const m = await messageFor(i); if (junkStop(m)) return; setCompose(forwardOf(m, accounts.find(a => a.id === m.account)!)) } catch (e) { fail(e) }
@@ -1189,7 +1266,9 @@ export default function MailView({ status }: { status: any }) {
   const newMail = () => accounts?.length && setCompose({ account: composeAccount(sel, accounts), to: [], cc: [], bcc: [], subject: '', html: '' })
 
   // Handy: Zurueck-Taste schliesst die offene Mail
-  useBackClose(mobile && !!current && !compose, () => setSelected([]))
+  useBackClose(mobile && !!current && (!compose
+    || !!pv.preview // [feature:attpreview]
+  ), () => setSelected([]))
 
   // Tastatur wie in Outlook
   useEffect(() => {
@@ -1198,6 +1277,7 @@ export default function MailView({ status }: { status: any }) {
       if (!location.hash.startsWith('#/mail')) return
       const t = e.target as HTMLElement
       if (compose || t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return
+      if (pv.preview) return // [feature:attpreview]
       // Nicht hinter offenen Dialogen und Menues
       if (eventDraft || ctx || t.closest?.('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')) return
       if (e.key === 'Delete') { e.preventDefault(); act('delete') }
@@ -1228,12 +1308,31 @@ export default function MailView({ status }: { status: any }) {
   // Entwurf oeffnen: im Editor statt im Lesebereich - nur wenn die Mail selbst im Entwürfe-Ordner liegt
   const openDraft = !!current && isDraft(current)
 
+  const undoBar = undo && (
+    <div style={{ position: 'absolute', left: '50%', bottom: 16, transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 12,
+      padding: '8px 8px 8px 16px', borderRadius: 8, background: tokens.colorNeutralBackgroundInverted, color: tokens.colorNeutralForegroundInverted, boxShadow: tokens.shadow16 }}>
+      <Text style={{ color: 'inherit' }}>{t('Wird in {n} s gesendet', { n: Math.max(0, Math.ceil((new Date(undo.sendAt).getTime() - Date.now()) / 1000)) })}</Text>
+      <Button size="small" onClick={recall}>{t('Zurückrufen')}</Button>
+    </div>
+  )
+
   if (!accounts) return <Spinner style={{ margin: 'auto' }} />
   if (accounts.length === 0)
     return (
-      <div className={s.empty}>
-        <Text size={500} block>{t('Noch kein Mailkonto eingerichtet.')}</Text>
-        <Button appearance="primary" style={{ marginTop: 12 }} onClick={() => { location.hash = '#/settings/accounts' }}>{t('Konto hinzufügen')}</Button>
+      // Menüband wie in den anderen Bereichen, auch solange noch kein Konto eingerichtet ist
+      <div className={s.outer}>
+        <RibbonHeader area="mail"
+          start={<>
+            <RibbonButton primary icon={<MailAdd20Regular />} label={t('Neue E-Mail')} disabled />
+            <RibbonDivider />
+            <RibbonButton icon={<Add20Regular />} label={t('E-Mail-Konto hinzufügen')} onClick={() => { location.hash = '#/settings/accounts' }} />
+          </>}
+          view={null} />
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+          <EmptyState icon={<Mail24Regular />} title={t('Noch kein E-Mail-Konto')}
+            text={t('Richte ein E-Mail-Konto ein, um hier deine E-Mails zu lesen und zu schreiben.')}
+            action={{ label: t('E-Mail-Konto hinzufügen'), icon: <Add20Regular />, onClick: () => { location.hash = '#/settings/accounts' } }} />
+        </div>
       </div>
     )
 
@@ -1281,10 +1380,23 @@ export default function MailView({ status }: { status: any }) {
       : item.aliasState && <MenuItem icon={<PersonMail20Regular />} onClick={() => { setAliasBlocked(item.alias!, item.aliasState !== 'blocked').catch(fail); close() }}>
         {item.aliasState === 'blocked' ? t('Alias {a} entsperren', { a: item.alias }) : t('Alias {a} sperren', { a: item.alias })}</MenuItem>)
     const eventEl = one && !lock && <MenuItem icon={<CalendarAdd20Regular />} onClick={() => { eventFrom(item); close() }}>{t('Termin aus E-Mail')}</MenuItem>
+    const taskEl = pim && one && !lock && <MenuItem icon={<TaskListAdd20Regular />} onClick={() => { close(); taskFrom(item) }}>{t('Aufgabe aus E-Mail')}</MenuItem>
+    // In „Gesendete Elemente“ und Entwürfen geht es um den Empfänger, sonst um den Absender
+    const outgoing = ['sent', 'drafts'].includes(folderOf(item.account, item.folder)?.special ?? '')
+    const person = outgoing ? item.to[0] : item.from
+    const senderEl = pim && one && person?.address && (
+      <Menu>
+        <MenuTrigger disableButtonEnhancement><MenuItem icon={<PersonCircle20Regular />}>{outgoing ? t('mail|Empfänger') : t('Absender')}</MenuItem></MenuTrigger>
+        <MenuPopover><MenuList>{who.items({ ...person, recipient: outgoing, junk: lock }, close)}</MenuList></MenuPopover>
+      </Menu>
+    )
     const noteEl = one && !lock && <MenuItem icon={<Note20Regular />} onClick={() => { toNote(item); close() }}>{t('Als Notiz speichern')}</MenuItem>
     const ruleEl = one && <MenuItem icon={<Filter20Filled />} onClick={() => { ruleFromMail(item, shown).catch(fail); close() }}>{t('Regel erstellen …')}</MenuItem>
     const similarEl = one && featureOn('similarmail') && <MenuItem icon={<DocumentSearch20Regular />} onClick={() => { findSimilar(item); close() }}>{t('Ähnliche Mails suchen')}</MenuItem>
     const dmsEl = featureOn('ctxall') && !lock && <><DmsMailMenuItem items={selectedItems.length ? selectedItems : [item]} onDone={close} />
+      {/* [feature:household] */}
+      <HouseholdMailMenuItem items={selectedItems.length ? selectedItems : [item]} onDone={close} />
+      {/* [/feature:household] */}
     </>
     const archiveEl = <MenuItem icon={<Archive20Regular />} onClick={() => { act('archive'); close() }}>{t('Archivieren')}</MenuItem>
     const focusEl = inboxSel && focusInfo?.enabled && (
@@ -1392,7 +1504,8 @@ export default function MailView({ status }: { status: any }) {
           {expiryEl}
         </>)}
         <MenuDivider />
-        {!lock && (one || dmsEl) && sub(<ArrowExportLtr20Regular />, t('Aktionen'), <>{eventEl}{noteEl}{dmsEl}</>)}
+        {!lock && (one || dmsEl) && sub(<ArrowExportLtr20Regular />, t('Aktionen'), <>{eventEl}{taskEl}{noteEl}{dmsEl}</>)}
+        {senderEl}
         {similarEl}
         {ruleEl}
         {aliasEl}
@@ -1415,7 +1528,9 @@ export default function MailView({ status }: { status: any }) {
         {aliasEl}
         {attachEl}
         {eventEl}
+        {taskEl}
         {noteEl}
+        {senderEl}
         {ruleEl}
         {similarEl}
         {dmsEl}
@@ -1562,69 +1677,67 @@ export default function MailView({ status }: { status: any }) {
       </MenuPopover>
     </Menu>
   ) : <RibbonButton icon={<FolderAdd20Regular />} label={t('Neuer Ordner')} disabled={!accounts?.length} onClick={() => accounts?.[0] && newFolderIn(accounts[0].id)} />
-  const startItems = <>
-    <RibbonButton primary icon={<MailAdd20Regular />} label={t('Neue E-Mail')} onClick={newMail} />
-    {featureOn('catchall') && <RibbonButton icon={<PersonMail20Regular />} label={t('Catchall-Alias')} onClick={() => setNewAlias(true)} />}
-    {newFolderButton}
-    <RibbonDivider />
-    <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!selected.length} onClick={() => act('delete')} />
-    <RibbonButton icon={<Archive20Regular />} label={t('Archivieren')} disabled={!selected.length} onClick={() => act('archive')} />
-    {junkFolder
-      ? <RibbonButton icon={<ShieldCheckmark20Regular />} label={t('Kein Junk')} disabled={!selected.length} onClick={() => act('notjunk')} />
-      : <RibbonButton icon={<ShieldError20Regular />} label={t('Junk')} disabled={!selected.length} onClick={() => act('junk')} />}
-    <MoveMenu folders={moveAccount ? (folders[moveAccount] || []).filter(f => f.special !== 'flagged') : []} disabled={!selected.length || allAccounts || !moveAccount || junkLock} onMove={t => moveAccount && move(moveAccount, t)} />
-    {snoozedFolder
-      ? <RibbonButton icon={<ArrowUndo20Regular />} label={t('Wiedervorlage aufheben')} disabled={!selected.length} onClick={unsnooze} />
-      : <SnoozeMenu disabled={!selected.length || junkLock} onSnooze={snooze} />}
-    <RibbonDivider />
-    <RibbonButton icon={<ArrowReply20Regular />} label={t('Antworten')} disabled={!shown || junkLock} onClick={() => reply(false)} />
-    <RibbonButton icon={<ArrowReplyAll20Regular />} label={t('Allen antworten')} disabled={!shown || junkLock} onClick={() => reply(true)} />
-    <RibbonButton icon={<ArrowForward20Regular />} label={t('Weiterleiten')} disabled={!shown || junkLock} onClick={forward} />
-    {aiOn && <AiReplyMenu source={shown} disabled={!shown || junkLock} onDraft={aiDraft} />} {/* [feature:mailaireply] */}
-    <RibbonButton icon={<CalendarAdd20Regular />} label={t('Termin')} disabled={!current || junkLock} onClick={() => current && eventFrom(current)} />
-    <RibbonButton icon={<Note20Regular />} label={t('Als Notiz')} disabled={!current || junkLock} onClick={() => current && toNote(current)} />
-    <DmsMailRibbon items={selectedItems} disabled={!selected.length || junkLock} />
-    <RibbonDivider />
-    <Menu>
-      <MenuTrigger disableButtonEnhancement>
-        <RibbonButton icon={<Tag20Regular />} label={t('Kategorisieren')} disabled={!selected.length || junkLock} />
-      </MenuTrigger>
-      <MenuPopover>
-        <CategoryMenuList selectedKeywords={selectedItems.map(i => i.keywords ?? [])} onToggle={categorize} onClear={clearCategories} />
-      </MenuPopover>
-    </Menu>
-    {(() => {
-      const allFlagged = selectedItems.length > 0 && selectedItems.every(i => i.flagged)
-      return <FollowUpRibbon disabled={!selected.length || junkLock} flagged={allFlagged} onPick={due => followUp(due)} onDone={() => followUp(null, true)} />
-    })()}
-    {(() => {
-      const allRead = selectedItems.length > 0 && selectedItems.every(i => i.seen)
-      return <RibbonButton icon={allRead ? <MailUnread20Regular /> : <MailRead20Regular />}
-        label={allRead ? t('Als ungelesen markieren') : t('Als gelesen markieren')} disabled={!selected.length} onClick={() => act(allRead ? 'unread' : 'read')} />
-    })()}
-    <Menu>
-      <MenuTrigger disableButtonEnhancement>
-        <RibbonButton icon={<MoreHorizontal20Regular />} label={t('Mehr')} disabled={!selected.length} />
-      </MenuTrigger>
-      <MenuPopover>
-        <MenuList>
-          <MenuItem icon={<Attach20Regular />} disabled={!current || junkLock} onClick={() => current && forwardAsAttachment(current)}>{t('Als Anlage weiterleiten')}</MenuItem>
-          {/* Termin, Notiz, gelesen/ungelesen stehen als eigene Knöpfe im Menüband */}
-          <MenuItem icon={<Filter20Filled />} disabled={!current} onClick={() => current && ruleFromMail(current, shown).catch(fail)}>{t('Regel erstellen …')}</MenuItem>
-          {featureOn('similarmail') && <MenuItem icon={<DocumentSearch20Regular />} disabled={!current} onClick={() => current && findSimilar(current)}>{t('Ähnliche Mails suchen')}</MenuItem>}
-          <MenuItem icon={<Print20Regular />} disabled={!current} onClick={() => window.dispatchEvent(new Event('dm-mail-print'))}>{t('Drucken')}</MenuItem>
-          <MenuItem icon={<Code20Regular />} disabled={!current || junkLock} onClick={() => current && mailSource.open(current)}>{t('Quelltext (.eml)')}</MenuItem>
-          {featureOn('mailexpiry') && <MenuDivider />}
-          <ExpiryMenuItems targets={selectedItems} onError={fail}
-            onDone={w => notify(w === 'set' ? t('Entfernen nach Zeit eingeplant') : t('Entfernen nach Zeit zurückgenommen'))} />
-          <MenuDivider />
-          <MenuItem icon={<Flag20Regular />} onClick={() => act('flag')}>{t('Markieren (Einfg)')}</MenuItem>
-          <MenuItem onClick={() => act('unflag')}>{t('Markierung entfernen')}</MenuItem>
-          {!junkFolder && <MenuItem icon={<ShieldCheckmark20Regular />} onClick={() => act('notjunk')}>{t('Kein Junk (als gut lernen)')}</MenuItem>}
-        </MenuList>
-      </MenuPopover>
-    </Menu>
-  </>
+  const mailCommands: RibbonCommand[] = []
+  const hasSelection = selected.length > 0
+  const addCommand = (id: string, label: string, node: React.ReactNode, group: number, more = false, previousLabels?: string[]) =>
+    mailCommands.push({ id, label, node, group, more, previousLabels })
+  const addButton = (id: string, label: string, icon: JSX.Element, onClick: () => void, group: number,
+    { disabled = false, primary = false, more = false, previousLabels }: { disabled?: boolean; primary?: boolean; more?: boolean; previousLabels?: string[] } = {}) =>
+    addCommand(id, label, <RibbonButton icon={icon} label={label} onClick={onClick} disabled={disabled} primary={primary} />, group, more, previousLabels)
+
+  addButton('compose', t('Neue E-Mail'), <MailAdd20Regular />, newMail, 0, { primary: true })
+  if (featureOn('catchall')) addButton('catchall', t('Catchall-Alias'), <PersonMail20Regular />, () => setNewAlias(true), 0)
+  addCommand('folder', t('Neuer Ordner'), newFolderButton, 0)
+  addButton('delete', t('Löschen'), <Delete20Regular />, () => act('delete'), 1, { disabled: !hasSelection })
+  addButton('archive', t('Archivieren'), <Archive20Regular />, () => act('archive'), 1, { disabled: !hasSelection })
+  if (junkFolder) addButton('junk', t('Kein Junk'), <ShieldCheckmark20Regular />, () => act('notjunk'), 1, { disabled: !hasSelection, previousLabels: [t('Junk')] })
+  else addButton('junk', t('Junk'), <ShieldError20Regular />, () => act('junk'), 1, { disabled: !hasSelection, previousLabels: [t('Kein Junk')] })
+  addCommand('move', t('mail|Verschieben'),
+    <MoveMenu folders={moveAccount ? (folders[moveAccount] || []).filter(f => f.special !== 'flagged') : []}
+      disabled={!hasSelection || allAccounts || !moveAccount || junkLock} onMove={target => moveAccount && move(moveAccount, target)} />, 1)
+  if (snoozedFolder) addButton('snooze', t('Wiedervorlage aufheben'), <ArrowUndo20Regular />, unsnooze, 1, { disabled: !hasSelection, previousLabels: [t('Wiedervorlage')] })
+  else addCommand('snooze', t('Wiedervorlage'), <SnoozeMenu disabled={!hasSelection || junkLock} onSnooze={snooze} />, 1, false, [t('Wiedervorlage aufheben')])
+  addButton('reply', t('Antworten'), <ArrowReply20Regular />, () => reply(false), 2, { disabled: !shown || junkLock })
+  addButton('reply-all', t('Allen antworten'), <ArrowReplyAll20Regular />, () => reply(true), 2, { disabled: !shown || junkLock })
+  addButton('forward', t('Weiterleiten'), <ArrowForward20Regular />, forward, 2, { disabled: !shown || junkLock })
+  if (aiOn) addCommand('ai-reply', t('Antwort mit KI'), <AiReplyMenu source={shown} disabled={!shown || junkLock} onDraft={aiDraft} />, 2) // [feature:mailaireply]
+  addButton('event', t('Termin'), <CalendarAdd20Regular />, () => current && eventFrom(current), 2, { disabled: !current || junkLock })
+  addButton('note', t('Als Notiz'), <Note20Regular />, () => current && toNote(current), 2, { disabled: !current || junkLock })
+  if (featureOn('dms')) addCommand('dms', t('Ins DMS'), <DmsMailRibbon items={selectedItems} disabled={!hasSelection || junkLock} />, 2)
+  // [feature:household]
+  if (featureOn('household')) addCommand('household', t('In den Haushalt'), <HouseholdMailRibbon items={selectedItems} disabled={!hasSelection || junkLock} />, 2)
+  // [/feature:household]
+  addCommand('categories', t('Kategorisieren'), <Menu>
+    <MenuTrigger disableButtonEnhancement>
+      <RibbonButton icon={<Tag20Regular />} label={t('Kategorisieren')} disabled={!hasSelection || junkLock} />
+    </MenuTrigger>
+    <MenuPopover>
+      <CategoryMenuList selectedKeywords={selectedItems.map(i => i.keywords ?? [])} onToggle={categorize} onClear={clearCategories} />
+    </MenuPopover>
+  </Menu>, 3)
+  addCommand('follow-up', t('Nachverfolgen'),
+    <FollowUpRibbon disabled={!hasSelection || junkLock} flagged={hasSelection && selectedItems.every(i => i.flagged)}
+      onPick={due => followUp(due)} onDone={() => followUp(null, true)} />, 3)
+  const allRead = hasSelection && selectedItems.every(i => i.seen)
+  addButton('read', allRead ? t('Als ungelesen markieren') : t('Als gelesen markieren'),
+    allRead ? <MailUnread20Regular /> : <MailRead20Regular />, () => act(allRead ? 'unread' : 'read'), 3, { disabled: !hasSelection, previousLabels: [allRead ? t('Als gelesen markieren') : t('Als ungelesen markieren')] })
+  addButton('forward-attachment', t('Als Anlage weiterleiten'), <Attach20Regular />, () => current && forwardAsAttachment(current), 4, { disabled: !current || junkLock, more: true })
+  addButton('rule', t('Regel erstellen …'), <Filter20Filled />, () => current && ruleFromMail(current, shown).catch(fail), 4, { disabled: !current, more: true })
+  if (featureOn('similarmail')) addButton('similar', t('Ähnliche Mails suchen'), <DocumentSearch20Regular />, () => current && findSimilar(current), 4, { disabled: !current, more: true })
+  addButton('print', t('Drucken'), <Print20Regular />, () => window.dispatchEvent(new Event('dm-mail-print')), 4, { disabled: !current, more: true })
+  addButton('source', t('Quelltext (.eml)'), <Code20Regular />, () => current && mailSource.open(current), 4, { disabled: !current || junkLock, more: true })
+  if (featureOn('mailexpiry')) {
+    const expiry = (command: 'trash' | 'destroy' | 'cancel') => <ExpiryMenuItems command={command} targets={selectedItems} onError={fail}
+      onDone={what => notify(what === 'set' ? t('Entfernen nach Zeit eingeplant') : t('Entfernen nach Zeit zurückgenommen'))} />
+    addCommand('expiry-trash', t('In den Papierkorb nach …'), expiry('trash'), 5, true)
+    addCommand('expiry-destroy', t('Vernichten nach …'), expiry('destroy'), 5, true)
+    addCommand('expiry-cancel', t('Entfernen nach Zeit zurücknehmen'), expiry('cancel'), 5, true)
+  }
+  addButton('flag', t('Markieren (Einfg)'), <Flag20Regular />, () => act('flag'), 6, { disabled: !hasSelection, more: true })
+  addButton('unflag', t('Markierung entfernen'), <Flag20Regular />, () => act('unflag'), 6, { disabled: !hasSelection, more: true })
+  if (!junkFolder) addButton('not-junk', t('Kein Junk (als gut lernen)'), <ShieldCheckmark20Regular />, () => act('notjunk'), 6, { disabled: !hasSelection, more: true })
+  const startItems = <RibbonCommandGroup commands={mailCommands} divider={<RibbonDivider />} menuDivider={<MenuDivider />}
+    more={items => <RibbonMoreMenu>{items}</RibbonMoreMenu>} />
   // Handy: nur das Noetigste als Symbol, der Rest im Menue "Mehr" (wie beim Rechtsklick)
   const mobileStart = <>
     <RibbonButton primary icon={<MailAdd20Regular />} label={t('Neue E-Mail')} onClick={newMail} />
@@ -1653,10 +1766,13 @@ export default function MailView({ status }: { status: any }) {
       {/* Menueband ueber die ganze Breite wie in Office - auch ueber dem Ordnerbereich */}
       {mobile ? (
         <MobileRibbonRow onMenu={() => setFoldersOpen(o => !o)} view={ribbonTab === 'view'}
+          area="mail" editorTabs={[[t('ribbon|Start'), mobileStart], [t('Ansicht'), viewItems]]} // [feature:ribboncustom]
           onView={() => update({ ribbonTab: ribbonTab === 'view' ? 'start' : 'view' })} after={todoButton}>
           {ribbonTab === 'view' ? viewItems : mobileStart}
         </MobileRibbonRow>
-      ) : <RibbonFrame area="mail" tabs={
+      ) : <RibbonFrame area="mail"
+          editorTabs={[[t('ribbon|Start'), startItems], [t('Ansicht'), viewItems]]} // [feature:ribboncustom]
+          tabs={
       <div className={s.tabsRow}>
         {foldersCollapsed && (
           <Tooltip content={t('Ordnerbereich')} relationship="label">
@@ -1715,13 +1831,7 @@ export default function MailView({ status }: { status: any }) {
       </div>
       <div className={s.content}>
         {sel?.folder === '__outbox' && accounts && <OutboxView accounts={accounts} version={version} onChanged={() => window.dispatchEvent(new Event('dmoffice:mailstatus'))} />}
-        {undo && (
-          <div style={{ position: 'absolute', left: '50%', bottom: 16, transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 12,
-            padding: '8px 8px 8px 16px', borderRadius: 8, background: tokens.colorNeutralBackgroundInverted, color: tokens.colorNeutralForegroundInverted, boxShadow: tokens.shadow16 }}>
-            <Text style={{ color: 'inherit' }}>{t('Wird in {n} s gesendet', { n: Math.max(0, Math.ceil((new Date(undo.sendAt).getTime() - Date.now()) / 1000)) })}</Text>
-            <Button size="small" onClick={recall}>{t('Zurückrufen')}</Button>
-          </div>
-        )}
+        {undoBar}
         <div style={{ flex: 1, display: sel?.folder === '__outbox' || sel?.folder === '__nudge' ? 'none' : 'flex', minHeight: 0, minWidth: 0, position: 'relative' }}>
         <div className={mergeClasses(s.panes, pane === 'bottom' && s.panesBottom)}>
           <div className={mergeClasses(s.list, pane === 'bottom' && s.listBottom)} style={pane === 'off' && (current || compose) ? { display: 'none' } : pane === 'off' ? { width: '100%', borderRight: 'none' } : pane === 'right' ? { width: listW.width, position: 'relative' }
@@ -1856,6 +1966,7 @@ export default function MailView({ status }: { status: any }) {
             <MessageList items={listItems} grouped={similarTo ? true : query ? searchSort === 'newest' || searchSort === 'oldest' : listSort === 'newest' || listSort === 'oldest'} selected={selected}
               onSelect={ids => { if (compose) leaveCompose().then(() => setSelected(ids)); else setSelected(ids) }} loading={loading}
               onContextMenu={(item, x, y) => setCtx({ item, x, y })}
+              onEmptyContext={pim ? e => { e.preventDefault(); setEmptyCtx({ x: e.clientX, y: e.clientY }) } : undefined}
               onRemoveCategory={uncategorize}
               groupOf={similarTo ? (i, date) => `${similarLevel(i.similar)} · ${date}` : undefined}
               // [feature:mailtocolumn]
@@ -1883,27 +1994,37 @@ export default function MailView({ status }: { status: any }) {
           {pane === 'bottom' && paneSize && listH.handle()}
           <div className={s.reading} style={pane === 'off' && !current && !compose ? { display: 'none' } : undefined}>
             {pane === 'off' && current && !compose && (
-              <Button className={s.back} appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => setSelected([])}>{t('Zurück zur Liste')}</Button>
+              <Button className={s.back} appearance="primary" icon={<ArrowLeft20Regular />} onClick={() => setSelected([])}>{t('Zurück zur Liste')}</Button>
             )}
             {compose ? (
-              <Compose key={compose.id} ref={composeRef} init={compose.init} accounts={accounts} onPopOut={popOutCompose}
-                ribbonSlot={messageRibbon && ribbonTab === 'message' ? ribbonSlot : null}
-                onDirty={d => { composeDirty.current = d }}
-                onSaved={() => loadList(true)}
-                onClose={(sent, queued) => {
-                  setCompose(null)
-                  if (queued) setUndo(queued)
-                  // Geschlossenen Entwurf nicht sofort wieder oeffnen
-                  if (openDraft) setSelected([])
-                  if (sent || openDraft) loadList(true)
-                }} />
+              composeBox(
+                <Compose key={compose.id} ref={composeRef} init={compose.init} accounts={accounts} onPopOut={popOutCompose}
+                  // [feature:attpreview]
+                  narrow={!!pv.preview} ribbonSlot={!pv.preview && messageRibbon && ribbonTab === 'message' ? ribbonSlot : null}
+                  // [feature:attpreview:else]
+                  // ribbonSlot={messageRibbon && ribbonTab === 'message' ? ribbonSlot : null}
+                  // [/feature:attpreview]
+                  onDirty={d => { composeDirty.current = d }}
+                  onSaved={() => loadList(true)}
+                  onClose={(sent, queued) => {
+                    setCompose(null)
+                    if (queued) setUndo(queued)
+                    // Geschlossenen Entwurf nicht sofort wieder oeffnen
+                    if (openDraft) setSelected([])
+                    if (sent || openDraft) loadList(true)
+                  }} />
+              )
             ) : current && openDraft ? (
               <DraftOpener key={current.id} item={current} onOpen={setCompose} />
             // [feature:mailthreads]
             ) : current && threadList && !current.member && (current.threadCount ?? 0) > 1 && current.threadKey && members[current.threadKey] ? (
               <ConversationPane key={current.threadKey} head={current} folders={folders}
                 items={members[current.threadKey].map(m => m.id === current.id ? current : m)}
-                render={m => <ReadingPane embedded item={m} onLoaded={msg => {
+                onSender={pim ? (e, m) => who.open(e, { ...m.from!, junk: junkLock }) : undefined}
+                render={m => <ReadingPane embedded item={m} onWriteTo={writeTo} onSenderMails={senderMails}
+                  onMailMenu={m.id === current.id ? at => setCtx({ item: current, ...at }) : undefined}
+                  onPreview={(msg, i) => pv.open(m, msg, i)} // [feature:attpreview]
+                  onLoaded={msg => {
                   if (m.id === current.id) setMessage(msg)
                   if (msg.seen) seenOnServer(m)
                 }} onMarkSeen={markSeen} onReply={all => replyTo(m, all)} invert={invert}
@@ -1911,7 +2032,9 @@ export default function MailView({ status }: { status: any }) {
                   onTrustOffer={(check, onTrusted) => setTrustOffer({ check, lead: t('Diese Mail ist kein Betrug.'), onTrusted })} />} />
             // [/feature:mailthreads]
             ) : current ? (
-              <ReadingPane item={current} onLoaded={m => {
+              <ReadingPane item={current} onWriteTo={writeTo} onSenderMails={senderMails} onMailMenu={at => setCtx({ item: current, ...at })}
+                onPreview={(msg, i) => pv.open(current, msg, i)} // [feature:attpreview]
+                onLoaded={m => {
                 setMessage(m)
                 if (m.seen) seenOnServer(current)
               }} onMarkSeen={markSeen} onReply={reply} onAct={act} invert={invert} onTrustOffer={(check, onTrusted) => setTrustOffer({ check, lead: t('Diese Mail ist kein Betrug.'), onTrusted })} onRemoveCategory={k => uncategorize(current, k)}
@@ -1941,6 +2064,27 @@ export default function MailView({ status }: { status: any }) {
           <MenuPopover>{actionList(ctx.item, () => setCtx(null))}</MenuPopover>
         </Menu>
       )}
+      {emptyCtx && (
+        <ContextMenu at={emptyCtx} onClose={() => setEmptyCtx(null)}>
+          <MenuItem icon={<MailAdd20Regular />} onClick={() => { setEmptyCtx(null); newMail() }}>{t('Neue E-Mail')}</MenuItem>
+          {items.length > 0 && <MenuItem icon={<SelectAllOn20Regular />} onClick={() => { setEmptyCtx(null); setSelected(items.map(i => i.id)) }}>{t('Alles markieren')}</MenuItem>}
+          <MenuItem icon={<ArrowSync20Regular />} onClick={() => { setEmptyCtx(null); loadList(true) }}>{t('Aktualisieren')}</MenuItem>
+        </ContextMenu>
+      )}
+      {who.node}
+      {/* [feature:attpreview] */}
+      {pv.preview && (
+        <AttPreview preview={pv.preview} onIndex={index => pv.setPreview(p => p && { ...p, index })} onClose={pv.close}
+          composing={!!compose} slotRef={pv.setSlot} junk={featureOn('junklock') && !!pv.preview.message.junk} overlay={undoBar}
+          onReply={all => replyTo(pv.preview!.item, all)} onForward={() => forwardItem(pv.preview!.item)}
+          onPopOutMail={pv.preview.item.messageId ? () => { openMailWindow(pv.preview!.item) } : undefined}
+          onInsertText={text => pv.insert(h => h.insertText(text), () => replyTo(pv.preview!.item, false))}
+          onInsertImage={(name, url) => pv.insert(h => h.insertImage(name, url), () => replyTo(pv.preview!.item, false))}
+          mail={<ReadingPane item={pv.preview.item} previewIndex={pv.preview.index} onLoaded={() => {}} onMarkSeen={markSeen} invert={invert} onWriteTo={writeTo} onSenderMails={senderMails}
+            onPreview={(msg, i) => pv.open(pv.preview!.item, msg, i)} onReply={all => replyTo(pv.preview!.item, all)}
+            onAct={what => { const i = pv.preview!.item; pv.close(); if (i.id === current?.id) act(what); else actOne(i, what) }} />} />
+      )}
+      {/* [/feature:attpreview] */}
       {newAlias && <NewAliasDialog onClose={() => setNewAlias(false)} />}
       {adoptFor?.alias && <AdoptAliasDialog address={adoptFor.alias} sender={adoptFor.from?.name} onClose={() => setAdoptFor(null)} />}
       {eventDraft && (

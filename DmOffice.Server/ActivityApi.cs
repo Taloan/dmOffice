@@ -103,6 +103,19 @@ public static class ActivityApi
         if (Activity.Get(user, Activity.PhotoExport) is { } exporting) items.Add(exporting); // [feature:photoexport]
         if (Features.On(Features.LensCorr) && Activity.Get(user, Activity.LensApply) is { } lensApply) items.Add(lensApply); // [feature:lenscorr]
         if (Features.On(Features.LensLib) && Activity.Get(user, Activity.LensLib) is { } lensLib) items.Add(lensLib); // [feature:lenslib]
+        // [feature:photodbfirst]
+        // Foto-Angaben, die noch nicht in der Datei stehen: solange welche offen sind oder ein Ergebnis da ist
+        if (Features.On(Features.PhotoDbFirst) && Cached(user, "photoinfo", () => DmOffice.Gallery.PhotoPending.Count(space.Db)) is var photoInfo
+            && (photoInfo > 0 || Activity.Get(user, Activity.PhotoInfo) != null))
+        {
+            var pi = WithPending(Base(user, Activity.PhotoInfo), photoInfo);
+            // „Angaben in die Fotos schreiben“ ausgeschaltet: sie bleiben in dmOffice, bis es wieder an ist
+            items.Add(photoInfo > 0 && pi.State != "running" && !s.PhotoWriteXmp ? pi with { State = "idle", Detail = "Die Einstellung „Angaben in die Fotos schreiben“ ist deaktiviert." }
+                // Fehlgeschlagen: die Angaben sind in dmOffice gespeichert, das Schreiben wird wiederholt
+                : photoInfo > 0 && pi.State == "error" ? pi with { Detail = "Die Angaben sind in dmOffice gespeichert. dmOffice versucht später erneut, sie in die Datei zu schreiben." }
+                : pi);
+        }
+        // [/feature:photodbfirst]
         // Importprofile und Audiothek-Ordner: nur, wenn welche eingerichtet sind
         // Importprofile: Stand aus den Profilen selbst (wie bei den Kalender-Abos) - Fehler je aktivem Profil mit Namen, nicht nur der
         // letzte Lauf; ein erfolgreicher Lauf oder ein ausgeschaltetes Profil hinterlässt keinen alten Fehler

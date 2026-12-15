@@ -20,6 +20,11 @@ from .develop import apply_corrections
 from .schema import neutral_corrections, sanitize
 
 DEFAULT_TARGET = 110.0          # „normale“ wahrgenommene Bildhelligkeit (0–255)
+INDOOR_EV = 9.0                 # Lichtwert (ISO 100) darunter: Innenraum bzw. Raumlicht, kein Tageslicht im Freien
+INDOOR_FACE_TARGET = 105.0      # Gesichtshelligkeit (Luminanz im Gesichtsrahmen) bei Innenraum-Porträts
+INDOOR_FACE_EV_MAX = 2.0        # höchste globale Anhebung für ein Innenraum-Porträt
+INDOOR_NEAR_HI = 10.0           # mehr Fläche knapp unter Weiß (%): bleibt Gegenlicht, Anheben würde sie zulaufen lassen
+INDOOR_FACE_AREA = 0.01         # Gesichtsfläche (Anteil am Bild) ab der ein Innenraum-Porträt gilt
 TONAL_KEYS = ("exposure_ev", "contrast", "highlights", "shadows", "whites", "blacks",
               "temperature_shift", "tint_shift")
 
@@ -73,11 +78,19 @@ def classify(m: dict, exif: dict) -> dict:
 
     long_or_high = et >= 1 / 15 or iso >= 3200
     late = hour is not None and (hour >= 20 or hour <= 5)
-    # Tageslicht belegt: kurze Zeit + niedrige ISO → dunkles Bild ist Schatten/Wald, keine Nacht
-    daylight_proof = bool(et) and et <= 1 / 60 and 0 < iso <= 800 and not late
     fn = exif.get("f_number") or 0
-    # Lichtwert der Szene (EV bei ISO 100): ≥ 12,5 heißt Sonne, darunter Schatten/bedeckt
+    # Lichtwert der Szene (EV bei ISO 100): ≥ 12,5 heißt Sonne, 10–12 Schatten/bedeckt, < 9 Innenraum
     ev100 = math.log2(fn * fn / et) - math.log2(iso / 100) if fn and et and iso else None
+    # Innenraum-Porträt: Raumlicht laut Lichtwert (kurze Zeit + niedrige ISO bei offener Blende ist noch
+    # kein Tageslicht), ein großes, zu dunkles Gesicht und nichts, was nach draußen aussieht.
+    # Nur dann gilt „indoor“; alle anderen Szenen bleiben bei den bisherigen Regeln.
+    indoor = (ev100 is not None and ev100 < INDOOR_EV and not late
+              and s["source"] == "face" and s.get("face_area_frac", 0) > INDOOR_FACE_AREA
+              and s["subject_mean"] < 0.85 * INDOOR_FACE_TARGET
+              and c.get("foliage_frac", 0) <= 0.2 and c["blue_top_frac"] <= 0.25
+              and t.get("near_hi_pct", 0.0) <= INDOOR_NEAR_HI)
+    # Tageslicht belegt: kurze Zeit + niedrige ISO → dunkles Bild ist Schatten/Wald, keine Nacht
+    daylight_proof = bool(et) and et <= 1 / 60 and 0 < iso <= 800 and not late and not indoor
     no_exif = not et and not iso
     dark_with_lights = t["median"] < 45 and t["p99"] > 200
     if not daylight_proof and t["median"] < 70 and (long_or_high or late or (no_exif and dark_with_lights)):
@@ -85,6 +98,8 @@ def classify(m: dict, exif: dict) -> dict:
     elif late:
         # Abend/Blaue Stunde: Silhouetten und Dämmerlicht sind gewollt
         tags.append("dusk"); why.append("Dämmerung/Blaue Stunde, Silhouetten bleiben dunkel")
+    elif indoor:
+        tags.append("indoor"); why.append(f"Innenraum-Porträt (LW {ev100:.0f}), Gesicht zu dunkel")
 
     golden_time = hour is not None and (6 <= hour <= 8 or 17 <= hour <= 21)
     if "night" not in tags and (c["neutral_b"] > 8 and c["warm_frac"] > 0.12 or golden_time and c["neutral_b"] > 5):
@@ -109,7 +124,10 @@ def classify(m: dict, exif: dict) -> dict:
     # Person im Schatten vor hellerem Hintergrund (z. B. sonniger Wald) ist Gegenlicht, keine Low-Key-Absicht
     face_in_shadow = (s["source"] == "face" and s["subject_mean"] < 100 and "night" not in tags
                       and (t["p95"] > 200 or s["subject_mean"] < 0.85 * t["mean"]))
-    if (sub_dark and bright_bg) or silhouette or face_in_shadow:
+    # Innenraum mit Gesicht vor hellem Fenster: Das Gesicht bestimmt die Belichtung (siehe initial_rules),
+    # die Gegenlicht-Deckelung für Himmel/Landschaft passt hier nicht.
+    indoor_face = "indoor" in tags
+    if ((sub_dark and bright_bg) or silhouette or face_in_shadow) and not indoor_face:
         tags.append("backlight"); why.append("Gegenlicht, Motiv zu dunkel")
 
     if "night" not in tags and c.get("foliage_frac", 0) > 0.2:
@@ -141,6 +159,7 @@ def classify(m: dict, exif: dict) -> dict:
         tags.append("shade"); why.append("Schatten/Wald bei Tageslicht, zu dunkel")
 
     if ("night" not in tags and "backlight" not in tags and "shade" not in tags and "harsh_sun" not in tags
+            and not indoor_face
             and t["median"] < 75 and t["p99"] > 215
             and spread > 190 and t["clip_hi_pct"] < 5):
         tags.append("low_key"); why.append("bewusst dunkle, kontrastreiche Stimmung")
@@ -155,12 +174,20 @@ def classify(m: dict, exif: dict) -> dict:
     return {"tags": tags, "reasons": why}
 
 
+def _indoor_ev_max(t: dict) -> float:
+    """Höchste Anhebung am Gesicht: je mehr Fläche knapp unter Weiß liegt, desto weniger."""
+    near = t.get("near_hi_pct", 0.0)
+    return INDOOR_FACE_EV_MAX - 1.4 * _clip((near - 3.0) / (INDOOR_NEAR_HI - 3.0), 0.0, 1.0)
+
+
 def _ev_cap(tags: list[str], t: dict) -> float:
     """Höchste globale Belichtungsanhebung je Szene."""
     if "night" in tags or "dusk" in tags:
         return 0.3  # Nacht bleibt Nacht; Anheben bringt vor allem Rauschen
     if "underexposed" in tags:
         return 2.0  # Lichter-Regel und Schulter schützen die hellen Stellen
+    if "indoor" in tags:
+        return _indoor_ev_max(t)
     if "backlight" in tags:
         return 0.0 if t["clip_hi_pct"] + t.get("near_hi_pct", 0.0) > 6 else 0.3
     if "shade" in tags:
@@ -182,6 +209,8 @@ def _accept_range(tags: list[str]) -> tuple[float, float, float]:
         return 140, 165, 200
     if "golden" in tags:
         return 60, 90, 135  # Abend-/Lampenlicht darf dunkler bleiben
+    if "indoor" in tags:
+        return 60, 85, 150  # Raumlicht darf etwas dunkler bleiben als Tageslicht
     if "shade" in tags:
         return 35, 45, 140  # Schatten: kaum heller, den Hauptteil machen die Tiefen
     if "underexposed" in tags:
@@ -236,6 +265,16 @@ def initial_rules(m: dict, exif: dict, scene: dict) -> tuple[dict, list[str]]:
         g["exposure_ev"] = min(g["exposure_ev"], 0.3)
     if "shade" in tags:
         g["exposure_ev"] = min(g["exposure_ev"], 0.15)
+    indoor_face = "indoor" in tags
+    if indoor_face:
+        # Innenraum-Porträt: Das Gesicht bestimmt die Belichtung (wie Lightroom „Automatisch“);
+        # die Gegenprüfung regelt am Gesicht nach, die Lichter-Regel unten hält das Fenster.
+        g["exposure_ev"] = _clip(_ev_between(max(s["subject_mean"], 3.0), INDOOR_FACE_TARGET) * 0.6,
+                                 0.0, _indoor_ev_max(t))
+        if notes and notes[-1].startswith("Helligkeit"):
+            notes.pop()  # nicht die Gesamthelligkeit, sondern das Gesicht zählt
+        notes.append("Innenraum-Porträt: Belichtung am Gesicht ausrichten")
+        corr["_face_global"] = True
     ev = g["exposure_ev"]
 
     # --- Lichter
@@ -248,6 +287,9 @@ def initial_rules(m: dict, exif: dict, scene: dict) -> tuple[dict, list[str]]:
         if "backlight" in tags and ev <= 0:
             hl *= 0.5  # nichts angehoben → heller Hintergrund darf hell bleiben
         g["highlights"] = -_clip(hl, 0, 30)
+        if indoor_face:
+            # deutlich angehoben vor hellem Fenster: Lichter kräftig zurück (Lightroom nimmt hier −60 … −70)
+            g["highlights"] = -_clip(20 + 30 * max(ev, 0) + 1.5 * near, 0, 70)
         if g["highlights"] <= -10:
             notes.append(f"helle Bereiche zurücknehmen ({near:.1f} % knapp unter Weiß)")
     if "harsh_sun" in tags:
@@ -279,7 +321,7 @@ def initial_rules(m: dict, exif: dict, scene: dict) -> tuple[dict, list[str]]:
         notes.append("harte Sonne: Schlagschatten aufhellen")
     if "portrait" in tags and "backlight" not in tags:
         # Gesicht natürlich, dunkle Kleidung darf dunkel bleiben; Schlagschatten brauchen etwas mehr
-        g["shadows"] = min(g["shadows"], 38 if "harsh_sun" in tags else 25)
+        g["shadows"] = min(g["shadows"], 38 if "harsh_sun" in tags else 35 if indoor_face else 25)
 
     # --- Schwarz/Weiß
     if t["p1"] > 22 and "high_key" not in tags:
@@ -385,7 +427,9 @@ def initial_rules(m: dict, exif: dict, scene: dict) -> tuple[dict, list[str]]:
     sa = corr["subject_adjustments"]
     sa["region"] = s["region"]
     sa["source"] = s["source"]
-    if s["source"] in ("face", "saliency") or "backlight" in tags:
+    if corr.get("_face_global"):
+        pass  # Gesicht wird über die globale Belichtung geführt
+    elif s["source"] in ("face", "saliency") or "backlight" in tags:
         subj_target = 120.0 if s["source"] == "face" else max(lo, 0.85 * tgt)
         after_global = s["subject_mean"] * 2 ** (ev / 2.2)  # grobe Gamma-Näherung, wird später simuliert
         if after_global < 0.78 * subj_target or "backlight" in tags:
@@ -420,6 +464,10 @@ def verify(rgb: np.ndarray, m: dict, corr: dict, scene: dict, notes: list[str], 
     sa = corr["subject_adjustments"]
     wb_target = corr.get("_wb_target")
     subj_target = corr.get("_subject_target")
+    face_global = bool(corr.get("_face_global"))
+    face_box = m["subject"]["faces"][0] if face_global and m["subject"].get("faces") else None
+    hl_floor = -75 if face_global else -35
+    ev_ceiling = _indoor_ev_max(t0)
     # WB-Nachregelung höchstens im Bereich 0,5×–1,5× des Erstvorschlags
     t_init, m_init = g["temperature_shift"], g["tint_shift"]
     # Gegenprüfung darf den Weißabgleich nur abschwächen, nie verstärken
@@ -435,7 +483,14 @@ def verify(rgb: np.ndarray, m: dict, corr: dict, scene: dict, notes: list[str], 
         used += 1
 
         key = _key(t)
-        if g["exposure_ev"] != 0 or key < lo or key > hi:
+        if face_box is not None:
+            # Innenraum-Porträt: am Gesicht regeln, nicht an der Gesamthelligkeit
+            fm = _region_mean(sim, face_box)
+            if abs(fm - INDOOR_FACE_TARGET) > 8:
+                new = _clip(g["exposure_ev"] + _ev_between(fm, INDOOR_FACE_TARGET) * 0.7, 0.0, ev_ceiling)
+                changed |= abs(new - g["exposure_ev"]) >= 0.03
+                g["exposure_ev"] = new
+        elif g["exposure_ev"] != 0 or key < lo or key > hi:
             # nur ins Akzeptanzband zurück, nicht aufs Ziel zwingen
             if key < lo - 3 or (key > hi + 3 and (t["clip_hi_pct"] > 5 or g["exposure_ev"] > 0)):
                 bound = lo if key < lo else hi
@@ -445,12 +500,18 @@ def verify(rgb: np.ndarray, m: dict, corr: dict, scene: dict, notes: list[str], 
 
         # nur eingreifen, wenn die Korrektur NEUES Clipping erzeugt (altes ist nicht rettbar)
         allowed_hi = max(t0["clip_hi_pct"], 0.3)
+        if face_global:
+            allowed_hi = max(allowed_hi, 1.3 * t0["clip_hi_pct"])  # Fenster hinter dem Gesicht darf kaum wachsen
         if t["clip_hi_pct"] > allowed_hi + 0.3:
-            if g["exposure_ev"] > 0 and g["highlights"] <= -35:
-                g["exposure_ev"] -= 0.1
+            if g["exposure_ev"] > 0 and g["highlights"] <= hl_floor:
+                step = 0.1 if not face_global else _clip(0.05 * (t["clip_hi_pct"] - allowed_hi), 0.1, 0.4)
+                g["exposure_ev"] = max(0.0, g["exposure_ev"] - step)
+                ev_ceiling = min(ev_ceiling, g["exposure_ev"])
+                changed = True
             else:
-                g["highlights"] = max(-35, g["highlights"] - 8 - 4 * (t["clip_hi_pct"] - allowed_hi))
-            changed = True
+                # nie abschwächen, was die Regeln schon stärker angesetzt haben
+                g["highlights"] = min(g["highlights"], max(hl_floor, g["highlights"] - 8 - 4 * (t["clip_hi_pct"] - allowed_hi)))
+                changed = True
 
         allowed_lo = max(t0["clip_lo_pct"] * 0.8, 0.8)
         if "night" not in scene["tags"] and t["clip_lo_pct"] > allowed_lo + 0.3 and g["shadows"] < 40:
@@ -528,7 +589,7 @@ def analyze(rgb: np.ndarray, exif: dict | None = None) -> dict:
     scene_txt = ", ".join(scene["reasons"]) or "ausgewogene Szene"
     corr["analysis"] = f"Szene: {scene_txt}. " + ("; ".join(notes) + "." if notes else "Keine Korrekturen nötig.")
     corr["metrics"] = _public_metrics(m, exif, scene, iterations)
-    for k in ("_wb_target", "_subject_target"):
+    for k in ("_wb_target", "_subject_target", "_face_global"):
         corr.pop(k, None)
     return sanitize(corr)
 

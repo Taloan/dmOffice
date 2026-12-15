@@ -238,6 +238,13 @@ public interface IExportArea
     LocalText Label { get; }
     /// <summary>Dateien des Bereichs, Pfade relativ zum Ordner des Bereichs, mit „/“ getrennt.</summary>
     IEnumerable<ExportItem> Items(IUserData user);
+    // [feature:exportmore]
+    /// <summary>Gibt es den Bereich für diesen Benutzer? Für Bereiche mit eigenen Rechten: ohne Zugriff false.</summary>
+    bool Offered(string userId, IServiceProvider services) => true;
+    /// <summary>Wie <see cref="Items(IUserData)"/>, mit den Diensten des Kerns (Benutzer, Daten auf Server-Ebene) - für Daten,
+    /// die nicht in der Datenbank des Benutzers liegen. Das Plugin prüft dabei dieselben Rechte wie in seinen eigenen Wegen.</summary>
+    IEnumerable<ExportItem> Items(IUserData user, IServiceProvider services) => Items(user);
+    // [/feature:exportmore]
 }
 
 /// <summary>Eine Datei im Export. Write schreibt den Inhalt; Collection: ändert sich als Ganzes (kein Vergleich nach Größe).</summary>

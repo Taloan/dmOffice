@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, q } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
-import { Doc, Mount, Profile } from './model'
+import { Doc, Mount, Profile, ownStore } from './model'
 
 /** Ablageprofile, die zum Ort der Dokumente passen: im Tresor die mit Ziel Tresor, sonst Dateiablage bzw. derselbe externe Ordner. */
 export const profilesFor = (all: Profile[], docs: Doc[], tresor: boolean) => {
@@ -26,7 +26,7 @@ export function RefileDialog({ docs, tresor, profiles, onClose, onDone }: { docs
   const [busy, setBusy] = useState(false)
   useEffect(() => { api.get<Mount[]>('/api/dms/mounts').then(setMounts).catch(() => {}) }, [])
   const where = (p: Profile) => [
-    p.target === 'tresor' ? t('Tresor') : p.target === 'external' ? mounts.find(m => m.id === p.mount)?.name ?? t('Externer Ordner') : t('Dateiablage'),
+    p.target === 'tresor' ? t('Tresor') : p.target === 'external' ? mounts.find(m => m.id === p.mount)?.name ?? t('Externer Ordner') : ownStore(),
     ...(p.folder ? p.folder.split('/') : []), p.folders || '…',
   ].join(' › ')
   const chosen = profiles.find(p => p.id === pick) ?? null

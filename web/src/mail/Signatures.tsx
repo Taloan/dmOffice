@@ -167,11 +167,12 @@ export function SignatureSettings() {
 
   return (
     <>
-      <Hint>{t('Signaturen mit Namen anlegen und Absendern zuordnen. Beim Schreiben gilt die Signatur des Alias, sonst die der Domain, sonst die des Kontos. Ohne Zuordnung gilt die Signatur aus den Einstellungen des Mailkontos.')}</Hint>
-      <div className={s.md}>
+      <Hint>{t('Signaturen können mit Namen angelegt und Absendern zugeordnet werden. Beim Schreiben gilt die Signatur des Alias, sonst die der Domain, sonst die des Kontos. Ohne Zuordnung gilt die Signatur aus den Einstellungen des Mailkontos.')}</Hint>
+      {!cur && <RibbonActions><RibbonButton primary icon={<Add20Regular />} label={t('Neue Signatur')} onClick={create} /></RibbonActions>}
+      {!cur ? <Hint>{t('Noch keine Signatur.')}</Hint> : <div className={s.md}>
         <div className={s.left}>
           <RibbonActions><RibbonButton primary icon={<Add20Regular />} label={t('Neue Signatur')} onClick={create} /></RibbonActions>
-          {list.length > 0 && <div className={s.list} role="listbox" aria-label={t('Signaturen')}>
+          {list.length > 0 && <div className={mergeClasses(s.list, 'dm-card dm-card-own')} role="listbox" aria-label={t('Signaturen')}>
             {list.map(x => {
               const n = x.accounts.length + x.domains.length + x.aliases.length
               return <div key={x.id} role="option" aria-selected={x.id === cur?.id} className={mergeClasses(s.li, x.id === cur?.id && s.sel)} onClick={() => setSel(x.id)}>
@@ -181,18 +182,16 @@ export function SignatureSettings() {
             })}
           </div>}
         </div>
-        <div className={s.right}>
-          {!cur ? <Hint>{t('Noch keine Signatur.')}</Hint> : <>
+        <div className={mergeClasses(s.right, 'dm-card dm-card-box dm-card-pad')}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
               <Field label={t('Name')} style={{ flex: 1, minWidth: 200 }}>
                 <Input value={name} onChange={(_, d) => setName(d.value)} onBlur={() => { if (name.trim() && name !== cur.name) put(cur, { name: name.trim() }) }} />
               </Field>
               <Button appearance="subtle" icon={<Delete20Regular />} onClick={remove}>{t('Löschen …')}</Button>
             </div>
-            <div className={s.editor}><RichEditor key={cur.id} ref={editor} initial={cur.html} onChange={onText} /></div>
-          </>}
+          <div className={s.editor}><RichEditor key={cur.id} ref={editor} initial={cur.html} onChange={onText} /></div>
         </div>
-      </div>
+      </div>}
       <Section title={t('Zuordnung')} last hint={t('Jeder Absender hat höchstens eine Signatur. Einzelne Aliase gehen vor ihrer Domain, Domains vor dem Konto.')}>
         {rows.length === 0 ? <Hint>{t('Noch kein E-Mail-Konto eingerichtet.')}</Hint>
           : <ExplorerTable<Assign> id="mail.signatures.assign" rows={rows} rowKey={r => r.key}

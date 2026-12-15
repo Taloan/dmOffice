@@ -13,6 +13,14 @@ public static class Zip
     internal static readonly HashSet<string> Packed = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".mp4", ".mov", ".m4v", ".webm", ".mkv",
         ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".zip", ".7z", ".rar", ".gz", ".bz2", ".xz", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".pdf"];
 
+    /// <summary>Zeitstempel eines ZIP-Eintrags: Das Format kennt nur 1980 bis 2107, außerhalb davon gilt die aktuelle Zeit
+    /// (sonst bricht der Download mitten im Schreiben ab).</summary>
+    public static DateTimeOffset EntryTime(DateTimeOffset t)
+    {
+        var local = t.ToLocalTime();
+        return local.Year is < 1980 or > 2107 ? DateTimeOffset.Now : local;
+    }
+
     /// <param name="baseDir">Namen im ZIP relativ zu diesem Ordner (meist der aktuelle).</param>
     /// <param name="hidden">Auslassen (der geschuetzte notizi-Ordner).</param>
     public static async Task Write(HttpContext http, UserDb db, string baseDir, IEnumerable<string> paths, Func<string, bool> hidden, string fileName,
@@ -38,9 +46,9 @@ public static class Zip
                     if (hidden(f.Path)) continue;
                     http.RequestAborted.ThrowIfCancellationRequested();
                     var name = baseDir.Length == 0 ? f.Path : f.Path.StartsWith(baseDir + "/", StringComparison.Ordinal) ? f.Path[(baseDir.Length + 1)..] : f.Path;
-                    if (f.IsDir) { if (name.Length > 0) zip.CreateEntry(name + "/").LastWriteTime = f.Modified.Year < 1980 ? DateTime.Now : f.Modified.ToLocalTime(); continue; }
+                    if (f.IsDir) { if (name.Length > 0) zip.CreateEntry(name + "/").LastWriteTime = EntryTime(f.Modified.ToLocalTime()); continue; }
                     var entry = zip.CreateEntry(name, Packed.Contains(Path.GetExtension(f.Name).ToLowerInvariant()) ? CompressionLevel.NoCompression : CompressionLevel.Fastest);
-                    entry.LastWriteTime = f.Modified.Year < 1980 ? DateTime.Now : f.Modified.ToLocalTime();
+                    entry.LastWriteTime = EntryTime(f.Modified.ToLocalTime());
                     using var target = entry.Open();
                     using var source = FileStore.OpenRead(db, f.Path);
                     source.CopyTo(target, 256 * 1024);

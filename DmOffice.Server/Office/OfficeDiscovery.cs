@@ -141,7 +141,7 @@ public sealed class OfficeDiscovery(ServerConfig config, IHttpClientFactory http
         {
             if (_cache is { } c2 && c2.Url == url && DateTime.UtcNow - c2.At < TimeSpan.FromSeconds(5)) return c2.Value;
             var (value, error) = await Fetch(url, ct);
-            if (error != null) log.LogWarning("Office-Server {Url}: {Error}", url, error);
+            if (error != null) log.LogWarning("Office-Server {Host}: {Error}", Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Authority : "?", error);
             // Proof-Keys koennen wechseln: eine fehlerhafte Abfrage loescht die letzte gute nicht sofort
             if (value == null && _cache is { Value: { } old } prev && prev.Url == url && DateTime.UtcNow - prev.At < TimeSpan.FromHours(6))
             {

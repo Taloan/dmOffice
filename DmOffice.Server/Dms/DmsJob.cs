@@ -51,7 +51,6 @@ public sealed class DmsJob(Spaces spaces, ILogger<DmsJob> log) : BackgroundServi
                     foreach (var space in spaces.Working())
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (Dav.FileStore.FilesOff(space.Db)) continue;
                         try { using (Dav.FolderWatch.As(Watch)) await RunAsync(space, host, clean, ct); }
                         catch (OperationCanceledException) { throw; }
                         catch (Exception e) { log.LogWarning(e, "DMS {User}", space.User.Login); }

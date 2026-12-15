@@ -42,7 +42,27 @@ public sealed class EmergencyPackage
     public bool HasText { get; set; }
     public DateTime? TextChanged { get; set; }
     public List<EmergencyFile> Files { get; set; } = new();
+    // [feature:emergrant]
+    /// <summary>Deaktiviert: niemand kann das Paket anfordern, bis der Besitzer es wieder aktiviert.</summary>
+    public bool Disabled { get; set; }
+    // [/feature:emergrant]
 }
+
+// [feature:emergrant]
+/// <summary>Schlüssel aus dem Android-Schlüsselspeicher, nur mit starker Biometrie nutzbar: bestätigt „Sofort gewähren“ in der App.</summary>
+public sealed class EmergencyBioKey
+{
+    public string Id { get; set; } = "";
+    public string User { get; set; } = "";
+    /// <summary>Öffentlicher Schlüssel (SPKI, Base64, EC P-256).</summary>
+    public string PublicKey { get; set; } = "";
+    public string Device { get; set; } = "";
+    public DateTime Created { get; set; }
+    /// <summary>Stempel des Kontos beim Anmelden des Schlüssels: Passwort- oder Zwei-Faktor-Wechsel, „Überall abmelden“ und
+    /// Änderungen der Verwaltung setzen einen neuen Stempel - dann gilt der Schlüssel nicht mehr und wird beim nächsten Zugriff gelöscht.</summary>
+    public string Stamp { get; set; } = "";
+}
+// [/feature:emergrant]
 
 /// <summary>
 /// Person ohne Konto, die anfragen darf. Sie hat einen eigenen Link (nur der Hash und eine mit dem Server-Schlüssel verpackte Kopie
@@ -111,6 +131,7 @@ public sealed class EmergencyStore
         public List<EmergencyPackage> Packages { get; set; } = new();
         public List<EmergencyRequest> Requests { get; set; } = new();
         public List<EmergencyLogEntry> Log { get; set; } = new();
+        public List<EmergencyBioKey> BioKeys { get; set; } = new(); // [feature:emergrant]
     }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -206,9 +227,9 @@ public sealed class EmergencyStore
             if (_shares.Of(p.Owner, f) is { } s) set.UnionWith(s.Members);
         set.UnionWith(p.ExtraVetoers);
         set.ExceptWith(p.NoVeto.Where(x => x != p.Owner));
-        // Wer durch einen Notfall Mitglied wurde, darf dadurch nicht widersprechen
+        // Wer durch einen Notfall Mitglied wurde, darf dadurch nicht widersprechen - auch nicht bei diesem Paket selbst
         lock (_lock)
-            foreach (var r in _data.Requests.Where(r => r.Package != p.Id && r.State == EmergencyRequest.Granted && r.AddedFolders.Count > 0))
+            foreach (var r in _data.Requests.Where(r => r.State == EmergencyRequest.Granted && r.AddedFolders.Count > 0))
                 if (_data.Packages.FirstOrDefault(x => x.Id == r.Package)?.Owner == p.Owner && r.AddedFolders.Intersect(p.Folders).Any() && !p.ExtraVetoers.Contains(r.Requester))
                     set.Remove(r.Requester);
         return set;
@@ -265,6 +286,8 @@ public sealed class EmergencyStore
             p.Folders = input.Folders.Distinct().ToList();
             p.Account = input.Account;
             p.Admin = input.Admin;
+            // Wer nicht mehr anfragen darf, dessen offene Anfrage endet (sonst würde sie zum Fälligkeitsdatum gewährt)
+            foreach (var gone in p.Requesters.Where(x => !requesters.Contains(x))) EndOpen(p.Id, gone, owner);
             p.Requesters = requesters;
             // Personen ohne Konto: Bekannte behalten Link und Konto, neue bekommen einen Link; Entfernte verlieren ihre offene Anfrage
             var kept = new List<EmergencyContact>();
@@ -330,8 +353,9 @@ public sealed class EmergencyStore
     }
 
     /// <summary>
-    /// Wer nicht mehr widersprechen darf, dessen Widerspruch zaehlt nicht mehr: die Frist laeuft weiter, als haette er nie
-    /// widersprochen (nur fuer juengere Widersprueche - eine Ablehnung von vor Monaten lebt nicht wieder auf).
+    /// Wer nicht mehr widersprechen darf, dessen Widerspruch zaehlt nicht mehr: die Anfrage ist wieder offen (nur fuer juengere
+    /// Widersprueche - eine Ablehnung von vor Monaten lebt nicht wieder auf). Die uebrigen haben wieder die volle Frist zum
+    /// Widersprechen - solange die Ablehnung galt, gab es fuer sie nichts zu entscheiden.
     /// </summary>
     private void ReopenStaleDenials(EmergencyPackage p)
     {
@@ -344,6 +368,8 @@ public sealed class EmergencyStore
             {
                 AddLog(p.Id, r.Id, p.Owner, "Widerspruch zählt nicht mehr (" + r.DecidedBy + " darf nicht mehr widersprechen)");
                 r.State = EmergencyRequest.Open; r.DecidedBy = null; r.Decided = null; r.LastReminder = null;
+                var due = DateTime.UtcNow.AddDays(p.WaitDays);
+                if (r.Due < due) r.Due = due;
                 changed = true;
             }
             if (changed) Save();
@@ -371,6 +397,9 @@ public sealed class EmergencyStore
         {
             var p = _data.Packages.FirstOrDefault(x => x.Id == packageId && MayAsk(x, requester))
                     ?? throw new KeyNotFoundException("Notfallzugang nicht gefunden.");
+            // [feature:emergrant]
+            if (p.Disabled) throw new InvalidOperationException("Dieses Notfallpaket ist zurzeit deaktiviert und kann nicht angefordert werden.");
+            // [/feature:emergrant]
             if (requester.StartsWith(ContactPrefix, StringComparison.Ordinal) && !AccountsAllowed(p.Owner))
                 throw new InvalidOperationException("Der Notfallzugang für Benutzer ohne Konto ist auf diesem Server nicht freigegeben.");
             var mine = _data.Requests.Where(r => r.Package == p.Id && r.Requester == requester).OrderByDescending(r => r.Created).FirstOrDefault();
@@ -416,11 +445,19 @@ public sealed class EmergencyStore
     /// <summary>Im Notfallpaket nur Rechte bis zur eigenen Ebene - nie mehr, als man selbst hat.</summary>
     public static bool MayGrant(UserRecord owner, bool admin) => RankOf(owner) >= RankOf(admin);
 
-    public EmergencyRequest Grant(string requestId)
+    public EmergencyRequest Grant(string requestId, string? by = null) => Grant(requestId, by, out _);
+
+    /// <param name="mine">Dieser Aufruf hat gewährt (nicht schon vorher entschieden oder gleichzeitig widersprochen).</param>
+    private EmergencyRequest Grant(string requestId, string? by, out bool mine)
     {
+        mine = false;
         var r = Request(requestId) ?? throw new KeyNotFoundException("Anfrage nicht gefunden.");
         var p = Package(r.Package) ?? throw new KeyNotFoundException("Notfallpaket nicht gefunden.");
         if (r.State != EmergencyRequest.Open) return r;
+        // Darf nicht mehr anfragen (aus dem Paket genommen): nichts gewähren, die Anfrage endet
+        if (!MayAsk(p, r.Requester))
+            return Set(requestId, x => { if (x.State == EmergencyRequest.Open) { x.State = EmergencyRequest.Withdrawn; x.Decided = DateTime.UtcNow; } },
+                "dmoffice", "Anfrage beendet (Berechtigter entfernt)");
         // Person ohne Konto: jetzt bekommt sie eins - ab hier gilt alles wie bei Personen mit Konto
         if (r.Requester.StartsWith(ContactPrefix, StringComparison.Ordinal))
         {
@@ -447,16 +484,17 @@ public sealed class EmergencyStore
             _users.Update(r.Requester, u => u.IsAdmin = true);
             madeAdmin = true;
         }
-        // Erst hier unter der Sperre entscheiden: Kam inzwischen ein „Kein Notfall“ oder ein Zurückziehen dazwischen, gilt das -
-        // dann nimmt dieser Aufruf zurück, was er selbst hinzugefügt hat, und überschreibt nichts
+        // Erst hier unter der Sperre entscheiden: Kam inzwischen ein „Kein Notfall“, ein Zurückziehen oder ein zweites Gewähren
+        // dazwischen, gilt das - dann nimmt dieser Aufruf zurück, was er selbst hinzugefügt hat, und überschreibt nichts
         lock (_lock)
         {
             var cur = _data.Requests.FirstOrDefault(x => x.Id == requestId) ?? throw new KeyNotFoundException("Anfrage nicht gefunden.");
             if (cur.State == EmergencyRequest.Open)
             {
                 cur.State = EmergencyRequest.Granted; cur.Decided = DateTime.UtcNow; cur.AddedFolders = added; cur.MadeAdmin = madeAdmin;
-                AddLog(cur.Package, cur.Id, "dmoffice", "Frist abgelaufen – Zugriff gewährt");
+                AddLog(cur.Package, cur.Id, by ?? "dmoffice", by == null ? "Frist abgelaufen – Zugriff gewährt" : "Zugriff sofort gewährt");
                 Save();
+                mine = true;
                 return Clone(cur);
             }
             r = Clone(cur);
@@ -467,6 +505,86 @@ public sealed class EmergencyStore
         if (madeAdmin) _users.Update(r.Requester, u => u.IsAdmin = false);
         return r;
     }
+
+    // [feature:emergrant]
+    /// <summary>„Sofort gewähren“: nur der Besitzer, nur eine offene Anfrage - die Bestätigung (Passwort, Biometrie) prüft die API.</summary>
+    public EmergencyRequest GrantNow(string requestId, string owner)
+    {
+        var r = Request(requestId) ?? throw new KeyNotFoundException("Anfrage nicht gefunden.");
+        if (Package(r.Package) is not { } p || p.Owner != owner) throw new UnauthorizedAccessException("Sofort gewähren kann nur der Besitzer des Notfallpakets.");
+        if (r.State != EmergencyRequest.Open) throw new InvalidOperationException("Über diese Anfrage ist schon entschieden.");
+        var g = Grant(requestId, owner, out var mine);
+        return mine ? g : throw new InvalidOperationException("Über diese Anfrage ist schon entschieden.");
+    }
+
+    /// <summary>Gewährte Zugänge zu Paketen von <paramref name="owner"/> - für das rote Abzeichen.</summary>
+    public List<EmergencyRequest> GrantedFor(string owner)
+    {
+        lock (_lock)
+        {
+            var mine = _data.Packages.Where(p => p.Owner == owner).Select(p => p.Id).ToHashSet();
+            return _data.Requests.Where(r => r.State == EmergencyRequest.Granted && mine.Contains(r.Package)).Select(Clone).ToList();
+        }
+    }
+
+    /// <summary>Paket deaktivieren oder wieder aktivieren. Beim Deaktivieren enden offene Anfragen wie mit „Kein Notfall“.</summary>
+    public List<EmergencyRequest> SetDisabled(string owner, string id, bool disabled)
+    {
+        var ended = new List<EmergencyRequest>();
+        lock (_lock)
+        {
+            var p = _data.Packages.FirstOrDefault(x => x.Id == id && x.Owner == owner) ?? throw new KeyNotFoundException("Notfallpaket nicht gefunden.");
+            if (p.Disabled == disabled) return ended;
+            p.Disabled = disabled;
+            AddLog(p.Id, null, owner, disabled ? "Notfallpaket deaktiviert" : "Notfallpaket aktiviert");
+            if (disabled)
+                foreach (var r in _data.Requests.Where(r => r.Package == p.Id && r.State == EmergencyRequest.Open))
+                {
+                    r.State = EmergencyRequest.Denied; r.DecidedBy = owner; r.Decided = DateTime.UtcNow;
+                    AddLog(p.Id, r.Id, owner, "Anfrage beendet (Notfallpaket deaktiviert)");
+                    ended.Add(Clone(r));
+                }
+            Save();
+        }
+        return ended;
+    }
+
+    public EmergencyBioKey AddBioKey(string user, string publicKey, string device, string stamp)
+    {
+        lock (_lock)
+        {
+            var k = new EmergencyBioKey { Id = Guid.NewGuid().ToString("N")[..16], User = user, PublicKey = publicKey, Device = device.Trim() is { Length: > 0 } d ? d[..Math.Min(d.Length, 100)] : "Android", Created = DateTime.UtcNow, Stamp = stamp };
+            _data.BioKeys.Add(k);
+            // Höchstens fünf Geräte je Benutzer - die ältesten gehen
+            var mine = _data.BioKeys.Where(x => x.User == user).OrderByDescending(x => x.Created).Skip(5).ToList();
+            foreach (var x in mine) _data.BioKeys.Remove(x);
+            Save();
+            return k;
+        }
+    }
+
+    /// <summary>Gültiger Schlüssel: gehört dem Benutzer und stammt aus dem aktuellen Stempel des Kontos.</summary>
+    public EmergencyBioKey? BioKey(string user, string id, string stamp) => BioKeysOf(user, stamp).FirstOrDefault(k => k.Id == id);
+
+    /// <summary>Gültige Schlüssel des Benutzers; Schlüssel aus einem älteren Stempel (Passwort, Zwei-Faktor, „Überall abmelden“) werden gelöscht.</summary>
+    public List<EmergencyBioKey> BioKeysOf(string user, string stamp)
+    {
+        lock (_lock)
+        {
+            if (_data.BioKeys.RemoveAll(k => k.User == user && k.Stamp != stamp) > 0) Save();
+            return _data.BioKeys.Where(k => k.User == user).ToList();
+        }
+    }
+
+    /// <summary>Alle Schlüssel des Benutzers (auch ungültige) - für Tests und Aufräumen.</summary>
+    public List<EmergencyBioKey> BioKeysOf(string user) { lock (_lock) return _data.BioKeys.Where(k => k.User == user).ToList(); }
+    public void RemoveBioKey(string user, string id) { lock (_lock) { _data.BioKeys.RemoveAll(k => k.User == user && k.Id == id); Save(); } }
+    /// <summary>Alle Schlüssel des Benutzers löschen (Passwort, Zwei-Faktor, „Überall abmelden“).</summary>
+    public void ForgetBioKeys(string user) { lock (_lock) { if (_data.BioKeys.RemoveAll(k => k.User == user) > 0) Save(); } }
+
+    /// <summary>Gewährte Zugänge eines Pakets - „Notfallpaket deaktivieren“ beendet sie mit.</summary>
+    public List<EmergencyRequest> GrantedOf(string package) { lock (_lock) return _data.Requests.Where(r => r.Package == package && r.State == EmergencyRequest.Granted).Select(Clone).ToList(); }
+    // [/feature:emergrant]
 
     /// <summary>
     /// Konto für eine Person ohne Konto: Anmeldename aus der Mailadresse, Zufallspasswort (das eigene setzt sie über ihren Link).
@@ -565,6 +683,7 @@ public sealed class EmergencyStore
             var gone = _data.Packages.Where(p => p.Owner == user).Select(p => p.Id).ToHashSet();
             _data.Packages.RemoveAll(p => gone.Contains(p.Id));
             _data.Requests.RemoveAll(r => gone.Contains(r.Package) || r.Requester == user);
+            _data.BioKeys.RemoveAll(k => k.User == user); // [feature:emergrant]
             foreach (var p in _data.Packages)
             {
                 p.Requesters.Remove(user); p.ExtraVetoers.Remove(user); p.NoVeto.Remove(user);

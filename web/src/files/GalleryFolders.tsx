@@ -6,11 +6,13 @@ import { useEffect, useState } from 'react'
 import { api, featureOn, fmtSize, q } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
 import { askConfirm } from '../shell/context'
 import { Item, Source, ownSource } from './common'
 import { albumFile, albumThumb, isAlb } from './Albums'
 import { setSourceNames } from './PhotoFilter'
 import { RelinkDialog, RelinkInfo, relinkLine } from './FolderRelink'
+import { fmtStamp } from '../shell/hooks'
 
 /** Fotos und Videos aus Galerie-Ordnern (externe Ordner): Pfad „ext:&lt;Quelle&gt;/&lt;Pfad&gt;“ - nur ansehen und herunterladen. */
 export const EXT = 'ext:'
@@ -25,7 +27,7 @@ export const extId = (i: { path: string }) => idOf(i as Item)
  * Vorschaubilder, kein Öffnen und kein Herunterladen. */
 const offline = new Set<string>()
 /** Galerie-Ordner: externer Ordner, Pfad darin und lesbarer Name (gefüllt von loadSourceNames). */
-const places = new Map<string, { mount: string; mountName: string }>()
+const places = new Map<string, { mount: string; mountName: string; path?: string }>()
 /**
  * Ort eines Eintrags aus einem Galerie-Ordner (sein Pfad zählt ab dem externen Ordner, nicht ab dem Galerie-Ordner): lesbar („pCloud › Fotos › 2013“) und die Adresse des Ordners unter Dateien
  * (#/files/:ext/…) - statt der internen Kennung „ext:…“. Null: kein Galerie-Ordner oder Namen noch nicht geladen.
@@ -78,7 +80,9 @@ interface GallerySource { id: string; mount: string; mountName: string | null; p
 
 const useStyles = makeStyles({
   // Zwei Zeilen: oben Ordner, Stand und Knöpfe, darunter die Schalter (brechen um, statt den Namen zusammenzudrücken)
-  row: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  // Ordner als eigenes Feld, je Ordner eine Zeile
+  field: entryFieldLook,
+  row: { display: 'flex', flexDirection: 'column', gap: '2px' },
   head: { display: 'flex', alignItems: 'center', gap: '8px' },
   switches: { display: 'flex', flexWrap: 'wrap', columnGap: '12px', marginLeft: '-8px' },
   name: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' },
@@ -98,7 +102,7 @@ export async function loadSourceNames() {
     for (const x of d.sources) if (x.available === false) offline.add(x.id)
     const names = d.sources.map(x => ({ id: x.id, name: (x.mountName ?? mount(x.mount)) + (x.path ? ' › ' + x.path.split('/').join(' › ') : '') }))
     places.clear()
-    d.sources.forEach(x => places.set(x.id, { mount: x.mount, mountName: x.mountName ?? mount(x.mount) }))
+    d.sources.forEach(x => places.set(x.id, { mount: x.mount, mountName: x.mountName ?? mount(x.mount), path: x.path }))
     setSourceNames(names)
   } catch { /* ohne Namen: die Kennung */ }
 }
@@ -111,13 +115,13 @@ export async function loadSourceNames() {
 export function GalleryFoldersDialog({ onClose, onShare }: { onClose: (changed: boolean) => void; onShare?: (source: { id: string; name: string }) => void }) {
   const s = useStyles()
   const { fail } = useApp()
-  const [data, setData] = useState<{ sources: GallerySource[]; mounts: Mount[] } | null>(null)
+  const [data, setData] = useState<{ sources: GallerySource[]; mounts: Mount[]; own?: boolean } | null>(null)
   const [changed, setChanged] = useState(false)
   const [mount, setMount] = useState<string>('')
   const [path, setPath] = useState('')
   const [dirs, setDirs] = useState<string[] | null>(null)
   const [relink, setRelink] = useState<GallerySource | null>(null)
-  const load = () => api.get<{ sources: GallerySource[]; mounts: Mount[] }>('/api/gallery/sources').then(setData).catch(fail)
+  const load = () => api.get<{ sources: GallerySource[]; mounts: Mount[]; own?: boolean }>('/api/gallery/sources').then(setData).catch(fail)
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // Während eingelesen wird, den Stand nachladen
   useEffect(() => {
@@ -142,9 +146,10 @@ export function GalleryFoldersDialog({ onClose, onShare }: { onClose: (changed: 
         <DialogBody>
           <DialogTitle>{t('Externe Galerie-Ordner')}</DialogTitle>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <Text>{t('Die Galerie zeigt die Fotos und Videos deiner Ablage. Hier nimmst du zusätzlich Ordner aus externen Speichern auf – die Dateien bleiben, wo sie sind.')}</Text>
+            <Text>{featureOn('filearea') ? t('Die Galerie zeigt die Fotos und Videos deiner Ablage. Hier nimmst du zusätzlich Ordner aus externen Speichern auf – die Dateien bleiben, wo sie sind.')
+              : t('Die Galerie zeigt die Fotos und Videos aus diesen Ordnern. Die Dateien bleiben, wo sie sind.')}</Text>
             {data.sources.length === 0 && <Text className={s.muted}>{t('Noch keine externen Galerie-Ordner.')}</Text>}
-            {data.sources.map(x => (
+            {data.sources.length > 0 && <div className={s.field}>{data.sources.map(x => (
               <div key={x.id} className={s.row}>
                 <div className={s.head}>
                 <div className={s.name}>
@@ -152,7 +157,7 @@ export function GalleryFoldersDialog({ onClose, onShare }: { onClose: (changed: 
                   <Text size={200} className={s.muted}>
                     {x.scanning ? t('Wird eingelesen …')
                       : x.error ? t('Fehler: {error}', { error: x.error })
-                      : x.lastScan ? t('{n} Fotos und Videos · eingelesen {when}', { n: x.count, when: new Date(x.lastScan).toLocaleString() })
+                      : x.lastScan ? t('{n} Fotos und Videos · eingelesen {when}', { n: x.count, when: fmtStamp(x.lastScan) })
                       : t('Wird gleich eingelesen …')}
                     {x.pending ? ' · ' + t('{n} noch ohne Bildangaben oder Vorschau', { n: x.pending.toLocaleString() })
                       // Nicht überwacht: ruht, bis „Jetzt neu einlesen“ das Abarbeiten anstößt (kein Abruf beim Anbieter im Hintergrund)
@@ -187,7 +192,7 @@ export function GalleryFoldersDialog({ onClose, onShare }: { onClose: (changed: 
                   <Switch checked={!!x.proxies} label={<InfoLabel info={t('legt für jedes Foto gleich beim Einlesen eine große Vorschau (2048 px) auf dem Server ab – in der Galerie öffnet es dann sofort, ohne das Original über die Leitung zu holen. Braucht etwa 200 KB je Foto. Ist die Einstellung deaktiviert, entsteht eine große Vorschau erst, wenn ein Foto geöffnet wird oder die Personenerkennung es untersucht – sie holt das Original ohnehin und speichert die Vorschau dabei mit. Gespeicherte bleiben (die Zahl hinter „große Vorschauen gespeichert“).')}>{t('Große Vorschau vorab')}</InfoLabel>} onChange={(_, d) => act(() => api.put(`/api/gallery/sources/${x.id}`, { proxies: d.checked }))} />
                 </div>
               </div>
-            ))}
+            ))}</div>}
             <Text weight="semibold">{t('Ordner hinzufügen')}</Text>
             {data.mounts.length === 0
               ? <Text className={s.muted}>{t('Es gibt noch keine externen Ordner. Ordner auf dem Server lassen sich über die Verwaltung freigeben; eigene WebDAV-Ordner bindest du in der Dateiablage unter „Externe Ordner“ ein.')}</Text>

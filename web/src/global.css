@@ -84,6 +84,21 @@ body { font-family: 'Segoe UI', 'Segoe UI Web (West European)', -apple-system, B
 
 /* Installierte App mit eigener Titelleiste (z. B. Vivaldi): dort steht "dmOffice" schon - nicht doppelt */
 .dm-app:not(.dm-wco) .dm-brand-name { display: none; }
+/* [feature:modulename] */
+/* Der Modultitel beginnt an der Inhaltskante: 12px Innenabstand + 36px Logo-Bereich + 8px Abstand. */
+.dm-titlebar:has(.dm-place) .dm-brand { flex: 0 0 36px; }
+.dm-titlebar:has(.dm-place) .dm-brand-name { display: none; }
+/* Auf schmalen Anzeigen darf der Modultitel umbrechen. */
+@media (max-width: 767px) {
+  .dm-titlebar .dm-place { white-space: normal !important; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 14px !important; line-height: 18px; }
+}
+/* [/feature:modulename] */
+/* [feature:moduleplaces] */
+.dm-place-slot:empty, .dm-place:has(+ .dm-place-slot:not(:empty)) { display: none !important; }
+.dm-place-trigger { display: inline-flex; align-items: center; gap: 4px; background: transparent; color: inherit; border: 0; padding: 3px 0; font: inherit; cursor: pointer; }
+.dm-place-trigger:hover { text-decoration: underline; }
+.dm-place-trigger:focus:not(:focus-visible) { outline: none; }
+/* [/feature:moduleplaces] */
 /* Ueberlagerungen (Hinweis "Neue Version") nie als Ziehflaeche des Fensters - sonst nicht klickbar */
 .dm-nodrag, .dm-nodrag * { app-region: no-drag; -webkit-app-region: no-drag; }
 
@@ -114,3 +129,165 @@ body { font-family: 'Segoe UI', 'Segoe UI Web (West European)', -apple-system, B
 .fui-TableHeaderCell { color: var(--colorNeutralForeground2); }
 th.fui-TableHeaderCell .fui-TableHeaderCell__button { font-weight: var(--fontWeightSemibold); resize: none; }
 
+/* [feature:realtabs] */
+/* Kennung realtabs: waagerechte Reiterleisten (Fluent TabList) als Karteikarten. Rahmen, Akzentlinie und Linie unter der Leiste
+   sind Schatten statt Ränder, damit Maße und Höhe gleich bleiben. Der gewählte Reiter trägt die Farbe der Fläche darunter
+   (--dm-tab-surface) und deckt die Linie ab, so geht er in die Fläche über. Senkrechte Leisten und das Menüband
+   (eigene Leiste in shell/Ribbon.tsx) bleiben unverändert. */
+html.dm-realtabs .fui-TabList[aria-orientation="horizontal"] {
+  --dm-tab-line: var(--colorNeutralStroke2);
+  box-shadow: inset 0 -1px 0 var(--dm-tab-line);
+  column-gap: 2px;
+  row-gap: 2px;
+  padding-left: 4px;
+  margin-left: 0 !important;
+  border-bottom-color: transparent !important; /* eigene Linie mancher Leisten (admin/AdminPage.tsx): Höhe bleibt, die Linie zeichnet der Schatten */
+  --dm-tab-idle: var(--colorNeutralBackground4);
+}
+html.dm-realtabs.dm-dark .fui-TabList[aria-orientation="horizontal"] { --dm-tab-idle: var(--colorNeutralBackground2); }
+/* Leiste in einem Kopf mit eigener Linie (settings/parts.tsx): Reiter stehen auf dieser Linie, nur gezeichnet verschoben */
+html.dm-realtabs [data-tabs] > .fui-TabList[aria-orientation="horizontal"] { transform: translateY(1px); }
+html.dm-realtabs .fui-TabList[aria-orientation="horizontal"] > .fui-Tab {
+  border-radius: 6px 6px 0 0;
+  background-color: var(--dm-tab-idle);
+  box-shadow: inset 1px 0 0 var(--dm-tab-line), inset -1px 0 0 var(--dm-tab-line), inset 0 1px 0 var(--dm-tab-line), inset 0 -1px 0 var(--dm-tab-line);
+}
+html.dm-realtabs .fui-TabList[aria-orientation="horizontal"] > .fui-Tab:not([aria-selected="true"]):enabled:hover {
+  background-color: var(--colorNeutralBackground3Hover);
+}
+html.dm-realtabs .fui-TabList[aria-orientation="horizontal"] > .fui-Tab[aria-selected="true"] {
+  background-color: var(--dm-tab-surface, var(--colorNeutralBackground1));
+  box-shadow: inset 0 2px 0 var(--colorCompoundBrandForeground1), inset 1px 0 0 var(--dm-tab-line), inset -1px 0 0 var(--dm-tab-line);
+}
+html.dm-realtabs .fui-TabList[aria-orientation="horizontal"] > .fui-Tab::before,
+html.dm-realtabs .fui-TabList[aria-orientation="horizontal"] > .fui-Tab::after { content: none; }
+/* Tastatur: Fokusrahmen wie bei Fluent, zusätzlich zur Karteikarte */
+html.dm-realtabs .fui-TabList[aria-orientation="horizontal"] > .fui-Tab[data-fui-focus-visible] {
+  box-shadow: 0 0 0 2px var(--colorStrokeFocus2), inset 1px 0 0 var(--dm-tab-line), inset -1px 0 0 var(--dm-tab-line), inset 0 1px 0 var(--dm-tab-line);
+  z-index: 1;
+}
+/* [/feature:realtabs] */
+
+/* [feature:dialogdepth] */
+/* Kennung dialogdepth: Dialoge heben sich ab. Hintergrund abgedunkelt, Dialog mit Rand und Schatten, Titel- und Knopfleiste
+   als eigene Streifen, Eingabefelder mit sichtbarem Rand. Hell: Dialog weiß, Felder grau; dunkel: Dialog heller als die
+   Seite, Felder dunkel. Fokus in der Akzentfarbe. Nur Dialoge mit Titel; Bildansichten mit eigenem Aufbau bleiben unverändert. */
+html.dm-dialogdepth .fui-DialogSurface__backdrop { background: rgba(20, 20, 30, .45); backdrop-filter: blur(2px); }
+html.dm-dialogdepth .fui-DialogSurface:has(.fui-DialogTitle) {
+  --dm-dlg: #ffffff; --dm-dlg-head: #f1f2f6; --dm-dlg-foot: #e6e7ee; --dm-dlg-line: #d3d5de; --dm-dlg-border: #9fa2b1;
+  --dm-dlg-label: #2e2f38; --dm-in: #e8e9f0; --dm-in-focus: #ffffff; --dm-in-border: #c3c5d1; --dm-in-bottom: #7c7f8e;
+  background: var(--dm-dlg); border: 1px solid var(--dm-dlg-border);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .35), 0 2px 8px rgba(0, 0, 0, .15); padding: 0; overflow: hidden;
+}
+html.dm-dialogdepth.dm-dark .fui-DialogSurface__backdrop { background: rgba(0, 0, 0, .62); }
+html.dm-dialogdepth.dm-dark .fui-DialogSurface:has(.fui-DialogTitle) {
+  --dm-dlg: #34353f; --dm-dlg-head: #3c3d49; --dm-dlg-foot: #2a2b33; --dm-dlg-line: #4a4c58; --dm-dlg-border: #5a5c6a;
+  --dm-dlg-label: #c9cbd6; --dm-in: #1c1d23; --dm-in-focus: #1c1d23; --dm-in-border: #62646f; --dm-in-bottom: #8b8d99;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .7), 0 0 0 1px rgba(0, 0, 0, .4);
+}
+html.dm-dialogdepth .fui-DialogSurface:has(.fui-DialogTitle) .fui-DialogBody { gap: 0; }
+html.dm-dialogdepth .fui-DialogSurface:has(.fui-DialogTitle) .fui-DialogTitle { padding: 16px 24px 14px; background: var(--dm-dlg-head); border-bottom: 1px solid var(--dm-dlg-line); }
+html.dm-dialogdepth .fui-DialogSurface:has(.fui-DialogTitle) .fui-DialogTitle__action { align-self: stretch; display: flex; align-items: center; padding-right: 16px; background: var(--dm-dlg-head); border-bottom: 1px solid var(--dm-dlg-line); }
+html.dm-dialogdepth .fui-DialogSurface:has(.fui-DialogTitle) .fui-DialogContent { padding: 18px 24px; }
+html.dm-dialogdepth .fui-DialogSurface:has(.fui-DialogTitle) .fui-DialogActions {
+  grid-column: 1 / -1; justify-self: stretch; justify-content: flex-end; padding: 12px 24px;
+  background: var(--dm-dlg-foot); border-top: 1px solid var(--dm-dlg-line);
+}
+html.dm-dialogdepth .fui-DialogContent .fui-Field__label, html.dm-dialogdepth .fui-DialogContent .fui-Label { color: var(--dm-dlg-label); font-weight: var(--fontWeightSemibold); }
+html.dm-dialogdepth .fui-DialogContent :is(.fui-Input, .fui-Dropdown, .fui-Combobox, .fui-Select__select, .fui-Textarea, .fui-SpinButton) {
+  background: var(--dm-in); border: 1px solid var(--dm-in-border); border-bottom-color: var(--dm-in-bottom);
+}
+html.dm-dialogdepth .fui-DialogContent :is(.fui-Input input, .fui-Combobox input, .fui-Textarea textarea, .fui-Dropdown button) { background: transparent; }
+html.dm-dialogdepth .fui-DialogContent .dm-editor { background: var(--dm-in); }
+html.dm-dialogdepth .fui-DialogContent .fui-SpinButton::before { border-color: transparent; }
+html.dm-dialogdepth .fui-DialogContent :is(.fui-Input, .fui-Combobox, .fui-Textarea, .fui-SpinButton):focus-within,
+html.dm-dialogdepth .fui-DialogContent .dm-editor:focus {
+  background: var(--dm-in-focus); border-color: var(--colorCompoundBrandStroke); box-shadow: 0 0 0 1px var(--colorCompoundBrandStroke);
+}
+/* [/feature:dialogdepth] */
+
+/* [feature:boxdepth] */
+/* Kennung boxdepth: Kästen auf Seiten (Einstellungsabschnitte, Inventarakte, Übersichten) heben sich ab wie die Dialoge:
+   Rand und Schatten, Überschrift als getönter Streifen, Feldbeschriftungen fett, Eingabefelder abgesetzt. Tabellenrahmen
+   bekommen denselben Rand. Feldbeschriftungen und Eingabefelder gelten auf der ganzen Seite, Filterzeilen sind eigene Kästen.
+   In Dialogen bleibt alles unverändert; ein Kasten im Kasten hat keinen Schatten. */
+html.dm-boxdepth {
+  --dm-cd: #ffffff; --dm-cd-head: #f1f2f6; --dm-cd-line: #d3d5de; --dm-cd-border: #b9bcc8;
+  --dm-cd-label: #2e2f38; --dm-ci: #eceef3; --dm-ci-border: #c3c5d1; --dm-ci-bottom: #7c7f8e;
+  --dm-cd-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 4px 14px rgba(0, 0, 0, .08);
+  --dm-frame-line: var(--dm-cd-border); --dm-frame-shadow: var(--dm-cd-shadow);
+}
+html.dm-boxdepth.dm-dark {
+  --dm-cd: #2b2c34; --dm-cd-head: #353640; --dm-cd-line: #44464f; --dm-cd-border: #4a4c58;
+  --dm-cd-label: #c9cbd6; --dm-ci: #1c1d23; --dm-ci-border: #55575f; --dm-ci-bottom: #8b8d99;
+  --dm-cd-shadow: 0 2px 4px rgba(0, 0, 0, .35), 0 8px 24px rgba(0, 0, 0, .35);
+}
+html.dm-boxdepth .fui-DialogSurface { --dm-frame-line: initial; --dm-frame-shadow: initial; }
+html.dm-boxdepth .dm-card:not(.fui-DialogSurface *) {
+  --dm-card-x: 14px; --dm-card-top: 4px;
+  background: var(--dm-cd); border: 1px solid var(--dm-cd-border); border-radius: 6px; box-shadow: var(--dm-cd-shadow);
+}
+html.dm-boxdepth .dm-card.dm-card-stat:not(.fui-DialogSurface *) { --dm-card-x: 16px; --dm-card-top: 10px; }
+html.dm-boxdepth .dm-card.dm-card-box:not(.fui-DialogSurface *) { --dm-card-x: 12px; --dm-card-top: 12px; }
+html.dm-boxdepth .dm-card > .dm-card-title:not(.fui-DialogSurface *) {
+  display: block; align-self: stretch; flex-shrink: 0; max-width: none; min-height: 0; box-sizing: border-box;
+  margin: calc(0px - var(--dm-card-top)) calc(0px - var(--dm-card-x)) 6px; padding: 11px var(--dm-card-x) 10px;
+  background: var(--dm-cd-head); border-bottom: 1px solid var(--dm-cd-line); border-radius: 5px 5px 0 0; color: var(--dm-cd-label);
+}
+/* Abschnitte: höchstens 1100 px (Texte und Listen nutzen die Breite), mit Tabelle volle Breite; die Trennlinie entfällt, der Abstand bleibt */
+html.dm-boxdepth .dm-card.dm-card-section:not(.fui-DialogSurface *) { --dm-card-x: 16px; padding: 4px 16px 16px; max-width: 1100px; box-sizing: border-box; flex-shrink: 0; }
+html.dm-boxdepth .dm-card.dm-card-section:has(table, .dm-table):not(.fui-DialogSurface *) { max-width: none; }
+/* Eingabefelder in Kästen behalten die Formularbreite (720 px), auch wenn der Kasten breiter ist */
+.dm-card-section :is(.fui-Field, .fui-Input, .fui-Textarea, .fui-Dropdown, .fui-Combobox, .fui-Select, .fui-SpinButton):not(.fui-DialogSurface *) { max-width: 720px; }
+html.dm-boxdepth .dm-card-section + .fui-Divider:not(.fui-DialogSurface *) { visibility: hidden; flex-grow: 0; height: 0; min-height: 0; margin: 2px 0; }
+html.dm-boxdepth .dm-card .dm-card:not(.fui-DialogSurface *) { box-shadow: none; }
+/* Kasten ohne Titelstreifen (Reiter nennt den Abschnitt schon) */
+html.dm-boxdepth .dm-card.dm-card-section.dm-card-bare:not(.fui-DialogSurface *) { --dm-card-top: 16px; padding-top: 16px; }
+.dm-card-bare:empty { display: none !important; }
+html.dm-boxdepth .dm-card.dm-card-pad:not(.fui-DialogSurface *) { padding: 12px; }
+/* Filterzeilen */
+html.dm-boxdepth .dm-card.dm-filterbar:not(.fui-DialogSurface *) { padding: 8px 12px; margin: 0 0 8px; flex-shrink: 0; }
+html.dm-boxdepth .dm-card.dm-filterbar.dm-filterbar-inset:not(.fui-DialogSurface *) { margin: 0 20px 8px; }
+@media (max-width: 767px) { html.dm-boxdepth .dm-card.dm-filterbar.dm-filterbar-inset:not(.fui-DialogSurface *) { margin: 0 12px 8px; } }
+/* Bausteine mit eigenem Rahmen: Farben wie jeder Kasten */
+html.dm-boxdepth .dm-card.dm-card-own:not(.fui-DialogSurface *) { background: var(--dm-cd) !important; border-color: var(--dm-cd-border) !important; }
+html.dm-boxdepth :is(.fui-Field__label, .fui-Label):not(.fui-DialogSurface *) { color: var(--dm-cd-label); font-weight: var(--fontWeightSemibold); }
+html.dm-boxdepth :is(.fui-Checkbox, .fui-Radio, .fui-Switch) .fui-Label:not(.fui-DialogSurface *) { font-weight: var(--fontWeightRegular); }
+html.dm-boxdepth :is(.fui-Input, .fui-Dropdown, .fui-Combobox, .fui-Select__select, .fui-Textarea, .fui-SpinButton):not(:disabled, :has(:disabled), [aria-invalid="true"], :has([aria-invalid="true"]), .fui-DialogSurface *) {
+  background: var(--dm-ci); border: 1px solid var(--dm-ci-border); border-bottom-color: var(--dm-ci-bottom);
+}
+html.dm-boxdepth :is(.fui-Input input, .fui-Combobox input, .fui-Textarea textarea, .fui-Dropdown button):not(.fui-DialogSurface *) { background: transparent; }
+html.dm-boxdepth .dm-editor:not(.fui-DialogSurface *) { background: var(--dm-ci); }
+/* Zahlenfelder zeichnen einen eigenen zweiten Rahmen */
+html.dm-boxdepth .fui-SpinButton:not(.fui-DialogSurface *)::before { border-color: transparent; }
+html.dm-boxdepth :is(.fui-Input, .fui-Dropdown, .fui-Combobox, .fui-Textarea, .fui-SpinButton):focus-within:not([aria-invalid="true"], :has([aria-invalid="true"]), .fui-DialogSurface *) {
+  border-color: var(--colorCompoundBrandStroke); box-shadow: 0 0 0 1px var(--colorCompoundBrandStroke);
+}
+/* Dateiauswahl des Browsers wie ein Button, auch in Dialogen */
+html.dm-boxdepth input[type=file] { color: var(--colorNeutralForeground2); font: inherit; max-width: 100%; }
+html.dm-boxdepth input[type=file]::file-selector-button {
+  font: inherit; font-weight: var(--fontWeightSemibold); margin-right: 10px; padding: 5px 12px; cursor: pointer;
+  color: var(--colorNeutralForeground1); background: var(--colorNeutralBackground1); border: 1px solid var(--colorNeutralStroke1); border-radius: var(--borderRadiusMedium);
+}
+html.dm-boxdepth input[type=file]::file-selector-button:hover { background: var(--colorNeutralBackground1Hover); border-color: var(--colorNeutralStroke1Hover); }
+/* [/feature:boxdepth] */
+
+/* Aussehen aller Tabellen (TableFrame in shell/Table.tsx) - nur hier ändern, nicht je Bereich */
+.dm-table { border: 1px solid var(--dm-frame-line, var(--colorNeutralStroke2)); border-radius: var(--borderRadiusMedium); box-shadow: var(--dm-frame-shadow, none);
+  overflow-x: auto; max-width: 100%; flex-shrink: 0; box-sizing: border-box; }
+.dm-table.dm-table-wide { overflow: visible; max-width: none; width: fit-content; min-width: 100%; }
+.dm-table.dm-table-inset { margin: 0 20px 16px; }
+.dm-table.dm-table-inset:not(.dm-table-wide) { max-width: calc(100% - 40px); }
+.dm-table.dm-table-wide.dm-table-inset { min-width: calc(100% - 40px); }
+@media (max-width: 767px) {
+  .dm-table.dm-table-inset { margin: 0 8px 12px; }
+  .dm-table.dm-table-inset:not(.dm-table-wide) { max-width: calc(100% - 16px); }
+  .dm-table.dm-table-wide.dm-table-inset { min-width: calc(100% - 16px); }
+}
+.dm-table thead tr, .dm-table .dm-thead { background-color: var(--colorNeutralBackground2); color: var(--colorNeutralForeground2); font-weight: var(--fontWeightSemibold); }
+.dm-table thead th { font-weight: var(--fontWeightSemibold); }
+.dm-table > .dm-empty { padding: 10px; color: var(--colorNeutralForeground3); }
+
+/* Zu schmale Tabellenspalte: abkürzen statt umbrechen (AdminTable) */
+td.dm-cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+td.dm-cut div { overflow: hidden; text-overflow: ellipsis; }

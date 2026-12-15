@@ -3,12 +3,12 @@
 // das Cookie des Tresors ankommt.
 import {
   Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, FluentProvider, Input, Link,
-  Text, tokens,
+  MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, makeStyles, tokens,
 } from '@fluentui/react-components'
-import { LockClosed20Regular } from '@fluentui/react-icons'
+import { LockClosed20Regular, LockOpen20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api } from '../api'
+import { api, featureOn } from '../api'
 import { t } from '../i18n'
 import { activeTheme, storedTheme } from '../theme'
 
@@ -22,6 +22,7 @@ export interface TresorState {
   /** Umgestellt ohne Passwort: masterkey.cryptomator fehlt noch */
   needsPassword?: boolean
   remembered?: { id: string; kind: 'remember' | 'biometric'; name: string | null; created: string }[]
+  confirm?: string // [feature:tresorreset]
   passkeys?: { id: string; name: string | null; created: string; credentialId: string; salt: string }[]
 }
 
@@ -102,7 +103,7 @@ async function remember(user: string, d: Remembered | null) {
 async function openRaw(body: object): Promise<{ codesLeft: number; usedCode: boolean; device: Remembered | null }> {
   const r = await fetch('/api/tresor/open', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: deviceName(), ...body }) })
   const data = await r.json().catch(() => ({}))
-  if (!r.ok) throw Object.assign(new Error(data.error ?? t('Der Tresor ließ sich nicht öffnen.')), { forgotten: !!data.forgotten })
+  if (!r.ok) throw Object.assign(new Error(data.error ?? t('Der Tresor ließ sich nicht entsperren.')), { forgotten: !!data.forgotten })
   return data
 }
 
@@ -163,7 +164,7 @@ export async function addTresorPasskey(user: string, login: string) {
   if (!cred) return false
   let first = prfOf(cred)?.results?.first
   if (!first) {
-    if (prfOf(cred)?.enabled === false || !prfOf(cred)) throw new Error(t('Dieser Passkey kann den Tresor nicht öffnen, weil er keinen Schlüssel liefert (WebAuthn-Erweiterung PRF).'))
+    if (prfOf(cred)?.enabled === false || !prfOf(cred)) throw new Error(t('Dieser Passkey kann den Tresor nicht entsperren, weil er keinen Schlüssel liefert (WebAuthn-Erweiterung PRF).'))
     // Manche Passkeys liefern den Schlüssel erst beim ersten Anmelden
     const again = await navigator.credentials.get({
       publicKey: {
@@ -203,6 +204,95 @@ export async function openWithPasskey(st: TresorState): Promise<boolean> {
   return true
 }
 
+// ---------------- Entsperren im rechten Bereich ----------------
+
+const usePageStyles = makeStyles({
+  page: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '24px 16px' },
+  box: { width: '100%', maxWidth: '560px', display: 'flex', flexDirection: 'column', gap: '14px' },
+  head: { display: 'flex', alignItems: 'center', gap: '10px', fontSize: tokens.fontSizeBase500, fontWeight: tokens.fontWeightSemibold },
+  row: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' },
+})
+
+/** Tresor entsperren als Seite der Dateiansicht: Reiter Tresor-Passwort und Wiederherstellungscode. */
+export function TresorUnlock({ st }: { st: TresorState }) {
+  const s = usePageStyles()
+  const [tab, setTab] = useState<'password' | 'code'>('password')
+  const [value, setValue] = useState('')
+  const [keep, setKeep] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [afterCode, setAfterCode] = useState<number | null>(null)
+  const [pw, setPw] = useState('')
+  const [pw2, setPw2] = useState('')
+  const never = st.settings?.autoClose === 'never'
+  const hasPasskey = passkeysPossible() && (st.passkeys ?? []).length > 0
+  const passkey = async () => {
+    setBusy(true); setError(null)
+    try { await openWithPasskey(st) }
+    catch (e) { setError(e instanceof Error && e.name !== 'NotAllowedError' ? e.message : t('Abgebrochen.')) }
+    finally { setBusy(false) }
+  }
+  const run = async () => {
+    setBusy(true); setError(null)
+    try {
+      const r = await openRaw(tab === 'code' ? { code: value } : { password: value, remember: never && keep && canRemember() })
+      setClosedByHand(false)
+      if (r.device) await remember(st.user, r.device)
+      setValue('')
+      // Mit einem Code geöffnet: erst das neue Passwort anbieten, dann wechselt die Ansicht in den Tresor
+      if (r.usedCode) setAfterCode(r.codesLeft); else tresorChanged()
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  const save = async () => {
+    if (pw !== pw2) { setError(t('Die beiden Passwörter stimmen nicht überein.')); return }
+    setBusy(true); setError(null)
+    try { await api.post('/api/tresor/password', { current: '', password: pw }); tresorChanged() }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+
+  if (afterCode != null) return <div className={s.page}>
+    <form className={s.box} onSubmit={e => { e.preventDefault(); if (pw && !busy) void save() }}>
+      <div className={s.head}><LockOpen20Regular />{t('Neues Tresor-Passwort festlegen?')}</div>
+      <Text>{t('Der Tresor ist entsperrt. Der Code ist damit verbraucht, es sind noch {n} Codes übrig.', { n: afterCode })}</Text>
+      <Field label={t('Neues Tresor-Passwort')} hint={t('Mindestens 10 Zeichen, nicht dasselbe wie zum Anmelden.')}>
+        <Input type="password" value={pw} onChange={(_, d) => setPw(d.value)} autoFocus autoComplete="new-password" />
+      </Field>
+      <Field label={t('Neues Tresor-Passwort wiederholen')}>
+        <Input type="password" value={pw2} onChange={(_, d) => setPw2(d.value)} autoComplete="new-password" />
+      </Field>
+      <div className={s.row}>
+        <Button appearance="primary" type="submit" disabled={!pw || busy} icon={busy ? <Spinner size="tiny" /> : undefined}>{t('Speichern')}</Button>
+        <Button disabled={busy} onClick={() => tresorChanged()}>{t('Später')}</Button>
+      </div>
+      {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
+    </form>
+  </div>
+
+  return <div className={s.page}>
+    <form className={s.box} onSubmit={e => { e.preventDefault(); if (value && !busy) void run() }}>
+      <div className={s.head}><LockClosed20Regular />{t('Tresor entsperren')}</div>
+      <TabList selectedValue={tab} onTabSelect={(_, d) => { setTab(d.value as 'password' | 'code'); setValue(''); setError(null) }}>
+        <Tab value="password">{t('Tresor-Passwort')}</Tab>
+        <Tab value="code">{t('Wiederherstellungscode')}</Tab>
+      </TabList>
+      {tab === 'password' && hasPasskey && <div className={s.row}>
+        <Button onClick={() => { void passkey() }} disabled={busy}>{t('Mit Passkey oder Windows Hello entsperren')}</Button>
+      </div>}
+      <Field label={tab === 'code' ? t('Wiederherstellungscode oder Wiederherstellungsschlüssel') : t('Tresor-Passwort')}>
+        <Input key={tab} type={tab === 'code' ? 'text' : 'password'} value={value} onChange={(_, d) => setValue(d.value)} autoFocus autoComplete="off" />
+      </Field>
+      {tab === 'password' && never && canRemember() && <Checkbox checked={keep} onChange={(_, d) => setKeep(!!d.checked)}
+        label={t('Auf diesem Gerät merken, damit sich der Tresor nach einem Neustart des Servers automatisch entsperrt')} />}
+      <div className={s.row}>
+        <Button appearance="primary" type="submit" disabled={!value || busy} icon={busy ? <Spinner size="tiny" /> : undefined}>{t('Entsperren')}</Button>
+      </div>
+      {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
+    </form>
+  </div>
+}
+
 // ---------------- Öffnen-Dialog ----------------
 
 let pending: Promise<boolean> | null = null
@@ -211,7 +301,8 @@ let pending: Promise<boolean> | null = null
 export function requestTresorOpen(): Promise<boolean> {
   if (pending) return pending
   pending = (async () => {
-    const st = await tresorState().catch(() => null)
+    // Tresor ausgeschaltet (z. B. dmOffice Desktop): nichts abfragen
+    const st = featureOn('vault') ? await tresorState().catch(() => null) : null
     if (!st?.exists) return false
     if (st.open) return true
     if (await openRemembered(st)) return true
@@ -260,21 +351,21 @@ function OpenDialog({ st, done }: { st: TresorState; done: (ok: boolean) => void
       <DialogSurface style={{ maxWidth: 420 }}>
         <form onSubmit={e => { e.preventDefault(); if (password) go() }}>
           <DialogBody>
-            <DialogTitle action={null}><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><LockClosed20Regular />{t('Tresor öffnen')}</span></DialogTitle>
+            <DialogTitle action={null}><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><LockClosed20Regular />{t('Tresor entsperren')}</span></DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {hasPasskey && <Button appearance="primary" onClick={passkey} disabled={busy}>{t('Mit Passkey oder Windows Hello öffnen')}</Button>}
+              {hasPasskey && <Button appearance="primary" onClick={passkey} disabled={busy}>{t('Mit Passkey oder Windows Hello entsperren')}</Button>}
               {/* Fehler an festem Platz unter dem Feld: die Zeile ist immer da, das Formular verschiebt sich nicht */}
               <Field label={useCode ? t('Wiederherstellungscode oder Wiederherstellungsschlüssel') : t('Tresor-Passwort')}
                 validationState={error ? 'error' : 'none'} validationMessage={error || ' '}>
                 <Input type={useCode ? 'text' : 'password'} value={password} onChange={(_, d) => setPassword(d.value)} autoFocus={!hasPasskey} autoComplete="off" />
               </Field>
               {!useCode && never && canRemember() && <Checkbox checked={keep} onChange={(_, d) => setKeep(!!d.checked)}
-                label={t('Auf diesem Gerät merken, damit sich der Tresor nach einem Neustart des Servers automatisch öffnet')} />}
+                label={t('Auf diesem Gerät merken, damit sich der Tresor nach einem Neustart des Servers automatisch entsperrt')} />}
               <Link onClick={() => { setUseCode(!useCode); setPassword('') }}>{useCode ? t('Tresor-Passwort eingeben') : t('Passwort vergessen? Wiederherstellungscode verwenden')}</Link>
             </DialogContent>
             <DialogActions>
               <Button onClick={() => done(false)}>{t('Abbrechen')}</Button>
-              <Button appearance={hasPasskey ? 'secondary' : 'primary'} type="submit" disabled={!password || busy}>{t('Öffnen')}</Button>
+              <Button appearance={hasPasskey ? 'secondary' : 'primary'} type="submit" disabled={!password || busy}>{t('Entsperren')}</Button>
             </DialogActions>
           </DialogBody>
         </form>
@@ -303,7 +394,7 @@ function NewPasswordDialog({ codesLeft, done }: { codesLeft: number; done: () =>
           <DialogBody>
             <DialogTitle>{t('Neues Tresor-Passwort festlegen?')}</DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <Text>{t('Der Tresor ist offen. Der Code ist damit verbraucht, es sind noch {n} Codes übrig.', { n: codesLeft })}</Text>
+              <Text>{t('Der Tresor ist entsperrt. Der Code ist damit verbraucht, es sind noch {n} Codes übrig.', { n: codesLeft })}</Text>
               <Field label={t('Neues Tresor-Passwort')} hint={t('Mindestens 10 Zeichen, nicht dasselbe wie zum Anmelden.')}>
                 <Input type="password" value={pw} onChange={(_, d) => setPw(d.value)} autoFocus autoComplete="new-password" />
               </Field>
@@ -322,15 +413,30 @@ function NewPasswordDialog({ codesLeft, done }: { codesLeft: number; done: () =>
   )
 }
 
+// Ein gemeinsamer Stand für alle Ansichten: refreshTresor() lädt ihn und gibt ihn erst zurück, wenn alle useTresor() ihn haben -
+// so kennt die Dateiansicht den frischen Stand, bevor sie in den Tresor wechselt
+let shared: TresorState | null = null
+let seq = 0
+const subs = new Set<(s: TresorState) => void>()
+let listening = false
+export async function refreshTresor(): Promise<TresorState | null> {
+  // Tresor ausgeschaltet (z. B. dmOffice Desktop): keine Abfrage, die nur „nicht gefunden“ liefert
+  if (!featureOn('vault')) return shared
+  const n = ++seq
+  const st = await tresorState().catch(() => undefined)
+  if (st === undefined) return shared
+  if (n === seq) { shared = st; subs.forEach(f => f(st)) }
+  return st
+}
+
 /** Stand des Tresors für Seitenleiste und Kontomenü; lädt bei jeder Änderung neu. */
 export function useTresor() {
-  const [st, setSt] = useState<TresorState | null>(null)
+  const [st, setSt] = useState<TresorState | null>(shared)
   useEffect(() => {
-    let alive = true
-    const load = () => tresorState().then(x => { if (alive) setSt(x) }).catch(() => {})
-    load()
-    window.addEventListener(TRESOR_EVENT, load)
-    return () => { alive = false; window.removeEventListener(TRESOR_EVENT, load) }
+    subs.add(setSt)
+    if (!listening) { listening = true; window.addEventListener(TRESOR_EVENT, () => { void refreshTresor() }) }
+    void refreshTresor()
+    return () => { subs.delete(setSt) }
   }, [])
   return st
 }

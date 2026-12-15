@@ -1,6 +1,8 @@
+import { AdminCards, AdminHeading } from '../admin/AdminHeading'
 import { Button, Input, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, Switch, Text, Tooltip, makeStyles, tokens } from '@fluentui/react-components'
 import { Add20Regular, ArrowUndo20Regular, Delete16Regular, Save20Regular, Settings20Regular, TagDismiss20Regular, ArrowUp16Regular, ArrowDown16Regular } from '@fluentui/react-icons'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
+import { TableFrame } from '../shell/Table'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
@@ -87,7 +89,15 @@ const useStyles = makeStyles({
   // Schmale Fenster: Schalter und Knöpfe rutschen in die nächste Zeile statt abgeschnitten zu werden
   row: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', rowGap: '4px' },
   swatch: { width: '32px', height: '32px', padding: 0, border: `1px solid ${tokens.colorNeutralStroke1}`, borderRadius: '4px', cursor: 'pointer', backgroundColor: 'transparent' },
-  key: { color: tokens.colorNeutralForeground3, fontFamily: 'Consolas, monospace', fontSize: '12px', minWidth: '140px' },
+  key: { color: tokens.colorNeutralForeground3, fontFamily: 'Consolas, monospace', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // Kategorien als Tabelle: feste Spalten statt umbrechender Zeilen, bei schmalem Fenster scrollt die Tabelle
+  grid: { display: 'grid', gridTemplateColumns: '60px minmax(200px, 300px) minmax(120px, 1fr) max-content max-content max-content', columnGap: '12px', alignItems: 'center', minWidth: '680px' },
+  cell: { display: 'contents' },
+  headCell: { padding: '8px 0', fontWeight: tokens.fontWeightSemibold },
+  bodyRow: { display: 'contents' },
+  pad: { paddingLeft: '12px' },
+  line: { gridColumn: '1 / -1', height: '1px', backgroundColor: tokens.colorNeutralStroke2 },
+  actions: { display: 'flex', gap: '2px', paddingRight: '8px' },
 })
 
 export function CategoryDot({ color }: { color: string }) {
@@ -173,25 +183,41 @@ export function CategorySettings() {
   // [/feature:savemode]
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {list.map((c, i) => (
-        <div key={i} className={s.row}>
-          <label className={s.swatch} style={{ backgroundColor: c.color }}>
-            <input type="color" value={c.color} onChange={e => update(i, { color: e.target.value })} style={{ opacity: 0, width: 0, height: 0 }} />
-          </label>
-          <Input value={c.name} onChange={(_, d) => update(i, { name: d.value })} style={{ width: 220, maxWidth: '100%' }} />
-          <span className={s.key} title={t('IMAP-Tag auf dem Mailserver')}>{c.key || t('(neu)')}</span>
-          <Tooltip content={t('Neue Mails bekommen diese Kategorie automatisch. Setzen und Entfernen von Hand trainiert sie.')} relationship="description">
-            <Switch checked={!!c.smart} label={t('Lernt')} onChange={(_, d) => update(i, { smart: d.checked })} />
-          </Tooltip>
-          <Tooltip content={t('Neue Mails mit dieser Kategorie lösen eine Benachrichtigung aus. Hat eine Mail mehrere Kategorien, reicht eine mit Benachrichtigung.')} relationship="description">
-            <Switch checked={!c.quiet} label={t('Benachrichtigen')} onChange={(_, d) => update(i, { quiet: !d.checked })} />
-          </Tooltip>
-          <Button size="small" appearance="subtle" icon={<ArrowUp16Regular />} disabled={i === 0} onClick={() => swap(i, i - 1)} aria-label={t('Nach oben')} />
-          <Button size="small" appearance="subtle" icon={<ArrowDown16Regular />} disabled={i === list.length - 1} onClick={() => swap(i, i + 1)} aria-label={t('Nach unten')} />
-          <Button size="small" appearance="subtle" icon={<Delete16Regular />} onClick={() => change(list.filter((_, j) => j !== i))} aria-label={t('Entfernen')} />
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <AdminHeading first>{t('Kategorien')}</AdminHeading>
+      <TableFrame>
+        <div className={s.grid}>
+          <div className="dm-thead" style={{ display: 'contents' }}>
+            <span className={`${s.headCell} ${s.pad}`}>{t('Farbe')}</span>
+            <span className={s.headCell}>{t('Name')}</span>
+            <span className={s.headCell} title={t('IMAP-Tag auf dem Mailserver')}>{t('IMAP-Tag')}</span>
+            <Tooltip content={t('Neue Mails bekommen diese Kategorie automatisch. Setzen und Entfernen von Hand trainiert sie.')} relationship="description">
+              <span className={s.headCell}>{t('Lernt')}</span>
+            </Tooltip>
+            <Tooltip content={t('Neue Mails mit dieser Kategorie lösen eine Benachrichtigung aus. Hat eine Mail mehrere Kategorien, reicht eine mit Benachrichtigung.')} relationship="description">
+              <span className={s.headCell}>{t('Benachrichtigen')}</span>
+            </Tooltip>
+            <span />
+          </div>
+          {list.map((c, i) => (
+            <div key={i} className={s.bodyRow}>
+              <div className={s.line} />
+              <label className={`${s.swatch}`} style={{ backgroundColor: c.color, marginLeft: 12, marginBlock: 6 }}>
+                <input type="color" value={c.color} onChange={e => update(i, { color: e.target.value })} style={{ opacity: 0, width: 0, height: 0 }} />
+              </label>
+              <Input value={c.name} onChange={(_, d) => update(i, { name: d.value })} aria-label={t('Name')} />
+              <span className={s.key} title={t('IMAP-Tag auf dem Mailserver')}>{c.key || t('(neu)')}</span>
+              <Switch checked={!!c.smart} aria-label={t('Lernt')} onChange={(_, d) => update(i, { smart: d.checked })} />
+              <Switch checked={!c.quiet} aria-label={t('Benachrichtigen')} onChange={(_, d) => update(i, { quiet: !d.checked })} />
+              <div className={s.actions}>
+                <Button size="small" appearance="subtle" icon={<ArrowUp16Regular />} disabled={i === 0} onClick={() => swap(i, i - 1)} aria-label={t('Nach oben')} />
+                <Button size="small" appearance="subtle" icon={<ArrowDown16Regular />} disabled={i === list.length - 1} onClick={() => swap(i, i + 1)} aria-label={t('Nach unten')} />
+                <Button size="small" appearance="subtle" icon={<Delete16Regular />} onClick={() => change(list.filter((_, j) => j !== i))} aria-label={t('Entfernen')} />
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
+      </TableFrame>
       <RibbonActions>
         <RibbonButton primary icon={<Add20Regular />} label={t('Neue Kategorie')} onClick={() => change([...list, { key: '', name: t('Neue Kategorie'), color: palette[list.length % palette.length] }])} />
         {!auto && <RibbonButton icon={<Save20Regular />} label={t('Speichern')} disabled={!dirty} onClick={async () => {
@@ -203,6 +229,6 @@ export function CategorySettings() {
         {t('Umbenennen und Umfärben ändert nur die Anzeige – das Tag auf dem Server bleibt, die Mails behalten ihre Kategorie.')}{' '}
         {t('Eine entfernte Kategorie bleibt an den Mails stehen und erscheint dann grau.')}
       </Text>
-    </div>
+    </AdminCards>
   )
 }

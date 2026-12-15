@@ -133,6 +133,7 @@ public static class Subscriptions
             var existing = PimStore.Objects(db, coll.Id).Where(o => o.Uid != null).GroupBy(o => o.Uid!).ToDictionary(g => g.Key, g => g.First());
             var seen = new HashSet<string>();
             int count = 0;
+            var touched = false;
             foreach (var (uri, data) in PimApi.Split(coll, text))
             {
                 var uid = Dav.Ics.Parse(data).FirstOrDefault()?.Children.FirstOrDefault(c => c.Name is "VEVENT" or "VTODO")?.Text("UID");
@@ -140,13 +141,13 @@ public static class Subscriptions
                 var target = existing.TryGetValue(uid, out var old) ? old.Uri : uri;
                 if (old == null || old.Data != data)
                 {
-                    try { PimStore.Put(db, coll, target, data, zone: space.Zone); }
+                    try { PimStore.Put(db, coll, target, data, zone: space.Zone); touched = true; }
                     catch (Exception) { continue; } // ein kaputter Eintrag haelt den Rest nicht auf
                 }
                 count++;
             }
             foreach (var (uid, o) in existing)
-                if (!seen.Contains(uid)) PimStore.Delete(db, coll, o.Uri);
+                if (!seen.Contains(uid)) { PimStore.Delete(db, coll, o.Uri); touched = true; }
 
             var etag = res.Headers.ETag?.ToString();
             Update(db, coll.Id, s => { s.LastFetch = DateTime.UtcNow; s.LastError = null; s.ETag = etag; });

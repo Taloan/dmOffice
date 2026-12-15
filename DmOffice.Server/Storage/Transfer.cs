@@ -207,7 +207,6 @@ public static class Transfer
         {
             if (mount == null)
             {
-                if (FileStore.FilesOff(space.Db)) throw new UnauthorizedAccessException("Die Dateiablage ist für dieses Konto abgeschaltet.");
                 return new Side(space, config, null, null, false);
             }
             var (d, ro) = ExternalFolders.Open(space, config, mount);

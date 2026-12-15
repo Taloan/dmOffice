@@ -17,6 +17,7 @@ import { DateHint } from '../shell/DateHint'
 import { artName, artOf, arts, suggestArt, withArt } from './arts'
 import { askConfirm } from '../shell/context'
 import { FilterSelect } from '../shell/FilterSelect'
+import { MAIL_LINE } from './links'
 
 export interface EventDraft {
   calendar?: number
@@ -107,10 +108,6 @@ const reminders = [
   { value: '120', label: t('2 Stunden vorher') }, { value: '1440', label: t('1 Tag vorher') }, { value: '10080', label: t('1 Woche vorher') },
 ]
 
-/** Verweis eines Termins aus einer Mail auf die Mail (SmartMail): eigene Zeile „Mail: #/mail/open/<konto>/<message-id>“,
- *  von Hand eingetragen auch mit voller Adresse davor. Gruppe 1: wie geschrieben, Gruppe 2: der Sprung in dmOffice. */
-const MAIL_LINE = /^[ \t]*Mail:[ \t]*(\S*?(#\/mail\/open\/\S+))[ \t]*$/m
-
 export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
   draft: EventDraft; calendars: Collection[]; onClose: (changed: boolean) => void
   /** Eigene Aufgabenlisten für „Aufgabe anlegen“ (calremtask) */
@@ -156,7 +153,8 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
   const setDescription = (text: string) => set({ description: mailLine ? `${text.replace(/\s+$/, '')}\nMail: ${mailLine[1]}` : text })
   // Art (Version 2): aus den Kategorien; neue Termine bekommen einen Vorschlag zum Titel, bis man selbst wählt
   const [art, setArt] = useState<string | null>(artOf(draft.categories)?.key ?? null)
-  const [artTouched, setArtTouched] = useState(false)
+  // Folgetermin: bringt seine Art mit
+  const [artTouched, setArtTouched] = useState(!draft.uri && !!artOf(draft.categories))
   // Neuer Termin: Datum aus dem Titel ("Zahnarzt morgen 15 Uhr") - laufend uebernehmen, mit x verwerfen
   const [nl, setNl] = useState<NaturalDate | null>(null)
   const [nlOff, setNlOff] = useState(false)
@@ -222,7 +220,7 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
           reminder: useDefault ? null : rems.find(r => r.list == null && r.minutes >= 0)?.minutes ?? null,
         } : { reminder: d.reminder }),
         // Kategorien nur, wenn sich die Art geändert hat (null: unverändert)
-        categories: art !== (artOf(draft.categories)?.key ?? null) ? withArt(draft.categories, art) : null,
+        categories: art !== (artOf(draft.categories)?.key ?? null) || (!d.uri && !!draft.categories?.length) ? withArt(draft.categories, art) : null,
         scope, instance: d.instance, moveTo: moveTo !== draft.calendar ? moveTo : undefined,
         // Teilnehmer nur bei eigenen Terminen; null laesst sie unveraendert
         attendees: foreign || readOnly ? null : people.map(parseAddress).filter(a => a.email.includes('@')),

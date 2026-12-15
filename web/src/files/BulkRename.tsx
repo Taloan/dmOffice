@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { api } from '../api'
 import { t } from '../i18n'
 import { Item, join } from './common'
+import { TableFrame } from '../shell/Table'
 
 /**
  * Mehrere Dateien und Ordner auf einmal umbenennen (Kennung bulkrename): nach Muster mit Platzhaltern oder per Suchen und Ersetzen.
@@ -20,6 +21,7 @@ export function BulkRename({ items, dir, siblings, onClose, onDone }: {
   onClose: () => void
   onDone: (moves: { from: string; to: string }[]) => void
 }) {
+  const mv = (from: string, to: string) => api.post('/api/files/move', { from, to, copy: false })
   const [mode, setMode] = useState<Mode>('pattern')
   const [pattern, setPattern] = useState('{name}')
   const [start, setStart] = useState(1)
@@ -75,9 +77,9 @@ export function BulkRename({ items, dir, siblings, onClose, onDone }: {
       const twoStep = changes.some(r => olds.has(r.name.toLowerCase()))
       const steps = changes.map((r, i) => ({ from: r.it.path, mid: join(dir, `~rename-${Date.now()}-${i}`), to: join(dir, r.name) }))
       if (twoStep) {
-        for (const s of steps) { await api.post('/api/files/move', { from: s.from, to: s.mid, copy: false }); done.push({ from: s.from, to: s.mid }) }
-        for (const s of steps) { await api.post('/api/files/move', { from: s.mid, to: s.to, copy: false }); done.splice(done.findIndex(d => d.to === s.mid), 1, { from: s.from, to: s.to }) }
-      } else for (const s of steps) { await api.post('/api/files/move', { from: s.from, to: s.to, copy: false }); done.push({ from: s.from, to: s.to }) }
+        for (const s of steps) { await mv(s.from, s.mid); done.push({ from: s.from, to: s.mid }) }
+        for (const s of steps) { await mv(s.mid, s.to); done.splice(done.findIndex(d => d.to === s.mid), 1, { from: s.from, to: s.to }) }
+      } else for (const s of steps) { await mv(s.from, s.to); done.push({ from: s.from, to: s.to }) }
       onDone(done)
     } catch (e) {
       setError(t('Umbenennen abgebrochen: {n} von {total} umbenannt. {msg}', { n: done.length, total: changes.length, msg: e instanceof Error ? e.message : String(e) }))
@@ -115,10 +117,10 @@ export function BulkRename({ items, dir, siblings, onClose, onDone }: {
               </div>
               {rows.rxError && <Text size={200} style={{ color: tokens.colorPaletteRedForeground1 }}>{rows.rxError}</Text>}
             </div>}
-            <div style={{ maxHeight: 300, overflowY: 'auto', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: 4 }}>
+            <TableFrame style={{ maxHeight: 300, overflowY: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead><tr style={{ textAlign: 'left', ...muted }}>
-                  <th style={{ padding: '4px 8px', fontWeight: 400 }}>{t('Bisher')}</th><th style={{ padding: '4px 8px', fontWeight: 400 }}>{t('Neu')}</th>
+                <thead><tr style={{ textAlign: 'left' }}>
+                  <th style={{ padding: '4px 8px' }}>{t('Bisher')}</th><th style={{ padding: '4px 8px' }}>{t('Neu')}</th>
                 </tr></thead>
                 <tbody>{rows.list.map(r => (
                   <tr key={r.it.path} style={{ borderTop: `1px solid ${tokens.colorNeutralStroke3}` }}>
@@ -127,7 +129,7 @@ export function BulkRename({ items, dir, siblings, onClose, onDone }: {
                       {r.name || '–'}{r.problem && <span style={{ marginLeft: 6 }}>({r.problem})</span>}</td>
                   </tr>))}</tbody>
               </table>
-            </div>
+            </TableFrame>
             <Text size={200} style={muted}>{changes.length === 1 ? t('1 Name ändert sich.') : t('{n} Namen ändern sich.', { n: changes.length })}</Text>
             {error && <Text size={200} style={{ color: tokens.colorPaletteRedForeground1 }}>{error}</Text>}
           </DialogContent>

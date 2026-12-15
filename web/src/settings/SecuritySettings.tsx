@@ -8,10 +8,15 @@ import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { askConfirm, askPassword } from '../shell/context'
 import { copyText, saveText } from '../shell/browser'
-import { t, tError, locale } from '../i18n'
+import { t, tError } from '../i18n'
 import { PersonDelete20Regular, SignOut20Regular } from '@fluentui/react-icons'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { Section, usePageTab } from './parts'
+import { fmtStamp, fmtDayTime } from '../shell/hooks'
+import { AdminTable } from '../admin/AdminTable'
+
+interface Session { id: string; created: string; seen: string; browser: string; address: string; current: boolean }
+interface LogEntry { at: string; what: string; by: string | null }
 
 const useStyles = makeStyles({
   form: { display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '420px' },
@@ -90,7 +95,7 @@ export function SecuritySettings() {
     try { await api.post('/api/auth/logout-all'); notify(t('Überall abgemeldet')); loadSessions() } catch (e) { fail(e) }
   }
   // Angemeldete Browser (Sitzungsliste)
-  const [sessions, setSessions] = useState<{ id: string; created: string; seen: string; browser: string; address: string; current: boolean }[] | null>(null)
+  const [sessions, setSessions] = useState<Session[] | null>(null)
   const loadSessions = () => { api.get('/api/auth/sessions').then(setSessions).catch(() => setSessions([])) }
   useEffect(loadSessions, [])
   const removeAccount = async () => {
@@ -140,15 +145,14 @@ export function SecuritySettings() {
       {tab === 'sessions' && <Section title={t('Sitzungen')} last>
       <RibbonActions><RibbonButton icon={<SignOut20Regular />} label={t('Überall abmelden')} onClick={logoutAll} /></RibbonActions>
       <Text>{t('Browser, in denen du angemeldet bist. Einzelne lassen sich abmelden. Programme mit App-Passwort stehen unter Geräte & Sync.')}</Text>
-      {sessions && sessions.length > 0 && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '6px 16px', alignItems: 'center', maxWidth: 640 }}>
-          {sessions.map(x => [
-            <Text key={x.id + 'a'} weight={x.current ? 'semibold' : 'regular'}>{browserText(x.browser)}{x.current ? ' – ' + t('dieser Browser') : ''}</Text>,
-            <Text key={x.id + 'b'} size={200}>{t('zuletzt aktiv {time}', { time: new Date(x.seen).toLocaleString(locale) })}{x.address ? ' · ' + x.address : ''}</Text>,
-            x.current ? <span key={x.id + 'c'} /> : <Button key={x.id + 'c'} size="small" onClick={() => endSession(x.id)}>{t('Abmelden')}</Button>,
-          ])}
-        </div>
-      )}
+      <AdminTable<Session> id="account.sessions" rows={sessions ?? []} rowKey={x => x.id}
+        cols={[
+          { key: 'browser', label: () => t('Browser'), width: 260, sort: x => browserText(x.browser), render: x =>
+            <Text weight={x.current ? 'semibold' : 'regular'}>{browserText(x.browser)}{x.current ? ' – ' + t('dieser Browser') : ''}</Text> },
+          { key: 'seen', label: () => t('Zuletzt aktiv'), width: 160, sort: x => x.seen, render: x => fmtStamp(x.seen) },
+          { key: 'address', label: () => t('Adresse'), width: 0, sort: x => x.address, render: x => x.address },
+          { key: 'actions', label: () => t('Aktionen'), width: 110, fixed: true, render: x => x.current ? null : <Button size="small" onClick={() => endSession(x.id)}>{t('Abmelden')}</Button> },
+        ]} />
       </Section>}
 
       {tab === 'login' && sso?.available && <Section title={t('Anmeldung über {name}', { name: sso.name ?? 'SSO' })}>
@@ -216,7 +220,7 @@ export function SecuritySettings() {
               </DialogContent>
               <DialogActions>
                 <Button onClick={() => saveText(t('dmOffice-Wiederherstellungscodes-{login}.txt', { login: me.login }),
-                  t('dmOffice – Wiederherstellungscodes für {login}', { login: me.login }) + '\n' + t('Erstellt {time}', { time: new Date().toLocaleString(locale) }) + '\n' + t('Jeder Code gilt einmal.') + `\n\n${codes.join('\n')}\n`)}>
+                  t('dmOffice – Wiederherstellungscodes für {login}', { login: me.login }) + '\n' + t('Erstellt {time}', { time: fmtDayTime(new Date()) }) + '\n' + t('Jeder Code gilt einmal.') + `\n\n${codes.join('\n')}\n`)}>
                   {t('Als Datei speichern')}
                 </Button>
                 <Button onClick={async () => (await copyText(codes.join('\n')))
@@ -293,21 +297,19 @@ function logText(what: string) {
 
 /** Sicherheitsprotokoll (Tresor Stufe 1): Änderungen durch einen Administrator (mit Name) und eigene. */
 function SecurityLog() {
-  const [log, setLog] = useState<{ at: string; what: string; by: string | null }[] | null>(null)
+  const [log, setLog] = useState<LogEntry[] | null>(null)
   useEffect(() => { api.get('/api/settings/security-log').then(setLog).catch(() => setLog([])) }, [])
   if (!log) return null
   return (
     <>
       <Section title={t('Sicherheitsprotokoll')} last>
       <Text size={200}>{t('Wichtige Änderungen an deinem Konto und neue Anmeldungen meldet dir Pukki sofort, zusätzlich per Mail an dich selbst. Das gilt auch für Änderungen durch einen Administrator.')}</Text>
-      {log.length === 0 ? <Text size={200}>{t('Noch keine Einträge.')}</Text> : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 16px', maxWidth: 640 }}>
-          {log.slice(0, 30).map((e, i) => [
-            <Text key={i + 'a'} size={200}>{new Date(e.at).toLocaleString(locale)}</Text>,
-            <Text key={i + 'b'} size={200} weight={e.by ? 'semibold' : 'regular'}>{logText(e.what)}{e.by ? ' – ' + t('durch den Administrator {name}', { name: e.by }) : ''}</Text>,
-          ])}
-        </div>
-      )}
+      <AdminTable<LogEntry> id="account.log" rows={log.slice(0, 30)} rowKey={e => e.at + e.what + (e.by ?? '')} empty={t('Noch keine Einträge.')}
+        cols={[
+          { key: 'at', label: () => t('Zeitpunkt'), width: 160, sort: e => e.at, render: e => fmtStamp(e.at) },
+          { key: 'what', label: () => t('Änderung'), width: 0, sort: e => logText(e.what), render: e => logText(e.what) },
+          { key: 'by', label: () => t('Durch den Administrator'), width: 200, sort: e => e.by ?? '', render: e => e.by ?? '' },
+        ]} />
       </Section>
     </>
   )

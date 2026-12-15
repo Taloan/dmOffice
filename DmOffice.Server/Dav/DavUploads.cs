@@ -93,8 +93,8 @@ public static partial class DavServer
     private static async Task Uploads(HttpContext http, UserSpace space, List<string> segs, string method)
     {
         var db = space.Db;
-        // Nur der eigene Bereich, nicht fuer den notizi-Zugang, nicht bei abgeschalteter Dateiablage
-        if (segs.Count < 2 || segs[1] != space.User.Login || Scope(http) == AppPasswords.ScopeNotizi || FileStore.FilesOff(db))
+        // Nur der eigene Bereich, nicht fuer den notizi-Zugang
+        if (segs.Count < 2 || segs[1] != space.User.Login || Scope(http) == AppPasswords.ScopeNotizi)
         {
             http.Response.StatusCode = 403;
             return;

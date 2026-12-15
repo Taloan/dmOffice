@@ -1,4 +1,4 @@
-// Eigene Textbausteine beim Schreiben von Mails (Kennung mailsnippets, mail/Snippets.tsx)
+// Eigene Textbausteine beim Schreiben von Mails (Kennung mailsnippets, mail/SnippetControls.tsx)
 export const mailsnippets: Record<string, string> = {
   'Textbaustein': 'Text snippet',
   'Textbausteine': 'Text snippets',

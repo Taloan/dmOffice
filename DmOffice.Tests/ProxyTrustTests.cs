@@ -33,4 +33,6 @@ public class ProxyTrustTests
         Assert.False(nets.Any(n => n.Contains(IPAddress.Parse("203.0.113.10"))));   // öffentliche Adresse
         Assert.False(nets.Any(n => n.Contains(IPAddress.Parse("fe80::2"))));
     }
+
+
 }

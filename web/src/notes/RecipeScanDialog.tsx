@@ -9,6 +9,10 @@ import { useApp } from '../App'
 import { lang, t } from '../i18n'
 import { Section } from '../settings/parts'
 
+/** Hinweis auf fehlende Bausteine (Texterkennung) zeigen; in dmOffice Desktop fehlt der Teil ohne Hinweis. */
+let showMissing = () => true
+
+
 export interface ScanDraft {
   title: string; yield: string; prepTime: string; cookTime: string; totalTime: string; description: string
   ingredients: string; steps: string; tip: string; source: string
@@ -153,7 +157,8 @@ export function RecipeScanDialog({ folder, onClose }: { folder: string | null; o
         <DialogBody>
           <DialogTitle>{t('Rezept aus Foto')}</DialogTitle>
           <DialogContent>
-            {state && !state.ocr && <MessageBar intent="warning"><MessageBarBody>{state.reason ?? t('Texterkennung ist auf diesem Server nicht verfügbar.')}</MessageBarBody></MessageBar>}
+            {state && !state.ocr && (
+              <MessageBar intent="warning"><MessageBarBody>{state.reason ?? t('Texterkennung ist auf diesem Server nicht verfügbar.')}</MessageBarBody></MessageBar>)}
             {!draft && <>
               <Text>{t('Fotos oder Scans der Kochbuchseiten hinzufügen, bis zu 10 Seiten in der Reihenfolge des Rezepts.')}</Text>
               <input ref={fileInput} type="file" accept="image/*,application/pdf" multiple hidden onChange={e => { add(e.target.files); e.target.value = '' }} />
@@ -287,20 +292,22 @@ function CropImage({ src, active, onCrop }: { src: string; active: boolean; onCr
 export function RecipeScanSettings() {
   const { fail } = useApp()
   const [state, setState] = useState<ScanState | null>(null)
-  useEffect(() => { api.get<ScanState>('/api/notes/recipes/scan/state').then(setState).catch(fail) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const load = () => api.get<ScanState>('/api/notes/recipes/scan/state').then(setState).catch(fail)
+  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = async (ai: boolean) => {
     try { await api.put('/api/notes/recipes/scan/settings', { ai }); setState(x => x && { ...x, ai }) } catch (e) { fail(e) }
   }
   return (
     <>
-      <Section title={t('Texterkennung')} hint={t('„Rezept aus Foto“ in den Notizen liest Kochbuchseiten auf diesem Server und macht daraus eine Rezept-Notiz.')}>
-        {state == null ? <Spinner size="tiny" /> : <Text>{state.ocr ? t('Texterkennung ist verfügbar.') : state.reason ?? t('Texterkennung ist auf diesem Server nicht verfügbar.')}</Text>}
-      </Section>
-      <Section last title={t('KI')} hint={t('Findet die Erkennung keinen Titel, keine Zutaten oder keine Zubereitung, liest die eingerichtete KI die Seiten: die Fotos und den erkannten Text.')}>
+      {(!state || state.ocr || showMissing()) && <Section title={t('Texterkennung')} hint={t('„Rezept aus Foto“ in den Notizen liest Kochbuchseiten auf diesem Server und macht daraus eine Rezept-Notiz.')}>
+        {state == null ? <Spinner size="tiny" />
+          : <Text>{state.ocr ? t('Texterkennung ist verfügbar.') : state.reason ?? t('Texterkennung ist auf diesem Server nicht verfügbar.')}</Text>}
+      </Section>}
+      {(!state || state.aiAllowed || showMissing()) && <Section last title={t('KI')} hint={t('Findet die Erkennung keinen Titel, keine Zutaten oder keine Zubereitung, liest die eingerichtete KI die Seiten: die Fotos und den erkannten Text.')}>
         {state && (state.aiAllowed
           ? <Switch label={t('Schwierige Seiten mit KI erkennen')} checked={state.ai} onChange={(_, d) => toggle(d.checked)} />
           : <Text>{t('KI ist für dieses Konto nicht freigegeben.')}</Text>)}
-      </Section>
+      </Section>}
     </>
   )
 }

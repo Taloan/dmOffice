@@ -1,4 +1,4 @@
-import { Text } from '@fluentui/react-components'
+import { AdminCards, AdminHeading } from '../admin/AdminHeading'
 import { ActivityList, useActivity } from '../shell/Activity'
 import { t } from '../i18n'
 
@@ -6,9 +6,9 @@ import { t } from '../i18n'
 export function ActivitySettings() {
   const data = useActivity(true)
   return (
-    <>
-      <Text>{t('Aufgaben, die der Server im Hintergrund erledigt. Die Anzeige aktualisiert sich automatisch.')}</Text>
+    <AdminCards>
+      <AdminHeading first hint={t('Aufgaben, die der Server im Hintergrund erledigt. Die Anzeige aktualisiert sich automatisch.')}>{t('Hintergrundaufgaben')}</AdminHeading>
       <ActivityList data={data} />
-    </>
+    </AdminCards>
   )
 }

@@ -54,7 +54,8 @@ type Section = 'crop' | 'auto' | 'white' | 'tone' | 'presence' | 'mixer' | 'lens
 // [/feature:lenscorr]
 // Aufgeklappte Bereiche bleiben gemerkt
 const OPEN_KEY = 'dmoffice.photoEditor.open'
-const openAtStart = (): Set<Section> => { try { const v = localStorage.getItem(OPEN_KEY); if (v) return new Set(JSON.parse(v)) } catch { /* egal */ } return new Set<Section>(['auto', 'white', 'tone', 'presence']) }
+// Zuschneiden ist nie offen beim Start und wird nicht gemerkt: der Editor beginnt immer im Farbmodus ohne Raster
+const openAtStart = (): Set<Section> => { try { const v = localStorage.getItem(OPEN_KEY); if (v) { const n = new Set<Section>(JSON.parse(v)); n.delete('crop'); return n } } catch { /* egal */ } return new Set<Section>(['auto', 'white', 'tone', 'presence']) }
 const neutral = (a: Adjust) => Object.values(a).every(v => Math.abs(v) < 0.005)
 
 /** RAW-Dateien (entwickelt die Photo-Engine; gespeichert wird als neues JPG daneben). */
@@ -64,6 +65,8 @@ export const RAW = /\.(raf|arw|srf|sr2|cr2|cr3|crw|nef|nrw|dng|orf|rw2|raw|pef|s
 type Caps = { available: boolean; engine?: boolean; raw?: boolean }
 let capsOnce: Promise<Caps> | null = null
 export const photoCaps = () => (capsOnce ??= api.get<Caps>('/api/files/photo-adjust/ai').catch((): Caps => ({ available: false })))
+
+export const useEnhanceMissing = (): boolean => false
 
 const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 }
 // 0: wie das ganze Foto („Original“), -1: Hochkant 3:4
@@ -75,10 +78,11 @@ const ACTION: React.CSSProperties = { justifyContent: 'flex-start', color: '#fff
 /**
  * Foto bearbeiten im Bildbetrachter: links das Bild (große Vorschau, schon aufrecht, gedreht auf einer Leinwand), rechts eine Leiste
  * mit aufklappbaren Bereichen wie in Lightroom - Zuschneiden, Automatisch (KI, Engine), Weißabgleich, Tonwert, Präsenz -, unten
- * fest Zurücksetzen, Abbrechen und Speichern. Ist „Zuschneiden“ aufgeklappt, zeigt das Bild Ausschnitt mit Ecken und Gitter, sonst
- * nur den Ausschnitt. Speichern rechnet der Server aus dem Original (Metadaten bleiben) - als Kopie oder überschreibend.
+ * fest Zurücksetzen, Abbrechen und Speichern. Ist „Zuschneiden“ aufgeklappt, sind die übrigen Bereiche zu und das Bild zeigt Ausschnitt mit Ecken und
+ * Gitter, sonst nur den Ausschnitt. Speichern rechnet der Server aus dem Original (Metadaten bleiben) - als Kopie oder überschreibend.
  */
-export function PhotoEditor({ src, path, onApply, onExport, onCancel }: {
+export function PhotoEditor({ src, path, onApply, onExport, onCancel,
+}: {
   /** src: Vorschau des Originals (orig=1) - der Editor arbeitet immer darauf */
   src: string; path: string
   /** Fertig: Einstellungen merken (leer = zurück zum Original) */
@@ -193,15 +197,26 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel }: {
   }, [path])
   const busy = saving != null
   const [open, setOpen] = useState<Set<Section>>(openAtStart)
+  const beforeCrop = useRef<Section[]>([])
   const toggle = (k: Section) => {
     // Zuschneiden und Zielwerkzeug schließen sich aus: wer das Raster öffnet, beendet das Zielwerkzeug
     if (k === 'crop' && !open.has('crop')) setTarget(false)
-    setOpen(o => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); try { localStorage.setItem(OPEN_KEY, JSON.stringify([...n])) } catch { /* egal */ } return n })
+    // Zuschneiden und Farbe schließen sich aus: Zuschneiden klappt die übrigen Bereiche zu, Zuklappen bringt sie zurück;
+    // wer einen anderen Bereich aufklappt, beendet das Zuschneiden
+    setOpen(o => {
+      let n: Set<Section>
+      if (k === 'crop') n = o.has('crop') ? new Set(beforeCrop.current) : new Set<Section>(['crop'])
+      else if (o.has('crop')) n = new Set([...beforeCrop.current, k])
+      else { n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k) }
+      if (k === 'crop' && !o.has('crop')) beforeCrop.current = [...o]
+      try { localStorage.setItem(OPEN_KEY, JSON.stringify([...n].filter(x => x !== 'crop'))) } catch { /* egal */ }
+      return n
+    })
   }
   // Zielwerkzeug an: Abschnitt Zuschneiden zu (nur für jetzt, nicht gemerkt), damit das Bild Klicks fürs Zielwerkzeug annimmt
   const targetOn = (on: boolean) => {
     setTarget(on)
-    if (on) setOpen(o => { if (!o.has('crop')) return o; const n = new Set(o); n.delete('crop'); return n })
+    if (on) setOpen(o => { if (!o.has('crop')) return o; return new Set<Section>([...beforeCrop.current, 'mixer']) })
   }
   const mode: 'crop' | 'color' = open.has('crop') && !target ? 'crop' : 'color'
   // Im Farbmodus nur der Ausschnitt; beim Zuschneiden das ganze Bild
@@ -248,9 +263,15 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel }: {
     return a > want ? { w: want / a, h: 1, x: (1 - want / a) / 2, y: 0 } : { w: 1, h: a / want, x: 0, y: (1 - a / want) / 2 }
   }
   const aspect = (rot: number) => !img ? 1 : rot % 180 ? img.height / img.width : img.width / img.height
-  const applyRatio = (r: number | null) => { setRatio(r); if (r != null) setCrop(fitRatio(r, aspect(rotate))) }
+  const applyRatio = (r: number | null) => {
+    setRatio(r)
+    if (r != null) setCrop(fitRatio(r, aspect(rotate)))
+  }
   // Drehen: Ausschnitt neu, ein gewähltes Seitenverhältnis bleibt
-  const turn = (d: number) => { const n = (rotate + d + 360) % 360; setRotate(n); setCrop(fitRatio(ratio, aspect(n))) }
+  const turn = (d: number) => {
+    const n = (rotate + d + 360) % 360; setRotate(n)
+    setCrop(fitRatio(ratio, aspect(n)))
+  }
 
   // Ziehen: Ecke (nw, ne, sw, se) oder ganze Fläche (move); bei festem Verhältnis bleibt es erhalten
   const drag = (e: React.PointerEvent, mode: string) => {
@@ -348,7 +369,9 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel }: {
   // Zurücksetzen je Modus und alles zusammen
   const cropChanged = !full || rotate !== 0 || ratio != null
   const colorChanged = !neutral(adjust) || !!analysis
-  const resetCrop = () => { setRotate(0); setCrop(FULL); setRatio(null) }
+  const resetCrop = () => {
+    setRotate(0); setCrop(FULL); setRatio(null)
+  }
   const resetColor = () => { setPeek(false); setAdjust(NONE); setAnalysis(null) }
   const handle = (pos: string, style: React.CSSProperties) => <div onPointerDown={e => drag(e, pos)}
     style={{ position: 'absolute', width: 18, height: 18, background: '#fff', borderRadius: 4, boxShadow: '0 0 3px rgba(0,0,0,.7)', cursor: `${pos}-resize`, ...style }} />
@@ -405,17 +428,18 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel }: {
             </div>}
             {analysis && <Text size={200} style={{ opacity: 0.8 }}>{analysis}</Text>}
           </Part>}
-          {([['white', t('Weißabgleich'), WHITE], ['tone', t('Tonwert'), TONE], ['presence', t('Präsenz'), PRESENCE]] as [Section, string, Slide[]][]).map(([k, label, list]) =>
-            <Part key={k} k={k} label={label} open={open} toggle={toggle} changed={list.some(([x]) => Math.abs(adjust[x]) >= 0.005)}
+          {([['white', t('Weißabgleich'), WHITE], ['tone', t('Tonwert'), TONE], ['presence', t('Präsenz'), PRESENCE],
+            ] as [Section, string, Slide[]][]).map(([k, label, list]) =>
+            <Part key={k} k={k} label={label} open={open} toggle={toggle} changed={list.some(([x]) => Math.abs(adjust[x] ?? 0) >= 0.005)}
               onReset={() => setAdjust(a => ({ ...a, ...Object.fromEntries(list.map(([x]) => [x, 0])) }))}>
               {/* Doppelklick auf Regler oder Wert: zurück auf 0 (Mitte) */}
               {list.map(([x, name, min, max]) => <div key={x} onDoubleClick={() => setAdjust(a => ({ ...a, [x]: 0 }))} title={t('Doppelklick: auf 0')}
                 style={{ display: 'grid', gridTemplateColumns: '96px minmax(0, 1fr) 40px', alignItems: 'center', gap: 4, fontSize: 12 }}>
                 <span style={{ opacity: 0.85 }}>{t(name)}</span>
-                <Slider size="small" min={min} max={max} step={x === 'exposure' ? 0.05 : 1} value={adjust[x]} style={{ minWidth: 0 }}
+                <Slider size="small" min={min} max={max} step={x === 'exposure' ? 0.05 : 1} value={adjust[x] ?? 0} style={{ minWidth: 0 }}
                   onChange={(_, d) => setAdjust(a => ({ ...a, [x]: d.value }))} />
                 <span style={{ textAlign: 'right', opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
-                  {x === 'exposure' ? (adjust[x] > 0 ? '+' : '') + adjust[x].toFixed(2) : (adjust[x] > 0 ? '+' : '') + Math.round(adjust[x])}</span>
+                  {x === 'exposure' ? (adjust[x] > 0 ? '+' : '') + adjust[x].toFixed(2) : (min < 0 && adjust[x] > 0 ? '+' : '') + Math.round(adjust[x] ?? 0)}</span>
               </div>)}
             </Part>)}
           <Part k="mixer" label={t('Farbmischer')} open={open} toggle={toggle} changed={mixChanged}
@@ -477,8 +501,10 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel }: {
             <Button size="small" appearance="subtle" style={{ color: 'inherit', flex: 1 }} onClick={onCancel} disabled={busy}>{t('Abbrechen')}</Button>
           </div>
           {/* Fertig merkt nur die Einstellungen - das Original bleibt; eine Datei gibt es mit „Als JPG exportieren“ */}
-          <Button appearance="primary" icon={saving === 'apply' ? <Spinner size="tiny" /> : <Save20Regular />} disabled={busy || unchanged && !hadEdit} onClick={apply}>{t('Fertig')}</Button>
-          <Button icon={saving === 'export' ? <Spinner size="tiny" /> : <Copy20Regular />} disabled={busy || unchanged} onClick={exportJpg}>{t('Als JPG exportieren')}</Button>
+          <Button appearance="primary" icon={saving === 'apply' ? <Spinner size="tiny" /> : <Save20Regular />} disabled={busy || unchanged && !hadEdit
+          } onClick={apply}>{t('Fertig')}</Button>
+          <Button icon={saving === 'export' ? <Spinner size="tiny" /> : <Copy20Regular />} disabled={busy || unchanged
+          } onClick={exportJpg}>{t('Als JPG exportieren')}</Button>
           {hadEdit && <Button size="small" appearance="subtle" style={{ color: 'inherit' }} icon={saving === 'remove' ? <Spinner size="tiny" /> : <ArrowReset20Regular />} disabled={busy}
             onClick={remove}>{t('Bearbeitung entfernen')}</Button>}
         </div>

@@ -110,6 +110,14 @@ public class PhishCheckTests
     }
 
     [Fact]
+    public void Klickbereich_einer_Bildkarte_zaehlt_wie_ein_Link()
+    {
+        var f = Assert.Single(Check(Mail("info@bank.example",
+            "<img src=\"cid:x\" usemap=\"#m\"><map name=\"m\"><area shape=\"rect\" coords=\"0,0,10,10\" href=\"https://www.boese.example/s\" alt=\"www.sparkasse.de\"></map>")));
+        Assert.Equal(("link", "www.sparkasse.de", "www.boese.example"), (f.Kind, f.Shown, f.Target));
+    }
+
+    [Fact]
     public void Gleiche_Domain_oder_gewoehnlicher_Linktext_ist_kein_Merkmal()
     {
         Assert.Empty(Check(Mail("info@bank.example",

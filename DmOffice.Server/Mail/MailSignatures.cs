@@ -48,6 +48,11 @@ public static class MailSignatures
     private static List<string> Lower(IEnumerable<string>? list) =>
         (list ?? []).Select(x => x.Trim().TrimStart('@').ToLowerInvariant()).Where(x => x.Length > 0).Distinct().ToList();
 
+
+    /// <summary>HTML einer Signatur bereinigen (benannte Signaturen, Signatur eines Mailkontos, auch aus dem Desktop-Abgleich).</summary>
+    public static string Clean(string? html) =>
+        string.IsNullOrWhiteSpace(html) ? "" : MailHtml.Sanitize(html, true, _ => null).Html.Trim();
+
     private static string? Apply(List<Signature> all, Signature s, Body b)
     {
         var name = (b.Name ?? "").Trim();
@@ -55,7 +60,7 @@ public static class MailSignatures
         if (name.Length > MaxName) return $"Der Name ist länger als {MaxName} Zeichen.";
         if ((b.Html ?? "").Length > MaxHtml) return "Die Signatur ist zu lang (höchstens 64 KB).";
         s.Name = name;
-        s.Html = MailHtml.Sanitize(b.Html ?? "", true, _ => null).Html.Trim();
+        s.Html = Clean(b.Html);
         s.Accounts = (b.Accounts ?? []).Where(x => x.Length > 0).Distinct().ToList();
         s.Domains = Lower(b.Domains);
         s.Aliases = Lower(b.Aliases);

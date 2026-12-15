@@ -127,7 +127,7 @@ export function TresorDownloadButton() {
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <Text>{t('Als Cryptomator-Tresor (verschlüsselt). Im Web als ZIP-Datei.')}</Text>
             {info && <Text size={200}>{t('Größe: {size}', { size: fmtSize(info.size) })}</Text>}
-            {info && !info.available && <Text>{t('Der Tresor liegt noch nicht im Cryptomator-Format vor – einmal mit dem Tresor-Passwort öffnen.')}</Text>}
+            {info && !info.available && <Text>{t('Der Tresor liegt noch nicht im Cryptomator-Format vor – einmal mit dem Tresor-Passwort entsperren.')}</Text>}
             {tooBig && <Text>{t('Größer als die Grenze für ZIP-Downloads ({limit}). Den Tresor bitte über den Datenexport mit WebDAV-Ziel exportieren.', { limit: fmtSize(info!.limit) })}</Text>}
             {info?.available && !tooBig && <Input type="password" autoFocus value={password} placeholder={t('Tresor-Passwort')} onChange={(_, d) => setPassword(d.value)}
               onKeyDown={e => { if (e.key === 'Enter' && password) go() }} />}

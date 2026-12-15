@@ -26,22 +26,30 @@ public static class PhotoAdjust
         public double Hsl(char part, string band) =>
             Extra != null && Extra.TryGetValue($"hsl_{part}_{band}", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.Number ? e.GetDouble() : 0;
 
+
         [System.Text.Json.Serialization.JsonIgnore]
         public bool HasMixer => Bands.Any(b => Math.Abs(Hsl('h', b.Name)) >= 0.5 || Math.Abs(Hsl('s', b.Name)) >= 0.5 || Math.Abs(Hsl('l', b.Name)) >= 0.5);
 
         // Nicht mitschicken: die App liest die Werte als Zahlen (ein Wahrheitswert brach dort den Vorschlag ab)
         [System.Text.Json.Serialization.JsonIgnore]
         public bool IsNeutral => Math.Abs(Exposure) < 0.005 && new[] { Contrast, Highlights, Shadows, Whites, Blacks, Temperature, Tint, Vibrance, Saturation, Dehaze, Clarity }.All(v => Math.Abs(v) < 0.5)
-            && !HasMixer;
+            && !HasMixer
+            ;
 
         /// <summary>In die erlaubten Bereiche (auch für Werte der KI); vom Farbmischer nur dessen Werte.</summary>
         public Values Clamped() => new(Math.Clamp(Exposure, -2, 2), Math.Clamp(Contrast, -60, 60), Math.Clamp(Highlights, -60, 60), Math.Clamp(Shadows, -60, 60),
             Math.Clamp(Whites, -50, 50), Math.Clamp(Blacks, -50, 50), Math.Clamp(Temperature, -50, 50), Math.Clamp(Tint, -50, 50),
             Math.Clamp(Vibrance, -50, 50), Math.Clamp(Saturation, -50, 50), Math.Clamp(Dehaze, -100, 100), Math.Clamp(Clarity, -100, 100))
         {
-            Extra = HasMixer ? Bands.SelectMany(b => "hsl".Select(p => (Key: $"hsl_{p}_{b.Name}", V: Math.Round(Math.Clamp(Hsl(p, b.Name), -100, 100)))))
-                .Where(x => x.V != 0).ToDictionary(x => x.Key, x => System.Text.Json.JsonSerializer.SerializeToElement(x.V)) : null,
+            Extra = ClampedExtra(),
         };
+
+        private Dictionary<string, System.Text.Json.JsonElement>? ClampedExtra()
+        {
+            var list = Bands.SelectMany(b => "hsl".Select(p => (Key: $"hsl_{p}_{b.Name}", V: Math.Round(Math.Clamp(Hsl(p, b.Name), -100, 100)))));
+            var extra = list.Where(x => x.V != 0).ToDictionary(x => x.Key, x => System.Text.Json.JsonSerializer.SerializeToElement(x.V));
+            return extra.Count > 0 ? extra : null;
+        }
     }
 
     /// <summary>Farbbänder des Farbmischers mit ihrer Mitte (Farbton in Grad), wie in CameraImporter.</summary>

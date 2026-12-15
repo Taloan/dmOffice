@@ -211,7 +211,7 @@ public static class TresorJournals
     /// <summary>Medium bei geschlossenem Tresor ablegen (Pfad aus <see cref="DropPath"/>).</summary>
     public static void Drop(UserSpace space, string path, string mime, byte[] data, DateTime? modified)
     {
-        if (data.LongLength > MaxDropBytes) throw new ArgumentException($"Bei geschlossenem Tresor höchstens {MaxDropBytes / 1024 / 1024} MB je Datei.");
+        if (data.LongLength > MaxDropBytes) throw new ArgumentException($"Bei gesperrtem Tresor höchstens {MaxDropBytes / 1024 / 1024} MB je Datei.");
         var head = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new MediaHeader(path, mime, modified));
         Tresor.Drop(space.User.Id, DropMedia, [.. head, 0, .. data]);
     }

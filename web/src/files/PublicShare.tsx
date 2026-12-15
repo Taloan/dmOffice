@@ -9,10 +9,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmtSize, q } from '../api'
 import { lang, locale, t, tError } from '../i18n'
 import { useIsMobile } from '../shell/mobile'
-import { Item, KindIcon, Thumb, extOf, fmtWhen, hasThumb, publicSource, viewKind } from './common'
+import { Item, KindIcon, Thumb, extOf, fmtWhenBrowser, hasThumb, publicSource, viewKind } from './common'
 import { Viewer } from './Viewer'
 import { finishToLink, uploadChunked, UploadError } from './chunked'
 import { OfficeEditor, OfficeSession } from './Office'
+import { TableFrame, rowEvents } from '../shell/Table'
 
 const useStyles = makeStyles({
   page: { height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: tokens.colorNeutralBackground2, color: tokens.colorNeutralForeground1 },
@@ -203,7 +204,7 @@ export default function PublicShare({ token }: { token: string }) {
             <div className={s.single}>
               {hasThumb(i.item) ? <Thumb item={i.item} source={source} size={1600} fit="contain" className={s.singleThumb} fallbackLarge /> : <KindIcon item={i.item} large />}
               <Text size={500} weight="semibold">{i.item.name}</Text>
-              <Text className={s.sub}>{fmtSize(i.item.size)} · {fmtWhen(i.item.modified, locale)}</Text>
+              <Text className={s.sub}>{fmtSize(i.item.size)} · {fmtWhenBrowser(i.item.modified, locale)}</Text>
               <div className={s.bar}>
                 {viewKind(i.item) && <Button onClick={() => setViewer(0)}>{t('Ansehen')}</Button>}
                 {inOffice(i.item) && <Button onClick={() => setOfficeItem(i.item)}>{t('Ansehen')}</Button>}
@@ -227,7 +228,7 @@ export default function PublicShare({ token }: { token: string }) {
               </div>
             )}
             {uploadBox}
-            {i.mode !== 'drop' && (i.items.length === 0 ? <Text className={s.sub}>{t('Dieser Ordner ist leer.')}</Text> : tiles ? (
+            {i.mode !== 'drop' && (i.items.length === 0 && tiles ? <Text className={s.sub}>{t('Dieser Ordner ist leer.')}</Text> : tiles ? (
               <div className={s.tiles}>
                 {i.items.map(x => (
                   <div key={x.path} className={s.tile} onClick={() => open(x)} title={x.name}>
@@ -237,7 +238,7 @@ export default function PublicShare({ token }: { token: string }) {
                 ))}
               </div>
             ) : (
-              <Table size="small">
+              <TableFrame empty={i.items.length === 0 && t('Dieser Ordner ist leer.')}><Table size="small">
                 <TableHeader><TableRow>
                   <TableHeaderCell>{t('Name')}</TableHeaderCell>
                   {!mobile && <TableHeaderCell style={{ width: 160 }}>{t('Geändert')}</TableHeaderCell>}
@@ -246,17 +247,17 @@ export default function PublicShare({ token }: { token: string }) {
                 </TableRow></TableHeader>
                 <TableBody>
                   {i.items.map(x => (
-                    <TableRow key={x.path} className={s.row} onClick={() => open(x)}>
+                    <TableRow key={x.path} className={s.row} {...rowEvents({ open: () => open(x), touch: mobile })}>
                       <TableCell><TableCellLayout media={<KindIcon item={x} />}
-                        description={mobile ? [fmtWhen(x.modified, locale), x.isDir ? '' : fmtSize(x.size)].filter(Boolean).join(' · ') : undefined}>{x.name}</TableCellLayout></TableCell>
-                      {!mobile && <TableCell>{fmtWhen(x.modified, locale)}</TableCell>}
+                        description={mobile ? [fmtWhenBrowser(x.modified, locale), x.isDir ? '' : fmtSize(x.size)].filter(Boolean).join(' · ') : undefined}>{x.name}</TableCellLayout></TableCell>
+                      {!mobile && <TableCell>{fmtWhenBrowser(x.modified, locale)}</TableCell>}
                       {!mobile && <TableCell>{x.isDir ? '' : fmtSize(x.size)}</TableCell>}
                       <TableCell><Button size="small" appearance="subtle" icon={<ArrowDownload20Regular />} aria-label={t('Herunterladen')}
                         onClick={e => { e.stopPropagation(); download(x) }} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
-              </Table>
+              </Table></TableFrame>
             ))}
           </>}
         </div>

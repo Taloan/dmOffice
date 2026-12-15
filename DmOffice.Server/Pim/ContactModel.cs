@@ -59,6 +59,13 @@ public static class ContactModel
             .Where(x => x.Length > 0).ToHashSet();
     }
 
+    /// <summary>Erster Kontakt mit dieser Mailadresse (Groß- und Kleinschreibung egal).</summary>
+    public static ContactDto? ByAddress(UserSpace space, IEnumerable<long> books, string address)
+    {
+        var a = address.Trim();
+        return a.Length == 0 ? null : All(space, books).FirstOrDefault(c => c.Emails.Any(e => e.Value.Trim().Equals(a, StringComparison.OrdinalIgnoreCase)));
+    }
+
     public static List<ContactDto> All(UserSpace space, IEnumerable<long> books, bool withPhoto = false)
     {
         var result = new List<ContactDto>();

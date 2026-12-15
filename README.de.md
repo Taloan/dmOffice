@@ -4,15 +4,16 @@
 
 **Webseite: [dmoffice.de](https://dmoffice.de)** (deutsch) – Funktionen, Anleitungen und Neuigkeiten · **Quellcode und Fehlermeldungen:** hier auf GitHub
 
-> ## 🎉 Neu in 2.2
-> - **E-Mail:** Konversationsansicht, **Antwort mit KI**, ähnliche E-Mails, Tracker-Schutz, Junk-Sperre, Textbausteine, Signaturen je Absenderadresse, Catch-all-Domains
-> - **Dateien:** **zwei Fenster**, Ordner-Reiter, Adresszeile, Ansicht je Ordner, Funktionstasten; Server-Mounts per SFTP, OneDrive und pCloud
-> - **Galerie:** **Fotoexport**, **Objektivkorrektur**, Mosaikansicht, Schnellsammlung, Ordner neu zuordnen
-> - Neue Bereiche: **Tagebuch**, **Notfallzugang** und **GateKeeper** (Werbe- und Tracker-Filter für Handy-Apps)
-> - Erinnerungen im Kalender, eigene Felder im DMS, Versionen von Notizen, Zeitpläne für Backups, Dunkelmodus mit Akzent Limette
+> ## 🎉 Neu in 2.3
+> - **Haushalt** mit **Inventar**: Buchungen erfassen, aus Belegen übernehmen und auswerten; Gegenstände mit Exemplaren, Orten und Dokumenten – auch in der Android-App
+> - **Schlagzeilen**: Nachrichtenquellen (RSS/Atom) mit Leseansicht, Bewertungen und Ansichten als Liste, als Kacheln oder nach Thema
+> - **Tagebuch:** **Buchansicht**, linke Spalte mit gespeicherten Suchen, Schlagwörtern und Stimmung
+> - **Notfallzugang:** Zugang sofort gewähren
+> - **E-Mail:** erweiterte Betrugsprüfung, Anhangsvorschau neben der E-Mail
+> - **Dokumente** mit Vorschauspalte und *Neu einordnen*; linke Leiste mit Gruppen, anpassbares Menüband
 > - Sicherheitsaudit durchgeführt
 >
-> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.2.3) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.0) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 Ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, Notizen und Dateien – mit einem eigenen Server dazu. Alles läuft in einem Container, mit einer verschlüsselten Datenbank je Benutzer.
 
@@ -29,6 +30,11 @@ Ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, No
 | **Audiothek** | Eigene Musikordner: abspielen, Cover, Suche, Playlists – im Browser und in der App |
 | **Tresor** | Ein eigens verschlüsselter Bereich je Person, mit eigenem Passwort oder Passkey, für Dateien und Notiz-Datenbanken |
 | **DMS** | Erfassung über Eingänge, Texterkennung, Dokumentarten, Korrespondenten, Rollen und Versionen |
+| **Tagebuch** | Einträge mit Fotos, Videos, Sprachaufnahmen, Stimmung, Tags, Ort und Wetter; Zeitleiste, Kalender, Buchansicht und *An diesem Tag*; Import aus Diarium, Export als ZIP |
+| **Haushalt** | Haushaltsbuch mit Kategorien, wiederkehrenden Buchungen und Belegen; Inventar mit Fotos, Orten und Belegen |
+| **Schlagzeilen** | Nachrichten aus deiner eigenen Liste von Feeds, in mehreren Ansichten, mit Leseansicht in dmOffice |
+| **Notfallzugang** | Notfallpakete geben ausgewählten Benutzern nach einer Wartezeit ohne Widerspruch Zugriff auf ausgewählte Ordner oder das ganze Konto |
+| **GateKeeper** | Werbe- und Tracker-Filter für Handy-Apps: Die Android-App leitet die von dir gewählten Apps über deinen Server |
 | **Android-App** | Kalender (mit Essensplan und Verschieben per Ziehen), Aufgaben und Einkaufslisten, Mail, Kontakte, Notizen und Dateien auf dem Handy, mit Widgets, Offline-Dateien, Checklisten zum Abhaken ohne Verbindung, automatischem Hochladen von Fotos und „Speicherplatz freigeben“ |
 | **Server** | Eigener **CalDAV**-, **CardDAV**- und **WebDAV**-Dienst mit **App-Passwörtern** – ein zusätzlicher Cloud-Server ist nicht nötig. Kompatibel mit DAVx⁵, Thunderbird, Apple Kalender/Kontakte, dem Windows-Explorer und den Nextcloud-Clients |
 | **Sicherheit** | Mehrere Benutzer, je Benutzer eine **verschlüsselte Datenbank** (SQLCipher), jede gespeicherte Datei einzeln verschlüsselt, Zwei-Faktor-Anmeldung (TOTP) mit Wiederherstellungscodes |

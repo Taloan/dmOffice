@@ -22,6 +22,7 @@ import { ExplorerTable, pickCol, type ExplorerCol } from '../sdk'
 import { Hint, PageTabs, Section, formWidth } from './parts'
 import type { ActivityItem } from '../shell/Activity'
 import { LensProfilePick, LensProfilesTab } from './LensLibrary' // [feature:lenslib]
+import { TableFrame } from '../shell/Table'
 
 const useStyles = makeStyles({
   page: { display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0, ...formWidth },
@@ -127,11 +128,11 @@ export function LensSettings() {
     a.download = ''
     document.body.appendChild(a); a.click(); a.remove()
   }
-  const rename = async () => {
-    if (!current) return
-    const name = await askText(t('Objektivprofil umbenennen'), current.name, t('Name'), t('Umbenennen'))
-    if (!name?.trim() || name === current.name) return
-    try { await api.put('/api/gallery/lens/profiles/' + current.id, { name }); load() } catch (e) { fail(e) }
+  const rename = async (p = current) => {
+    if (!p) return
+    const name = await askText(t('Objektivprofil umbenennen'), p.name, t('Name'), t('Umbenennen'))
+    if (!name?.trim() || name === p.name) return
+    try { await api.put('/api/gallery/lens/profiles/' + p.id, { name }); load() } catch (e) { fail(e) }
   }
   const remove = async () => {
     if (!current) return
@@ -337,18 +338,18 @@ export function LensSettings() {
   // [/feature:lenslib]
 
   const ribbon = tab === 'profiles' ? <>
-    <RibbonButton icon={<Add20Regular />} label={t('Neues Profil')} disabled={!admin} onClick={() => { newProfile() }} />
+    <RibbonButton primary icon={<Add20Regular />} label={t('Neues Profil')} disabled={!admin} onClick={() => { newProfile() }} />
     <RibbonButton icon={<ArrowUpload20Regular />} label={t('Importieren')} disabled={!admin} onClick={() => file.current?.click()} />
     <RibbonButton icon={<ArrowDownload20Regular />} label={current ? t('Exportieren') : t('Alle exportieren')} disabled={profiles.length === 0} onClick={() => exportProfile(current?.id ?? null)} />
     <RibbonDivider />
-    <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!admin || !current} onClick={rename} />
+    <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!admin || !current} onClick={() => rename()} />
     <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!admin || !current} onClick={remove} />
     <RibbonDivider />
     <RibbonButton icon={<ImageSparkle20Regular />} label={t('Auf Fotos anwenden')} disabled={shownRules.length + libCount === 0} onClick={() => setApplying({ rule: null })} />
     <RibbonDivider />
     <RibbonButton icon={<ArrowClockwise20Regular />} label={t('Aktualisieren')} onClick={load} />
   </> : tab === 'rules' ? <>
-    <RibbonButton icon={<Add20Regular />} label={t('Neue Regel')} disabled={!mayOwn || profiles.length + libCount === 0} onClick={() => editRule(null)} />
+    <RibbonButton primary icon={<Add20Regular />} label={t('Neue Regel')} disabled={!mayOwn || profiles.length + libCount === 0} onClick={() => editRule(null)} />
     <RibbonButton icon={<Edit20Regular />} label={t('Bearbeiten')} disabled={!mayRule} onClick={() => editRule(pickedRule)} />
     <RibbonButton icon={<ArrowUp20Regular />} label={t('Nach oben')} disabled={!mayRule || groupRules[0]?.id === activeRule} onClick={() => moveRule(-1)} />
     <RibbonButton icon={<ArrowDown20Regular />} label={t('Nach unten')} disabled={!mayRule || groupRules[groupRules.length - 1]?.id === activeRule} onClick={() => moveRule(1)} />
@@ -382,16 +383,18 @@ export function LensSettings() {
       {!own && tab === 'profiles' && <Section title={t('Profile')} hint={t('Ein Profil beschreibt Verzeichnung, Vignettierung und Farbsäume eines Objektivs je Brennweite. Einlesen lassen sich eigene Exporte, .lcp-Profile und lensfun-Dateien (.xml).')} last>
         <div className={s.bar}><SearchBox size="small" placeholder={t('Profile durchsuchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ width: 280 }} /></div>
         <ExplorerTable id="lens-profiles" cols={profileCols} rows={shownProfiles} rowKey={p => p.id} initialSort={{ col: 'name', desc: false }}
-          onRowClick={p => setActive(p.id)} active={active} />
-        {profiles.length === 0 && <Text className={s.muted}>{t('Noch keine Objektivprofile. Lies ein Profil ein oder miss dein Objektiv unter „Einmessen“ ein.')}</Text>}
+          onRowClick={p => setActive(p.id)} active={active}
+          empty={profiles.length ? t('Keine Treffer.') : t('Noch keine Objektivprofile. Lies ein Profil ein oder miss dein Objektiv unter „Einmessen“ ein.')}
+          onRowOpen={p => { setActive(p.id); if (admin) rename(p) }} // [feature:rowdblopen]
+        />
       </Section>}
 
       {tab === 'rules' && <Section title={t('Regeln')} hint={t('Passt eine Regel zu Kamera, Objektiv und Brennweite eines Fotos, bekommt das Foto die Objektivkorrektur mit diesem Profil. Die erste passende Regel gilt. „Auf Fotos anwenden“ trägt sie bei vorhandenen Fotos ein; neue Fotos bekommen sie beim Einlesen, solange „Neue Fotos gleich korrigieren“ an ist. Diese Einstellung gilt für deine eigenen Fotos.')} last>
         {own && <Text>{t('Deine eigenen Regeln gelten vor den Regeln vom Admin. Passt keine Regel, wählt dmOffice das Profil automatisch nach dem Objektiv – deine eigenen Profile zuerst.')}</Text>} {/* [feature:lenslib] */}
         <ExplorerTable id="lens-rules" cols={ruleCols} rows={shownRules} rowKey={r => r.id} initialSort={{ col: 'order', desc: false }}
           onRowOpen={r => { setActiveRule(r.id); if (own ? !r.fromAdmin || admin : admin) editRule(r) }} // [feature:rowdblopen]
-          onRowClick={r => setActiveRule(r.id)} active={activeRule} />
-        {shownRules.length === 0 &&<Text className={s.muted}>{profiles.length + libCount ? t('Noch keine Regeln.') : t('Für Regeln braucht es zuerst ein Objektivprofil.')}</Text>}
+          onRowClick={r => setActiveRule(r.id)} active={activeRule}
+          empty={profiles.length + libCount ? t('Noch keine Regeln.') : t('Für Regeln braucht es zuerst ein Objektivprofil.')} />
         {ask && <MessageBar intent="info">
           <MessageBarBody>{ask.todo === 1 ? t('Regel gespeichert. Sie passt zu 1 Foto ohne Objektivkorrektur.') : t('Regel gespeichert. Sie passt zu {n} Fotos ohne Objektivkorrektur.', { n: ask.todo.toLocaleString() })}</MessageBarBody>
           <MessageBarActions>
@@ -410,8 +413,7 @@ export function LensSettings() {
           </ol>
         </Section>
         <Section title={t('Fotos')}>
-          <ExplorerTable id="lens-shots" cols={shotCols} rows={shots} rowKey={x => x.key} onRowClick={x => setShotActive(x.key)} active={shotActive} />
-          {shots.length === 0 && <Text className={s.muted}>{t('Noch keine Fotos.')}</Text>}
+          <ExplorerTable id="lens-shots" cols={shotCols} rows={shots} rowKey={x => x.key} onRowClick={x => setShotActive(x.key)} active={shotActive} empty={t('Noch keine Fotos.')} />
         </Section>
         <Section title={t('Ergebnis je Brennweite')} hint={t('Abweichung: wie weit die Ecken des Schachbretts im Mittel von geraden Linien abweichen - vorher und nach der Korrektur.')}>
           {groups.length === 0 ? <Text className={s.muted}>{t('Noch kein Ergebnis.')}</Text> : groups.map(([f, l]) => {
@@ -603,9 +605,9 @@ function ApplyDialog({ rule, rules, nameOf, focalText, onClose }: {
         {!info ? <Spinner size="small" label={t('Fotos werden gezählt …')} /> : phase === 'ask' ? <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {info.rules.every(x => x.todo + x.done + x.off === 0) ? <Text>{t('Die Regeln passen derzeit zu keinem deiner Fotos.')}</Text> : <>
             <Text>{info.todo > 0 ? (info.todo === 1 ? t('1 Foto bekommt die Objektivkorrektur.') : t('{n} Fotos bekommen die Objektivkorrektur.', { n: n(info.todo) })) : t('Alle passenden Fotos haben die Objektivkorrektur schon.')}</Text>
-            <table style={{ borderCollapse: 'collapse', fontSize: 13 }}>
+            <TableFrame><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead><tr style={{ color: tokens.colorNeutralForeground3 }}>
-                <th style={{ padding: '2px 8px 2px 0', fontWeight: 400, textAlign: 'left' }}>{t('Regel')}</th>
+                <th style={{ padding: '4px 8px', fontWeight: 400, textAlign: 'left' }}>{t('Regel')}</th>
                 <th style={{ ...cell, fontWeight: 400 }}>{t('Bekommen sie')}</th>
                 <th style={{ ...cell, fontWeight: 400 }}>{t('Haben sie schon')}</th>
                 <th style={{ ...cell, fontWeight: 400 }}>{t('Bewusst aus')}</th>
@@ -613,7 +615,7 @@ function ApplyDialog({ rule, rules, nameOf, focalText, onClose }: {
               <tbody>{info.rules.map(x => {
                 const r = rules.find(y => y.id === x.id)
                 return <tr key={x.id} style={{ borderTop: `1px solid ${tokens.colorNeutralStroke2}` }}>
-                  <td style={{ padding: '4px 8px 4px 0' }}>{r ? label(r)
+                  <td style={{ padding: '4px 8px' }}>{r ? label(r)
                     : x.id === 'library' ? t('Ohne passende Regel: automatisch nach dem Objektiv') // [feature:lenslib]
                     : x.id}</td>
                   <td style={{ ...cell, fontWeight: 600 }}>{n(x.todo)}</td>
@@ -621,7 +623,7 @@ function ApplyDialog({ rule, rules, nameOf, focalText, onClose }: {
                   <td style={cell}>{n(x.off)}</td>
                 </tr>
               })}</tbody>
-            </table>
+            </table></TableFrame>
             <Text size={200}>{t('Zuschnitt, Belichtung und andere Bearbeitungen bleiben erhalten. Fotos mit eigenen Werten für die Objektivkorrektur oder bewusst ausgeschalteter Korrektur bleiben, wie sie sind. Die Vorschaubilder entstehen danach neu, das Original bleibt unverändert.')}</Text>
             {!info.engine && <Text size={200}>{t('Sichtbar wird die Korrektur, sobald die Photo-Engine eingeschaltet ist.')}</Text>}
           </>}

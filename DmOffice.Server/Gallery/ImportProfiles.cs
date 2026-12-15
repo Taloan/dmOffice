@@ -547,6 +547,8 @@ public static class ImportProfiles
             var groups = new List<(Loc Loc, Group Group)>();
             var present = new HashSet<string>(StringComparer.Ordinal);
             var missing = new HashSet<string>(StringComparer.Ordinal);
+            // Noch nicht fertige Dateien: nach der Wartezeit noch einmal prüfen statt erst nach dem Intervall
+            TimeSpan? recheck = null;
             foreach (var src in p.Sources)
             {
                 if (missing.Contains(src.Mount)) continue;
@@ -570,9 +572,18 @@ public static class ImportProfiles
                 }
                 var ready = new List<Item>();
                 foreach (var f in files)
-                    if (present.Add(SeenKey(src.Mount, f)) && Settled(p.Id, src.Mount, f, now)) ready.Add(f);
+                {
+                    if (!present.Add(SeenKey(src.Mount, f))) continue;
+                    if (Settled(p.Id, src.Mount, f, now)) ready.Add(f);
+                    else
+                    {
+                        var wait = src.Mount.Length == 0 ? (Settle < SettleOwn ? Settle : SettleOwn) : Settle;
+                        if (recheck == null || wait > recheck) recheck = wait;
+                    }
+                }
                 groups.AddRange(Groups(ready, src.Mount).Select(g => (loc, g)));
             }
+            if (recheck is { } after) ImportProfileJob.RequestLater(space.User.Id, p.Id, after + TimeSpan.FromSeconds(5));
             var seen = Seen(db, p.Id);
             // Merkliste aufräumen: was nicht mehr in der Quelle liegt (nicht bei Quellen, die gerade fehlen)
             foreach (var gone in seen.Keys.Where(k => !present.Contains(k) && !missing.Any(m => k.StartsWith(m + ":", StringComparison.Ordinal))).ToList())
@@ -718,11 +729,16 @@ public static class ImportProfiles
         }
     }
 
-    /// <summary>Lange genug unverändert? Eigene Ablage: seit dem Hochladen; externer Ordner: seit Größe und Zeit gleich geblieben sind.</summary>
+    /// <summary>
+    /// Lange genug unverändert? Eigene Ablage: seit dem Hochladen. Externer Ordner: Änderungszeit lange genug her (dann gleich beim
+    /// ersten Sehen), sonst seit Größe und Zeit gleich geblieben sind.
+    /// </summary>
     private static bool Settled(string profile, string mount, Item f, DateTime now)
     {
         if (mount.Length == 0) return now - f.Created >= (Settle < SettleOwn ? Settle : SettleOwn);
         if (Settle <= TimeSpan.Zero) return true;
+        // Ohne Zeit (manche Speicher verraten keine) bleibt nur das Beobachten
+        if (f.Modified.Year > 1980 && now - f.Modified >= Settle) return true;
         var st = Stable.AddOrUpdate(profile + "|" + mount + ":" + f.Path, (f.Etag, now), (_, old) => old.Etag == f.Etag ? old : (f.Etag, now));
         return now - st.Since >= Settle;
     }
@@ -885,6 +901,13 @@ public sealed class ImportProfileJob(Spaces spaces, ServerConfig config, ILogger
     private static readonly SemaphoreSlim Kick = new(0);
 
     public static void Request(string userId, string profileId) { Wanted[userId + "/" + profileId] = true; Kick.Release(); }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> Recheck = new();
+    /// <summary>Ein aktives Profil nach dieser Zeit noch einmal prüfen statt erst nach dem Intervall (Dateien, die beim Lauf noch nicht fertig waren).</summary>
+    public static void RequestLater(string userId, string profileId, TimeSpan after)
+    {
+        var at = DateTime.UtcNow + after;
+        Recheck.AddOrUpdate(userId + "/" + profileId, at, (_, old) => old < at ? old : at);
+    }
     public static bool IsRunning(string userId, string profileId) => Running.ContainsKey(userId + "/" + profileId) || Wanted.ContainsKey(userId + "/" + profileId);
 
     /// <summary>Name beim <see cref="FolderWatch"/>.</summary>
@@ -919,7 +942,6 @@ public sealed class ImportProfileJob(Spaces spaces, ServerConfig config, ILogger
         foreach (var space in spaces.Working())
         {
             ct.ThrowIfCancellationRequested();
-            if (FileStore.FilesOff(space.Db)) continue;
             // Angehalten oder übersprungen (jobcontrol): ein ausdrücklicher Auftrag hebt nur das Überspringen auf
             var user = space.User.Id;
             if (Wanted.Keys.Any(k => k.StartsWith(user + "/", StringComparison.Ordinal))) JobControl.ClearSkip(user, Activity.GalleryImport);
@@ -934,9 +956,11 @@ public sealed class ImportProfileJob(Spaces spaces, ServerConfig config, ILogger
                 // Die eigene Ablage stößt FolderWatch bei jeder fertig gespeicherten Datei an, externe Ordner melden nichts.
                 // Das Intervall gilt für beide: So fällt auch auf, was ohne Anstoß in den Ordner kam.
                 var every = Math.Max(5, p.Every);
-                var due = p.Active && (p.LastRun == null || p.Pending > 0 || now - p.LastRun.Value >= TimeSpan.FromMinutes(every));
+                var again = Recheck.TryGetValue(key, out var at) && at <= now;
+                var due = p.Active && (p.LastRun == null || p.Pending > 0 || again || now - p.LastRun.Value >= TimeSpan.FromMinutes(every));
                 // Läuft gerade ein Stapel ein, kommt der Anstoß danach (sonst trennte der Lauf vielleicht RAW und JPG)
                 if (!wanted && (!due || FolderWatch.IsPending(Watch, space.User.Id, p.Id))) continue;
+                Recheck.TryRemove(key, out _);
                 Running[key] = true;
                 using var job = Activity.Start(space.User.Id, Activity.GalleryImport, p.Name);
                 try

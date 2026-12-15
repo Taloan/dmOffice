@@ -209,18 +209,44 @@ public class TresorTests : IClassFixture<ChatFixture>, IDisposable
         Tresor.Absorbers.TryRemove("test", out _);
     }
 
+    // [feature:tresorreset]
     [Fact]
-    public async Task Loeschen_nur_mit_Tresor_Passwort()
+    public async Task Neu_einrichten_nur_mit_Konto_Passwort()
     {
         var (c, _, _) = await Fresh();
         var id = _fx.Id("dora");
-        Assert.Equal("Tresor-Passwort falsch.", await Error(await c.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/tresor") { Content = JsonContent.Create(new { password = "falsch-falsch" }) })));
+        Assert.Equal("password", (await Json(await c.GetAsync("/api/tresor"))).GetProperty("confirm").GetString());
+        // Weder ohne Passwort noch mit dem Tresor-Passwort
+        Assert.Equal("Passwort falsch.", await Error(await c.PostAsJsonAsync("/api/tresor/reset", new { })));
+        Assert.Equal("Passwort falsch.", await Error(await c.PostAsJsonAsync("/api/tresor/reset", new { password = "tresor-pass-1" })));
+        // Der frühere Weg (Löschen mit dem Tresor-Passwort) ist weg
+        Assert.False((await c.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/tresor") { Content = JsonContent.Create(new { password = "tresor-pass-1" }) })).IsSuccessStatusCode);
         Assert.True(Tresor.Exists(id));
-        await Json(await c.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/tresor") { Content = JsonContent.Create(new { password = "tresor-pass-1" }) }));
+        // Bei geschlossenem Tresor - der Fall „Tresor-Passwort vergessen“
+        await c.PostAsync("/api/tresor/close", null);
+        await Json(await c.PostAsJsonAsync("/api/tresor/reset", new { password = "geheim-123456" }));
         Assert.False(Tresor.Exists(id));
         Assert.False(File.Exists(Tresor.DbPath(id)));
         Assert.False(Tresor.OpenAnywhere(id));
+        // Neu einrichten mit neuem Passwort, der alte Inhalt ist weg
+        await Json(await c.PostAsJsonAsync("/api/tresor/setup", new { password = "tresor-neu-22", name = "Test" }));
+        Assert.True(Tresor.Exists(id));
+        Assert.True((await Json(await c.GetAsync("/api/tresor"))).GetProperty("open").GetBoolean());
     }
+    // [feature:tresorreset:else]
+    // [Fact]
+    // public async Task Loeschen_nur_mit_Tresor_Passwort()
+    // {
+    //     var (c, _, _) = await Fresh();
+    //     var id = _fx.Id("dora");
+    //     Assert.Equal("Tresor-Passwort falsch.", await Error(await c.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/tresor") { Content = JsonContent.Create(new { password = "falsch-falsch" }) })));
+    //     Assert.True(Tresor.Exists(id));
+    //     await Json(await c.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/tresor") { Content = JsonContent.Create(new { password = "tresor-pass-1" }) }));
+    //     Assert.False(Tresor.Exists(id));
+    //     Assert.False(File.Exists(Tresor.DbPath(id)));
+    //     Assert.False(Tresor.OpenAnywhere(id));
+    // }
+    // [/feature:tresorreset]
 
     [Fact]
     public async Task Dateien_im_Tresor()
@@ -440,5 +466,56 @@ public class TresorTests : IClassFixture<ChatFixture>, IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/notes/vault/privat/")).StatusCode);
         Write("Wieder draußen");
         Assert.Empty((await new Notizi.Sync.SyncEngine(store, phone, "handy").RunAsync()).Problems);
+    }
+    private static T Private<T>(string name) =>
+        (T)typeof(Tresor).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+
+    /// <summary>Gleichzeitige Anfragen öffnen die Tresor-Datenbank nur einmal (sonst zweimal über dieselbe Arbeitskopie).</summary>
+    [Fact]
+    public async Task Gleichzeitige_Anfragen_oeffnen_die_Datenbank_einmal()
+    {
+        await Fresh();
+        var id = _fx.Id("dora");
+        Tresor.DbOf(id)!.Exec("INSERT INTO kv(key, value) VALUES('gleichzeitig', 'ja')");
+        var dbs = Private<System.Collections.Concurrent.ConcurrentDictionary<string, TresorDb>>("Dbs");
+        for (var round = 0; round < 5; round++)
+        {
+            // Zurückschreiben und die Datenbank schließen, der Schlüssel bleibt: das nächste DbOf entschlüsselt neu aus dem Tresor
+            Assert.True(Tresor.Flush(id, force: true));
+            Assert.True(dbs.TryRemove(id, out var old));
+            old.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(Tresor.WorkDir(id), recursive: true);
+
+            using var start = new Barrier(16);
+            var got = new TresorDb[16];
+            var errors = new System.Collections.Concurrent.ConcurrentBag<Exception>();
+            var threads = Enumerable.Range(0, 16).Select(n => new Thread(() =>
+            {
+                start.SignalAndWait();
+                try { got[n] = Tresor.DbOf(id)!; } catch (Exception e) { errors.Add(e); }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
+            Assert.Empty(errors);
+            Assert.All(got, db => Assert.Same(got[0], db));
+            Assert.Equal("ja", got[0].Scalar("SELECT value FROM kv WHERE key = 'gleichzeitig'"));
+            Assert.False(File.Exists(Path.Combine(Tresor.WorkDir(id), "tresor.db.tmp")));
+        }
+    }
+
+    /// <summary>Erneutes Öffnen nullt den Schlüssel nicht, den andere Anfragen gerade nutzen.</summary>
+    [Fact]
+    public async Task Erneutes_Oeffnen_nullt_den_Schluessel_nicht()
+    {
+        var (c, _, _) = await Fresh();
+        var id = _fx.Id("dora");
+        var keys = Private<System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>>("Keys");
+        var inUse = keys[id];
+        var copy = inUse.ToArray();
+        await Json(await (await Browser("dora")).PostAsJsonAsync("/api/tresor/open", new { password = "tresor-pass-1" }));
+        await Json(await c.PostAsJsonAsync("/api/tresor/open", new { password = "tresor-pass-1" }));
+        Assert.Equal(copy, inUse);
+        Assert.Contains(inUse, b => b != 0);
     }
 }

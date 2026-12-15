@@ -277,6 +277,7 @@ public static class JournalApi
         api.MapGet("/entries", (long? journal, DateTime? from, DateTime? to, string? q, string? tag, int? mood, DateTime? before, int? limit, bool? full, HttpContext http) =>
         {
             var list = Filter(All(http, journal), from, to, q, tag, mood);
+            list = ByPlace(list, http); // [feature:journalnav]
             if (before is DateTime b) list = list.Where(e => e.Date < b.ToUniversalTime());
             if (full == true) return Results.Ok(list.OrderBy(e => e.Date).Take(Math.Clamp(limit ?? 1000, 1, 5000)).ToList());
             return Results.Ok(list.OrderByDescending(e => e.Date).Take(Math.Clamp(limit ?? 50, 1, 1000)).Select(Preview).ToList());
@@ -374,6 +375,24 @@ public static class JournalApi
             All(http, journal).SelectMany(e => e.Tags).GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new { tag = g.First(), count = g.Count() }).OrderByDescending(x => x.count).ThenBy(x => x.tag).ToList());
 
+        // [feature:journalnav]
+        // Linke Spalte: Schlagwörter, Stimmungen und Orte des gewählten Tagebuchs (ohne: alle im offenen Bereich) mit Anzahl
+        api.MapGet("/facets", (long? journal, HttpContext http) =>
+        {
+            if (!Features.On(Features.JournalNav)) return Results.NotFound();
+            var list = All(http, journal).ToList();
+            return Results.Ok(new
+            {
+                tags = list.SelectMany(e => e.Tags).GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new { tag = g.First(), count = g.Count() }).OrderByDescending(x => x.count).ThenBy(x => x.tag, StringComparer.CurrentCultureIgnoreCase).ToList(),
+                moods = list.Where(e => e.Mood is >= 1 and <= 5).GroupBy(e => e.Mood!.Value)
+                    .Select(g => new { mood = g.Key, count = g.Count() }).OrderByDescending(x => x.mood).ToList(),
+                places = list.Select(e => e.Place?.Name?.Trim()).Where(n => !string.IsNullOrEmpty(n)).GroupBy(n => n!, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new { place = g.First(), count = g.Count() }).OrderByDescending(x => x.count).ThenBy(x => x.place, StringComparer.CurrentCultureIgnoreCase).ToList(),
+            });
+        });
+        // [/feature:journalnav]
+
         // Heute vor einer Woche, einem Monat, einem Jahr, zwei Jahren … (Ortszeit des Benutzers)
         api.MapGet("/onthisday", (DateOnly? date, HttpContext http) =>
         {
@@ -422,6 +441,7 @@ public static class JournalApi
             var place = JournalLookup.PlaceName(client, lat, lon, ct, en ? "en" : "de");
             return Results.Ok(new { weather = await weather, place = await place });
         });
+
 
         // Termine eines Tages (eigene und geteilte Kalender) - für „Termine dieses Tages zeigen“
         api.MapGet("/events", (DateOnly date, HttpContext http) => EventsOf(http, date));
@@ -555,7 +575,11 @@ public static class JournalApi
         // Alle Medien (Ansicht „Medien“): neueste zuerst, mit dem Eintrag dazu
         // Ansicht „Medien“: wie die Zeitleiste nach Schlagwort und Stimmung eingeschränkt
         api.MapGet("/media", (long? journal, int? limit, string? tag, int? mood, HttpContext http) =>
-            All(http, journal).Where(e => string.IsNullOrEmpty(tag) || e.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+            // [feature:journalnav]
+            ByPlace(All(http, journal), http).Where(e => string.IsNullOrEmpty(tag) || e.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+            // [feature:journalnav:else]
+            // All(http, journal).Where(e => string.IsNullOrEmpty(tag) || e.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+            // [/feature:journalnav]
                 .Where(e => mood == null || e.Mood == mood).OrderByDescending(e => e.Date)
                 .SelectMany(e => e.Media.Where(m => m.Mime.StartsWith("image/") || m.Mime.StartsWith("video/")).Select(m => new { entry = e.Id, journal = e.Journal, date = e.Date, media = m }))
                 .Take(Math.Clamp(limit ?? 3000, 1, 5000)).ToList());
@@ -642,7 +666,11 @@ public static class JournalApi
     internal static List<DayPhoto> PhotosOf(UserSpace space, ServerConfig config, DateOnly date)
     {
         bool OnDay(long? ms) => ms is long m && DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTimeOffset.FromUnixTimeMilliseconds(m).UtcDateTime, space.Zone)) == date;
-        var excluded = space.Settings.PhotoExcludes;
+        // [feature:hhfolder]
+        var excluded = DmOffice.Dav.FilesApi.GalleryExcludes(space);
+        // [feature:hhfolder:else]
+        // var excluded = space.Settings.PhotoExcludes;
+        // [/feature:hhfolder]
         var list = new List<(DayPhoto Photo, long Size, string? Sha)>();
         // Nur den Tag lesen (Index auf der Aufnahmezeit), nicht alle Fotos; Rand großzügig, OnDay entscheidet genau
         var from = new DateTimeOffset(DateTime.SpecifyKind(Ics.ToUtc(date.ToDateTime(TimeOnly.MinValue), space.Zone), DateTimeKind.Utc)).ToUnixTimeMilliseconds() - 3_600_000;
@@ -719,6 +747,16 @@ public static class JournalApi
         }
         return list;
     }
+
+    // [feature:journalnav]
+    /// <summary>Filter „place“ (linke Spalte): Einträge mit genau diesem Ortsnamen, ohne Rücksicht auf Groß- und Kleinschreibung.</summary>
+    private static IEnumerable<JournalEntry> ByPlace(IEnumerable<JournalEntry> list, HttpContext http)
+    {
+        var place = http.Request.Query["place"].ToString().Trim();
+        if (place.Length == 0 || !Features.On(Features.JournalNav)) return list;
+        return list.Where(e => string.Equals(e.Place?.Name?.Trim(), place, StringComparison.OrdinalIgnoreCase));
+    }
+    // [/feature:journalnav]
 
     internal static EntryPreview Preview(JournalEntry e) => new(e.Id, e.Journal, e.Uri, e.Date, e.Title,
         e.Text.Length > 280 ? e.Text[..280].TrimEnd() + " …" : e.Text, e.Mood, e.Tags, e.Place, e.Private, e.Media, e.Refs.Count, e.Weather, e.Owner, e.CanWrite);

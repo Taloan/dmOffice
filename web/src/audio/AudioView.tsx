@@ -12,6 +12,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useApp } from '../App'
 import { featureOn } from '../api'
 import { tableHeadLook } from '../shell/GridColumns'
+import { TableFrame } from '../shell/Table'
 import { t } from '../i18n'
 import { usePrefs } from '../prefs'
 import { AlphaBar, BAR_WIDTH, useLetters } from './AlphaBar'
@@ -20,11 +21,13 @@ import { RibbonButton, RibbonDivider, RibbonHeader, useSidePane } from '../shell
 import { SidePane, useIsMobile } from '../shell/mobile'
 import { askConfirm, askText } from '../shell/context'
 import { AudioFoldersDialog } from './AudioFolders'
+import { fmtStamp } from '../shell/hooks'
 import {
   Album, albumKey, albumsOf, artistOf, artistsOf, byLibrary, coverUrl, coversOf, fmtDuration, genresList, genresOf, Group, norm, offline, refreshTracks, search, Stat, Track,
   useReach, useStats, useTracks, autoName, PlaylistInfo, playlistApi, usePlaylists,
 } from './library'
 import { player, useCurrent, usePlayer } from './player'
+import { EmptyState } from '../shell/EmptyState'
 
 type View = 'tracks' | 'albums' | 'artists' | 'genres' | 'queue' | 'playlist'
 const VIEWS: View[] = ['tracks', 'albums', 'artists', 'genres', 'queue', 'playlist']
@@ -168,8 +171,10 @@ const DRAG_TYPE = 'application/x-dmoffice-tracks'
  * Strg und Umschalt; gewählte Titel lassen sich auf eine Playlist ziehen. mode album: Titelnummer statt Cover;
  * playlist: Stelle in der Playlist, mit onReorder per Ziehen umsortierbar (dann ohne Sortieren über die Spalten).
  */
-function TrackTable({ tracks, mode, stats, onMenu, onReorder, onRemove, alpha }: {
+function TrackTable({ tracks, mode, stats, onMenu, onReorder, onRemove, alpha, empty }: {
   tracks: Track[]; mode?: 'album' | 'playlist'; stats: Map<string, Stat>; onMenu: (c: Ctx) => void
+  /** Hinweis unter dem Tabellenkopf, solange die Liste leer ist */
+  empty?: string
   /** A-Z-Leiste rechts (Bereich Titel), nach der Spalte, nach der sortiert ist */
   alpha?: boolean
   /** Neue Reihenfolge als Stellen der bisherigen Liste */
@@ -246,8 +251,8 @@ function TrackTable({ tracks, mode, stats, onMenu, onReorder, onRemove, alpha }:
     if (el && (n * rowHeight < el.scrollTop || (n + 1) * rowHeight > el.scrollTop + el.clientHeight)) el.scrollTop = n * rowHeight - el.clientHeight / 2
   }
   return (
-    <div className={s.table}>
-      {!mobile && <div className={s.thead} style={{ gridTemplateColumns: cols, paddingRight: letters ? 20 + BAR_WIDTH : undefined }}>
+    <TableFrame inset className={s.table} empty={list.length === 0 && empty}>
+      {!mobile && <div className={mergeClasses(s.thead, 'dm-thead')} style={{ gridTemplateColumns: cols, paddingRight: letters ? 20 + BAR_WIDTH : undefined }}>
         <div className={s.num}>{mode ? '#' : ''}</div>
         {head('title', t('Titel'))}
         {head('artist', t('Interpret'))}
@@ -257,7 +262,7 @@ function TrackTable({ tracks, mode, stats, onMenu, onReorder, onRemove, alpha }:
         {head('plays', t('Gehört'), true)}
         {head('duration', t('Dauer'), true)}
       </div>}
-      <div className={s.pane}>
+      {list.length > 0 && <div className={s.pane}>
       <div ref={vl.ref} className={s.scroll} style={barSpace(!!letters)} onScroll={vl.onScroll} tabIndex={0}
         onKeyDown={e => {
           const i = anchor == null ? -1 : list.findIndex(r => r.pos === anchor)
@@ -324,7 +329,7 @@ function TrackTable({ tracks, mode, stats, onMenu, onReorder, onRemove, alpha }:
                   {!numbered && <span className={s.cell} title={genresOf(x).join(', ') || undefined}>
                     {genresOf(x).map((g, n) => <Fragment key={n}>{n > 0 && ', '}<Link label={g} onGo={() => goto('genres', g)} /></Fragment>)}
                   </span>}
-                  <span className={s.num} title={st?.last ? t('Zuletzt gehört: {when}', { when: new Date(st.last).toLocaleString() }) : undefined}>{st?.plays || ''}</span>
+                  <span className={s.num} title={st?.last ? t('Zuletzt gehört: {when}', { when: fmtStamp(st.last) }) : undefined}>{st?.plays || ''}</span>
                   <span className={s.num}>{fmtDuration(x.duration)}</span>
                 </>}
               </div>
@@ -333,8 +338,8 @@ function TrackTable({ tracks, mode, stats, onMenu, onReorder, onRemove, alpha }:
         </div>
       </div>
       {letters && <AlphaBar letters={letters} total={list.length} scroller={vl.ref} onJump={i => { if (vl.ref.current) vl.ref.current.scrollTop = i * rowHeight }} />}
-      </div>
-    </div>
+      </div>}
+    </TableFrame>
   )
 }
 
@@ -665,22 +670,18 @@ export default function AudioView() {
   const content = () => {
     if (!tracks) return <Spinner style={{ margin: 'auto' }} />
     if (!tracks.length) return (
-      <div className={s.empty}>
-        <MusicNote224Regular style={{ fontSize: 40 }} />
-        <Text weight="semibold">{t('Noch keine Musik')}</Text>
-        <Text className={s.muted}>{t('Lege fest, in welchen Ordnern deine Musik liegt. dmOffice liest Titel, Interpret, Album, Genre und Cover aus den Dateien.')}</Text>
-        <Button appearance="primary" icon={<FolderOpen20Regular />} onClick={() => setFolders(true)}>{t('Audiothek-Ordner einrichten')}</Button>
-      </div>
+      <EmptyState icon={<MusicNote224Regular />} title={t('Noch keine Musik')}
+        text={t('Lege fest, in welchen Ordnern deine Musik liegt. dmOffice liest Titel, Interpret, Album, Genre und Cover aus den Dateien.')}
+        action={{ label: t('Audiothek-Ordner einrichten'), icon: <FolderOpen20Regular />, onClick: () => setFolders(true) }} />
     )
     if (view === 'queue') return <QueueView />
-    if (!key && query && !found.length) return <div className={s.empty}><Text className={s.muted}>{t('Keine Treffer.')}</Text></div>
+    if (!key && query && !found.length && !(view === 'tracks' && shapeOf(view) !== 'tiles')) return <div className={s.empty}><Text className={s.muted}>{t('Keine Treffer.')}</Text></div>
     if (plKey) return !plData ? <Spinner style={{ margin: 'auto' }} /> : <>
       <Hero cover={plTracks.find(x => x.cover)?.cover ?? null} icon={<AppsListDetail20Regular style={{ fontSize: 48 }} />}
         kind={ownPlaylist ? t('Playlist') : t('Auto-Playlist')} title={plData.name} tracks={plTracks} />
-      {plTracks.length === 0
-        ? <div className={s.empty}><Text className={s.muted}>{ownPlaylist ? t('Noch leer. Titel kommen über das Kontextmenü „Zur Playlist hinzufügen“ oder per Ziehen auf die Playlist links dazu.') : t('Noch keine passenden Titel.')}</Text></div>
-        : <TrackTable tracks={plTracks} mode="playlist" stats={stats} onMenu={setCtx}
-          onReorder={ownPlaylist ? reorder : undefined} onRemove={ownPlaylist ? removeRows : undefined} />}
+      <TrackTable tracks={plTracks} mode="playlist" stats={stats} onMenu={setCtx}
+        empty={ownPlaylist ? t('Noch leer. Titel kommen über das Kontextmenü „Zur Playlist hinzufügen“ oder per Ziehen auf die Playlist links dazu.') : t('Noch keine passenden Titel.')}
+        onReorder={ownPlaylist ? reorder : undefined} onRemove={ownPlaylist ? removeRows : undefined} />
     </>
     if (album) return <>
       <Hero cover={album.cover} kind={t('Album')} title={album.name} sub={[album.artist, album.year].filter(Boolean).join(' · ')} tracks={album.tracks}
@@ -725,7 +726,7 @@ export default function AudioView() {
     }
     return tiles
       ? <TileGrid items={found} keyOf={x => x.id} letterOf={artistOf} render={x => <TrackCard x={x} list={found} onMenu={setCtx} />} />
-      : <TrackTable tracks={found} stats={stats} onMenu={setCtx} alpha />
+      : <TrackTable empty={t('Keine Treffer.')} tracks={found} stats={stats} onMenu={setCtx} alpha />
   }
 
   const heading = view === 'queue' ? t('Warteschlange') : view === 'albums' ? t('Alben') : view === 'artists' ? t('Interpreten') : view === 'genres' ? t('Genres') : t('Titel')
@@ -755,14 +756,15 @@ export default function AudioView() {
             onClick={() => addTo(null, player.queue().map(q => byId.get(q.id)).filter((x): x is Track => !!x))} />}
           {view === 'queue' && <RibbonButton icon={<Delete20Regular />} label={t('Warteschlange leeren')} disabled={!queueLength} onClick={() => player.clear()} />}
           <RibbonButton icon={<Add20Regular />} label={t('Neue Playlist')} onClick={() => addTo(null, [])} />
-          <RibbonDivider />
-          <RibbonButton icon={<FolderOpen20Regular />} label={t('Audiothek-Ordner')} onClick={() => setFolders(true)} />
         </>}
         view={<>
           <RibbonButton icon={<PanelLeft20Regular />} label={t('Ordnerbereich')} pressed={sidePane} onClick={toggleSide} />
           <RibbonDivider />
           <RibbonButton icon={<AppsList20Regular />} label={t('Liste')} disabled={!shapeable} pressed={shapeable && shapeOf(view) === 'list'} onClick={() => setShape('list')} />
           <RibbonButton icon={<Grid20Regular />} label={t('Kacheln')} disabled={!shapeable} pressed={shapeable && shapeOf(view) === 'tiles'} onClick={() => setShape('tiles')} />
+          {/* Ordner der Quelle wie in der Galerie („Externe Galerie-Ordner“) im Reiter Ansicht */}
+          <RibbonDivider />
+          <RibbonButton icon={<FolderOpen20Regular />} label={t('Audiothek-Ordner')} onClick={() => setFolders(true)} />
         </>} />
       <div className={s.root}>
         <SidePane as="aside" className={mergeClasses(s.side, nv.pane)} open={sidePane} onClose={closeSide} width={{ key: 'audio.side', def: 240 }}>

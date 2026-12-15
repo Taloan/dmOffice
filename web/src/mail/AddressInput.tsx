@@ -3,6 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, q } from '../api'
 import { useDebounced } from '../shell/hooks'
 import { t } from '../i18n'
+import { MenuItem } from '@fluentui/react-components'
+import { Dismiss20Regular } from '@fluentui/react-icons'
+import { parseEntry, pimMenus, useSenderMenu } from '../mail/SenderMenu'
 
 const useStyles = makeStyles({
   root: { position: 'relative', flex: 1, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px', minHeight: '32px', padding: '2px 0' },
@@ -77,6 +80,11 @@ export function AddressInput({ value, onChange, autoFocus, people, fieldName }: 
     else if (e.key === 'Escape') setItems([])
   }
 
+  // Rechtsklick auf ein Kärtchen: ohne „Neue E-Mail“ und Bereichswechsel, der Entwurf bleibt offen
+  const who = useSenderMenu({})
+  const menuFor = (v: string) => ({ ...parseEntry(v), extra: (close: () => void) =>
+    <MenuItem icon={<Dismiss20Regular />} onClick={() => { close(); onChange(value.filter(x => x !== v)) }}>{t('Entfernen')}</MenuItem> })
+
   const label = (v: string) => {
     const m = v.match(/^"?([^"<]*)"?\s*<(.+)>$/)
     return m && m[1].trim() ? m[1].trim() : v
@@ -88,7 +96,7 @@ export function AddressInput({ value, onChange, autoFocus, people, fieldName }: 
         // Viele oder lange Adressen: Kärtchen brechen um und werden gekürzt (ganze Adresse im Tooltip), statt das Feld zu sprengen
         <TagGroup onDismiss={(_, d) => onChange(value.filter(v => v !== d.value))} size="small" style={{ flexWrap: 'wrap', minWidth: 0, maxWidth: '100%', rowGap: 4 }}>
           {value.map(v => (
-            <Tag key={v} value={v} dismissible title={v} media={<Avatar name={label(v)} size={20} color="colorful" />}
+            <Tag key={v} value={v} dismissible title={v} onContextMenu={pimMenus() && /@/.test(v) ? e => who.open(e, menuFor(v)) : undefined} media={<Avatar name={label(v)} size={20} color="colorful" />}
               appearance={/@/.test(v) ? 'filled' : 'outline'} style={{ maxWidth: 280 }}
               primaryText={{ style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }}>{label(v)}</Tag>
           ))}
@@ -97,6 +105,7 @@ export function AddressInput({ value, onChange, autoFocus, people, fieldName }: 
       <input ref={input} className={s.input} value={text} autoFocus={autoFocus} aria-label={fieldName}
         onChange={e => setText(e.target.value)} onKeyDown={onKey}
         onBlur={() => setTimeout(() => { if (text.includes('@')) add(text); setItems([]) }, 150)} />
+      {who.node}
       {open && place && (
         <Portal>
         <div className={s.list} style={place} onMouseDown={e => e.preventDefault()}>

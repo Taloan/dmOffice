@@ -21,6 +21,7 @@ import { fmtWhen, Item, KindIcon, kindLabel, kindOf, Source, viewKind } from './
 import { Viewer } from './Viewer'
 import { entriesOf, readEntries, Upload } from './FilesView'
 import { RibbonActions, RibbonButton, RibbonDivider } from '../shell/Ribbon'
+import { TableFrame } from '../shell/Table'
 
 interface Row { path: string; name: string; isDir: boolean; size: number; packed: number; modified: string | null; added: boolean; changed: boolean; mime: string | null }
 interface Listing {
@@ -345,7 +346,7 @@ export function ArchiveView({ file, dir, onDir, onLeave, onPending }: {
             <RibbonButton icon={<Delete20Regular />} label={t('Aus dem Archiv entfernen')} disabled={busy || !picked.length} onClick={() => remove(picked)} />
             <RibbonDivider />
             <RibbonButton icon={<ArrowUpload20Regular />} label={t('Hinzufügen')} disabled={busy} onClick={() => fileInput.current?.click()} />
-            <RibbonButton icon={<FolderAdd20Regular />} label={t('Neuer Ordner')} disabled={busy} onClick={mkdir} />
+            <RibbonButton primary={!data?.pending} icon={<FolderAdd20Regular />} label={t('Neuer Ordner')} disabled={busy} onClick={mkdir} />
           </>}
           {data?.pending && <>
             <RibbonDivider />
@@ -379,7 +380,7 @@ export function ArchiveView({ file, dir, onDir, onLeave, onPending }: {
       </div>
       <div ref={listRef} className={s.list} tabIndex={0} onKeyDown={keys} onClick={e => { if (e.target === e.currentTarget) setSelected([]) }}>
         {!data ? <Spinner style={{ marginTop: 24 }} /> : (
-          <Table size="small" aria-label={nameOf(file)} className={s.table} onContextMenu={e => { if ((e.target as HTMLElement).closest('thead')) { e.preventDefault(); e.stopPropagation(); setColMenu({ x: e.clientX, y: e.clientY }) } }}>
+          <TableFrame scroll={false} empty={!rows.length && (canEdit ? t('Leer. Dateien hierher ziehen oder „Hinzufügen“.') : t('Leer.'))}><Table size="small" aria-label={nameOf(file)} className={s.table} onContextMenu={e => { if ((e.target as HTMLElement).closest('thead')) { e.preventDefault(); e.stopPropagation(); setColMenu({ x: e.clientX, y: e.clientY }) } }}>
             <TableHeader>
               <TableRow>
                 {/* Kontrollkästchen wie in „Meine Dateien“: alle bzw. keine; je Zeile dazunehmen oder herausnehmen */}
@@ -421,9 +422,8 @@ export function ArchiveView({ file, dir, onDir, onLeave, onPending }: {
                 </TableRow>
               ))}
             </TableBody>
-          </Table>
+          </Table></TableFrame>
         )}
-        {data && !rows.length && <Text className={s.muted} style={{ display: 'block', padding: 16 }}>{canEdit ? t('Leer. Dateien hierher ziehen oder „Hinzufügen“.') : t('Leer.')}</Text>}
       </div>
 
       {up.bar}

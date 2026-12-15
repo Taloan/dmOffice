@@ -203,7 +203,6 @@ public static class SharedFiles
         {
             UserSpace owner;
             try { owner = spaces.Get(s.Owner); } catch (KeyNotFoundException) { continue; }
-            if (FileStore.FilesOff(owner.Db)) continue;
             // Im Papierkorb des Besitzers oder weg: ruht (kommt der Ordner zurueck, ist er wieder da)
             if (FileStore.ById(owner.Db, s.Folder) is not { } dir || !ShareableEntry(owner.Db, dir)) continue;
             // Dateien behalten ihre Endung hinten: „Bericht (von Anna).pdf“

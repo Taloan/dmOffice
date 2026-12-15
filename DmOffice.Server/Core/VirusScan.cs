@@ -44,6 +44,7 @@ public static class VirusScan
         Handle(r, user, where);
     }
 
+
     /// <summary>Inhalt im Speicher (Notizbilder, Anhänge). Fund: VirusFoundException.</summary>
     public static void CheckBytes(byte[] data, string user, string where)
     {

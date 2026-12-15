@@ -125,7 +125,7 @@ public static class DmsImport
                 if (Core.Tresor.DbOf(space.User.Id) is { } tresor) store = DmsStore.ForTresor(space.Db, tresor);
                 else
                 {
-                    if (info.Given != null) throw new ArgumentException("Für die Übernahme in den Tresor muss der Tresor offen sein.");
+                    if (info.Given != null) throw new ArgumentException("Für die Übernahme in den Tresor muss der Tresor entsperrt sein.");
                     // Virenscanner an: vor dem verschlüsselten Ablegen prüfen (danach kann ihn niemand mehr lesen, bis der Tresor offen ist)
                     if (Core.VirusScan.Enabled)
                     {

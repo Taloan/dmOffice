@@ -7,7 +7,10 @@ import { Item } from './common'
 import { Meta } from './PhotoFilter'
 
 /** group: „source“ = nach Quelle (eigene Ablage, je Galerie-Ordner, geteilt), der Server liefert dann je Abschnitt den Namen (l). */
-export interface TLQuery { sort: string; desc: boolean; stack: boolean; ext: string; filter: string | null; group?: string }
+export interface TLQuery {
+  sort: string; desc: boolean; stack: boolean; ext: string; filter: string | null; group?: string
+  nav?: string // [feature:gallerynav]
+}
 /** Ein Abschnitt: Monat („2026-10“) oder bei Sortierung nach Name/Größe eine Seite („p0“), Anzahl, Fingerabdruck */
 export interface TLBucket { k: string; n: number; h: string; l?: string }
 /** Neuer Stand eines Fotos aus dem Abgleich beim Ansehen */
@@ -49,7 +52,9 @@ async function getJson(url: string, etag?: string | null): Promise<{ status: num
   return { status: r.status, etag: r.headers.get('ETag'), data }
 }
 
-const queryOf = (x: TLQuery) => q({ sort: x.sort, desc: x.desc, stack: x.stack, ext: x.ext || undefined, filter: x.filter || undefined, group: x.group || undefined })
+const queryOf = (x: TLQuery) => q({ sort: x.sort, desc: x.desc, stack: x.stack, ext: x.ext || undefined, filter: x.filter || undefined, group: x.group || undefined,
+  nav: x.nav || undefined, // [feature:gallerynav]
+})
 
 /** Abschnitt der noch nicht ausgelesenen Fotos (Server: GalleryTimeline.UnreadKey), auch mit Quelle davor („s…|unread“) */
 export const isUnreadKey = (k: string) => k === 'unread' || k.endsWith('|unread')
@@ -201,9 +206,11 @@ export function useGalleryTimeline(enabled: boolean, query: TLQuery, onError: (e
 
 /** Werte der Filterleiste vom Server: je Spalte alle Werte mit Anzahl (jede Spalte nach den linken gefiltert). */
 export type Facets = { total: number; values: [string, number][] }[]
-export function useFacets(enabled: boolean, cols: string[], ext: string, filter: string | null, stamp: string | null, onError: (e: unknown) => void) {
+export function useFacets(enabled: boolean, cols: string[], ext: string, filter: string | null, stamp: string | null, onError: (e: unknown) => void, nav?: string) {
   const [facets, setFacets] = useState<Facets | null>(null)
-  const url = '/api/gallery/timeline/facets?' + q({ cols: cols.join(','), ext: ext || undefined, filter: filter || undefined })
+  const url = '/api/gallery/timeline/facets?' + q({ cols: cols.join(','), ext: ext || undefined, filter: filter || undefined,
+    nav: nav || undefined, // [feature:gallerynav]
+  })
   useEffect(() => {
     if (!enabled) { setFacets(null); return }
     let gone = false
@@ -223,7 +230,9 @@ export async function searchGallery(term: string, query: TLQuery): Promise<{ ite
 
 /** Für den Atlas: nur Fotos mit Aufnahmeort, als Einträge mit Bildangaben. */
 export async function loadGeo(query: TLQuery): Promise<{ items: Item[]; meta: Map<string, Meta> }> {
-  const r = await getJson('/api/gallery/timeline/geo?' + q({ stack: query.stack, ext: query.ext || undefined, filter: query.filter || undefined }))
+  const r = await getJson('/api/gallery/timeline/geo?' + q({ stack: query.stack, ext: query.ext || undefined, filter: query.filter || undefined,
+    nav: query.nav || undefined, // [feature:gallerynav]
+  }))
   const meta = new Map<string, Meta>()
   const items = (r.data.items as [string, number, number, string, string | null][]).map(([path, lat, lon, etag, mime]) => {
     meta.set(path, { key: path, lat, lon })
@@ -256,3 +265,11 @@ export async function galleryAll(query: TLQuery): Promise<Item[]> {
   for (const b of buckets) out.push(...((await getJson('/api/gallery/timeline/bucket?' + q({ k: b.k }) + '&' + qs)).data.items as Row[]).map(x => decode(x, meta)))
   return out
 }
+
+// [feature:gallerynav]
+/** Anzahl je Funktionsordner und Quelle für die linke Spalte der Galerie; days = Zeitraum von „Zuletzt hinzugefügt“. */
+export interface GalleryNavCounts { all: number; recent: number; edited: number; fav: number; video: number; days: number; sources: Record<string, number> }
+export async function galleryNavCounts(): Promise<GalleryNavCounts> {
+  return (await getJson('/api/gallery/timeline/nav')).data as GalleryNavCounts
+}
+// [/feature:gallerynav]

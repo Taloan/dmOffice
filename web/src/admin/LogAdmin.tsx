@@ -1,4 +1,5 @@
 import { Button, Dropdown, Input, Option, Table, TableBody, TableCell, TableHeader, TableRow, Text, tokens } from '@fluentui/react-components'
+import { Box } from './AdminHeading'
 import { ArrowClockwise20Regular, ArrowDownload20Regular, Copy20Regular, Search20Regular } from '@fluentui/react-icons'
 import { useEffect, useMemo, useState } from 'react'
 import { api, featureOn, fmtSize } from '../api'
@@ -6,8 +7,10 @@ import { useApp } from '../App'
 import { ColHead } from '../files/FileColumns'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { copyText } from '../shell/browser'
+import { TableFrame } from '../shell/Table'
 import { FilterSelect } from '../shell/FilterSelect'
 import { t, locale } from '../i18n'
+import { fmtStamp } from '../shell/hooks'
 
 type Entry = { id: number; at: string; level: string; category: string; message: string; exception: string | null }
 type Col = 'at' | 'level' | 'category' | 'message'
@@ -20,12 +23,12 @@ const STORE = 'dmoffice.admin.log.cols'
  * Mit syslogfile auch frühere Tage aus den Tagesdateien des Servers (dort zusätzlich Informationen der Hintergrundaufgaben).
  * Spalten wie im Explorer: Kopf anklicken sortiert, Kante ziehen ändert die Breite, Kopf ziehen ändert die Reihenfolge.
  */
-export function LogAdmin() {
+export function LogAdmin({ brief }: { brief?: boolean } = {}) {
   const { fail, notify } = useApp()
   const [data, setData] = useState<{ since?: string; entries: Entry[]; total?: number } | null>(null)
   const [level, setLevel] = useState<'all' | 'Error' | 'Warning' | 'Information'>('all')
   // Tag aus den Tagesdateien (JJJJ-MM-TT); leer: seit dem Start (Speicher)
-  const files = featureOn('syslogfile')
+  let files = featureOn('syslogfile')
   const ribbon = featureOn('adminribbon')
   const [day, setDay] = useState('')
   const [days, setDays] = useState<{ day: string; bytes: number }[]>([])
@@ -55,7 +58,7 @@ export function LogAdmin() {
 
   const levelText = (l: string) => l === 'Error' || l === 'Critical' ? t('Fehler') : l === 'Warning' ? t('Warnung') : l === 'Information' ? t('Information') : l
   const cell = (e: Entry, c: Col) => {
-    if (c === 'at') return new Date(e.at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'medium' })
+    if (c === 'at') return fmtStamp(e.at, true)
     if (c === 'level') return <span style={{ color: e.level === 'Warning' ? tokens.colorPaletteDarkOrangeForeground1 : e.level === 'Information' ? tokens.colorNeutralForeground2 : tokens.colorPaletteRedForeground1 }}>{levelText(e.level)}</span>
     if (c === 'category') return e.category
     return <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{e.message}{e.exception ? '\n' + e.exception : ''}</span>
@@ -67,15 +70,15 @@ export function LogAdmin() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <Text>{files
+      <Box title={t('Serverprotokoll')} hint={files
         ? t('Warnungen und Fehler des Servers, dazu gebremste (429) und fehlgeschlagene (5xx) Anfragen. Frühere Tage enthalten zusätzlich Meldungen von Datenexport, Sicherungen und Mail-Abruf; sie bleiben 30 Tage.')
-        : t('Warnungen und Fehler des Servers seit dem letzten Start, dazu gebremste (429) und fehlgeschlagene (5xx) Anfragen.')}</Text>
+        : t('Warnungen und Fehler des Servers seit dem letzten Start, dazu gebremste (429) und fehlgeschlagene (5xx) Anfragen.')}>
       {data && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{data.since
-        ? t('Server gestartet {when} · {n} Einträge', { when: new Date(data.since).toLocaleString(locale), n: data.entries.length })
+        ? t('Server gestartet {when} · {n} Einträge', { when: fmtStamp(data.since), n: data.entries.length })
         : data.total !== undefined && data.total > data.entries.length
           ? t('Die letzten {n} von {total} Einträgen', { n: data.entries.length, total: data.total })
-          : t('{n} Einträge', { n: data.entries.length })}{shown.length !== data.entries.length && ' · ' + t('{n} gefiltert', { n: shown.length })}</Text>}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          : t('{n} Einträge', { n: data.entries.length })}{shown.length !== data.entries.length && ' · ' + t('{n} gefiltert', { n: shown.length })}</Text>}</Box>
+      <div className="dm-card dm-card-box dm-filterbar" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         {files && <FilterSelect aria-label={t('Tag')} style={{ minWidth: 200 }} value={day} onChange={pickDay} none={t('Seit dem Start')}
           items={days.map(d => ({ id: d.day, label: dayText(d.day), extra: ' · ' + fmtSize(d.bytes) }))} />}
         <Dropdown value={level === 'all' ? t('Alle') : levelText(level)} selectedOptions={[level]} onOptionSelect={(_, d) => setLevel(d.optionValue as typeof level)} style={{ minWidth: 140 }}>
@@ -86,7 +89,7 @@ export function LogAdmin() {
         </Dropdown>
         <Input contentBefore={<Search20Regular />} placeholder={t('Durchsuchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ minWidth: 220 }} />
         {ribbon ? <RibbonActions>
-          <RibbonButton icon={<Copy20Regular />} label={t('Kopieren')} onClick={copy} disabled={!shown.length} />
+          <RibbonButton primary icon={<Copy20Regular />} label={t('Kopieren')} onClick={copy} disabled={!shown.length} />
           {files && <RibbonButton icon={<ArrowDownload20Regular />} label={t('Herunterladen')} disabled={!day} onClick={() => {
             const a = document.createElement('a'); a.href = `/api/admin/log/day/${encodeURIComponent(day)}/download`; a.download = `dmoffice-${day}.log`
             document.body.appendChild(a); a.click(); a.remove()
@@ -97,7 +100,8 @@ export function LogAdmin() {
           {day && <Button as="a" icon={<ArrowDownload20Regular />} href={`/api/admin/log/day/${encodeURIComponent(day)}/download`} download={`dmoffice-${day}.log`}>{t('Herunterladen')}</Button>}
         </>}
       </div>
-      {data && (shown.length === 0 ? <Text style={{ color: tokens.colorNeutralForeground3 }}>{t('Keine Einträge.')}</Text> : (
+      {data && (
+        <TableFrame empty={shown.length === 0 ? t('Keine Einträge.') : undefined}>
         <Table size="small" style={{ tableLayout: 'fixed' }}>
           <TableHeader>
             <TableRow>
@@ -122,7 +126,8 @@ export function LogAdmin() {
             ))}
           </TableBody>
         </Table>
-      ))}
+        </TableFrame>
+      )}
     </div>
   )
 }

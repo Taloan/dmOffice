@@ -48,9 +48,15 @@ public static class PluginSeal
     public static string Canonical(string key, string version, IDictionary<string, string> files)
     {
         var sb = new StringBuilder().Append(Head).Append('\n').Append(key).Append('\n').Append(version).Append('\n');
+        return Files(sb, files);
+    }
+
+    private static string Files(StringBuilder sb, IDictionary<string, string> files)
+    {
         foreach (var (path, hash) in files.OrderBy(f => f.Key, StringComparer.Ordinal)) sb.Append(path).Append(' ').Append(hash.ToLowerInvariant()).Append('\n');
         return sb.ToString();
     }
+
 
     /// <summary>Alle Dateien des Ordners außer dem Siegel, relativ mit „/“, mit SHA-256 (hex, klein).</summary>
     public static Dictionary<string, string> Hashes(string dir)
@@ -106,4 +112,5 @@ public static class PluginSeal
         File.WriteAllText(Path.Combine(dir, FileName), JsonSerializer.Serialize(new Certificate(manifest.Key, manifest.Version, files, Convert.ToBase64String(sig)),
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
     }
+
 }

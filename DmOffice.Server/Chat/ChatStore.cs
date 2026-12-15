@@ -557,6 +557,7 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         // Pukki: Stimmung aus Text, Anhängen und Knöpfen, wenn der Aufrufer keine nennt
         if (me == Pukki.Id) mood ??= Pukki.MoodOf(text, refs, actions);
         else mood = null;
+        if (me == Pukki.Id && Pukki.EnglishOn) (text, actions) = Pukki.EnglishPost(text, actions); // [feature:pukkien]
         List<string> recipients = new();
         string? mentioned = null;
         var id = Write(conn =>
@@ -620,6 +621,7 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         });
     }
 
+    // [feature:emergrant]
     /// <summary>Einzelne Knöpfe aus allen Nachrichten nehmen, deren Knöpfe <paramref name="like"/> enthalten (Vorauswahl per LIKE).</summary>
     public void ClearActions(string like, Func<ChatAction, bool> drop)
     {
@@ -641,6 +643,7 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
             return wake.Distinct();
         });
     }
+    // [/feature:emergrant]
 
     /// <summary>@Erwaehnungen: nur Mitglieder ausser mir (und Pukki, der antwortet ohnehin) - als ",id,id," bzw. null.</summary>
     private static string? MentionList(IReadOnlyList<string>? mentions, List<string> members, string me)
@@ -834,15 +837,26 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         var words = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Fold).ToList();
         if (words.All(w => w.Length < 2)) return new();
         using var conn = Open();
-        // Die letzten 20 000 sichtbaren Nachrichten reichen für eine Familie; gefiltert wird hier (SQLite kennt keine Umlaute)
-        var candidates = UserDb.Query(conn, $"SELECT {MessageColumns} FROM messages m JOIN members b ON b.room=m.room AND b.user=$u " +
-            "WHERE m.id>b.since AND m.deleted=0 AND m.kind='text' AND ($room IS NULL OR m.room=$room) ORDER BY m.id DESC LIMIT 20000",
-            ReadMessage, ("$u", me), ("$room", room));
-        var hits = candidates.Where(m =>
+        // Die letzten 20 000 sichtbaren Nachrichten reichen für eine Familie; gefiltert wird hier (SQLite kennt keine Umlaute).
+        // In Blöcken gelesen und beendet, sobald genug Treffer da sind - nicht alle 20 000 auf einmal im Speicher.
+        const int scanMax = 20000, batch = 1000;
+        var max = Math.Clamp(limit, 1, 200);
+        var hits = new List<ChatMessage>();
+        long before = long.MaxValue;
+        for (var scanned = 0; scanned < scanMax && hits.Count < max;)
         {
-            var hay = Fold(((m.Text ?? "") + " " + string.Join(' ', m.Refs.Select(r => r.Name))).ToLowerInvariant());
-            return words.All(hay.Contains);
-        }).Take(Math.Clamp(limit, 1, 200)).ToList();
+            var candidates = UserDb.Query(conn, $"SELECT {MessageColumns} FROM messages m JOIN members b ON b.room=m.room AND b.user=$u " +
+                "WHERE m.id>b.since AND m.id<$before AND m.deleted=0 AND m.kind='text' AND ($room IS NULL OR m.room=$room) ORDER BY m.id DESC LIMIT $n",
+                ReadMessage, ("$u", me), ("$room", room), ("$before", before), ("$n", Math.Min(batch, scanMax - scanned)));
+            if (candidates.Count == 0) break;
+            scanned += candidates.Count;
+            before = candidates[^1].Id;
+            hits.AddRange(candidates.Where(m =>
+            {
+                var hay = Fold(((m.Text ?? "") + " " + string.Join(' ', m.Refs.Select(r => r.Name))).ToLowerInvariant());
+                return words.All(hay.Contains);
+            }).Take(max - hits.Count));
+        }
         return WithReactions(conn, hits);
     }
 

@@ -264,7 +264,7 @@ The shared content **stays with its owner**: nothing is copied and no keys are h
 
 With an office server of your own, Word, Excel and PowerPoint files (DOCX, XLSX, PPTX, also ODT, ODS, ODP, RTF) open for editing straight from *Files*: double-click, or *Edit in browser* in the context menu; *New* → *Word document / Excel workbook / PowerPoint presentation* creates an empty file and opens it. Saving goes through the file storage, so previous versions, recycle bin, search and storage limits apply as usual. Several people can work in the same document, also in shared folders (with *Edit* permission).
 
-The admin connects the office server under *Admin* → *Office in the browser*. **Collabora Online (CODE)** is recommended and also works on phones; an existing **ONLYOFFICE Docs** server works too. Setup, reverse-proxy examples and troubleshooting: [office.md](office.md). Without an office server, the file storage works as before.
+The admin connects the office server under *Admin* → *Office*. **Collabora Online (CODE)** is recommended and also works on phones; an existing **ONLYOFFICE Docs** server works too. Setup, reverse-proxy examples and troubleshooting: [office.md](office.md). Without an office server, the file storage works as before.
 
 ---
 
@@ -352,7 +352,7 @@ Only for users with admin access:
 - Create users, set passwords, grant or revoke admin access, delete (confirmed by typing the username).
 - **Reset 2FA** if someone has lost their phone and recovery codes.
 - **File storage:** a default for everyone (0 = unlimited) and a separate value per user (click the *Files* column; leave blank = default). The limit applies to WebDAV, the Files view and the notizi sync. Upper limits for previous versions, recycle bin and sharing links apply to everyone.
-- **Office in the browser:** address of the office server (and the JWT secret for ONLYOFFICE); *Check and save* tells you what is wrong, if anything. See [section 9](#9-editing-office-files-in-the-browser).
+- **Office:** address of the office server (and the JWT secret for ONLYOFFICE); *Check and save* tells you what is wrong, if anything. See [section 9](#9-editing-office-files-in-the-browser).
 - A notice is shown as long as the master key is stored as a file in the data directory instead of in `DMOFFICE_MASTER_KEY`.
 
 ---

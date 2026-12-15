@@ -101,7 +101,7 @@ export function PlayerBar({ mobile }: { mobile: boolean }) {
         <div className={s.progress}>
           <span className={s.time}>{fmtDuration(p.position)}</span>
           <Slider className={s.slider} size="small" min={0} max={Math.max(1, Math.floor(duration))} value={Math.min(Math.floor(p.position), Math.floor(duration) || 1)}
-            onChange={(_, d) => player.seek(d.value)} aria-label={t('Position')} />
+            onChange={(_, d) => player.seek(d.value)} aria-label={t('seek|Position')} />
           <span className={s.time}>{fmtDuration(duration)}</span>
         </div>
       </div>

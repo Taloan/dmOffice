@@ -24,7 +24,15 @@ public static partial class SpamFilter
 
     // ---------------- Woerter ----------------
 
-    public static HashSet<string> Tokens(MimeMessage m)
+    // [feature:phish23]
+    public static HashSet<string> Tokens(MimeMessage m) => Tokens(m, Features.On(Features.Phish23));
+
+    /// <param name="phish23">Versteckten Fülltext erkennen: Was hinter dem Leerblock steht, zählt nicht als Wörter oder Links,
+    /// dafür das Merkmal „sig:hidden-filler“.</param>
+    internal static HashSet<string> Tokens(MimeMessage m, bool phish23)
+    // [feature:phish23:else]
+    // public static HashSet<string> Tokens(MimeMessage m)
+    // [/feature:phish23]
     {
         var tokens = new HashSet<string>();
         foreach (var w in Words(m.Subject ?? "")) tokens.Add("subject:" + w);
@@ -46,7 +54,19 @@ public static partial class SpamFilter
             if (Path.GetExtension(a.FileName ?? "") is { Length: > 0 } ext) tokens.Add("attach-ext:" + ext.ToLowerInvariant());
 
         var html = m.HtmlBody ?? "";
-        foreach (Match url in UrlRx().Matches(html + " " + (m.TextBody ?? "")))
+        // [feature:phish23]
+        var plain = m.TextBody ?? "";
+        string? body = null;
+        if (phish23)
+        {
+            // Nur, was man beim Lesen sieht: der Tarntext hinter dem Leerblock (oft ein fremder Newsletter) zählt nicht
+            if (PhishCheck.FillerStart(html, true) is int cut) { html = html[..cut]; body = MailHtml.ToText(html); plain = ""; }
+            else if (m.HtmlBody == null && PhishCheck.FillerStart(plain, false) is int cutText) body = plain = plain[..cutText];
+        }
+        foreach (Match url in UrlRx().Matches(html + " " + plain))
+        // [feature:phish23:else]
+        // foreach (Match url in UrlRx().Matches(html + " " + (m.TextBody ?? "")))
+        // [/feature:phish23]
         {
             var host = url.Groups[1].Value.ToLowerInvariant();
             tokens.Add("url:" + host);
@@ -54,10 +74,22 @@ public static partial class SpamFilter
             if (parts.Length >= 2) tokens.Add("url-domain:" + string.Join(".", parts[^2..]));
         }
 
+        // [feature:phish23]
+        if (body != null)
+        {
+            body = body.Replace("\r", "");
+            foreach (var w in Words(body.Length > 50_000 ? body[..50_000] : body)) tokens.Add(w);
+        }
+        else
+        // [/feature:phish23]
         foreach (var w in Words(MailStore.BodyText(m).Length > 50_000 ? MailStore.BodyText(m)[..50_000] : MailStore.BodyText(m)))
             tokens.Add(w);
         // Echtheit (DMARC/DKIM), Markenimitation, verschleierter Name, Zufallskennung (SpamSignals)
-        foreach (var t in SpamSignals.Tokens(SpamSignals.Of(m))) tokens.Add(t);
+        // [feature:phish23]
+        foreach (var t in SpamSignals.Tokens(SpamSignals.Of(m, phish23: phish23))) tokens.Add(t);
+        // [feature:phish23:else]
+        // foreach (var t in SpamSignals.Tokens(SpamSignals.Of(m))) tokens.Add(t);
+        // [/feature:phish23]
         return tokens;
     }
 
@@ -217,7 +249,7 @@ public static partial class SpamFilter
         tx.Commit();
     }
 
-    private static void Apply(Microsoft.Data.Sqlite.SqliteConnection conn, HashSet<string> tokens, bool spam, int delta)
+    internal static void Apply(Microsoft.Data.Sqlite.SqliteConnection conn, HashSet<string> tokens, bool spam, int delta)
     {
         var col = spam ? "spam" : "ham";
         foreach (var t in tokens)

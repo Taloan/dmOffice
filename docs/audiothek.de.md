@@ -9,8 +9,8 @@ schreibt keine Tags.
 
 ## Einschalten
 
-Die Audiothek ist aus, bis die Verwaltung sie einschaltet: *Verwaltung* → *Dienste* → *Audiothek*. Dann haben sie alle
-Benutzer mit Dateiablage. Ausgeschaltet bleiben eingelesene Titel und Hörverlauf erhalten.
+Die Audiothek lässt sich in der Verwaltung unter *Erweiterungen* → *Module* aktivieren. Sie steht dann allen Benutzern
+zur Verfügung. Ist sie deaktiviert, bleiben eingelesene Titel und Hörverlauf erhalten.
 
 ## Audiothek-Ordner
 

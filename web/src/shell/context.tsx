@@ -137,7 +137,7 @@ export function askText(title: string, initial = '', label = t('Name'), ok = t('
 }
 
 /** Bestätigung mit dem Anmelde-Passwort (und bei Zwei-Faktor dem Code) für Heikles - null: abgebrochen. */
-export function askPassword(title: string, withCode: boolean, ok = t('Bestätigen')): Promise<{ password: string; code?: string } | null> {
+export function askPassword(title: string, withCode: boolean, ok = t('Bestätigen'), text?: string, passwordLabel = t('Passwort')): Promise<{ password: string; code?: string } | null> {
   return new Promise(resolve => {
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -164,17 +164,23 @@ export function askPassword(title: string, withCode: boolean, ok = t('Bestätige
       return (
         <Dialog open onOpenChange={(_, x) => !x.open && done(null)}>
           <DialogSurface style={{ maxWidth: 400 }}>
-            <form onSubmit={e => { e.preventDefault(); if (ready) done({ password: byProvider || codeOnly ? '' : password, code: needCode ? code.trim() : undefined }) }}>
+            <form onSubmit={e => {
+              e.preventDefault()
+              if (!ready) return
+              done({ password: byProvider || codeOnly ? '' : password, code: needCode ? code.trim() : undefined })
+            }}>
               <DialogBody>
                 <DialogTitle>{title}</DialogTitle>
                 <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {text && <Text>{text}</Text>}
                   {byProvider ? (provider?.confirmed
                     ? <Text>{t('Bei {name} bestätigt.', { name: provider.name })}</Text>
                     : <>
                       <Text>{t('Dein Konto hat kein eigenes Passwort. Bestätige mit einer neuen Anmeldung bei {name} und starte den Vorgang danach noch einmal.', { name: provider?.name ?? 'OIDC' })}</Text>
                       <div><Button onClick={() => { window.location.href = '/api/auth/oidc/start?reauth=1&back=' + encodeURIComponent(location.hash || '#/') }}>{t('Bei {name} bestätigen', { name: provider?.name ?? 'OIDC' })}</Button></div>
                     </>)
-                    : !codeOnly && <Field label={t('Passwort')}>
+                    : !codeOnly &&
+                    <Field label={passwordLabel}>
                       <Input type="password" value={password} onChange={(_, d) => setPassword(d.value)} autoFocus autoComplete="current-password" />
                     </Field>}
                   {needCode && <Field label={t('Code aus der Authenticator-App oder Wiederherstellungscode')}>

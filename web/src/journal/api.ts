@@ -44,6 +44,11 @@ export interface Settings { imageSize: number; sizes: number[]; lookup: boolean;
 export interface DayEvent { title: string; time: string | null; allDay: boolean; location: string | null; meal?: string | null }
 /** Foto oder Video eines Tages für den Vorschlag: aus der Ablage (Pfad) oder einem Galerie-Ordner („ext:…“); taken: Unix-ms */
 export interface DayPhoto { kind: 'file' | 'ext'; path: string; name: string; mime: string | null; etag: string | null; taken: number | null }
+// [feature:journalnav]
+export interface Facets { tags: { tag: string; count: number }[]; moods: { mood: number; count: number }[]; places: { place: string; count: number }[] }
+/** Gespeicherte Suche (je Benutzer in den Oberflächen-Einstellungen, prefs.journalSearches): die Filter, nicht die Treffer */
+export interface SavedSearch { id: string; name: string; journal?: number | null; q?: string; tag?: string; mood?: number; place?: string }
+// [/feature:journalnav]
 export interface PlaceHit { id: string; journal: number; uri: string; date: string; title: string | null; place: Place; photo: Media | null }
 
 /** Stimmung 1–5 */
@@ -70,7 +75,9 @@ export const journalApi = {
   renameJournal: (id: number, name: string, color?: string | null) => api.put(`/api/journal/journals/${id}`, { name, color }),
   deleteJournal: (id: number) => api.del(`/api/journal/journals/${id}`),
   leaveJournal: (id: number) => api.post(`/api/pim/shares/${id}/leave`),
-  entries: (p: { journal?: number; from?: string; to?: string; q?: string; tag?: string; mood?: number; before?: string; limit?: number }) =>
+  entries: (p: { journal?: number; from?: string; to?: string; q?: string; tag?: string; mood?: number; before?: string; limit?: number
+    place?: string // [feature:journalnav]
+  }) =>
     api.get<Preview[]>('/api/journal/entries?' + q(p)),
   entry: (journal: number, uri: string) => api.get<Entry>(`/api/journal/entries/${journal}/${encodeURIComponent(uri)}`),
   save: (e: EntryInput) => api.post<Entry>('/api/journal/entries', e),
@@ -87,8 +94,15 @@ export const journalApi = {
   tags: (journal?: number) => api.get<{ tag: string; count: number }[]>('/api/journal/tags?' + q({ journal })),
   onThisDay: () => api.get<OnThisDay[]>('/api/journal/onthisday'),
   moods: (from: string, journal?: number) => api.get<{ day: string; mood: number; count: number }[]>('/api/journal/moods?' + q({ from, journal })),
-  media: (journal?: number, tag?: string | null, mood?: number | null) =>
-    api.get<{ entry: string; journal: number; date: string; media: Media }[]>('/api/journal/media?' + q({ journal, tag, mood })),
+  // [feature:journalnav]
+  media: (journal?: number, tag?: string | null, mood?: number | null, place?: string | null) =>
+    api.get<{ entry: string; journal: number; date: string; media: Media }[]>('/api/journal/media?' + q({ journal, tag, mood, place })),
+  /** Linke Spalte: Schlagwörter, Stimmungen, Orte mit Anzahl (im gewählten Tagebuch, ohne: alle im offenen Bereich) */
+  facets: (journal?: number) => api.get<Facets>('/api/journal/facets?' + q({ journal })),
+  // [feature:journalnav:else]
+  // media: (journal?: number, tag?: string | null, mood?: number | null) =>
+  //   api.get<{ entry: string; journal: number; date: string; media: Media }[]>('/api/journal/media?' + q({ journal, tag, mood })),
+  // [/feature:journalnav]
   places: (journal?: number) => api.get<PlaceHit[]>('/api/journal/places?' + q({ journal })),
   settings: () => api.get<Settings>('/api/journal/settings'),
   saveSettings: (s: { imageSize?: number; lookup?: boolean; ask?: string }) => api.put<Settings>('/api/journal/settings', s),

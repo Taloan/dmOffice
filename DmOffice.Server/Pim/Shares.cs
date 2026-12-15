@@ -17,6 +17,8 @@ public sealed class Share
     public List<string> ReadOnly { get; set; } = new();
     /// <summary>Teilmenge von ReadOnly, die nur zeigen darf (Version 2): ansehen in dmOffice, kein Export, kein Abgleich auf Geraete.</summary>
     public List<string> ShowOnly { get; set; } = new();
+    /// <summary>Seit wann ein Mitglied dabei ist (UTC): frühere Versionen von Notizen sieht es erst ab da. Fehlt in älteren Dateien: Zeitpunkt des Ladens.</summary>
+    public Dictionary<string, DateTime> Since { get; set; } = new();
 
     /// <summary>Stufe eines Mitglieds: show (Zeigen), send (Senden = nur lesen), share (Teilen = bearbeiten).</summary>
     public string LevelOf(string member) => ShowOnly.Contains(member) ? "show" : ReadOnly.Contains(member) ? "send" : "share";
@@ -40,6 +42,9 @@ public sealed class ShareStore
     {
         _path = Path.Combine(paths.Root, "shares.json");
         _shares = File.Exists(_path) ? JsonSerializer.Deserialize<List<Share>>(File.ReadAllText(_path), Json) ?? new() : new();
+        // Ältere Dateien ohne Beitrittszeit: ab jetzt
+        var now = DateTime.UtcNow;
+        if (_shares.Any(x => Stamp(x.Members, x.Since, now))) Save();
     }
 
     public List<Share> All() { lock (_lock) return _shares.Select(Copy).ToList(); }
@@ -75,8 +80,8 @@ public sealed class ShareStore
         {
             var s = _shares.FirstOrDefault(x => x.Owner == owner && x.Collection == collection && x.Folder == folder);
             if (list.Count == 0) { if (s != null) _shares.Remove(s); }
-            else if (s == null) _shares.Add(new Share { Id = _shares.Count == 0 ? 1 : _shares.Max(x => x.Id) + 1, Owner = owner, Collection = collection, Folder = folder, Members = list, ReadOnly = ro, ShowOnly = show });
-            else { s.Members = list; s.ReadOnly = ro; s.ShowOnly = show; }
+            else if (s == null) _shares.Add(new Share { Id = _shares.Count == 0 ? 1 : _shares.Max(x => x.Id) + 1, Owner = owner, Collection = collection, Folder = folder, Members = list, ReadOnly = ro, ShowOnly = show, Since = list.ToDictionary(m => m, _ => DateTime.UtcNow) });
+            else { s.Members = list; s.ReadOnly = ro; s.ShowOnly = show; Stamp(s.Members, s.Since, DateTime.UtcNow); }
             Save();
         }
     }
@@ -90,6 +95,7 @@ public sealed class ShareStore
             if (s == null || !s.Members.Remove(member)) return;
             s.ReadOnly.Remove(member);
             s.ShowOnly.Remove(member);
+            s.Since.Remove(member);
             if (s.Members.Count == 0) _shares.Remove(s);
             Save();
         }
@@ -101,7 +107,7 @@ public sealed class ShareStore
         lock (_lock)
         {
             int n = _shares.RemoveAll(s => s.Owner == user && (collection == null || (s.Folder == null && s.Collection == collection)));
-            if (collection == null) foreach (var s in _shares) { n += s.Members.Remove(user) ? 1 : 0; s.ReadOnly.Remove(user); s.ShowOnly.Remove(user); }
+            if (collection == null) foreach (var s in _shares) { n += s.Members.Remove(user) ? 1 : 0; s.ReadOnly.Remove(user); s.ShowOnly.Remove(user); s.Since.Remove(user); }
             n += _shares.RemoveAll(s => s.Members.Count == 0);
             if (n > 0) Save();
         }
@@ -113,6 +119,15 @@ public sealed class ShareStore
         lock (_lock) if (_shares.RemoveAll(s => s.Owner == owner && s.Folder == folder) > 0) Save();
     }
 
+    /// <summary>Beitrittszeit für neue Mitglieder setzen, die von ausgeschiedenen entfernen; true, wenn sich etwas geändert hat.</summary>
+    private static bool Stamp(List<string> members, Dictionary<string, DateTime> since, DateTime now)
+    {
+        var changed = false;
+        foreach (var m in members) changed |= since.TryAdd(m, now);
+        foreach (var gone in since.Keys.Where(k => !members.Contains(k)).ToList()) changed |= since.Remove(gone);
+        return changed;
+    }
+
     private void Save()
     {
         var tmp = _path + ".tmp";
@@ -120,7 +135,7 @@ public sealed class ShareStore
         File.Move(tmp, _path, overwrite: true);
     }
 
-    private static Share Copy(Share s) => new() { Id = s.Id, Owner = s.Owner, Collection = s.Collection, Folder = s.Folder, Members = s.Members.ToList(), ReadOnly = s.ReadOnly.ToList(), ShowOnly = s.ShowOnly.ToList() };
+    private static Share Copy(Share s) => new() { Id = s.Id, Owner = s.Owner, Collection = s.Collection, Folder = s.Folder, Members = s.Members.ToList(), ReadOnly = s.ReadOnly.ToList(), ShowOnly = s.ShowOnly.ToList(), Since = new(s.Since) };
 }
 
 /// <summary>Ein Kalender oder eine Liste, wie der angemeldete Benutzer sie sieht: eigene oder geteilte. CanWrite: eigene oder mit Bearbeitungsrecht geteilt.</summary>

@@ -17,6 +17,9 @@ public class DmsTests
         return (new UserSpace(new UserRecord { Login = "t", Id = "u" + Guid.NewGuid().ToString("N")[..6] }, db), host);
     }
 
+    /// <summary>Wurzel der Ablage des Standardprofils (Zielordner).</summary>
+    private static string Root(UserSpace space) => "Dokumente";
+
     [Fact]
     public async Task Baum_nimmt_jede_Ebene_nur_einmal()
     {
@@ -454,9 +457,9 @@ public class DmsTests
         Assert.Equal("Finanzamt Musterstadt", doc.Title);
         Assert.True(doc.Inbox);
         // In der Inbox flach im Inbox-Ordner, nach dem Bestätigen nach dem Ordnermuster
-        Assert.Equal("Dokumente/.INBOX/2026-03-14 Bescheid Finanzamt Musterstadt.txt", doc.Path);
+        Assert.Equal($"{Root(space)}/.INBOX/2026-03-14 Bescheid Finanzamt Musterstadt.txt", doc.Path);
         Assert.Equal([doc.Id], D.Apply(space.Db, [doc.Id], new D.Change(Confirm: true)));
-        Assert.Equal("Dokumente/21_Finanzamt/2026/2026-03-14 Bescheid Finanzamt Musterstadt.txt", DmsImport.Refile(space, host, doc.Id));
+        Assert.Equal($"{Root(space)}/21_Finanzamt/2026/2026-03-14 Bescheid Finanzamt Musterstadt.txt", DmsImport.Refile(space, host, doc.Id));
         doc = D.Get(space.Db, doc.Id);
         // Ohne Archivfassung ist die Datei das Original; der Ordner ist aus der Galerie genommen
         Assert.False(doc.HasOriginal);
@@ -473,21 +476,22 @@ public class DmsTests
         Assert.Empty(D.Docs(space.Db, new D.Filter(Query: "urlaub")).Items);
     }
 
+
     [Fact]
     public async Task Aendern_legt_neu_ab_und_von_Hand_verschobene_bleiben()
     {
         var (space, host) = NewSpace();
         var a = D.Create(space.Db, D.Correspondent, "Stadtwerke", null, null, D.None, null, false);
         var doc = await Import(space, host, "Abrechnung Strom.txt", "Jahresabrechnung vom 02.01.2026");
-        Assert.Equal("Dokumente/.INBOX/2026-01-02 Unbekannt Abrechnung Strom.txt", doc.Path);
+        Assert.Equal($"{Root(space)}/.INBOX/2026-01-02 Unbekannt Abrechnung Strom.txt", doc.Path);
         // Ändern in der Inbox: bleibt im Inbox-Ordner (nur der Name folgt)
         D.Apply(space.Db, [doc.Id], new D.Change(Title: "Abrechnung"));
-        Assert.Equal("Dokumente/.INBOX/2026-01-02 Unbekannt Abrechnung.txt", DmsImport.Refile(space, host, doc.Id));
+        Assert.Equal($"{Root(space)}/.INBOX/2026-01-02 Unbekannt Abrechnung.txt", DmsImport.Refile(space, host, doc.Id));
 
         var changed = D.Apply(space.Db, [doc.Id], new D.Change(Correspondent: a.Id, Title: "Abrechnung Strom", Confirm: true));
         Assert.Equal([doc.Id], changed);
         DmsImport.Refile(space, host, doc.Id);
-        Assert.Equal("Dokumente/Stadtwerke/2026/2026-01-02 Unbekannt Abrechnung Strom.txt", D.Get(space.Db, doc.Id).Path);
+        Assert.Equal($"{Root(space)}/Stadtwerke/2026/2026-01-02 Unbekannt Abrechnung Strom.txt", D.Get(space.Db, doc.Id).Path);
 
         // Von Hand verschoben: DMS verschiebt nicht mehr, bis „nach Vorgabe ablegen“
         FileStore.EnsureDir(space.Db, "Privat");
@@ -498,9 +502,9 @@ public class DmsTests
         Assert.Equal("Privat/strom.txt", now.Path);
         Assert.True(now.Manual);
         // Abweichung von der Vorgabe wird erkannt (dmsplace): wohin es gehört; nach dem Ablegen keine mehr
-        Assert.Equal("Dokumente/Stadtwerke/2026/2026-01-02 Unbekannt Strom 2025.txt", DmsImport.Misplaced(space, space.Db, now));
+        Assert.Equal($"{Root(space)}/Stadtwerke/2026/2026-01-02 Unbekannt Strom 2025.txt", DmsImport.Misplaced(space, space.Db, now));
         DmsImport.Refile(space, host, doc.Id, force: true);
-        Assert.Equal("Dokumente/Stadtwerke/2026/2026-01-02 Unbekannt Strom 2025.txt", D.Get(space.Db, doc.Id).Path);
+        Assert.Equal($"{Root(space)}/Stadtwerke/2026/2026-01-02 Unbekannt Strom 2025.txt", D.Get(space.Db, doc.Id).Path);
         Assert.Null(DmsImport.Misplaced(space, space.Db, D.Get(space.Db, doc.Id)));
 
         // Papierkorb: unsichtbar, nach endgültigem Löschen vergessen
@@ -766,7 +770,7 @@ public class DmsTests
     public void Muster_Platzhalter_und_verschachtelte_Eintraege()
     {
         var (space, _) = NewSpace();
-        var p = new DmsProfile { Folder = "Archiv", Folders = "{correspondent_path}/{doc_year}/{doc_month_name}", Names = "{doc_date}_{tags}_{title}" };
+        var p = new DmsProfile { Target = "external", Folder = "Archiv", Folders = "{correspondent_path}/{doc_year}/{doc_month_name}", Names = "{doc_date}_{tags}_{title}" };
         var f = DmsFiling.Example("de") with { Correspondent = ["20_Bürokratie", "21_Finanzamt"] };
         Assert.Equal("Archiv/20_Bürokratie/21_Finanzamt/2026/März/2026-03-14_steuer, 2025_Einkommensteuer 2025.pdf", DmsFiling.PathFor(p, f, ".pdf"));
         Assert.Equal(["foo"], DmsFiling.Unknown("{correspondent}/{foo}"));
@@ -870,7 +874,7 @@ public class DmsTests
         await DmsImport.ProcessQueueAsync(space, host, 10, default);
         var doc = D.Docs(space.Db, new D.Filter()).Items.Single();
         Assert.Equal([new DmsDocTag(tag.Id, false)], doc.Tags);
-        Assert.StartsWith("Dokumente/", doc.Path);
+        Assert.StartsWith(Root(space) + "/", doc.Path);
     }
 
     [Fact]

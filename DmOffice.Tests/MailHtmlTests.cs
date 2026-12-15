@@ -44,6 +44,18 @@ public class MailHtmlTests
     }
 
     [Fact]
+    public void Junk_sperrt_auch_Klickbereiche_einer_Bildkarte()
+    {
+        var html = """<map name="m"><area shape="rect" coords="0,0,10,10" href="https://boese.example/klick" alt="Hier"></map>""";
+        var junk = MailHtml.Sanitize(html, true, _ => null, junk: true).Html;
+        Assert.DoesNotContain("href=", junk);
+        Assert.Contains("boese.example/klick", junk);   // nur als Hinweis (title)
+        var normal = MailHtml.Sanitize(html, false, _ => null).Html;
+        Assert.Contains("href=\"https://boese.example/klick\"", normal);
+        Assert.Contains("target=\"_blank\"", normal);
+    }
+
+    [Fact]
     public void Junk_sperrt_alle_Bilder_und_Links_auch_wenn_Bilder_erlaubt_waeren()
     {
         var html = """<p>Hallo <a href="https://boese.example/klick">hier</a></p><img src="cid:bild1"><img src="data:image/png;base64,AAAA"><img src="https://boese.example/p.gif">""";

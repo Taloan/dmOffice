@@ -29,6 +29,7 @@ public static class PluginApi
 
     public sealed record SwitchBody(bool On);
 
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/plugins", () => List()).RequireAuthorization();

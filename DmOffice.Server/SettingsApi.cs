@@ -6,7 +6,7 @@ namespace DmOffice;
 
 public static class SettingsApi
 {
-    static readonly object UiPrefsLock = new();
+    internal static readonly object UiPrefsLock = new();
     public record DiscoverBody(string Email);
     public record General(string? Theme, string? TimeZone, int? MarkReadDelay, string? OpenOnFolder, long? InviteCalendar = null, bool? SmartCalendar = null,
         string? AttachSaveTarget = null, string? AttachSaveFolder = null, bool? AttachSaveAsk = null);
@@ -78,10 +78,50 @@ public static class SettingsApi
     };
 
 
+    /// <summary>Verbindung und Anmeldung prüfen (IMAP und SMTP); Ergebnis je Teil „ok“ oder ein Fehlertext. Auch für Konten,
+    /// die die Verwaltung für einen Benutzer einträgt (Kennung mailadminadd).</summary>
+    internal static async Task<Dictionary<string, string>> TestConnection(MailAccount a, CancellationToken ct)
+    {
+        // IMAP und SMTP gleichzeitig, beide zusammen höchstens 15 s (ein nicht erreichbarer Server hielt den Test sonst 80 s fest)
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        var lt = limit.Token;
+        async Task<string> Imap()
+        {
+            try
+            {
+                using var imap = new MailKit.Net.Imap.ImapClient { Timeout = 15_000 };
+                if (a.AcceptAnyCertificate) imap.ServerCertificateValidationCallback = (_, _, _, _) => true;
+                await ImapPool.ConnectCheckedAsync(imap, a, a.ImapHost, a.ImapPort, a.ImapSecurity, lt);
+                await ImapPool.LoginAsync(imap, a, a.ImapUser, a.ImapPassword, lt);
+                await imap.DisconnectAsync(true, lt);
+                return "ok";
+            }
+            // Keine Server-Einzelheiten als Fehlertext (Port-Scan-Orakel) - nur Anmeldung vs. Verbindung
+            catch (MailKit.Security.AuthenticationException) { return "Anmeldung fehlgeschlagen (Benutzer oder Passwort)."; }
+            catch (Exception) when (!ct.IsCancellationRequested) { return "Keine Verbindung zum Server."; }
+        }
+        async Task<string> Smtp()
+        {
+            try
+            {
+                using var smtp = await ImapPool.SmtpAsync(a, lt);
+                await smtp.DisconnectAsync(true, lt);
+                return "ok";
+            }
+            catch (MailKit.Security.AuthenticationException) { return "Anmeldung fehlgeschlagen (Benutzer oder Passwort)."; }
+            catch (Exception) when (!ct.IsCancellationRequested) { return "Keine Verbindung zum Server."; }
+        }
+        var imapTask = Imap();
+        var smtpTask = Smtp();
+        var result = new Dictionary<string, string> { ["imap"] = await imapTask, ["smtp"] = await smtpTask };
+        return result;
+    }
+
     /// <summary>Zeigt der Host auf den eigenen Container (Loopback, Link-Local, unbestimmt)? Dann kein Verbindungsversuch -
     /// das Heimnetz (selbst gehostete Mail) bleibt erlaubt. Auch Namen werden aufgeloest: ein DNS-Name, der auf
     /// 127.0.0.1 zeigt, ist ebenso tabu.</summary>
-    private static async Task<bool> LoopbackHost(string? host)
+    internal static async Task<bool> LoopbackHost(string? host)
     {
         if (string.IsNullOrWhiteSpace(host)) return false;
         var h = host.Trim().Trim('[', ']');
@@ -121,6 +161,7 @@ public static class SettingsApi
         return null;
     }
 
+
     /// <summary>Fehlertext, wenn das Ziel geaendert wurde, aber Passwort bzw. neue Microsoft-Anmeldung fehlen; sonst null.</summary>
     private static string? MissingSecretFor(MailAccount existing, MailAccount body)
     {
@@ -147,7 +188,7 @@ public static class SettingsApi
         if (target.Auth != MailAuth.Microsoft) { target.OAuthRefreshToken = null; target.GraphRefreshToken = null; }
         target.SmtpHost = body.SmtpHost.Trim(); target.SmtpPort = body.SmtpPort; target.SmtpSecurity = body.SmtpSecurity;
         target.SmtpUser = body.SmtpUser.Trim(); target.SmtpPassword = smtp;
-        target.Signature = body.Signature; target.AcceptAnyCertificate = body.AcceptAnyCertificate;
+        target.Signature = DmOffice.Mail.MailSignatures.Clean(body.Signature); target.AcceptAnyCertificate = body.AcceptAnyCertificate;
         target.SaveSentCopy = body.SaveSentCopy;
         target.InUnified = body.InUnified;
         target.Language = body.Language == "en" ? "en" : "de";
@@ -347,40 +388,7 @@ public static class SettingsApi
             Claim(a, oauth.Grant(space.User.Id, body.OAuthFlow));
             // Nur der eigene Container ist tabu (Loopback) - das Heimnetz ist bei selbst gehosteter Mail gewollt
             if (await LoopbackHost(a.ImapHost) || await LoopbackHost(a.SmtpHost)) return Results.BadRequest(new { error = "Dieser Server ist nicht erlaubt." });
-            // IMAP und SMTP gleichzeitig, beide zusammen höchstens 15 s (ein nicht erreichbarer Server hielt den Test sonst 80 s fest)
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(TimeSpan.FromSeconds(15));
-            var lt = limit.Token;
-            async Task<string> Imap()
-            {
-                try
-                {
-                    using var imap = new MailKit.Net.Imap.ImapClient { Timeout = 15_000 };
-                    if (a.AcceptAnyCertificate) imap.ServerCertificateValidationCallback = (_, _, _, _) => true;
-                    await ImapPool.ConnectCheckedAsync(imap, a, a.ImapHost, a.ImapPort, a.ImapSecurity, lt);
-                    await ImapPool.LoginAsync(imap, a, a.ImapUser, a.ImapPassword, lt);
-                    await imap.DisconnectAsync(true, lt);
-                    return "ok";
-                }
-                // Keine Server-Einzelheiten als Fehlertext (Port-Scan-Orakel) - nur Anmeldung vs. Verbindung
-                catch (MailKit.Security.AuthenticationException) { return "Anmeldung fehlgeschlagen (Benutzer oder Passwort)."; }
-                catch (Exception) when (!ct.IsCancellationRequested) { return "Keine Verbindung zum Server."; }
-            }
-            async Task<string> Smtp()
-            {
-                try
-                {
-                    using var smtp = await ImapPool.SmtpAsync(a, lt);
-                    await smtp.DisconnectAsync(true, lt);
-                    return "ok";
-                }
-                catch (MailKit.Security.AuthenticationException) { return "Anmeldung fehlgeschlagen (Benutzer oder Passwort)."; }
-                catch (Exception) when (!ct.IsCancellationRequested) { return "Keine Verbindung zum Server."; }
-            }
-            var imapTask = Imap();
-            var smtpTask = Smtp();
-            var result = new Dictionary<string, string> { ["imap"] = await imapTask, ["smtp"] = await smtpTask };
-            return Results.Ok(result);
+            return Results.Ok(await TestConnection(a, ct));
         });
 
         // ---------------- Oberflaeche (Favoriten, Ordnerfarben, Reihenfolge ...) ----------------

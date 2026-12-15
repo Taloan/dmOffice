@@ -1,4 +1,4 @@
-# Office im Browser (Collabora, ONLYOFFICE)
+# Office (Collabora, ONLYOFFICE)
 
 Deutsch · [English](office.md)
 
@@ -42,7 +42,7 @@ Quellen (abgerufen am 20.10.2026):
 
 ## Wie es in dmOffice funktioniert
 
-- **Verwaltung → Office im Browser**: Adresse des Office-Servers eintragen, „Prüfen und speichern“. dmOffice liest
+- **Verwaltung → Office**: Adresse des Office-Servers eintragen, „Prüfen und speichern“. dmOffice liest
   `<Adresse>/hosting/discovery` und meldet klar, was nicht stimmt (nicht erreichbar, Zertifikat, Umleitung,
   kein WOPI). Leer = aus; ohne Office-Server bleibt die Dateiablage wie bisher.
 - **Dateiablage**: Office-Dateien öffnen per Doppelklick (bzw. Tippen) im Editor, Kontextmenü „Im Browser
@@ -98,7 +98,7 @@ docker run -d --name collabora -p 9980:9980 -e "aliasgroup1=https://office.examp
 
 **3. Proxy-Host** `collabora.example.com` → `http://<unraid-ip>:9980`, **Websockets an**, SSL-Zertifikat wie für dmOffice.
 
-**4. dmOffice → Verwaltung → Office im Browser**: Adresse `https://collabora.example.com`, „Prüfen und speichern“.
+**4. dmOffice → Verwaltung → Office**: Adresse `https://collabora.example.com`, „Prüfen und speichern“.
 Grün: „Verbunden mit Collabora Online … Anfragen werden mit Proof-Keys geprüft.“ Danach in der Dateiablage
 „Neu → Word-Dokument“ – das Dokument öffnet sich im Editor.
 
@@ -189,7 +189,7 @@ Beispiel: ONLYOFFICE als Container auf Unraid (Port 8900), erreichbar unter `htt
    *Prüfen: `https://onlyoffice.example.com/healthcheck` antwortet `true`, `api.js` lädt.*
 2. **HTTPS ist Pflicht**: Läuft dmOffice über https, würde ein Editor von `http://<unraid-ip>:8900` als gemischter
    Inhalt blockiert und ist unterwegs nicht erreichbar. dmOffice warnt beim Eintragen einer `http://`-Adresse.
-3. **dmOffice → Verwaltung → Office im Browser**:
+3. **dmOffice → Verwaltung → Office**:
    - Adresse des Office-Servers: `https://onlyoffice.example.com`
    - JWT-Geheimnis: der Wert von `JWT_SECRET` des ONLYOFFICE-Containers (Unraid: Container bearbeiten → Variable
      `JWT_SECRET`; wurde keine gesetzt, erzeugt das Image eines beim ersten Start – dann im Container in

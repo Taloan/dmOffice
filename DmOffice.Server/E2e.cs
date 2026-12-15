@@ -260,17 +260,25 @@ public static class E2e
     private static readonly ConcurrentDictionary<string, (byte[] Key, CounterWindow Window)> Keys = new();
 
     // Einmalige Sitzungszeichen fuer den Innenteil
-    private sealed record Session(string UserId, string? AppPasswordId, DateTime Expires);
+    // Origin: Adresse des aeusseren Aufrufs (das Geraet), damit Grenzen je Adresse auch im Innenteil greifen
+    private sealed record Session(string UserId, string? AppPasswordId, DateTime Expires, IPAddress? Origin = null);
     private static readonly ConcurrentDictionary<string, Session> Sessions = new();
 
     /// <summary>Fuer den AppPasswordHandler: gilt das Sitzungszeichen (nur von der Loopback-Adresse)?</summary>
-    public static (string UserId, string? AppPasswordId)? TakeSession(string token, IPAddress? remote)
+    public static (string UserId, string? AppPasswordId, IPAddress? Origin)? TakeSession(string token, IPAddress? remote)
     {
         if (remote == null || !IPAddress.IsLoopback(remote)) return null;
         if (!Sessions.TryRemove(token, out var s)) return null;
         if (s.Expires < DateTime.UtcNow) return null;
-        return (s.UserId, s.AppPasswordId);
+        return (s.UserId, s.AppPasswordId, s.Origin);
     }
+
+    /// <summary>Schluessel in HttpContext.Items: Adresse des aeusseren Aufrufs beim Innenteil eines Umschlags.</summary>
+    public const string OriginItem = "dm:e2e-origin";
+
+    /// <summary>Adresse des Geraets: beim Innenteil eines Umschlags die des aeusseren Aufrufs, sonst die der Verbindung.</summary>
+    public static IPAddress? ClientAddress(HttpContext http) =>
+        http.Items.TryGetValue(OriginItem, out var o) && o is IPAddress a ? a : http.Connection.RemoteIpAddress;
 
     // ---------------- Endpunkte ----------------
 
@@ -379,7 +387,7 @@ public static class E2e
 
             // Innenteil ueber Loopback durch die eigene Pipeline, angemeldet per einmaligem Zeichen
             var token = Base64Url(RandomNumberGenerator.GetBytes(24));
-            Sessions[token] = new Session(user.Id, device.AppPasswordId, DateTime.UtcNow.AddSeconds(60));
+            Sessions[token] = new Session(user.Id, device.AppPasswordId, DateTime.UtcNow.AddSeconds(60), http.Connection.RemoteIpAddress);
             foreach (var (k, v) in Sessions.ToArray()) if (v.Expires < DateTime.UtcNow) Sessions.TryRemove(k, out _);
 
             // Gegen den kanonisierten Pfad senden - nicht gegen den rohen inner.Path

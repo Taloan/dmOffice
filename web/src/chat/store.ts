@@ -50,7 +50,12 @@ export interface ChatMessage {
   /** Pukkis Antwort stammt von der KI */
   ai?: boolean
   /** Knöpfe unter Pukkis Antworten (Rückgängig, Auswahl) */
-  actions?: { key: string; label: string }[]
+  // [feature:emergrant]
+  /** data: nur bei „Sofort gewähren“ die Kennung der Anfrage */
+  actions?: { key: string; label: string; data?: string | null }[]
+  // [feature:emergrant:else]
+  // actions?: { key: string; label: string }[]
+  // [/feature:emergrant]
   /** Pukkis Stimmung: Pose neben der Nachricht (frage, daumen, checkliste …), null: er erklärt („zeigen“) */
   mood?: string | null
 }

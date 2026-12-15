@@ -28,6 +28,7 @@ namespace DmOffice.Mail;
 /// </summary>
 public sealed class MailSync : BackgroundService
 {
+
     public sealed class State
     {
         public bool Running { get; set; }
@@ -513,12 +514,12 @@ public sealed class MailSync : BackgroundService
             if (prefetch)
             {
                 await InsertPrefetched(f, space, account, row.Path, summaries, prefetchKnown, prefetchUntil, _log, ct);
-                if (aliasOn) CatchallAliases.Record(db, aliases, summaries, account.Id);
+                if (aliasOn) CatchallAliases.Record(db, aliases, summaries, account.Id, account.Email);
                 continue;
             }
             // [/feature:mailprefetch]
             MailStore.Insert(db, account.Id, row.Path, summaries);
-            if (aliasOn) CatchallAliases.Record(db, aliases, summaries, account.Id);
+            if (aliasOn) CatchallAliases.Record(db, aliases, summaries, account.Id, account.Email);
             // Gerade von hier gesendet: den Inhalt hat der Server schon - gleich ablegen statt spaeter vom Anbieter zu holen
             foreach (var s in summaries)
                 if (SentCache.Take(user, account.Id, row.Path, s.Envelope?.MessageId) is { } raw)
@@ -559,7 +560,8 @@ public sealed class MailSync : BackgroundService
         // Zähler des Ordners und Meldung an Oberfläche und Handy (Version)
         async Task Announce()
         {
-            var unread = (await f.SearchAsync(SearchQuery.NotSeen.And(SearchQuery.NotDeleted), ct)).Count;
+            var unreadUids = await f.SearchAsync(SearchQuery.NotSeen.And(SearchQuery.NotDeleted), ct);
+            var unread = unreadUids.Count;
             var localUnread = Convert.ToInt32(db.Scalar("SELECT COUNT(*) FROM mail WHERE account=$a AND folder=$f AND seen=0", ("$a", account.Id), ("$f", row.Path)));
             db.Set($"mail.{account.Id}.outside.{row.Path}", Math.Max(0, unread - localUnread).ToString());
             // Gesamtzahl ohne als geloescht markierte (die zeigt die Liste auch nicht) - sonst bleibt z. B. "1" an einem leeren Ordner stehen
@@ -877,7 +879,7 @@ public sealed class MailSync : BackgroundService
         if (CatchallAliases.Judge(space.Db, account, message) is { } alias)
         {
             if (message.MessageId is { } mid) CatchallAliases.Hit(space.Db, CatchallAliases.Load(space.Db), alias.Alias, mid,
-                message.From.Mailboxes.FirstOrDefault()?.Address, message.From.Mailboxes.FirstOrDefault()?.Name, message.Date);
+                message.From.Mailboxes.FirstOrDefault()?.Address, message.From.Mailboxes.FirstOrDefault()?.Name, message.Date, account.Email);
             if (await Special(c, space, account, alias.Action == "delete" ? "trash" : "junk", ct) is { } target)
             {
                 if (alias.Action == "junk")
@@ -977,18 +979,18 @@ public sealed class MailSync : BackgroundService
         // [feature:catchalldomains]
         // „Auch im Posteingang anzeigen“: die Mail bleibt hier, „Catchall-Aliase“ zeigt sie über mail_alias_hit (ca:-Ansicht).
         // Gilt nur für neu eintreffende Mails - vorhandene werden weder verschoben noch zurückgeholt.
-        if (CatchallAliases.ActiveFor(aliases, account.Id) && CatchallAliases.Of(aliases, message, account.Id) is { } here
+        if (CatchallAliases.ActiveFor(aliases, account.Id) && CatchallAliases.Of(aliases, message, account.Id, account.Email) is { } here
             && CatchallAliases.SiteFor(aliases, here) is { Inbox: true })
         {
             if (message.MessageId is { } hid) CatchallAliases.Hit(space.Db, aliases, here, hid,
-                message.From.Mailboxes.FirstOrDefault()?.Address, message.From.Mailboxes.FirstOrDefault()?.Name, message.Date);
+                message.From.Mailboxes.FirstOrDefault()?.Address, message.From.Mailboxes.FirstOrDefault()?.Name, message.Date, account.Email);
             if (CatchallAliases.Get(space.Db, here) is { } hereAlias
                 && CatchallAliases.ExpiryFor(hereAlias, account.Id, inbox.FullName, uid.Id, message, DateTime.UtcNow) is { } stay)
                 await MailExpiry.ScheduleAsync(space.Db, [stay]);
             return;
         }
         // [/feature:catchalldomains]
-        if (CatchallAliases.ActiveFor(aliases, account.Id) && CatchallAliases.Of(aliases, message, account.Id) is { } to
+        if (CatchallAliases.ActiveFor(aliases, account.Id) && CatchallAliases.Of(aliases, message, account.Id, account.Email) is { } to
             && await CatchallFolders.TargetAsync(c, space.Db, to, ct) is { } aliasFolder && aliasFolder.FullName != inbox.FullName)
         {
             if (!MailStore.Folders(space.Db, account.Id).Any(f => f.Path == aliasFolder.FullName)) await RefreshFolders(c, space, account, ct);
@@ -1036,6 +1038,13 @@ public sealed class MailSync : BackgroundService
             }
             if (key.Length > 0) MailStore.SetProcessed(space.Db, account.Id, new[] { key }, MailStore.StageForwarded);
         }
+        // [feature:household]
+        // In den Haushalt: Belege zum Prüfen (dieselbe Mail kommt dort nicht zweimal an, auch wenn der Abruf wiederholt wird)
+        if (o.Household.Count > 0 && Rules.Household is { } toHousehold)
+            foreach (var hid in o.Household.Distinct())
+                try { await toHousehold(space, account.Id, inbox.FullName, uid.Id, message, hid, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning("Regel: In den Haushalt: {Error}", ex.Message); }
+        // [/feature:household]
         if (o.MarkRead)
         {
             await inbox.StoreAsync(new[] { uid }, new StoreFlagsRequest(StoreAction.Add, MessageFlags.Seen) { Silent = true }, ct);
@@ -1243,6 +1252,10 @@ public sealed class MailSync : BackgroundService
                     o.ForwardTo.Clear();
                     o.RedirectTo.Clear();
                     hit++;
+                    // [feature:household]
+                    // In den Haushalt braucht Anhänge und Text: dann die ganze Mail
+                    if (!needsBody && o.Household.Count > 0 && await Fetch(inbox, space, account, s.UniqueId, ct) is { } full) m = full;
+                    // [/feature:household]
                     await Apply(c, space, account, inbox, s.UniqueId, "", MailStore.StageForwarded, m, o, ct);
                 }
                 Kick(space.User.Id, account.Id, inbox.FullName);

@@ -1,6 +1,7 @@
 // Dialoge der Dateiablage: Konflikt (ersetzen / beide behalten / ueberspringen, fuer alle), Name eingeben,
 // Ordner waehlen, Freigabe-Links verwalten.
 import { copyText } from '../shell/browser'
+import { fmtIsoDay } from '../shell/hooks'
 import {
   Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Divider, Field, Input, Radio, RadioGroup,
   Spinner, Switch, Text, makeStyles, tokens,
@@ -9,7 +10,7 @@ import { Copy20Regular, Delete20Regular, Link20Regular, LockClosed16Regular } fr
 import { PeopleList, Right, rightOf, usePeople } from '../calendar/ShareDialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, publicOrigin, q } from '../api'
-import { locale, t } from '../i18n'
+import { t } from '../i18n'
 import { Item } from './common'
 import { loadFileSettings } from '../settings/FilesSettings'
 import { askConfirm, askText } from '../shell/context'
@@ -326,7 +327,7 @@ export function ShareDialog({ item, onClose, notify, fail }: {
                     }}>{l.hasPassword ? t('Passwort ändern') : t('Passwort setzen')}</Button>
                   </div>
                   <span className={s.muted}>
-                    {l.expired ? t('Abgelaufen') + ' · ' : ''}{t('Erstellt {date}', { date: new Date(l.created).toLocaleDateString(locale) })} · {l.maxDownloads ? t('{n} von {max} Abrufen', { n: l.downloads, max: l.maxDownloads }) : t('{n} Abrufe', { n: l.downloads })}
+                    {l.expired ? t('Abgelaufen') + ' · ' : ''}{t('Erstellt {date}', { date: fmtIsoDay(l.created) })} · {l.maxDownloads ? t('{n} von {max} Abrufen', { n: l.downloads, max: l.maxDownloads }) : t('{n} Abrufe', { n: l.downloads })}
                   </span>
                 </div>
               ))}

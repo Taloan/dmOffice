@@ -97,16 +97,82 @@ public sealed class FolderDriver : IStorageDriver, IRealPaths
     private readonly string _root;
     /// <summary>Die Wurzel mit aufgelösten Verknüpfungen - dagegen werden aufgelöste Pfade geprüft.</summary>
     private readonly string _realRoot;
+    /// <summary>Geschützte Orte (aufgelöst): darin weder lesen noch schreiben; Ordner darüber weder löschen noch verschieben.</summary>
+    private readonly string[] _shielded;
+    /// <summary>Vollständiger Ordnerpfad ohne abschließendes Trennzeichen; eine Laufwerkswurzel behält es („C:\“), denn „C:“ allein
+    /// meint unter Windows den aktuellen Ordner auf C:.</summary>
+    public static string RootOf(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
-    public FolderDriver(string root)
+    /// <summary>Liegt <paramref name="full"/> (vollständig) in <paramref name="root"/> (aus <see cref="RootOf"/>) oder ist es selbst?</summary>
+    public static bool Inside(string full, string root, StringComparison cmp = StringComparison.Ordinal) =>
+        full.Equals(root, cmp) || full.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar, cmp);
+
+    private static StringComparison Cmp => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <param name="shielded">Orte, die über diesen Ordner nicht erreichbar sein dürfen, auch nicht über Verknüpfungen oder Junctions.
+    /// Null: keine.</param>
+    public FolderDriver(string root, IReadOnlyList<string>? shielded = null)
     {
-        _root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        _root = RootOf(root);
         if (!Directory.Exists(_root)) throw new DirectoryNotFoundException("Den Ordner gibt es auf dem Server nicht.");
         _realRoot = Resolve(_root) ?? _root;
+        _shielded = shielded is { Count: > 0 }
+            ? shielded.SelectMany(p => new[] { Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar), Canonical(p) })
+                .Where(p => p is { Length: > 0 }).Select(p => p!).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray()
+            : [];
+    }
+
+    /// <summary>Aufgelöster Ort (<see cref="Resolve"/>), unter Windows mit langen statt 8.3-Kurznamen (PROGRA~1); null bei einem Kreis.</summary>
+    internal static string? Canonical(string path)
+    {
+        var real = Resolve(path);
+        if (real == null || !OperatingSystem.IsWindows() || !real.Contains('~')) return real?.TrimEnd(Path.DirectorySeparatorChar) is { Length: > 0 } t ? t : real;
+        // Längster vorhandener Anfang des Pfads in Langform, der Rest bleibt
+        var head = real.TrimEnd(Path.DirectorySeparatorChar);
+        var rest = "";
+        while (head.Length > 0 && !Path.Exists(head))
+        {
+            rest = Path.Combine(Path.GetFileName(head), rest);
+            head = Path.GetDirectoryName(head) ?? "";
+        }
+        if (head.Length > 0 && LongName.Of(head) is { } longHead) head = longHead;
+        var joined = rest.Length > 0 ? Path.Combine(head, rest) : head;
+        return joined.TrimEnd(Path.DirectorySeparatorChar) is { Length: > 0 } j ? j : joined;
+    }
+
+    /// <summary>Liegt ein Ort (aufgelöst, auch über Verknüpfungen) in einem der geschützten Orte oder ist er es selbst?</summary>
+    public static bool IsShielded(string path, IReadOnlyList<string>? shielded)
+    {
+        if (shielded is not { Count: > 0 }) return false;
+        var real = Canonical(Path.GetFullPath(path));
+        if (real == null) return true;
+        return shielded.Any(s => Under(real, Path.GetFullPath(s)) || (Canonical(s) is { } c && Under(real, c)));
+    }
+
+    /// <summary>Liegt der aufgelöste Ort in einem geschützten Ort oder ist er es selbst?</summary>
+    private bool InShield(string? real) => _shielded.Length > 0 && (real == null || _shielded.Any(s => Under(real, s)));
+
+    /// <summary>Liegt ein geschützter Ort darin (Löschen oder Verschieben träfe ihn mit)?</summary>
+    private bool AboveShield(string? real) => _shielded.Length > 0 && (real == null || _shielded.Any(s => Under(s, real)));
+
+    private static bool Under(string path, string dir)
+    {
+        path = path.TrimEnd(Path.DirectorySeparatorChar); dir = dir.TrimEnd(Path.DirectorySeparatorChar);
+        return path.Equals(dir, Cmp) || path.StartsWith(dir + Path.DirectorySeparatorChar, Cmp);
+    }
+
+    private static UnauthorizedAccessException Protected() => new("Dieser Ordner ist geschützt.");
+
+    /// <summary>Wie <see cref="Full"/>; zusätzlich darf darin kein geschützter Ort liegen (Löschen, Verschieben).</summary>
+    private string FullWhole(string path)
+    {
+        var full = Full(path);
+        if (_shielded.Length > 0 && AboveShield(Canonical(full))) throw Protected();
+        return full;
     }
 
     private bool InRealRoot(string? real) =>
-        real != null && (real == _realRoot || real.StartsWith(_realRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar));
+        real != null && Inside(real, _realRoot);
 
     /// <summary>
     /// Pfad Stufe für Stufe auflösen wie das Betriebssystem: jede Verknüpfung durch ihr Ziel ersetzen, relative Ziele vom
@@ -145,15 +211,23 @@ public sealed class FolderDriver : IStorageDriver, IRealPaths
     {
         var rel = StoragePath.Clean(path);
         var full = rel.Length == 0 ? _root : Path.GetFullPath(Path.Combine(_root, rel.Replace('/', Path.DirectorySeparatorChar)));
-        if (full != _root && !full.StartsWith(_root + Path.DirectorySeparatorChar)) throw new UnauthorizedAccessException("Außerhalb des Ordners.");
+        if (!Inside(full, _root)) throw new UnauthorizedAccessException("Außerhalb des Ordners.");
         // Wie das Betriebssystem auflösen: eine Verknüpfung mitten im Pfad (auch hinter einer anderen) könnte nach draußen zeigen
         if (rel.Length > 0 && !InRealRoot(Resolve(full))) throw new UnauthorizedAccessException("Verknüpfung zeigt aus dem Ordner heraus.");
+        if (_shielded.Length > 0 && InShield(Canonical(full))) throw Protected();
         return full;
     }
 
-    private static DriverEntry Entry(FileSystemInfo i) => i is DirectoryInfo
-        ? new DriverEntry(i.Name, true, 0, i.LastWriteTimeUtc, null)
-        : new DriverEntry(i.Name, false, ((FileInfo)i).Length, i.LastWriteTimeUtc, null);
+    private static DriverEntry Entry(FileSystemInfo i)
+    {
+        // Die Aufzählung liefert die Zeit aus dem Verzeichniseintrag. Unter Windows kann er bei Ordnern noch eine frühere Zeit tragen
+        // (etwa 01.01.1970 bei einem Platzhalter des Cloud-Abgleichs), während der Ordner selbst längst eine neuere hat: dann nachlesen.
+        if (i.LastWriteTimeUtc < DateTime.UnixEpoch.AddDays(2))
+            try { i.Refresh(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return i is DirectoryInfo
+            ? new DriverEntry(i.Name, true, 0, i.LastWriteTimeUtc, null)
+            : new DriverEntry(i.Name, false, ((FileInfo)i).Length, i.LastWriteTimeUtc, null);
+    }
 
     public Task<DriverSpace?> SpaceAsync(CancellationToken ct)
     {
@@ -167,10 +241,13 @@ public sealed class FolderDriver : IStorageDriver, IRealPaths
         var dir = new DirectoryInfo(Full(path));
         if (!dir.Exists) throw new KeyNotFoundException("Ordner nicht gefunden.");
         var list = new List<DriverEntry>();
+        // Geschützte Orte gar nicht erst zeigen: ein Eintrag ohne Verknüpfung liegt am aufgelösten Ort des Ordners
+        var realDir = _shielded.Length > 0 ? Canonical(dir.FullName) : null;
         foreach (var i in dir.EnumerateFileSystemInfos())
         {
             // Verknuepfungen nach draussen gar nicht erst zeigen
             if (i.LinkTarget != null && !InRealRoot(Resolve(i.FullName))) continue;
+            if (_shielded.Length > 0 && InShield(i.LinkTarget != null || realDir == null ? Canonical(i.FullName) : Path.Combine(realDir, i.Name))) continue;
             list.Add(Entry(i));
         }
         return Task.FromResult(list);
@@ -219,7 +296,7 @@ public sealed class FolderDriver : IStorageDriver, IRealPaths
 
     public Task DeleteAsync(string path, CancellationToken ct)
     {
-        var full = Full(path);
+        var full = FullWhole(path);
         if (full == _root) throw new UnauthorizedAccessException("Die Wurzel lässt sich nicht löschen.");
         if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
         else if (File.Exists(full)) File.Delete(full);
@@ -228,7 +305,7 @@ public sealed class FolderDriver : IStorageDriver, IRealPaths
 
     public Task MoveAsync(string from, string to, CancellationToken ct)
     {
-        var a = Full(from); var b = Full(to);
+        var a = FullWhole(from); var b = Full(to);
         if (a == _root) throw new UnauthorizedAccessException("Die Wurzel lässt sich nicht verschieben.");
         Directory.CreateDirectory(Path.GetDirectoryName(b)!);
         if (Directory.Exists(a)) Directory.Move(a, b); else File.Move(a, b, overwrite: false);
@@ -236,6 +313,26 @@ public sealed class FolderDriver : IStorageDriver, IRealPaths
     }
 
     public void Dispose() { }
+}
+
+/// <summary>Windows: lange Namen statt 8.3-Kurznamen (GetLongPathNameW).</summary>
+internal static class LongName
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+#pragma warning disable SYSLIB1054 // LibraryImport bräuchte unsicheren Code im ganzen Projekt
+    private static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder? longPath, uint size);
+#pragma warning restore SYSLIB1054
+
+    /// <summary>Langform eines vorhandenen Pfads; null, wenn Windows sie nicht liefert.</summary>
+    public static string? Of(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return path;
+        var size = GetLongPathNameW(path, null, 0);
+        if (size == 0) return null;
+        var sb = new System.Text.StringBuilder((int)size + 1);
+        var n = GetLongPathNameW(path, sb, (uint)sb.Capacity);
+        return n == 0 || n > sb.Capacity ? null : sb.ToString();
+    }
 }
 
 /// <summary>

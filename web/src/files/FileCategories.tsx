@@ -12,6 +12,7 @@ import { api, q } from '../api'
 import { useNavStyles } from '../shell/nav'
 import { useApp } from '../App'
 import { lang, t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
 
 /** Kategorie der Dateiablage (docs/datei-kategorien-konzept.md): verschachtelt, lernt, ordnet neue Dateien automatisch ein. */
 export interface FileCat {
@@ -105,15 +106,24 @@ const useStyles = makeStyles({
   },
   chipAuto: { border: `1px dashed ${tokens.colorBrandStroke1}` },
   muted: { color: tokens.colorNeutralForeground3 },
+  // Kategorien verwalten: eigenes Feld (Rahmen und Grund wie ein Eingabefeld), Zeilen scrollen, „Neue Kategorie“ als letzte Zeile
+  manage: {
+    display: 'flex', flexDirection: 'column', backgroundColor: tokens.colorNeutralBackground1, border: `1px solid ${tokens.colorNeutralStroke1}`,
+    borderRadius: tokens.borderRadiusMedium, minWidth: 0, overflow: 'hidden', marginTop: '12px', '& > * + *': entryFieldLook['& > * + *'],
+  },
+  manageRows: { maxHeight: '55vh', overflowY: 'auto', '& > *': { padding: '4px 8px 4px 12px' }, '& > * + *': entryFieldLook['& > * + *'] },
+  manageAdd: { padding: '8px' },
 })
 
 /** Klassen der Navigationsleiste der Dateiablage, damit die Kategorien dort aussehen wie die Ordner. */
 export interface NavClasses { nav: string; active: string; target: string; twisty: string; navName: string }
 
 /** Linke Leiste: Kategorien als Baum (virtuelle Ordner) und Tags. Dateien lassen sich auf eine Kategorie ziehen. */
-export function CategoryNav({ cls, current, currentTag, onOpen, onOpenTag, onDrop, accepts, onManage }: {
+export function CategoryNav({ cls, current, currentTag, onOpen, onOpenTag, onDrop, accepts, onManage,
+}: {
   cls: NavClasses; current: string | null; currentTag: string | null; onOpen: (id: string) => void; onOpenTag: (tag: string) => void
   onDrop: (e: React.DragEvent, id: string) => void; accepts: (e: React.DragEvent) => boolean; onManage: () => void
+  /** Als Zeile im Bereich Ablage (Seitenleiste nach Bereichen) statt als eigener Abschnitt; Inhalt eine Stufe eingerückt */
 }) {
   const s = useStyles()
   const nv = useNavStyles()
@@ -127,19 +137,21 @@ export function CategoryNav({ cls, current, currentTag, onOpen, onOpenTag, onDro
   const toggle = (id: string) => setOpen(o => { const n = { ...o, [id]: !o[id] }; try { localStorage.setItem('files.cats.open', JSON.stringify(n)) } catch { /* egal */ } return n })
   // Den Weg zur geöffneten Kategorie aufklappen
   useEffect(() => { if (current) setOpen(o => { const n = { ...o }; above(cats, current).forEach(p => { n[p] = true }); return n }) }, [current, cats])
+  let row = false
+  const indent = row ? 14 : 0
   return <>
-    <div className={mergeClasses(nv.section, s.head)} onClick={fold} title={folded ? t('Aufklappen') : t('Zuklappen')}>
+    {!row && <div className={mergeClasses(nv.section, s.head)} onClick={fold} title={folded ? t('Aufklappen') : t('Zuklappen')}>
       {folded ? <ChevronRight16Regular /> : <ChevronDown16Regular />}
       <span style={{ flex: 1, marginLeft: 4 }}>{t('Kategorien')}</span>
       <Button size="small" appearance="subtle" icon={<Settings16Regular />} aria-label={t('Kategorien verwalten')} title={t('Kategorien verwalten')} onClick={e => { e.stopPropagation(); onManage() }} />
-    </div>
+    </div>}
     {!folded && <>
-    {cats.length === 0 && <div className={cls.nav} onClick={onManage}><span className={cls.twisty} /><Add16Regular /><span className={cls.navName}>{t('Kategorien anlegen')}</span></div>}
+    {cats.length === 0 && <div className={cls.nav} style={{ paddingLeft: 8 + indent }} onClick={onManage}><span className={cls.twisty} /><Add16Regular /><span className={cls.navName}>{t('Kategorien anlegen')}</span></div>}
     {flat(cats, open).map(({ c, depth }) => {
       const kids = kidsOf(cats, c.id).length > 0
       const pending = total(cats, c.id, 'unconfirmed')
       return (
-        <div key={c.id} className={mergeClasses(cls.nav, current === c.id && cls.active, over === c.id && cls.target)} style={{ paddingLeft: 8 + depth * 14 }}
+        <div key={c.id} className={mergeClasses(cls.nav, current === c.id && cls.active, over === c.id && cls.target)} style={{ paddingLeft: 8 + indent + depth * 14 }}
           title={fullName(cats, c.id) + (pending ? ' · ' + t('{n} automatisch eingeordnet, noch nicht bestätigt', { n: pending }) : '')}
           onClick={() => onOpen(c.id)}
           onDragOver={e => { if (accepts(e)) { e.preventDefault(); setOver(c.id) } }}
@@ -153,12 +165,12 @@ export function CategoryNav({ cls, current, currentTag, onOpen, onOpenTag, onDro
       )
     })}
     {tags.length > 0 && <>
-      <div className={cls.nav} onClick={() => setShowTags(v => { try { localStorage.setItem('files.tags.open', v ? '0' : '1') } catch { /* egal */ } return !v })}>
+      <div className={cls.nav} style={{ paddingLeft: 8 + indent }} onClick={() => setShowTags(v => { try { localStorage.setItem('files.tags.open', v ? '0' : '1') } catch { /* egal */ } return !v })}>
         <span className={cls.twisty}>{showTags ? <ChevronDown16Regular /> : <ChevronRight16Regular />}</span><Tag20Regular /><span className={cls.navName}>{t('Tags')}</span>
         <span className={s.count}>{tags.length}</span>
       </div>
       {showTags && tags.map(g => (
-        <div key={g.tag} className={mergeClasses(cls.nav, currentTag?.toLowerCase() === g.tag.toLowerCase() && cls.active)} style={{ paddingLeft: 30 }} onClick={() => onOpenTag(g.tag)}>
+        <div key={g.tag} className={mergeClasses(cls.nav, currentTag?.toLowerCase() === g.tag.toLowerCase() && cls.active)} style={{ paddingLeft: 30 + indent }} onClick={() => onOpenTag(g.tag)}>
           <span className={cls.navName}>#{g.tag}</span><span className={s.count}>{g.count}</span>
         </div>
       ))}
@@ -412,9 +424,10 @@ export function ManageCategories({ onClose }: { onClose: () => void }) {
               <Button size="small" onClick={() => api.get<Preview>('/api/files/categories/classify-existing').then(setPreview).catch(fail)}>{t('Zuordnungsassistent starten')}</Button>
               {unconfirmed > 0 && <Button size="small" onClick={() => setRemove({ cat: null, n: unconfirmed })}>{t('Alle unbestätigten entfernen ({n})', { n: unconfirmed })}</Button>}
             </div>}
-            <div className={s.tree} style={{ maxHeight: '55vh' }}>
+            <div className={s.manage}>
+            {cats.length > 0 && <div className={s.manageRows}>
               {flat(cats).map(({ c, depth }) => (
-                <div key={c.id} className={s.row} style={{ paddingLeft: depth * 20, flexWrap: 'wrap', borderBottom: `1px solid ${tokens.colorNeutralStroke3}`, padding: `4px 0 4px ${depth * 20}px` }}>
+                <div key={c.id} className={s.row} style={{ flexWrap: 'wrap', paddingLeft: 12 + depth * 20 }}>
                   {/* Farbe: Klick wechselt zur nächsten */}
                   <button type="button" title={t('Farbe ändern')} aria-label={t('Farbe ändern')} style={{ border: 'none', background: 'none', padding: 2, cursor: 'pointer' }}
                     onClick={() => run(() => catsApi.update(c.id, { color: PALETTE[(PALETTE.indexOf(c.color ?? '') + 1) % PALETTE.length] }))}><Dot color={c.color} size={14} /></button>
@@ -438,13 +451,16 @@ export function ManageCategories({ onClose }: { onClose: () => void }) {
                   <Button size="small" appearance="subtle" icon={<Delete16Regular />} title={t('Löschen')} aria-label={t('Löschen')} onClick={() => setConfirm(c)} />
                 </div>
               ))}
-            </div>
-            {adding ? <div className={s.row} style={{ marginTop: 8 }}>
+            </div>}
+            <div className={s.manageAdd}>
+            {adding ? <div className={s.row}>
               <Input autoFocus size="small" placeholder={adding.parent ? t('Unter „{name}“', { name: fullName(cats, adding.parent) }) : t('Name der Kategorie')} value={adding.name}
                 onChange={(_, d) => setAdding({ ...adding, name: d.value })} onKeyDown={e => { if (e.key === 'Enter') add(); if (e.key === 'Escape') setAdding(null) }} style={{ flex: 1 }} />
               <Button size="small" appearance="primary" disabled={creating} onClick={add}>{t('Anlegen')}</Button>
               <Button size="small" appearance="subtle" icon={<Dismiss16Regular />} aria-label={t('Abbrechen')} onClick={() => setAdding(null)} />
-            </div> : <Button icon={<Add16Regular />} style={{ marginTop: 8 }} onClick={() => setAdding({ parent: null, name: '' })}>{t('Neue Kategorie')}</Button>}
+            </div> : <Button icon={<Add16Regular />} onClick={() => setAdding({ parent: null, name: '' })}>{t('Neue Kategorie')}</Button>}
+            </div>
+            </div>
           </DialogContent>
           <DialogActions><Button appearance="primary" onClick={onClose}>{t('Fertig')}</Button></DialogActions>
         </DialogBody>

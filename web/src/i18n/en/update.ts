@@ -39,8 +39,6 @@ export const update: Record<string, string> = {
   '{n} Einträge, {size}': '{n} entries, {size}',
   'Es fehlen etwa {missing} Platz für die Dateiinhalte. Nichts wird angefasst, bis genug frei ist; alles bleibt wie bisher in der Datenbank und funktioniert weiter.':
     'About {missing} of space is missing for the file contents. Nothing is touched until enough is free; everything stays in the database as before and keeps working.',
-  'Das Auslagern ist groß und startet nicht von selbst. Es löscht nichts: Die alten Inhalte bleiben in der Datenbank, bis du unter Einstellungen → Statistik verdichtest. Dafür braucht es dann noch einmal so viel freien Platz.':
-    'Moving is large and does not start by itself. It deletes nothing: the old contents stay in the database until you compact it under Settings → Statistics. That needs as much free space again.',
   'Jetzt starten': 'Start now',
   'Ohne Sicherung fortfahren': 'Continue without backup',
   'Fortsetzen': 'Resume',
@@ -111,4 +109,5 @@ export const update: Record<string, string> = {
   'Sicherung nicht gefunden.': 'Backup not found.',
   'Die Datenänderung ist groß und wartet auf „Jetzt starten“ in der Verwaltung.': 'The data change is large and waits for “Start now” in the administration.',
   'Zu wenig freier Platz zum Verdichten.': 'Not enough free space to compact.',
+  'Das Auslagern ist groß und startet nicht von selbst. Es löscht nichts: Die alten Inhalte bleiben in der Datenbank, bis sie über [Speicher & Statistik] verdichtet werden. Dafür braucht es dann noch einmal so viel freien Platz.': 'Offloading is large and does not start on its own. It deletes nothing: the old contents stay in the database until they are compacted via [Storage & statistics]. That again requires as much free space.',
 }

@@ -1,32 +1,23 @@
 import {
-  Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, MenuDivider, MenuItem, Switch, Text, Textarea, makeStyles, tokens,
+  Badge, Button, MenuDivider, MenuItem, Switch, Text, makeStyles, tokens,
 } from '@fluentui/react-components'
-import { ArrowDownload20Regular, ArrowUpload20Regular, Checkmark20Regular, Delete20Regular, Key20Regular } from '@fluentui/react-icons'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowDownload20Regular, ArrowUpload20Regular, Checkmark20Regular, Delete20Regular, Info20Regular, Key20Regular } from '@fluentui/react-icons'
+import { useEffect, useState } from 'react'
+import { AdminTable } from '../admin/AdminTable'
 import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { fingerprintText, PgpAccount, pgpChanged, PgpSettings } from '../mail/Pgp'
+import { ImportDialog, KnownKey, PgpKeyDialog, owner, sourceText } from '../mail/PgpKeys'
 import { fmtDay } from '../shell/hooks'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
-import { Hint, Section } from './parts'
-import { RibbonActions, RibbonButton } from '../shell/Ribbon'
-
-interface KnownKey {
-  fingerprint: string; emails: string[]; userIds: string[]; source: string; confirmed: boolean
-  created: string; expires?: string | null; revoked: boolean; algorithm: string; added: string
-}
+import { Hint, Section, SectionTabs } from './parts'
 
 const useStyles = makeStyles({
   account: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 12px', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium },
   row: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' },
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200, wordBreak: 'break-all' },
-  key: { display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center', padding: '6px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke3}` },
 })
-
-const sourceText = (s: string) => ({
-  own: t('eigener'), import: t('importiert'), wkd: t('vom Mailanbieter (WKD)'), attached: t('aus einem Anhang'), autocrypt: t('per Autocrypt'),
-} as Record<string, string>)[s] ?? s
 
 /** Einstellungen → E-Mail → OpenPGP: eigene Schlüssel je Konto, Signieren, bekannte Schlüssel anderer, WKD. */
 export function OpenPgpSettings() {
@@ -38,6 +29,9 @@ export function OpenPgpSettings() {
   // Rechtsklick (Kennung ctxall) auf ein eigenes Konto oder einen Schlüssel anderer: dieselben Aktionen wie die Knöpfe
   const menu = useContextMenu<{ account: PgpAccount } | { key: KnownKey }>()
   const ctxall = featureOn('ctxall')
+  // Schlüssel im Dialog mit allen Angaben ansehen und bestätigen (Kennung contactkeys)
+  const details = featureOn('contactkeys')
+  const [shown, setShown] = useState<KnownKey | null>(null)
   const apply = (n: PgpSettings) => { setSt(n); pgpChanged(n) }
   const loadKeys = () => api.get<KnownKey[]>('/api/mail/pgp/keys').then(setKeys).catch(fail)
   useEffect(() => { api.get<PgpSettings>('/api/mail/pgp/settings').then(apply).catch(fail); loadKeys() }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -54,6 +48,7 @@ export function OpenPgpSettings() {
   }
 
   const confirmKey = async (k: KnownKey) => {
+    if (details) { setShown(k); return }
     if (!await askConfirm(t('Schlüssel bestätigen'), t('Vergleiche den Fingerabdruck mit dem Absender: {fp}. Stimmt er überein?', { fp: fingerprintText(k.fingerprint) }), t('Stimmt überein'))) return
     try { await api.post(`/api/mail/pgp/keys/${k.fingerprint}/confirm`); loadKeys() } catch (e) { fail(e) }
   }
@@ -65,61 +60,64 @@ export function OpenPgpSettings() {
   if (!st) return null
   return (
     <>
-      <Section title={t('Eigene Schlüssel')} hint={t('Mit einem eigenen Schlüssel signierst du deine Mails. Der private Schlüssel liegt verschlüsselt auf dem dmOffice-Server.')}>
-        {st.accounts.map(a => (
-          <div key={a.id} className={s.account} onContextMenu={ctxall ? e => menu.open(e, { account: a }) : undefined}>
-            <Text weight="semibold">{a.email || a.name}</Text>
-            {a.key ? <>
-              <span className={s.mono}>{fingerprintText(a.key.fingerprint)}</span>
-              <Hint>{t('{algo}, erstellt am {date}', { algo: a.key.algorithm, date: fmtDay(new Date(a.key.created)) })}{a.key.expires ? ' · ' + t('läuft ab am {date}', { date: fmtDay(new Date(a.key.expires)) }) : ''} · {a.key.userIds.join(', ')}</Hint>
-              {!a.key.matches && <Text style={{ color: tokens.colorPaletteMarigoldForeground2 }}>{t('Die Adresse des Kontos steht nicht in diesem Schlüssel – Empfänger sehen die Signatur dann nicht als passend an.')}</Text>}
-              <Switch checked={a.sign} label={t('Neue Mails standardmäßig signieren (im Editor umschaltbar)')} onChange={(_, d) => save({ accounts: [{ id: a.id, sign: d.checked }] })} />
-              <Switch checked={a.attachKey} label={t('Öffentlichen Schlüssel an signierte Mails anhängen')} onChange={(_, d) => save({ accounts: [{ id: a.id, attachKey: d.checked }] })} />
-              <Switch checked={a.autocrypt} label={t('Kopfzeile „Autocrypt“ mit dem öffentlichen Schlüssel setzen')} onChange={(_, d) => save({ accounts: [{ id: a.id, autocrypt: d.checked }] })} />
-              <div className={s.row}>
-                <Button icon={<ArrowDownload20Regular />} as="a" href={`/api/mail/pgp/${encodeURIComponent(a.id)}/public`}>{t('Öffentlichen Schlüssel exportieren')}</Button>
-                <Button icon={<Delete20Regular />} appearance="subtle" onClick={() => remove(a)}>{t('Entfernen')}</Button>
-              </div>
-            </> : (
-              <div className={s.row}>
-                <Button icon={<Key20Regular />} appearance="primary" onClick={() => generate(a)}>{t('Schlüssel erzeugen')}</Button>
-                <Button icon={<ArrowUpload20Regular />} onClick={() => setImportFor(a)}>{t('Schlüssel importieren')}</Button>
-                <Hint>{t('Erzeugt wird ein Ed25519-Schlüssel (mit Curve25519 zum Verschlüsseln).')}</Hint>
-              </div>
-            )}
-          </div>
-        ))}
-        {!st.accounts.length && <Hint>{t('Noch kein E-Mail-Konto eingerichtet.')}</Hint>}
-      </Section>
-      <Section title={t('Schlüssel anderer')} hint={t('Öffentliche Schlüssel von Absendern übernimmt dmOffice aus angehängten Schlüsseln und Autocrypt-Kopfzeilen. Aus einer Mail gelten sie erst als geprüft, wenn du den Fingerabdruck bestätigst.')} last>
-        <Switch checked={st.wkd} label={t('Unbekannte Schlüssel beim Mailanbieter des Absenders nachschlagen (WKD)')} onChange={(_, d) => save({ wkd: d.checked })} />
-        <Hint>{t('Nur bei signierten Mails mit unbekanntem Schlüssel, nie bei Junk, höchstens einmal am Tag je Absender. Der Anbieter des Absenders erfährt dabei, dass die Mail geöffnet wurde.')}</Hint>
-        <RibbonActions><RibbonButton icon={<ArrowUpload20Regular />} label={t('Öffentlichen Schlüssel importieren')} onClick={() => setImportFor('public')} /></RibbonActions>
-        {keys.filter(k => k.source !== 'own').map(k => (
-          <div key={k.fingerprint} className={s.key} onContextMenu={ctxall ? e => menu.open(e, { key: k }) : undefined}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-              <Text weight="semibold">{k.userIds.join(', ') || k.emails.join(', ') || t('(ohne Adresse)')}</Text>
-              <span className={s.mono}>{fingerprintText(k.fingerprint)}</span>
-              <div className={s.row}>
+      <SectionTabs page="openpgp">
+        <Section title={t('Eigene Schlüssel')} hint={t('Mit einem eigenen Schlüssel signierst du deine Mails. Der private Schlüssel liegt verschlüsselt auf dem dmOffice-Server.')}>
+          {st.accounts.map(a => (
+            <div key={a.id} className={s.account} onContextMenu={ctxall ? e => menu.open(e, { account: a }) : undefined}>
+              <Text weight="semibold">{a.email || a.name}</Text>
+              {a.key ? <>
+                <span className={s.mono}>{fingerprintText(a.key.fingerprint)}</span>
+                <Hint>{t('{algo}, erstellt am {date}', { algo: a.key.algorithm, date: fmtDay(new Date(a.key.created)) })}{a.key.expires ? ' · ' + t('läuft ab am {date}', { date: fmtDay(new Date(a.key.expires)) }) : ''} · {a.key.userIds.join(', ')}</Hint>
+                {!a.key.matches && <Text style={{ color: tokens.colorPaletteMarigoldForeground2 }}>{t('Die Adresse des Kontos steht nicht in diesem Schlüssel – Empfänger sehen die Signatur dann nicht als passend an.')}</Text>}
+                <Switch checked={a.sign} label={t('Neue Mails standardmäßig signieren (im Editor umschaltbar)')} onChange={(_, d) => save({ accounts: [{ id: a.id, sign: d.checked }] })} />
+                <Switch checked={a.attachKey} label={t('Öffentlichen Schlüssel an signierte Mails anhängen')} onChange={(_, d) => save({ accounts: [{ id: a.id, attachKey: d.checked }] })} />
+                <Switch checked={a.autocrypt} label={t('Kopfzeile „Autocrypt“ mit dem öffentlichen Schlüssel setzen')} onChange={(_, d) => save({ accounts: [{ id: a.id, autocrypt: d.checked }] })} />
+                <div className={s.row}>
+                  <Button icon={<ArrowDownload20Regular />} as="a" href={`/api/mail/pgp/${encodeURIComponent(a.id)}/public`}>{t('Öffentlichen Schlüssel exportieren')}</Button>
+                  <Button icon={<Delete20Regular />} appearance="subtle" onClick={() => remove(a)}>{t('Entfernen')}</Button>
+                </div>
+              </> : (
+                <div className={s.row}>
+                  <Button icon={<Key20Regular />} appearance="primary" onClick={() => generate(a)}>{t('Schlüssel erzeugen')}</Button>
+                  <Button icon={<ArrowUpload20Regular />} onClick={() => setImportFor(a)}>{t('Schlüssel importieren')}</Button>
+                  <Hint>{t('Erzeugt wird ein Ed25519-Schlüssel (mit Curve25519 zum Verschlüsseln).')}</Hint>
+                </div>
+              )}
+            </div>
+          ))}
+          {!st.accounts.length && <Hint>{t('Noch kein E-Mail-Konto eingerichtet.')}</Hint>}
+        </Section>
+        <Section title={t('Kontaktschlüssel')} hint={t('Öffentliche Schlüssel von Absendern übernimmt dmOffice aus angehängten Schlüsseln und Autocrypt-Kopfzeilen. Aus einer Mail gelten sie erst als geprüft, wenn du den Fingerabdruck bestätigst.')} last>
+          <Switch checked={st.wkd} label={t('Unbekannte Schlüssel beim Mailanbieter des Absenders nachschlagen (WKD)')} onChange={(_, d) => save({ wkd: d.checked })} />
+          <Hint>{t('Nur bei signierten Mails mit unbekanntem Schlüssel, nie bei Junk, höchstens einmal am Tag je Absender. Der Anbieter des Absenders erfährt dabei, dass die Mail geöffnet wurde.')}</Hint>
+          <div className={s.row}><Button icon={<ArrowUpload20Regular />} onClick={() => setImportFor('public')}>{t('Öffentlichen Schlüssel importieren')}</Button></div>
+          <AdminTable<KnownKey> id="mail.pgpkeys" rows={keys.filter(k => k.source !== 'own')} rowKey={k => k.fingerprint}
+            empty={t('Noch keine Kontaktschlüssel.')}
+            onRowContextMenu={ctxall ? (e, k) => menu.open(e, { key: k }) : undefined}
+            cols={[
+              { key: 'name', label: () => t('Name'), width: 190, sort: owner, render: k => <Text weight="semibold">{owner(k)}</Text> },
+              { key: 'fp', label: () => t('Fingerabdruck'), width: 0, render: k => <span className={s.mono}>{fingerprintText(k.fingerprint)}</span> },
+              { key: 'state', label: () => t('Status'), width: 130, sort: k => k.revoked ? 2 : k.confirmed ? 0 : 1, render: k => <div className={s.row}>
                 <Badge appearance="tint" color={k.confirmed ? 'success' : 'warning'}>{k.confirmed ? t('bestätigt') : t('unbestätigt')}</Badge>
                 {k.revoked && <Badge appearance="tint" color="danger">{t('pgp|zurückgezogen')}</Badge>}
-                <Hint>{k.algorithm} · {sourceText(k.source)} · {fmtDay(new Date(k.added))}</Hint>
-              </div>
-            </div>
-            <div className={s.row} style={{ flexWrap: 'nowrap' }}>
-              {!k.confirmed && <Button size="small" icon={<Checkmark20Regular />} onClick={() => confirmKey(k)}>{t('Bestätigen')}</Button>}
-              <Button size="small" appearance="subtle" icon={<ArrowDownload20Regular />} as="a" href={`/api/mail/pgp/keys/${k.fingerprint}/export`} aria-label={t('Exportieren')} />
-              <Button size="small" appearance="subtle" icon={<Delete20Regular />} aria-label={t('Löschen')} onClick={() => removeKey(k)} />
-            </div>
-          </div>
-        ))}
-      </Section>
+              </div> },
+              { key: 'source', label: () => t('Herkunft'), width: 180, sort: k => k.added, render: k => <Hint>{k.algorithm} · {sourceText(k.source)} · {fmtDay(new Date(k.added))}</Hint> },
+              { key: 'actions', label: () => t('Aktionen'), width: details ? 150 : 120, fixed: true, render: k => <div style={{ display: 'flex' }}>
+                {details && <Button size="small" appearance="subtle" icon={<Info20Regular />} title={t('Ansehen')} aria-label={t('Ansehen')} onClick={() => setShown(k)} />}
+                {!k.confirmed && <Button size="small" appearance="subtle" icon={<Checkmark20Regular />} title={t('Bestätigen')} aria-label={t('Bestätigen')} onClick={() => confirmKey(k)} />}
+                <Button size="small" appearance="subtle" icon={<ArrowDownload20Regular />} as="a" href={`/api/mail/pgp/keys/${k.fingerprint}/export`} title={t('Exportieren')} aria-label={t('Exportieren')} />
+                <Button size="small" appearance="subtle" icon={<Delete20Regular />} title={t('Löschen')} aria-label={t('Löschen')} onClick={() => removeKey(k)} />
+              </div> },
+            ]} />
+        </Section>
+      </SectionTabs>
       {menu.ctx && (() => {
         const d = menu.ctx.data
         if ('key' in d) {
           const k = d.key
           return (
             <ContextMenu at={menu.ctx.at} onClose={menu.close}>
+              {details && <MenuItem icon={<Info20Regular />} onClick={() => setShown(k)}>{t('Ansehen')}</MenuItem>}
               {!k.confirmed && <MenuItem icon={<Checkmark20Regular />} onClick={() => confirmKey(k)}>{t('Bestätigen')}</MenuItem>}
               <MenuItem icon={<ArrowDownload20Regular />} onClick={() => { location.href = `/api/mail/pgp/keys/${k.fingerprint}/export` }}>{t('Exportieren')}</MenuItem>
               <MenuDivider />
@@ -141,6 +139,7 @@ export function OpenPgpSettings() {
           </ContextMenu>
         )
       })()}
+      {shown && <PgpKeyDialog k={shown} onClose={() => setShown(null)} onChanged={loadKeys} />}
       {importFor && <ImportDialog target={importFor} onClose={() => setImportFor(null)} onDone={n => {
         if (n) apply(n)
         loadKeys()
@@ -148,67 +147,4 @@ export function OpenPgpSettings() {
       }} />}
     </>
   )
-}
-
-/** Schlüssel als Text einfügen oder aus einer Datei (.asc, .gpg, .pgp, .key); beim eigenen mit Passwort */
-function ImportDialog({ target, onClose, onDone }: { target: PgpAccount | 'public'; onClose: () => void; onDone: (s?: PgpSettings) => void }) {
-  const { fail, notify } = useApp()
-  const [key, setKey] = useState('')
-  const [pass, setPass] = useState('')
-  const [busy, setBusy] = useState(false)
-  const file = useRef<HTMLInputElement>(null)
-  const own = target !== 'public'
-  const pick = async (f?: File) => {
-    if (!f) return
-    const buf = new Uint8Array(await f.arrayBuffer())
-    // Binärdateien (.gpg) in eine ASCII-Hülle, damit sie ins Textfeld passen
-    const text = new TextDecoder().decode(buf)
-    setKey(/-----BEGIN PGP/.test(text) ? text : binaryArmor(buf, own))
-  }
-  const run = async () => {
-    setBusy(true)
-    try {
-      if (own) {
-        const r = await api.post<{ state: PgpSettings; warning?: string | null }>(`/api/mail/pgp/${encodeURIComponent(target.id)}/import`, { key, passphrase: pass || null })
-        if (r.warning) notify(t('Importiert – mit Hinweis'), r.warning, 'warning')
-        else notify(t('Schlüssel importiert'))
-        onDone(r.state)
-      } else {
-        const r = await api.post<{ imported: string[] }>('/api/mail/pgp/keys', { key })
-        notify(t('{n} Schlüssel importiert', { n: r.imported.length }))
-        onDone()
-      }
-    } catch (e) { fail(e) } finally { setBusy(false) }
-  }
-  return (
-    <Dialog open onOpenChange={(_, d) => { if (!d.open) onClose() }}>
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>{own ? t('Eigenen Schlüssel importieren') : t('Öffentlichen Schlüssel importieren')}</DialogTitle>
-          <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {own && <Text>{t('Den privaten Schlüssel einfügen, z. B. aus „gpg --export-secret-keys --armor“. dmOffice speichert ihn ohne das Passwort, geschützt durch die Verschlüsselung deiner Daten auf dem Server.')}</Text>}
-            <Field label={t('Schlüssel')}>
-              <Textarea value={key} onChange={(_, d) => setKey(d.value)} rows={8} resize="vertical" placeholder="-----BEGIN PGP …" style={{ fontFamily: tokens.fontFamilyMonospace }} />
-            </Field>
-            <div><Button size="small" onClick={() => file.current?.click()}>{t('Aus Datei …')}</Button></div>
-            <input ref={file} type="file" accept=".asc,.gpg,.pgp,.key,.txt" hidden onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} />
-            {own && <Field label={t('Passwort des Schlüssels (falls gesetzt)')}><Input type="password" value={pass} onChange={(_, d) => setPass(d.value)} /></Field>}
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="secondary" onClick={onClose}>{t('Abbrechen')}</Button>
-            <Button appearance="primary" disabled={busy || !key.trim()} onClick={run}>{t('Importieren')}</Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
-  )
-}
-
-/** Binärer Schlüssel in eine ASCII-Hülle (ohne Prüfsumme - die ist optional) */
-function binaryArmor(buf: Uint8Array, secret: boolean) {
-  let bin = ''
-  buf.forEach(b => { bin += String.fromCharCode(b) })
-  const b64 = btoa(bin).replace(/(.{64})/g, '$1\n')
-  const kind = secret ? 'PRIVATE' : 'PUBLIC'
-  return `-----BEGIN PGP ${kind} KEY BLOCK-----\n\n${b64}\n-----END PGP ${kind} KEY BLOCK-----\n`
 }

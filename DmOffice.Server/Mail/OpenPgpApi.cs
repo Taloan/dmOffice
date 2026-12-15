@@ -109,6 +109,12 @@ public static class OpenPgpApi
             return Results.Ok();
         });
 
+        api.MapPost("/pgp/keys/{fingerprint}/unconfirm", (string fingerprint, HttpContext http) =>
+        {
+            OpenPgpKeys.Unconfirm(http.Space().Db, fingerprint);
+            return Results.Ok();
+        });
+
         api.MapDelete("/pgp/keys/{fingerprint}", (string fingerprint, HttpContext http) =>
         {
             OpenPgpKeys.Delete(http.Space().Db, fingerprint);

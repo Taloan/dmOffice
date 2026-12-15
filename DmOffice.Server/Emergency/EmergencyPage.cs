@@ -47,9 +47,9 @@ public static class EmergencyPage
     {
         var store = http.RequestServices.GetRequiredService<EmergencyStore>();
         var me = EmergencyStore.ContactPrefix + hit.Contact.Id;
-        if (EmergencyApi.Unlock(hit.Package, me, code, store) != null) return null;
+        if (EmergencyApi.Unlock(hit.Package, me, code, store, http) != null) return null;
         Auth.Failed(Ip(http), "Notfallcode eines Notfallzugangs");
-        return EmergencyApi.WrongCodeText(hit.Package.Id, me, hit.Lang);
+        return EmergencyApi.WrongCodeText(hit.Package.Id, me, hit.Lang, http);
     }
 
     // ---------------- Seiten ----------------

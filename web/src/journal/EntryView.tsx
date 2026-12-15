@@ -8,6 +8,7 @@ import { fmtCoords, mapLink } from './EntryEditor'
 import { DayEvent, Entry, fileUrl, isAudio, isImage, isVideo, journalApi, moodEmoji } from './api'
 import { JournalThumb } from './JournalThumb'
 import { MediaLightbox } from './MediaLightbox'
+import { fmtTime } from '../shell/hooks'
 
 const useStyles = makeStyles({
   surface: { width: 'min(860px, 96vw)', maxWidth: '96vw' },
@@ -58,7 +59,7 @@ export function EntryView({ entry, own, onEdit, onMove, onClose }: {
             <DialogTitle>{entry.title || d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</DialogTitle>
             <DialogContent>
               <div className={s.head}>
-                <span>{d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · {d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+                <span>{d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · {fmtTime(d)}</span>
                 {entry.mood != null && <span style={{ fontSize: 22 }} title={t('Stimmung')}>{moodEmoji(entry.mood)}</span>}
                 {entry.private && <LockClosed16Regular aria-label={t('Privat')} />}
                 {entry.owner && <span><People16Regular style={{ verticalAlign: 'middle' }} /> {entry.owner}</span>}

@@ -11,6 +11,8 @@ import io
 import numpy as np
 from PIL import Image, ImageOps
 
+from .limits import check_size, open_image
+
 _SIXTEEN = ("I;16", "I;16B", "I;16L", "I;16N")
 
 
@@ -29,8 +31,9 @@ def _to_rgb8(im: Image.Image) -> Image.Image:
 
 
 def preview_jpeg(data: bytes, max_edge: int = 2048, quality: int = 90) -> tuple[bytes, dict]:
-    im = Image.open(io.BytesIO(data))
+    im = open_image(data)  # Pixelgrenze vor dem Dekodieren
     im.seek(0)
+    check_size(*im.size)
     width, height = im.size
     icc = im.info.get("icc_profile")
     im.draft("RGB", (max_edge, max_edge))

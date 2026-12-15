@@ -1,7 +1,8 @@
 import {
-  Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Radio, RadioGroup, Spinner, Switch, Table, TableBody, TableCell,
+  Dropdown, Field, Input, Option, Radio, RadioGroup, Spinner, Switch, Table, TableBody, TableCell,
   TableHeader, TableHeaderCell, TableRow, Text,
 } from '@fluentui/react-components'
+import { Box } from '../admin/AdminHeading'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
@@ -15,6 +16,7 @@ import { PukkiBriefingSection } from './PukkiBriefing'
 import { askConfirm } from '../shell/context'
 import { WebPushSetting } from '../settings/WebPushSetting'
 import { useAdminDraft } from '../admin/draft' // [feature:savemode]
+import { TableFrame } from '../shell/Table'
 
 const durations: { key: ChatSettings['showFor']; label: () => string }[] = [
   { key: 'forever', label: () => t('Dauerhaft') },
@@ -57,6 +59,9 @@ export type ChatSettingsPart = 'profile' | 'share' | 'privacy' | 'pukki'
  * Einstellungen -> Chat, aufgeteilt auf die Unterseiten des Bereichs: Profil (Bild), Teilen (Vorgabe-Arten, Zeigen, Speichern),
  * Privatsphäre (Lesebestätigungen, Ruhezeiten, Standort) und Pukki (Überblick, Erinnerungen, Mails, Figur, Lernen).
  */
+/** Eigene Rechte können sich geändert haben: Zwischenspeicher neu, offener Chat fragt nach. */
+const rightsChanged = () => { chatSettings(true); window.dispatchEvent(new Event('dmoffice:chatsettings')) }
+
 export function ChatSettingsPage({ part }: { part: ChatSettingsPart }) {
   if (part === 'profile') return <ProfilePhoto />
   return <ChatSettingsForm part={part} />
@@ -73,7 +78,7 @@ function ChatSettingsForm({ part }: { part: Exclude<ChatSettingsPart, 'profile'>
   const save = async (change: Partial<ChatSettings>) => {
     const next = { ...s, ...change }
     setS(next)
-    try { setS(await api.put<ChatSettings>('/api/chat/settings', next)); chatSettings(true) }
+    try { setS(await api.put<ChatSettings>('/api/chat/settings', next)); rightsChanged() }
     catch (e) { fail(e); setS(s) }
   }
   if (part === 'share') return (
@@ -175,6 +180,7 @@ export function ChatRightsAdmin() {
         if (old && (old.expiring !== r.expiring || old.locationRequests !== r.locationRequests)) await api.put(`/api/chat/admin/rights/${r.id}`, { expiring: r.expiring, locationRequests: r.locationRequests })
       }
       setRows(v.rows)
+      rightsChanged()
       return true
     } catch (e) { fail(e); return false }
   }, async (from, to) => to.retention === from.retention || to.retention === 'forever'
@@ -196,21 +202,19 @@ export function ChatRightsAdmin() {
     const next = { ...r, ...change }
     if (draft.on) { draft.set({ ...draft.value, rows: shownRows.map(x => (x.id === r.id ? next : x)) }); return } // [feature:savemode]
     setRows(rows.map(x => (x.id === r.id ? next : x)))
-    try { await api.put(`/api/chat/admin/rights/${r.id}`, { expiring: next.expiring, locationRequests: next.locationRequests }) }
+    try { await api.put(`/api/chat/admin/rights/${r.id}`, { expiring: next.expiring, locationRequests: next.locationRequests }); rightsChanged() }
     catch (e) { fail(e); setRows(rows) }
   }
   return (
-    <>
-      <MessageBar intent="info" style={{ maxWidth: 760 }}>
-        <MessageBarBody>{t('Hier legst du fest, was jemand im Chat darf.')}</MessageBarBody>
-      </MessageBar>
+    <Box title={t('Chat-Rechte')} hint={t('Für jeden Benutzer kann festgelegt werden, was im Chat erlaubt ist.')}>
       <Field label={t('Chat-Nachrichten aufbewahren')} style={{ maxWidth: 760, marginTop: 12 }}
         hint={t('Gilt für alle Unterhaltungen auf dem Server. Ältere Nachrichten werden endgültig gelöscht; Dateien und Notizen bleiben bei ihren Besitzern.')}>
         <Dropdown value={keeps.find(k => k.key === shownRetention)?.label() ?? ''} selectedOptions={[shownRetention]} onOptionSelect={(_, d) => d.optionValue && keep(d.optionValue)} style={{ maxWidth: 240 }}>
           {keeps.map(k => <Option key={k.key} value={k.key}>{k.label()}</Option>)}
         </Dropdown>
       </Field>
-      <Table style={{ maxWidth: 760 }}>
+      <TableFrame empty={shownRows.length === 0 && t('Keine Einträge.')}>
+      <Table>
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{t('Name')}</TableHeaderCell>
@@ -228,6 +232,7 @@ export function ChatRightsAdmin() {
           ))}
         </TableBody>
       </Table>
-    </>
+      </TableFrame>
+    </Box>
   )
 }

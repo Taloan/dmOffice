@@ -906,7 +906,7 @@ if (need('f-kacheln', 'f-liste-gruppiert', 'f-betrachter', 'f-kontextmenue', 'f-
 // ---------- Office im Browser: Verwaltung (nur eingetragen, nicht gespeichert) ----------
 if (need('o-office-einstellungen')) {
   await go('admin', 1500)
-  await scrollTo('Office im Browser')
+  await scrollTo('Office')
   const field = label => page.evaluate(label => {
     const l = [...document.querySelectorAll('label')].find(e => e.offsetParent && e.textContent?.trim().startsWith(label))
     const id = l?.htmlFor
@@ -922,9 +922,9 @@ if (need('o-office-einstellungen')) {
     for (const i of document.querySelectorAll('input')) if (i.placeholder?.startsWith(o)) i.placeholder = 'https://office.beispiel.de'
     for (const el of document.querySelectorAll('span')) if (el.children.length === 0 && el.textContent?.startsWith('Datenverzeichnis:')) el.textContent = 'Datenverzeichnis: /data'
   }, base)
-  // Nur der Abschnitt "Office im Browser" (oben stehen die Benutzer)
+  // Nur der Abschnitt "Office" (oben stehen die Benutzer)
   const top = await page.evaluate(() => {
-    const h = [...document.querySelectorAll('span,div,h2,h3')].find(e => e.offsetParent && e.children.length === 0 && e.textContent?.trim() === 'Office im Browser')
+    const h = [...document.querySelectorAll('span,div,h2,h3')].find(e => e.offsetParent && e.children.length === 0 && e.textContent?.trim() === 'Office')
     h?.scrollIntoView({ block: 'start' })
     return h ? h.getBoundingClientRect().y : null
   })

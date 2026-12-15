@@ -1,16 +1,25 @@
 import {
-  Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Radio, RadioGroup, Text, tokens,
+  Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Radio, RadioGroup, Text, makeStyles, tokens,
 } from '@fluentui/react-components'
 import { Add20Regular, Dismiss16Regular } from '@fluentui/react-icons'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
+
+const useStyles = makeStyles({
+  // Ausgeschlossene Ordner als eigenes Feld, je Ordner eine Zeile
+  field: entryFieldLook,
+  row: { display: 'flex', alignItems: 'center', gap: '8px' },
+})
 
 /** Ordner, deren Bilder die Ansicht Fotos nicht zeigt (Musik-Cover, App-Daten ...) - gilt auch in der App. */
 export const loadPhotoExcludes = () => api.get<string[]>('/api/files/photo-excludes')
 const savePhotoExcludes = (folders: string[]) => api.put<string[]>('/api/files/photo-excludes', { folders })
 const FolderPicker = lazy(() => import('./FilesView').then(m => ({ default: m.FolderPicker })))
+
+const where = (p: string) => '/' + p
 
 /** Ordner dazunehmen (Kennung galexclfolder): Einträge darunter fallen weg, der neue Ordner schließt sie mit ein. */
 const withFolder = (list: string[], folder: string) => {
@@ -31,7 +40,7 @@ export function ExcludeFolderDialog({ path, onClose }: { path: string; onClose: 
     try {
       const list = await loadPhotoExcludes()
       await savePhotoExcludes(withFolder(list, pick))
-      notify(t('Aus der Galerie ausgeschlossen'), '/' + pick)
+      notify(t('Aus der Galerie ausgeschlossen'), where(pick))
       onClose(true)
     } catch (e) { fail(e) }
   }
@@ -49,7 +58,7 @@ export function ExcludeFolderDialog({ path, onClose }: { path: string; onClose: 
                     ? <span style={{ color: tokens.colorNeutralForeground3 }}> · {t('Ordner des Bildes')}</span> : null}</span>} />
                 ))}
               </RadioGroup>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>/{pick}</Text>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{where(pick)}</Text>
             </>}
           </DialogContent>
           <DialogActions>
@@ -64,6 +73,7 @@ export function ExcludeFolderDialog({ path, onClose }: { path: string; onClose: 
 
 /** Liste der ausgeschlossenen Ordner - einzelne wieder aufnehmen. */
 export function PhotoExcludesDialog({ onClose }: { onClose: (changed: boolean) => void }) {
+  const s = useStyles()
   const { fail } = useApp()
   const [list, setList] = useState<string[] | null>(null)
   const [changed, setChanged] = useState(false)
@@ -89,12 +99,12 @@ export function PhotoExcludesDialog({ onClose }: { onClose: (changed: boolean) =
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {list?.length === 0 && <Text>{t(extra ? 'Noch keine. „Ordner hinzufügen …“ oder Rechtsklick auf ein Bild → „Ordner aus der Galerie ausschließen …“.' : 'Noch keine. Rechtsklick auf ein Bild → „Ordner aus der Galerie ausschließen …“.')}</Text>}
             {extra && !!list?.length && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Jeder Ordner gilt mit allen Unterordnern.')}</Text>}
-            {list?.map(p => (
-              <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Text style={{ flex: 1, wordBreak: 'break-all' }}>/{p}</Text>
+            {!!list?.length && <div className={s.field}>{list.map(p => (
+              <div key={p} className={s.row}>
+                <Text style={{ flex: 1, wordBreak: 'break-all' }}>{where(p)}</Text>
                 <Button appearance="subtle" icon={<Dismiss16Regular />} onClick={() => remove(p)} aria-label={t('Wieder aufnehmen')} title={t('Wieder aufnehmen')} />
               </div>
-            ))}
+            ))}</div>}
           </DialogContent>
           <DialogActions>
             {extra && <Button icon={<Add20Regular />} onClick={() => setPicking(true)} style={{ marginRight: 'auto', whiteSpace: 'nowrap', flexShrink: 0 }}>{t('Ordner hinzufügen …')}</Button>}
@@ -107,3 +117,5 @@ export function PhotoExcludesDialog({ onClose }: { onClose: (changed: boolean) =
     </>
   )
 }
+
+

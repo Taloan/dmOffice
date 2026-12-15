@@ -8,6 +8,7 @@ import { usePrefs } from '../prefs'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { artOf } from './arts'
 import { BulkRemindDialog } from './BulkRemindDialog'
+import { fmtTime } from '../shell/hooks'
 
 const useStyles = makeStyles({
   root: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 16px 24px' },
@@ -31,8 +32,10 @@ const useStyles = makeStyles({
  * Trefferliste der Terminsuche: alle Wörter in Titel, Ort, Beschreibung, Kategorien oder Teilnehmern, ohne Zeitgrenze.
  * Kommende aufsteigend, Vergangene mit den neuesten zuerst; Serien als ein Treffer mit dem nächsten Vorkommen.
  */
-export function CalendarSearch({ query, calendars, onOpen, taskLists = [], reload = 0 }: {
+export function CalendarSearch({ query, calendars, onOpen, onContext, taskLists = [], reload = 0 }: {
   query: string; calendars: Collection[]; onOpen: (e: CalEvent) => void
+  /** Rechtsklick auf einen Treffer: Menü des Termins (pimmenus) */
+  onContext?: (ev: React.MouseEvent, e: CalEvent) => void
   /** Aufgabenlisten für „Aufgabe anlegen“ in der Mehrfachauswahl */
   taskLists?: Collection[]
   /** Hochzählen lädt die Treffer neu */
@@ -45,7 +48,7 @@ export function CalendarSearch({ query, calendars, onOpen, taskLists = [], reloa
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [remindOpen, setRemindOpen] = useState(false)
   const [again, setAgain] = useState(0)
-  const { prefs } = usePrefs()
+  usePrefs() // neu zeichnen, wenn sich das Zeitformat ändert
   const [hits, setHits] = useState<CalEvent[] | null>(null)
   const ids = calendars.map(c => c.id).join(',')
 
@@ -68,7 +71,7 @@ export function CalendarSearch({ query, calendars, onOpen, taskLists = [], reloa
     const start = new Date(e.allDay ? e.start + 'T00:00:00' : e.start)
     const day = start.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
     if (e.allDay) return day + ' · ' + t('ganztägig')
-    return day + ' · ' + start.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: prefs.timeFormat === '12' })
+    return day + ' · ' + fmtTime(start)
   }
   const ended = (e: CalEvent) => new Date(e.allDay ? e.end + 'T00:00:00' : e.end).getTime() <= now
 
@@ -105,7 +108,7 @@ export function CalendarSearch({ query, calendars, onOpen, taskLists = [], reloa
           {list.map(e => {
             const c = cal(e.calendar)
             return (
-              <div key={e.id} className={bulk ? mergeClasses(s.row, s.pick) : s.row} role="button" tabIndex={0} onClick={() => onOpen(e)}
+              <div key={e.id} className={bulk ? mergeClasses(s.row, s.pick) : s.row} role="button" tabIndex={0} onClick={() => onOpen(e)} onContextMenu={onContext && (x => onContext(x, e))}
                 onKeyDown={k => { if (k.key === 'Enter') onOpen(e); if (bulk && k.key === ' ' && pickable(e)) { k.preventDefault(); toggle(e) } }}>
                 {bulk && <span onClick={x => x.stopPropagation()}>
                   <Checkbox checked={picked.has(e.id)} disabled={!pickable(e)} onChange={() => toggle(e)} aria-label={t('Auswählen')} />

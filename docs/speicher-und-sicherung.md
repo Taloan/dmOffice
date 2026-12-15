@@ -160,12 +160,24 @@ computer, sync the target there.
   switched on after confirming that the data will be readable at the target.
 - **Contents:** files byte for byte as originals in their folders, calendars and tasks as `.ics`, contacts as `.vcf`, notes
   <!-- [feature:journal] -->
-  and journal as `.md`, DMS as a list (`.csv`, `.json`), Coach as `.csv`, albums as `.json`. Every area and single
+  and journal as `.md`, Documents as a list (`.csv`, `.json`), Coach as `.csv`, albums as `.json`. Every area and single
   <!-- [feature:journal:else] -->
   <!-- as `.md`, DMS as a list (`.csv`, `.json`), albums as `.json`. Every area and single -->
   <!-- [/feature:journal] -->
   folders can be excluded. Not included: e-mail (stays with the mail provider), external folders, chat. A vault in
   Cryptomator format in the file storage goes to the target encrypted along with the files.
+<!-- [feature:exportmore] -->
+- **Further areas:** These areas can be selected as well. In a data export that is already set up, new areas are
+  preselected once. A plugin can add areas of its own.
+<!-- [feature:household] -->
+  - **Household:** for each household you are a member of, the visible entries and the inventory as `.csv`, plus receipts,
+    photos and documents.
+<!-- [/feature:household] -->
+  - **Music library:** one `.m3u8` file per playlist, without the music files.
+<!-- [feature:headlines] -->
+  - **Headlines:** the subscribed sources as `.opml`.
+<!-- [/feature:headlines] -->
+<!-- [/feature:exportmore] -->
 - **Schedule:** daily at the chosen time and with **Export now**; only changes are transferred. For several people the data
   export runs one after another. Status, last run and last error are shown in the settings; if the data export fails several times in a
   row, Pukki sends a message.

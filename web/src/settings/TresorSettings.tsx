@@ -7,12 +7,16 @@ import {
 import { LockClosed20Regular, LockOpen20Regular } from '@fluentui/react-icons'
 import { useCallback, useEffect, useState } from 'react'
 import { api, fmtSize } from '../api'
+import { fmtStamp, fmtDay } from '../shell/hooks'
+import { featureOn } from '../api' // [feature:tresorreset]
 import { useApp } from '../App'
-import { locale, t } from '../i18n'
+import { t } from '../i18n'
 import { askConfirm } from '../shell/context'
+import { askPassword } from '../shell/context' // [feature:tresorreset]
 import { copyText, saveText } from '../shell/browser'
 import { OPEN_COLOR, TRESOR_EVENT, TresorState, addTresorPasskey, closeTresor, deviceName, forgetThisDevice, passkeysPossible, requestTresorOpen, tresorChanged, tresorState } from '../tresor/tresor'
 import { Section } from './parts'
+import { entryFieldLook } from '../shell/EntryList'
 import { printHtml } from '../print'
 
 const useStyles = makeStyles({
@@ -20,18 +24,20 @@ const useStyles = makeStyles({
   row: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' },
   codes: { display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px 16px', fontFamily: 'Consolas, monospace', fontSize: '15px', padding: '12px', backgroundColor: tokens.colorNeutralBackground3, borderRadius: tokens.borderRadiusMedium },
   key: { fontFamily: 'Consolas, monospace', fontSize: '15px', padding: '12px', backgroundColor: tokens.colorNeutralBackground3, borderRadius: tokens.borderRadiusMedium, wordBreak: 'break-all' },
-  device: { display: 'flex', gap: '8px', alignItems: 'center', padding: '6px 10px', borderRadius: tokens.borderRadiusMedium, backgroundColor: tokens.colorNeutralBackground2, maxWidth: '560px' },
+  // Passkeys und Geräte als eigenes Feld, je Eintrag eine Zeile
+  devices: entryFieldLook,
+  device: { display: 'flex', gap: '8px', alignItems: 'center' },
 })
 
 const AUTO: { value: NonNullable<TresorState['settings']>['autoClose']; label: string }[] = [
   { value: '1h', label: t('nach 1 Stunde ohne Nutzung') }, { value: '8h', label: t('nach 8 Stunden ohne Nutzung') },
   { value: '1d', label: t('nach 1 Tag ohne Nutzung') }, { value: 'never', label: t('nie') },
 ]
-const when = (iso: string) => new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
+const when = (iso: string) => fmtStamp(iso)
 
 /** Text zum Ausdrucken bzw. Speichern: Codes und Wiederherstellungsschlüssel. */
 function sheet(codes: string[] | null, key: string | null) {
-  const lines = [t('dmOffice – Wiederherstellung des Tresors'), new Date().toLocaleDateString(locale), '']
+  const lines = [t('dmOffice – Wiederherstellung des Tresors'), fmtDay(new Date()), '']
   if (key) lines.push(t('Wiederherstellungsschlüssel (beliebig oft verwendbar):'), key, '')
   if (codes) lines.push(t('Wiederherstellungscodes (je einmal verwendbar):'), ...codes, '')
   return lines.join('\n')
@@ -104,30 +110,31 @@ export function TresorSettings() {
       {intro}
       <div className={s.row}>
         {open
-          ? <><LockOpen20Regular style={{ color: OPEN_COLOR }} /><Text>{t('Der Tresor ist auf diesem Gerät offen.')}</Text>
-            <Button onClick={() => closeTresor().catch(fail)}>{t('Tresor schließen')}</Button></>
-          : <><LockClosed20Regular /><Text>{t('Der Tresor ist auf diesem Gerät geschlossen.')}</Text>
-            <Button appearance="primary" onClick={() => requestTresorOpen()}>{t('Tresor öffnen')}</Button></>}
+          ? <><LockOpen20Regular style={{ color: OPEN_COLOR }} /><Text>{t('Der Tresor ist auf diesem Gerät entsperrt.')}</Text>
+            <Button onClick={() => closeTresor().catch(fail)}>{t('Tresor sperren')}</Button></>
+          : <><LockClosed20Regular /><Text>{t('Der Tresor ist auf diesem Gerät gesperrt.')}</Text>
+            <Button appearance="primary" onClick={() => requestTresorOpen()}>{t('Tresor entsperren')}</Button></>}
       </div>
 
-      <Section title={t('Öffnen')} hint={t('Mit einem Passkey kannst du den Tresor auch ohne Tresor-Passwort öffnen, über Windows Hello, deinen Fingerabdruck oder die PIN des Geräts.')}>
+      <Section title={t('Entsperren')} hint={t('Mit einem Passkey kannst du den Tresor auch ohne Tresor-Passwort entsperren, über Windows Hello, deinen Fingerabdruck oder die PIN des Geräts.')}>
         <div className={s.form}>
-          {(st.passkeys ?? []).map(p => (
-            <div key={p.id} className={s.device}>
-              <Text style={{ flex: 1 }}>{p.name ?? t('Passkey')}<br />
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('seit {date}', { date: when(p.created) })}</Text></Text>
-              <Button size="small" onClick={async () => {
-                if (!await askConfirm('', t('Soll dieser Passkey entfernt werden? Danach kannst du den Tresor damit nicht mehr öffnen.'), t('Entfernen'))) return
-                try { await api.del(`/api/tresor/remembered/${p.id}`); load() } catch (e) { fail(e) }
-              }}>{t('Entfernen')}</Button>
-            </div>
-          ))}
-          {passkeysPossible()
-            ? <div><Button onClick={needOpen(async () => {
+          {((st.passkeys ?? []).length > 0 || passkeysPossible()) && <div className={s.devices}>
+            {(st.passkeys ?? []).map(p => (
+              <div key={p.id} className={s.device}>
+                <Text style={{ flex: 1 }}>{p.name ?? t('Passkey')}<br />
+                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('seit {date}', { date: when(p.created) })}</Text></Text>
+                <Button size="small" onClick={async () => {
+                  if (!await askConfirm('', t('Soll dieser Passkey entfernt werden? Danach kannst du den Tresor damit nicht mehr entsperren.'), t('Entfernen'))) return
+                  try { await api.del(`/api/tresor/remembered/${p.id}`); load() } catch (e) { fail(e) }
+                }}>{t('Entfernen')}</Button>
+              </div>
+            ))}
+            {passkeysPossible() && <div><Button onClick={needOpen(async () => {
               try { if (await addTresorPasskey(st.user, me?.login ?? '')) notify(t('Passkey hinterlegt')) }
               catch (e) { if (!(e instanceof Error && e.name === 'NotAllowedError')) fail(e) }
-            })}>{t('Passkey hinzufügen')}</Button></div>
-            : <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Passkeys funktionieren nur über eine sichere Verbindung (https).')}</Text>}
+            })}>{t('Passkey hinzufügen')}</Button></div>}
+          </div>}
+          {!passkeysPossible() && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Passkeys funktionieren nur über eine sichere Verbindung (https).')}</Text>}
         </div>
       </Section>
 
@@ -135,7 +142,7 @@ export function TresorSettings() {
         <ChangePassword />
       </Section>
 
-      <Section title={t('tresor|Wiederherstellung')} hint={t('Wenn du dein Tresor-Passwort vergessen hast, kannst du den Tresor mit einem Wiederherstellungscode oder mit dem Wiederherstellungsschlüssel öffnen.')}>
+      <Section title={t('tresor|Wiederherstellung')} hint={t('Wenn du dein Tresor-Passwort vergessen hast, kannst du den Tresor mit einem Wiederherstellungscode oder mit dem Wiederherstellungsschlüssel entsperren.')}>
         <div className={s.form}>
           <Text>{t('Noch gültige Wiederherstellungscodes: {n} von 10', { n: st.codesLeft ?? 0 })}</Text>
           <div className={s.row}>
@@ -154,7 +161,7 @@ export function TresorSettings() {
         </div>
       </Section>
 
-      <Section title={t('Automatisch schließen')} hint={t('Diese Einstellung gilt für jedes Gerät einzeln. Bei „nie“ kann sich ein Gerät den Tresor merken und ihn nach einem Neustart des Servers automatisch wieder öffnen.')}>
+      <Section title={t('Automatisch sperren')} hint={t('Diese Einstellung gilt für jedes Gerät einzeln. Bei „nie“ kann sich ein Gerät den Tresor merken und ihn nach einem Neustart des Servers automatisch wieder entsperren.')}>
         <div className={s.form}>
           <Dropdown value={AUTO.find(a => a.value === settings.autoClose)?.label} selectedOptions={[settings.autoClose]} disabled={!open}
             onOptionSelect={async (_, d) => {
@@ -164,43 +171,43 @@ export function TresorSettings() {
             }}>
             {AUTO.map(a => <Option key={a.value} value={a.value}>{a.label}</Option>)}
           </Dropdown>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Wenn ein Administrator dein Passwort oder die Zwei-Faktor-Anmeldung zurücksetzt, wird der Tresor auf allen Geräten geschlossen.')}</Text>
-          {!open && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Ändern kannst du das nur, wenn der Tresor offen ist.')}</Text>}
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Wenn ein Administrator dein Passwort oder die Zwei-Faktor-Anmeldung zurücksetzt, wird der Tresor auf allen Geräten gesperrt.')}</Text>
+          {!open && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Ändern kannst du das nur, wenn der Tresor entsperrt ist.')}</Text>}
         </div>
       </Section>
 
       <Section title={t('Nextcloud und WebDAV')} hint={t('Der Tresor liegt als Cryptomator-Tresor im Ordner „dmVAULT“ deiner Dateien.')}>
         <div className={s.form}>
-          {st.oldFormat && <MessageBar intent="warning"><MessageBarBody>{t('Der Tresor ist noch nicht als Cryptomator-Tresor angelegt, der Ordner „dmVAULT“ fehlt deshalb. Er wird beim nächsten Öffnen umgestellt, und deine vorhandenen Dateien werden dabei übernommen.')}</MessageBarBody></MessageBar>}
-          {st.needsPassword && <MessageBar intent="info"><MessageBarBody>{t('Für Cryptomator am Rechner fehlt noch die Datei masterkey.cryptomator. Sie wird angelegt, wenn du den Tresor das nächste Mal mit dem Tresor-Passwort öffnest.')}</MessageBarBody></MessageBar>}
+          {st.oldFormat && <MessageBar intent="warning"><MessageBarBody>{t('Der Tresor ist noch nicht als Cryptomator-Tresor angelegt, der Ordner „dmVAULT“ fehlt deshalb. Er wird beim nächsten Entsperren umgestellt, und deine vorhandenen Dateien werden dabei übernommen.')}</MessageBarBody></MessageBar>}
+          {st.needsPassword && <MessageBar intent="info"><MessageBarBody>{t('Für Cryptomator am Rechner fehlt noch die Datei masterkey.cryptomator. Sie wird angelegt, wenn du den Tresor das nächste Mal mit dem Tresor-Passwort entsperrst.')}</MessageBarBody></MessageBar>}
           <Text>{settings.dav ? t('Der Ordner „dmVAULT“ ist für Nextcloud und WebDAV sichtbar.') : t('Der Ordner „dmVAULT“ ist für Nextcloud und WebDAV ausgeblendet.')}</Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Du kannst ihn in der Dateiablage über das Kontextmenü (Rechtsklick) auf „Tresor“ ein- und ausblenden.')}</Text>
-          {settings.dav && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Wenn du auch ohne Server auf den Tresor zugreifen möchtest, muss der Ordner dmVAULT im Nextcloud-Client immer lokal verfügbar sein (nicht als virtuelle Dateien). Öffnen kannst du ihn dann mit Cryptomator und dem Tresor-Passwort.')}</Text>}
+          {settings.dav && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Wenn du auch ohne Server auf den Tresor zugreifen möchtest, muss der Ordner dmVAULT im Nextcloud-Client immer lokal verfügbar sein (nicht als virtuelle Dateien). Entsperren kannst du ihn dann mit Cryptomator und dem Tresor-Passwort.')}</Text>}
         </div>
       </Section>
 
-      <Section title={t('Geräte mit offenem Tresor')}>
+      <Section title={t('Geräte mit entsperrtem Tresor')}>
         <div className={s.form}>
-          {(st.devices ?? []).length === 0 && <Text>{t('Auf keinem Gerät offen.')}</Text>}
-          {(st.devices ?? []).map(d => (
+          {(st.devices ?? []).length === 0 && <Text>{t('Auf keinem Gerät entsperrt.')}</Text>}
+          {(st.devices ?? []).length > 0 && <div className={s.devices}>{(st.devices ?? []).map(d => (
             <div key={d.id} className={s.device}>
               <Text style={{ flex: 1 }}>{d.name}{d.mine ? ' · ' + t('dieses Gerät') : ''}<br />
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('geöffnet {at}, zuletzt genutzt {used}', { at: when(d.at), used: when(d.used) })}</Text></Text>
+                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('entsperrt {at}, zuletzt genutzt {used}', { at: when(d.at), used: when(d.used) })}</Text></Text>
               <Button size="small" onClick={async () => {
                 try { if (d.mine) await closeTresor(); else { await api.post(`/api/tresor/close/${d.id}`); tresorChanged() } } catch (e) { fail(e) }
               }}>{t('Schließen')}</Button>
             </div>
-          ))}
-          {(st.devices ?? []).length > 1 && <div><Button onClick={async () => { try { await api.post('/api/tresor/close-all'); tresorChanged() } catch (e) { fail(e) } }}>{t('Auf allen Geräten schließen')}</Button></div>}
+          ))}</div>}
+          {(st.devices ?? []).length > 1 && <div><Button onClick={async () => { try { await api.post('/api/tresor/close-all'); tresorChanged() } catch (e) { fail(e) } }}>{t('Auf allen Geräten sperren')}</Button></div>}
           {(st.remembered ?? []).length > 0 && <>
             <Text weight="semibold">{t('Geräte, die sich den Tresor merken')}</Text>
-            {st.remembered!.map(r => (
+            <div className={s.devices}>{st.remembered!.map(r => (
               <div key={r.id} className={s.device}>
-                <Text style={{ flex: 1 }}>{r.name ?? t('Gerät')} · {r.kind === 'biometric' ? t('Fingerabdruck oder Gesicht') : t('öffnet von selbst')}<br />
+                <Text style={{ flex: 1 }}>{r.name ?? t('Gerät')} · {r.kind === 'biometric' ? t('Fingerabdruck oder Gesicht') : t('entsperrt von selbst')}<br />
                   <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('seit {date}', { date: when(r.created) })}</Text></Text>
                 <Button size="small" onClick={async () => { try { await api.del(`/api/tresor/remembered/${r.id}`); load() } catch (e) { fail(e) } }}>{t('Entfernen')}</Button>
               </div>
-            ))}
+            ))}</div>
           </>}
         </div>
       </Section>
@@ -209,9 +216,19 @@ export function TresorSettings() {
         <Text>{t('Der Tresor belegt {size}.', { size: fmtSize(st.size ?? 0) })}</Text>
       </Section>
 
-      <Section title={t('Tresor löschen')} hint={t('Löscht den gesamten Inhalt des Tresors endgültig.')} last>
-        <DeleteTresor onDone={() => { notify(t('Tresor gelöscht')); load(); tresorChanged() }} />
-      </Section>
+      {/* [feature:tresorreset] */}
+      {featureOn('tresorreset')
+        ? <Section title={t('Tresor neu einrichten')} hint={t('Der gesamte Inhalt des Tresors wird dabei endgültig gelöscht. Danach kannst du den Tresor mit einem neuen Passwort einrichten. Das geht auch, wenn du das Tresor-Passwort vergessen hast.')} last>
+          <ResetTresor confirm={st.confirm} onDone={() => { forgetThisDevice(st.user); notify(t('Tresor gelöscht. Du kannst ihn jetzt neu einrichten.')); load(); tresorChanged() }} />
+        </Section>
+        : <Section title={t('Tresor löschen')} hint={t('Löscht den gesamten Inhalt des Tresors endgültig.')} last>
+          <DeleteTresor onDone={() => { notify(t('Tresor gelöscht')); load(); tresorChanged() }} />
+        </Section>}
+      {/* [feature:tresorreset:else] */}
+      {/* <Section title={t('Tresor löschen')} hint={t('Löscht den gesamten Inhalt des Tresors endgültig.')} last> */}
+      {/*   <DeleteTresor onDone={() => { notify(t('Tresor gelöscht')); load(); tresorChanged() }} /> */}
+      {/* </Section> */}
+      {/* [/feature:tresorreset] */}
     </>
   )
 }
@@ -276,6 +293,22 @@ function ChangePassword() {
     </form>
   )
 }
+
+// [feature:tresorreset]
+/** Tresor neu einrichten: Warnung und Bestätigung mit dem Konto in einem Dialog; danach zeigt die Seite wieder die Einrichtung. */
+function ResetTresor({ confirm, onDone }: { confirm?: string; onDone: () => void }) {
+  const { fail, me } = useApp()
+  const go = async () => {
+    // Finanzen nicht freigeschaltet: Die Anfrage scheitert, dann gibt es auch keine Verweise
+    let text = t('Alles im Tresor wird endgültig gelöscht – Dateien und notizi-Datenbanken. Das lässt sich nicht rückgängig machen.')
+    if (confirm?.startsWith('password')) text += ' ' + t('Zur Bestätigung ist das Passwort deines Kontos nötig, nicht das Tresor-Passwort.')
+    const c = await askPassword(t('Tresor neu einrichten'), !!me?.twoFactor, t('Inhalt endgültig löschen'), text, t('Konto-Passwort'))
+    if (!c) return
+    try { await api.post('/api/tresor/reset', c); onDone() } catch (e) { fail(e) }
+  }
+  return <div><Button onClick={go}>{t('Tresor neu einrichten …')}</Button></div>
+}
+// [/feature:tresorreset]
 
 /** Doppelte Rückfrage: erst bestätigen, dann das Tresor-Passwort eingeben. */
 function DeleteTresor({ onDone }: { onDone: () => void }) {

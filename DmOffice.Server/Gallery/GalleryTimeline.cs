@@ -20,7 +20,11 @@ public static class GalleryTimeline
     /// <summary>Ein Foto oder Video, wie die Galerie es zeigt. Id ist der Pfad in der Galerie (eigene Ablage oder „ext:…“).</summary>
     public sealed record Entry(string Id, string Name, long Size, string? Mime, long Modified, string Etag, long FileId, FileMeta.Row? Meta, string? Description,
         bool Favorite = false, bool Link = false, bool People = false, string? Owner = null, bool? CanWrite = null, bool ShowOnly = false, List<Entry>? Stack = null, bool Dupe = false,
-        bool Unread = false)
+        bool Unread = false,
+        // [feature:gallerynav]
+        long Added = 0, bool Edited = false
+        // [/feature:gallerynav]
+        )
     {
         /// <summary>Aufnahmezeit, sonst Änderungszeit (ms, UTC) - danach sortiert und gruppiert die Galerie.</summary>
         public long Taken => Meta?.Taken ?? Modified;
@@ -31,7 +35,9 @@ public static class GalleryTimeline
     /// Abfrage einer Ansicht: Sortierung, Richtung, JPG+RAW stapeln, nur eine Dateiendung, Filterleiste (wie Smart-Alben),
     /// Gruppe: „source“ = erst nach Quelle (eigene Ablage, je Galerie-Ordner, je Person mit geteilten Ordnern), darin nach Datum.
     /// </summary>
-    public sealed record Query(string Sort, bool Desc, bool Stack, string Ext, string? Filter, string Group = "");
+    public sealed record Query(string Sort, bool Desc, bool Stack, string Ext, string? Filter, string Group = ""
+        , string Nav = "" // [feature:gallerynav]
+        );
 
     public sealed class Bucket(string key, List<Entry> items, string hash, string? label = null)
     {
@@ -110,11 +116,16 @@ public static class GalleryTimeline
     {
         var sb = new StringBuilder("t1|").Append(OwnVersion(space.Db)).Append('|');
         var (extTag, sources) = GalleryFolders.VersionOf(space, config);
-        sb.Append(extTag).Append('|').Append(sources).Append('|').AppendJoin('\n', space.Settings.PhotoExcludes).Append('|');
+        // [feature:hhfolder]
+        sb.Append(extTag).Append('|').Append(sources).Append('|').AppendJoin('\n', DmOffice.Dav.FilesApi.GalleryExcludes(space)).Append('|');
+        // [feature:hhfolder:else]
+        // sb.Append(extTag).Append('|').Append(sources).Append('|').AppendJoin('\n', space.Settings.PhotoExcludes).Append('|');
+        // [/feature:hhfolder]
         foreach (var m in mounts) sb.Append(m.Share.Id).Append(':').Append(OwnVersion(m.Owner.Db)).Append(m.CanWrite ? 'w' : 'r').Append(m.ShowOnly ? 's' : '-').Append(',');
         sb.Append('|').AppendJoin(',', FileStore.FavoriteIds(space.Db).Order()).Append('|').AppendJoin(',', FileStore.SharedIds(space.Db).Order()).Append('|')
             .AppendJoin(',', People(http, space).Order());
         sb.Append(LensProfiles.ListTag);   // [feature:lenscorr]
+        // dmOffice Desktop: ob die Ablage mitzählt, ändert sich ohne Änderung an einer Datei (etwa nach dem Trennen von dmOffice Cloud)
         return "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..20].ToLowerInvariant() + "\"";
     }
 
@@ -129,7 +140,11 @@ public static class GalleryTimeline
     private static List<Entry> Build(HttpContext http, UserSpace space, ServerConfig config, List<FileMount> mounts)
     {
         var list = new List<Entry>();
-        var excluded = space.Settings.PhotoExcludes;
+        // [feature:hhfolder]
+        var excluded = DmOffice.Dav.FilesApi.GalleryExcludes(space);
+        // [feature:hhfolder:else]
+        // var excluded = space.Settings.PhotoExcludes;
+        // [/feature:hhfolder]
         var favorites = FileStore.FavoriteIds(space.Db);
         var links = FileStore.SharedIds(space.Db);
         var people = People(http, space);
@@ -149,15 +164,26 @@ public static class GalleryTimeline
                 if (excluded.Count > 0 && FileKinds.UnderAny(excluded, shown.Path)) continue;
                 list.Add(new Entry(shown.Path, f.Name, f.Size, f.Mime, Ms(f.Modified), DmOffice.Dav.PhotoEdits.Tag(f.Etag, edits.GetValueOrDefault(DmOffice.Dav.PhotoEdits.KeyOf(f))), shown.FileId, meta.GetValueOrDefault(f.Path), meta.GetValueOrDefault(f.Path)?.Description,
                     !a.Shared && favorites.Contains(shown.FileId), !a.Shared && links.Contains(shown.FileId), !a.Shared && people.Contains(shown.FileId),
-                    a.Mount?.Owner.User.DisplayName, a.Mount?.CanWrite, a.Mount?.ShowOnly == true));
+                    a.Mount?.Owner.User.DisplayName, a.Mount?.CanWrite, a.Mount?.ShowOnly == true
+                    // [feature:gallerynav]
+                    // Hinzugefügt: Zeitpunkt, an dem die Datei in die Ablage kam; bearbeitet: gespeicherte Bildbearbeitung
+                    , Added: Ms(f.Created), Edited: edits.ContainsKey(DmOffice.Dav.PhotoEdits.KeyOf(f))
+                    // [/feature:gallerynav]
+                    ));
             }
         }
         var extEdits = DmOffice.Dav.PhotoEdits.Fingerprints(space.Db);
+        var added = Features.On(Features.GalleryNav) ? GalleryFolders.AddedTimes(space.Db) : null; // [feature:gallerynav]
         foreach (var e in GalleryFolders.List(space, config))
             list.Add(new Entry("ext:" + e.Source + "/" + e.Path, e.Path[(e.Path.LastIndexOf('/') + 1)..], e.Size, e.Mime, e.Modified,
                 GalleryFolders.TileTag(e, extEdits), 0, e.Meta, e.Description,
                 // Noch nicht ausgelesen (nur aufgelistet, Aufnahmedatum unbekannt): eigener Abschnitt statt unter dem Dateidatum (galunread)
-                Unread: e.Pending && e.Meta?.Taken == null && Features.On(Features.GalleryUnread)));
+                Unread: e.Pending && e.Meta?.Taken == null && Features.On(Features.GalleryUnread)
+                // [feature:gallerynav]
+                // Ohne gemerkten Zeitpunkt (vor dem Schalter eingelesen): die Änderungszeit der Datei
+                , Added: added != null && added.TryGetValue(e.Source + "/" + e.Path, out var at) ? at : e.Modified, Edited: extEdits.ContainsKey(DmOffice.Dav.PhotoEdits.KeyOfExt(e.Source + "/" + e.Path))
+                // [/feature:gallerynav]
+                ));
         return list;
     }
 
@@ -253,6 +279,7 @@ public static class GalleryTimeline
     {
         var rule = AlbumApi.ParseRule(q.Filter);
         var byExt = q.Ext.Length == 0 ? ix.Items : ix.Items.Where(e => e.Ext == q.Ext).ToList();
+        if (q.Nav.Length > 0) byExt = byExt.Where(NavFilter(q.Nav)).ToList(); // [feature:gallerynav]
         var types = ix.Items.GroupBy(e => e.Ext).ToDictionary(g => g.Key, g => g.Count());
         var list = rule == null ? byExt : byExt.Where(e => Passes(e, rule, zone, int.MaxValue)).ToList();
         if (q.Stack) list = StackPhotos(list);
@@ -316,6 +343,73 @@ public static class GalleryTimeline
         sort is "modified" or "name" or "size" ? sort : "taken", desc ?? true, stack ?? true,
         string.IsNullOrWhiteSpace(ext) ? "" : (ext.StartsWith('.') ? ext : "." + ext).ToLowerInvariant(),
         AlbumApi.ParseRule(filter) is { } r && r.Sel.Any(s => s.Count > 0) ? filter : null, group is "source" or "category" or "tag" ? group : "");
+
+    // [feature:gallerynav]
+    /// <summary>„Zuletzt hinzugefügt“ zeigt, was in diesen Tagen in die Galerie kam.</summary>
+    public const int RecentDays = 30;
+
+    /// <summary>
+    /// Funktionsordner und Quellen der linken Spalte: recent (zuletzt hinzugefügt), edited (gespeicherte Bildbearbeitung), fav
+    /// (Favoriten), video, src:own (eigene Ablage samt geteilter Ordner) oder src:ext:Kennung (ein Galerie-Ordner). „recent“ trägt
+    /// den Tag mit (recent@yyyy-MM-dd), damit eine gemerkte Ansicht am nächsten Tag neu gerechnet wird.
+    /// </summary>
+    public static Query WithNav(Query q, HttpContext http) => q with { Nav = ParseNav(http.Request.Query["nav"].ToString()) };
+
+    private static string ParseNav(string? nav)
+    {
+        if (string.IsNullOrEmpty(nav) || !Features.On(Features.GalleryNav)) return "";
+        if (nav == "recent") return "recent@" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (nav is "edited" or "fav" or "video" or "src:own") return nav;
+        return nav.StartsWith("src:ext:", StringComparison.Ordinal) && nav.Length is > 8 and < 200 && !nav.Contains('/') ? nav : "";
+    }
+
+    private static Func<Entry, bool> NavFilter(string nav)
+    {
+        if (nav.StartsWith("recent@", StringComparison.Ordinal))
+        {
+            var from = DateTimeOffset.UtcNow.AddDays(-RecentDays).ToUnixTimeMilliseconds();
+            return e => e.Added >= from;
+        }
+        return nav switch
+        {
+            "edited" => e => e.Edited,
+            "fav" => e => e.Favorite,
+            "video" => IsVideo,
+            "src:own" => e => AlbumApi.SourceOf(e.Id) == "own",
+            _ when nav.StartsWith("src:", StringComparison.Ordinal) => e => AlbumApi.SourceOf(e.Id) == nav[4..],
+            _ => _ => true,
+        };
+    }
+
+    private static bool IsVideo(Entry e) => e.Mime?.StartsWith("video/", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>Anzahl je Funktionsordner und Quelle für die linke Spalte (ohne Stapel, je Datei).</summary>
+    public static async Task<byte[]> NavJsonAsync(HttpContext http, ServerConfig config)
+    {
+        var ix = await IndexAsync(http, config);
+        var day = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return (byte[])ix.Facets.GetOrAdd("nav@" + day, _ =>
+        {
+            var recent = NavFilter("recent@" + day);
+            var sources = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var e in ix.Items) { var s = AlbumApi.SourceOf(e.Id); sources[s] = sources.GetValueOrDefault(s) + 1; }
+            return Json(w =>
+            {
+                w.WriteStartObject();
+                w.WriteNumber("all", ix.Items.Count);
+                w.WriteNumber("recent", ix.Items.Count(recent));
+                w.WriteNumber("edited", ix.Items.Count(e => e.Edited));
+                w.WriteNumber("fav", ix.Items.Count(e => e.Favorite));
+                w.WriteNumber("video", ix.Items.Count(IsVideo));
+                w.WriteNumber("days", RecentDays);
+                w.WriteStartObject("sources");
+                foreach (var (k, n) in sources) w.WriteNumber(k, n);
+                w.WriteEndObject();
+                w.WriteEndObject();
+            });
+        });
+    }
+    // [/feature:gallerynav]
 
     public static async Task<View> ViewAsync(HttpContext http, ServerConfig config, Query q)
     {
@@ -501,12 +595,14 @@ public static class GalleryTimeline
         var ix = await IndexAsync(http, config);
         var zone = http.Space().Zone;
         var key = string.Join(",", cols) + "|" + q.Ext + "|" + q.Filter;
+        key += "|" + q.Nav; // [feature:gallerynav]
         return (byte[])ix.Facets.GetOrAdd(key, _ =>
         {
             var rule = AlbumApi.ParseRule(q.Filter);
             var sel = Enumerable.Range(0, cols.Length).Select(k => rule != null && k < rule.Cols.Count && k < rule.Sel.Count && rule.Cols[k] == cols[k] ? rule.Sel[k] : []).ToList();
             var cascade = new AlbumApi.Rule(cols.ToList(), sel);
             var items = q.Ext.Length == 0 ? ix.Items : ix.Items.Where(e => e.Ext == q.Ext).ToList();
+            if (q.Nav.Length > 0) items = items.Where(NavFilter(q.Nav)).ToList(); // [feature:gallerynav]
             return Json(w =>
             {
                 w.WriteStartObject();

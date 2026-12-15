@@ -26,6 +26,7 @@ public static class Activity
     public const string GalleryMedium = "gallery-medium"; // [feature:galmedium]
     public const string LensApply = "lens-apply"; // [feature:lenscorr]
     public const string LensLib = "lens-library"; // [feature:lenslib]
+    public const string PhotoInfo = "photo-info"; // [feature:photodbfirst]
 
     /// <summary>Eine Zeile der Anzeige. State: running, waiting (liegt an, laeuft gerade nicht), error, idle.</summary>
     /// <param name="Hold">jobcontrol: „paused“ (angehalten) oder „skipped“ (übersprungen bis <paramref name="HoldUntil"/>)</param>

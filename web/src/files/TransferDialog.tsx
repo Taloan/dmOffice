@@ -6,6 +6,7 @@ import { api, fmtSize } from '../api'
 import { useApp } from '../App'
 import { t, locale } from '../i18n'
 
+export type TransferArgs = Args
 type Args = { fromMount: string | null; paths: string[]; toMount: string | null; to: string; move: boolean }
 type Preview = { files: number; dirs: number; bytes: number; conflicts: { name: string; folder: boolean }[] }
 type Conflict = 'skip' | 'replace' | 'rename'

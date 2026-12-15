@@ -196,6 +196,7 @@ END;
     private const string AwayNote = "Inhalt liegt gerade nur im Storage Extender";
     private const string AwayKey = "textindex.away1";
 
+
     /// <summary>Einmal je Benutzer: Dateien, die frueher uebersprungen wurden, weil ihr Inhalt nur im Storage Extender lag,
     /// neu lesen - inzwischen holt der Index sie dafuer kurz von dort.</summary>
     public static int EnqueueAwayOnce(UserDb db)

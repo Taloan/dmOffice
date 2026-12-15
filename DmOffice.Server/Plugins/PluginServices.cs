@@ -24,6 +24,7 @@ public sealed class ServerDataStore(DataPaths paths, Vault vault) : IServerDataA
 
     public IServerData For(string pluginKey)
     {
+        if (pluginKey == Household.HouseholdStore.Key) throw new ArgumentException("Ungültiger Plugin-Schlüssel."); // [feature:household]
         if (pluginKey == GateKeeper.GateKeeperStore.Key) throw new ArgumentException("Ungültiger Plugin-Schlüssel."); // [feature:gatekeeper]
         return Open(pluginKey);
     }

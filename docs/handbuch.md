@@ -264,7 +264,7 @@ Das Geteilte **bleibt beim Besitzer**: nichts wird kopiert, es werden keine Schl
 
 Mit einem eigenen Office-Server öffnen Word-, Excel- und PowerPoint-Dateien (DOCX, XLSX, PPTX, auch ODT, ODS, ODP, RTF) direkt aus den *Dateien* zum Bearbeiten: Doppelklick oder *Im Browser bearbeiten* im Kontextmenü; *Neu* → *Word-Dokument / Excel-Arbeitsmappe / PowerPoint-Präsentation* legt eine leere Datei an und öffnet sie. Gespeichert wird über die Dateiablage, frühere Versionen, Papierkorb, Suche und Speichergrenzen gelten also wie sonst. Mehrere Personen können im selben Dokument arbeiten, auch in geteilten Ordnern (mit *Bearbeiten*-Recht).
 
-Den Office-Server verbindet der Admin unter *Verwaltung* → *Office im Browser*. Empfohlen ist **Collabora Online (CODE)**, das auch auf dem Handy bearbeitet; ein vorhandener **ONLYOFFICE Docs** geht ebenso. Einrichtung, Reverse-Proxy-Beispiele und Fehlersuche: [office.de.md](office.de.md). Ohne Office-Server funktioniert die Dateiablage wie bisher.
+Den Office-Server verbindet der Admin unter *Verwaltung* → *Office*. Empfohlen ist **Collabora Online (CODE)**, das auch auf dem Handy bearbeitet; ein vorhandener **ONLYOFFICE Docs** geht ebenso. Einrichtung, Reverse-Proxy-Beispiele und Fehlersuche: [office.de.md](office.de.md). Ohne Office-Server funktioniert die Dateiablage wie bisher.
 
 ---
 
@@ -352,7 +352,7 @@ Nur für Benutzer mit Verwaltungsrecht:
 - Benutzer anlegen, Passwort setzen, Verwaltungsrecht geben oder nehmen, löschen (mit Bestätigung durch den Anmeldenamen).
 - **2FA zurücksetzen**, wenn jemand Handy und Wiederherstellungscodes verloren hat.
 - **Speicher für Dateien:** eine Vorgabe für alle (0 = unbegrenzt) und je Benutzer ein eigener Wert (Klick auf die Spalte *Dateien*; leer lassen = Vorgabe). Die Grenze gilt für WebDAV, die Dateien-Ansicht und den notizi-Abgleich. Obergrenzen für frühere Versionen, Papierkorb und Freigabelinks gelten für alle.
-- **Office im Browser:** Adresse des Office-Servers (und das JWT-Geheimnis bei ONLYOFFICE); *Prüfen und speichern* meldet, was nicht stimmt. Siehe [Abschnitt 9](#9-office-dateien-im-browser-bearbeiten).
+- **Office:** Adresse des Office-Servers (und das JWT-Geheimnis bei ONLYOFFICE); *Prüfen und speichern* meldet, was nicht stimmt. Siehe [Abschnitt 9](#9-office-dateien-im-browser-bearbeiten).
 - Ein Hinweis erscheint, solange der Hauptschlüssel als Datei im Datenverzeichnis liegt statt in `DMOFFICE_MASTER_KEY`.
 
 ---

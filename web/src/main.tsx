@@ -15,6 +15,7 @@ const shared = /^\/s\/([A-Za-z0-9_-]{16,64})\/?$/.exec(location.pathname)
 // Öffentliches Album (/a/{token})
 const PublicAlbum = lazy(() => import('./files/PublicAlbum'))
 const album = /^\/a\/([A-Za-z0-9_-]{16,64})\/?$/.exec(location.pathname)
+const driveEdit = false
 
 function PublicPage({ token, kind = 'share' }: { token: string; kind?: 'share' | 'album' }) {
   const dark = useIsDark()
@@ -26,8 +27,8 @@ function PublicPage({ token, kind = 'share' }: { token: string; kind?: 'share' |
   )
 }
 
-if (!shared && !album) registerServiceWorker()
+if (!shared && !album && !driveEdit) registerServiceWorker()
 // E-Mail-Link oder Kalender-Abo (?handle=): merken, bis die Anmeldung durch ist
-if (!shared && !album) captureHandle()
+if (!shared && !album && !driveEdit) captureHandle()
 
 createRoot(document.getElementById('root')!).render(shared ? <PublicPage token={shared[1]} /> : album ? <PublicPage token={album[1]} kind="album" /> : <App />)

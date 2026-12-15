@@ -72,6 +72,11 @@ public class WebPushTests : IClassFixture<ChatFixture>
         push.Subscribe(_fx.Id("anna"), endpoint, keys.p256dh, keys.auth, "Test");
         Assert.Throws<ArgumentException>(() => push.Subscribe(_fx.Id("anna"), "https://example.org/push", keys.p256dh, keys.auth, null));
         Assert.Throws<ArgumentException>(() => push.Subscribe(_fx.Id("anna"), endpoint + "x", "kurz", keys.auth, null));
+        // 65 Byte, aber kein Punkt auf P-256: abgewiesen, sonst bräche später jeder Versand an den Benutzer ab
+        var bad = new byte[65]; bad[0] = 4; bad[1] = 1;
+        Assert.False(WebPush.OnCurve(bad));
+        Assert.True(WebPush.OnCurve(Point(ua)));
+        Assert.Throws<ArgumentException>(() => push.Subscribe(_fx.Id("anna"), endpoint + "y", WebPush.B64(bad), keys.auth, null));
         var sub = Assert.Single(push.Of(_fx.Id("anna")));
         Assert.Contains(_fx.Id("anna"), push.Users());
 

@@ -1,27 +1,30 @@
 import { sendToChat } from '../chat/SendToChat'
+import { fmtStamp } from '../shell/hooks'
 import {
   Button, Checkbox, Dropdown, Field, Input, Option, SearchBox, Text, Textarea, makeStyles, mergeClasses, tokens, Link, Switch,
   Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, MenuItemRadio, MenuDivider,
   Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle,
 } from '@fluentui/react-components'
 import {
-  Add20Regular, Star20Filled, Star20Regular, Delete20Regular, CalendarLtr16Regular, Dismiss20Regular, TaskListLtr20Regular,
+  Add20Regular, Star20Filled, Star20Regular, Delete20Regular, CalendarLtr16Regular, CalendarLtr20Regular, Dismiss20Regular, TaskListLtr20Regular,
   WeatherSunny20Regular, CalendarClock20Regular, Important20Regular, ChevronDown20Regular, ChevronRight20Regular,
   TaskListAdd20Regular, CheckmarkCircle20Regular, ArrowSort20Regular, PanelLeft20Regular, Eye20Regular, EyeOff20Regular,
   Cart20Regular, CheckboxChecked20Regular, ArrowReset20Regular, Broom20Regular, TextBulletListSquare20Regular,
   People16Regular, People20Regular, PersonDelete20Regular, Flag20Regular as MailFlagIcon, Note20Regular, ArrowImport20Regular,
   ArrowUp20Regular, ArrowDown20Regular, ReOrderDotsVertical20Regular,
   MoreHorizontal16Regular, Open20Regular, Edit20Regular, Rename20Regular, ArrowExport20Regular,
+  Mail20Regular,
   Chat20Regular, ClipboardPaste20Regular, Copy20Regular, Cut20Regular,
 } from '@fluentui/react-icons'
 import { copyText, saveUrl } from '../shell/browser'
 import { ColorMenu, ContextMenu, TargetMenu, askConfirm, askText, isTyping, useContextMenu, useMultiSelect } from '../shell/context'
 import { pressable, useNavStyles } from '../shell/nav'
-import { Cloud16Regular, Cloud20Regular, Person16Regular, Person20Regular } from '@fluentui/react-icons'
+import { Cloud16Regular, Cloud20Regular, Person16Regular, Person20Regular, TaskListLtr24Regular, TaskListSquareLtr20Regular } from '@fluentui/react-icons'
 import { graphAccounts, graphTitle } from '../calendar/graph'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { RibbonButton, RibbonDivider, RibbonHeader, useSidePane } from '../shell/Ribbon'
-import { SidePane, useBackClose } from '../shell/mobile'
+import { EmptyState } from '../shell/EmptyState'
+import { SidePane, useBackClose, useIsMobile } from '../shell/mobile'
 import { usePrefs } from '../prefs'
 import { ShoppingList, ListMeta, doneMode, sectionWords } from './ShoppingList'
 import { composeItem, itemOf, sectionLabel, sectionStored } from './shopParse'
@@ -30,14 +33,24 @@ import { useApp } from '../App'
 import { CollectionDialog, removeCollection } from '../calendar/CollectionDialog'
 import { ShareDialog } from '../calendar/ShareDialog'
 import { locale, t } from '../i18n'
+import { entryFieldLook } from '../shell/EntryList'
 import { MailFollowUps, useFollowUps } from './MailFollowUps'
 import { NotiziTasks, useNotiziTasks } from './NotiziTasks'
 import { parseNaturalDate } from '../shell/naturalDate'
 import { DateHint, taskDue } from '../shell/DateHint'
 import { usePaneWidth } from '../shell/Splitter'
 import { FilterSelect } from '../shell/FilterSelect'
+import { usePimLink } from '../shell/pimLinks'
+import { TaskCreate, dueDate, mailTasks, showDay } from '../calendar/links'
 
 const useStyles = makeStyles({
+  // Abschnitte bearbeiten: eigenes Feld, Zeilen scrollen, die Eingabe für neue Abschnitte als letzte Zeile
+  sections: {
+    display: 'flex', flexDirection: 'column', backgroundColor: tokens.colorNeutralBackground1, border: `1px solid ${tokens.colorNeutralStroke1}`,
+    borderRadius: tokens.borderRadiusMedium, minWidth: 0, overflow: 'hidden', '& > * + *': entryFieldLook['& > * + *'],
+  },
+  sectionRows: { display: 'flex', flexDirection: 'column', maxHeight: '380px', overflowY: 'auto', '& > * + *': entryFieldLook['& > * + *'] },
+  sectionAdd: { display: 'flex', gap: '6px', padding: '8px' },
   outer: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 },
   root: { display: 'flex', flex: 1, minWidth: 0, minHeight: 0, position: 'relative' },
   column: { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 },
@@ -64,6 +77,13 @@ const useStyles = makeStyles({
   detail: { width: '340px', flexShrink: 0, borderLeft: `1px solid ${tokens.colorNeutralStroke2}`, padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto',
     // Handy: Aufgabe im Vollbild ueber der Liste
     '@media (max-width: 767px)': { position: 'absolute', inset: 0, zIndex: 15, width: 'auto', borderLeft: 'none', backgroundColor: tokens.colorNeutralBackground1 } },
+  // Dreispaltig wie Kontakte und Notizen: Liste in fester (ziehbarer) Breite, rechts immer der Inhaltsbereich
+  // [feature:panes3]
+  mid: { flex: 'none', padding: '10px 12px', '@media (max-width: 767px)': { flex: 1, padding: '12px' } },
+  right: { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', borderLeft: `1px solid ${tokens.colorNeutralStroke2}` },
+  hint: { padding: '24px 32px', color: tokens.colorNeutralForeground3 },
+  fill: { flex: 1, width: 'auto', borderLeft: 'none', padding: '24px 32px', '& > *': { maxWidth: '560px' } },
+  // [/feature:panes3]
 })
 
 type View = 'today' | 'important' | 'planned' | 'all' | 'mine' | 'mail' | 'notizi' | number
@@ -83,6 +103,9 @@ let taskClip: { tasks: Task[]; cut: boolean } | null = null
 export default function TasksView() {
   const s = useStyles()
   const detailW = usePaneWidth('tasks.detail', 340, 260, 720)
+  const p3 = featureOn('panes3') // [feature:panes3]
+  const listW = usePaneWidth('tasks.list', 400, 280, 720)
+  const mobile = useIsMobile()
   const { fail, me, notify, undoable } = useApp()
   // Kennung taskclip: Kopieren/Ausschneiden/Einfügen, Suche über alle Listen, Löschen mit „Rückgängig“
   const clipOn = featureOn('taskclip')
@@ -181,7 +204,8 @@ export default function TasksView() {
     wanted.current = null
     setView('all')
   }, [view, lists, listsLoaded]) // eslint-disable-line react-hooks/exhaustive-deps
-  const load = () => api.get<Task[]>('/api/pim/tasks').then(setTasks).catch(fail)
+  const [loaded, setLoaded] = useState(false)
+  const load = () => api.get<Task[]>('/api/pim/tasks').then(x => { setTasks(x); setLoaded(true) }).catch(fail)
   const followUps = useFollowUps()
   const noteTasks = useNotiziTasks()
   // Systemlisten (gekennzeichnete Mails, Kaestchen aus Notizen) haben keine Eingabezeile
@@ -191,12 +215,27 @@ export default function TasksView() {
   const effType = searching ? 'tasks' : listType
   const [ignoreDate, setIgnoreDate] = useState(false)
   useEffect(() => { loadLists(); load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Mailkonto hinzugefügt, geändert oder entfernt, Microsoft-Abgleich verbunden oder getrennt: Listen und Aufgaben neu
+  useEffect(() => {
+    const on = () => { loadLists(); load() }
+    const events = ['dmoffice:pim-collections', 'dmoffice:mailaccounts']
+    events.forEach(e => window.addEventListener(e, on))
+    return () => events.forEach(e => window.removeEventListener(e, on))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // Zurück in die Aufgaben (anderer Tab, anderes Gerät, Projektplan): neu laden wie Kalender und Projekte
   useEffect(() => {
     const on = () => { if (!document.hidden) load() }
     document.addEventListener('visibilitychange', on)
-    return () => document.removeEventListener('visibilitychange', on)
+    return () => {
+      document.removeEventListener('visibilitychange', on)
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Liste neu geladen: die rechts offene Aufgabe zeigt denselben Stand (ohne eigene Änderungen im Detailbereich)
+  useEffect(() => {
+    if (!selected || !loaded || detailDirty.current) return
+    const now = tasks.find(x => x.id === selected.id)
+    if (now && now.etag !== selected.etag) setSelected(now)
+  }, [tasks]) // eslint-disable-line react-hooks/exhaustive-deps
   // Geteilte Listen aendern auch andere - solange sichtbar alle 20 Sekunden nachladen
   const anyShared = lists.some(l => l.owner || l.sharedWith?.length)
   useEffect(() => {
@@ -364,7 +403,8 @@ export default function TasksView() {
             </MenuList>
           </MenuPopover>
         </Menu>}
-        {!l.owner && <MenuItem icon={<People20Regular />} onClick={() => setShareDialog(l)}>{t('Teilen …')}</MenuItem>}
+        {!l.owner && featureOn('sharing') && <MenuItem icon={<People20Regular />} onClick={() => setShareDialog(l)}>{t('Teilen …')}</MenuItem>}
+        {linksOn && hasMail && !l.showOnly && tasks.some(y => y.list === l.id && !y.completed) && <MenuItem icon={<Mail20Regular />} onClick={() => mailTasks(l.name, tasks.filter(y => y.list === l.id && !y.completed))}>{t('Per E-Mail senden')}</MenuItem>}
         {!l.owner && <MenuItem icon={<ArrowExport20Regular />} onClick={() => saveUrl(`/api/pim/export/${l.id}`)}>{t('Exportieren (.ics)')}</MenuItem>}
         <MenuDivider />
         {l.owner
@@ -380,6 +420,9 @@ export default function TasksView() {
     const allDone = sel.every(y => y.completed)
     const allImp = sel.every(isImportant)
     const lists1 = new Set(sel.map(y => y.list))
+    // Artikel und Einträge aus Einkaufs- und Checklisten sind keine Vorlage für Termin oder Notiz
+    const plain = one && (lists.find(l => l.id === one.list)?.listType ?? 'tasks') === 'tasks' ? one : null
+    const sendable = !sel.some(y => shownList(y.list))
     return <>
       {sel.length > 1 && <MenuItem disabled>{t('{n} Aufgaben ausgewählt', { n: sel.length })}</MenuItem>}
       {one && <MenuItem icon={<Open20Regular />} onClick={() => select(one)}>{t('Öffnen')}</MenuItem>}
@@ -402,6 +445,10 @@ export default function TasksView() {
           </MenuList>
         </MenuPopover>
       </Menu>
+      {linksOn && one?.due && <MenuItem icon={<CalendarLtr20Regular />} onClick={() => showDay(dueDate(one.due!))}>{t('Tag im Kalender anzeigen')}</MenuItem>}
+      {linksOn && sendable && (plain
+        ? <TaskCreate task={plain} hasMail={hasMail} close={cm.close} />
+        : hasMail && <MenuItem icon={<Mail20Regular />} onClick={() => mailTasks(one?.title ?? (lists1.size === 1 ? lists.find(l => lists1.has(l.id))?.name : undefined) ?? t('Aufgaben'), sel)}>{t('Per E-Mail senden')}</MenuItem>)}
       <MenuDivider />
       {clipOn && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} disabled={!sel.some(y => canWriteList(y.list))} onClick={() => toClip(sel, true)}>{t('Ausschneiden')}</MenuItem>}
       {clipOn && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => toClip(sel, false)}>{t('Kopieren')}</MenuItem>}
@@ -410,7 +457,7 @@ export default function TasksView() {
       {sel.some(y => !shownList(y.list)) && <TargetMenu kind="copy" targets={lists.map(l => ({ id: l.id, label: l.owner ? `${l.name} · ${l.owner}` : l.name }))}
         onPick={id => copyMany(sel, Number(id))} />}
       <MenuDivider />
-      {sel.every(x => x.list > 0) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(x => ({ type: 'task' as const, collection: x.list, item: x.uri })))}>{t('Im Chat …')}</MenuItem>}
+      {sel.every(x => x.list > 0) && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(x => ({ type: 'task' as const, collection: x.list, item: x.uri })))}>{t('Im Chat …')}</MenuItem>}
       <MenuItem icon={<Delete20Regular />} onClick={() => removeMany(sel)}>{t('Löschen')}</MenuItem>
     </>
   }
@@ -441,6 +488,42 @@ export default function TasksView() {
     try { for (const x of list) await api.post('/api/pim/tasks', body({ ...x, list: target, uri: undefined, etag: undefined })) } catch (e) { fail(e) }
     await load()
   }
+  // ---------------- Verknüpfungen (pimmenus) ----------------
+  const linksOn = featureOn('pimmenus')
+  const [hasMail, setHasMail] = useState(false)
+  useEffect(() => {
+    if (!linksOn) return
+    const on = () => { api.get<unknown[]>('/api/mail/accounts').then(a => setHasMail(a.length > 0)).catch(() => {}) }
+    on()
+    window.addEventListener('dmoffice:mailaccounts', on)
+    return () => window.removeEventListener('dmoffice:mailaccounts', on)
+  }, [linksOn])
+  const normalList = (l: Collection) => (l.listType ?? 'tasks') === 'tasks' && !l.subscription && l.canWrite !== false && !l.showOnly
+  // Aufgabe aus einem anderen Bereich (Termin, E-Mail, Notiz, Kontakt): in der gezeigten Liste, sonst in der ersten eigenen anlegen und öffnen
+  usePimLink('task', listsLoaded && loaded, async x => {
+    const projects = new Set<number>()
+    const fit = lists.filter(l => normalList(l) && !projects.has(l.id))
+    const list = fit.find(l => l.id === view) ?? fit.find(l => !l.owner) ?? fit[0]
+    if (!list) {
+      notify(t('Es gibt noch keine Aufgabenliste. Lege zuerst eine an.'), undefined, 'warning')
+      setListDialog('new')
+      return
+    }
+    if (!await mayLeave()) return
+    try {
+      const r = await api.post<{ id: string }>('/api/pim/tasks', body({ list: list.id, title: x.title.trim() || t('Neue Aufgabe'), description: x.description, due: x.due ?? null, dueAllDay: x.dueAllDay ?? true }))
+      const now = await api.get<Task[]>('/api/pim/tasks')
+      setSearch('')
+      if (view !== list.id) setView(list.id)
+      setTasks(now)
+      const made = now.find(y => y.id === r.id)
+      detailDirty.current = false
+      setSelected(made ?? null)
+      // Nach dem Wechsel der Liste: der leert die Auswahl
+      if (made) setTimeout(() => ms.setSelected([made.id]), 0)
+      notify(t('Aufgabe angelegt.'), list.name)
+    } catch (e) { fail(e) }
+  })
   // ---------------- Zwischenablage (taskclip) ----------------
   const canWriteList = (id: number) => { const l = lists.find(x => x.id === id); return !!l && l.canWrite !== false && !l.showOnly }
   // Einfügen in die gezeigte Liste; in Mein Tag, Wichtig, Alle … in die erste beschreibbare (wie „Aufgabe hinzufügen“)
@@ -530,7 +613,8 @@ export default function TasksView() {
 
   const toggle = (task: Task) => {
     setTasks(list => list.map(x => x.id === task.id ? { ...x, completed: !x.completed } : x))
-    save({ ...task, completed: !task.completed })
+    // Abhaken: 100 %; wieder öffnen: der Fortschritt von vorher (100 % wäre sonst 99 %) - zählt etwa für Projektvorgänge
+    save({ ...task, completed: !task.completed, percent: !task.completed ? 100 : task.percent >= 100 ? 0 : task.percent })
   }
   const star = (task: Task) => save({ ...task, priority: task.priority > 0 && task.priority <= 4 ? 0 : 1 })
   const remove = async (task: Task) => {
@@ -641,10 +725,10 @@ export default function TasksView() {
       <SidePane as="aside" className={mergeClasses(s.side, nv.pane)} open={sidePane} onClose={closeSide} width={{ key: 'tasks.side', def: 240 }}>
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }} onContextMenu={e => cm.open(e, { kind: 'side' })}>
         {nav('today', <WeatherSunny20Regular />, t('Mein Tag'), count(x => !!x.due && dueDay(x.due) <= today()))}
-        {nav('important', <Important20Regular />, t('Wichtig'), count(x => x.priority > 0 && x.priority <= 4))}
+        {nav('important', p3 ? <Star20Regular /> : <Important20Regular />, t('Wichtig'), count(x => x.priority > 0 && x.priority <= 4))}
         {nav('mine', <Person20Regular />, t('Mir zugewiesen'), count(x => x.assignee === me.id))}
         {nav('planned', <CalendarClock20Regular />, t('Geplant'), count(x => !!x.due))}
-        {nav('all', <TaskListLtr20Regular />, t('Alle'), count(() => true))}
+        {nav('all', p3 ? <TaskListSquareLtr20Regular /> : <TaskListLtr20Regular />, p3 ? t('Alle Aufgaben') : t('Alle'), count(() => true))}
         {/* Systemliste: gekennzeichnete Mails - nicht umbenennbar, nicht loeschbar */}
         <div className={mergeClasses(nv.row, view === 'mail' && nv.active)} onClick={() => { setView('mail'); followUps.load() }} {...pressable(() => { setView('mail'); followUps.load() })}>
           <MailFlagIcon /><span className={nv.name} title={t('E-Mail-Nachverfolgung')}>{t('E-Mail-Nachverfolgung')}</span><span className={nv.count}>{followUps.list.length || ''}</span>
@@ -656,7 +740,6 @@ export default function TasksView() {
         <div className={nv.section}><span style={{ flex: 1 }}>{t('Meine Listen')}</span>
           <Button appearance="subtle" size="small" icon={<TaskListAdd20Regular />} aria-label={t('Neue Liste')} title={t('Neue Liste')} onClick={() => setListDialog('new')} />
         </div>
-        {ownLists.map(listNav)}
         <Link className={nv.link} onClick={() => setListDialog('new')}>{t('+ Neue Liste')}</Link>
         {graphAccounts(lists).map(g => <div key={g.account} style={{ display: 'contents' }}>
           <div className={nv.section} title={g.email}><Cloud16Regular /><span style={{ flex: 1, marginLeft: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t('Outlook · {name}', { name: g.name })}</span></div>
@@ -671,10 +754,15 @@ export default function TasksView() {
       </SidePane>
       <div className={s.column}>
       <div className={s.panes}>
-      <div className={s.main} ref={mainRef} tabIndex={0} aria-label={t('Aufgaben')} onKeyDown={onListKey}
+      <div className={mergeClasses(s.main, p3 && s.mid)} style={p3 && listW.width ? { width: listW.width } : undefined} ref={mainRef} tabIndex={0} aria-label={t('Aufgaben')} onKeyDown={onListKey}
         onClick={e => { if (e.target === e.currentTarget) ms.clear() }}
         onContextMenu={e => { if (!(e.target as HTMLElement).closest('input, textarea, a')) cm.open(e, { kind: 'main' }) }}>
-        {!clipOn ? <Text size={700} weight="semibold">{viewTitle}</Text> : (
+        {p3 ? (clipOn && <SearchBox placeholder={t('Aufgaben durchsuchen')} aria-label={t('Aufgaben durchsuchen')} value={search} onChange={(_, d) => setSearch(d.value)} style={{ width: '100%' }}
+              onKeyDown={e => {
+                if (e.key === 'Escape') { e.stopPropagation(); setSearch(''); mainRef.current?.focus() }
+                else if (e.key === 'ArrowDown' && order.length) { e.preventDefault(); mainRef.current?.focus(); ms.step(1, false) }
+              }} />)
+        : !clipOn ? <Text size={700} weight="semibold">{viewTitle}</Text> : (
           // Suche über alle Listen (taskclip): immer an derselben Stelle, Esc leert, Pfeil nach unten geht in die Liste
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {/* Ohne minWidth 0: Ist die Zeile zu schmal (Handy), rückt das Suchfeld in die nächste Zeile statt über die Überschrift */}
@@ -687,8 +775,8 @@ export default function TasksView() {
           </div>
         )}
         {view === 'today' && !searching && <Text style={{ color: tokens.colorNeutralForeground3 }}>{new Date().toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })}</Text>}
-        {view === 'mail' && !searching && <MailFollowUps list={followUps.list} reload={followUps.load} />}
-        {view === 'notizi' && !searching && <NotiziTasks list={noteTasks.list} reload={noteTasks.load} showDone={showDone} setShowDone={setShowDone} />}
+        {view === 'mail' && !searching && <MailFollowUps menus={linksOn} list={followUps.list} reload={followUps.load} />}
+        {view === 'notizi' && !searching && <NotiziTasks menus={linksOn} list={noteTasks.list} reload={noteTasks.load} showDone={showDone} setShowDone={setShowDone} />}
         {searching && shown.length === 0 && <Text style={{ color: tokens.colorNeutralForeground3 }}>{t('Keine Aufgaben zu „{q}“.', { q: search.trim() })}</Text>}
         {curList && listType !== 'tasks' && meta && !searching && (
           <ShoppingList listId={curList.id} meta={meta} tasks={shown} showHidden={showDone} selectedId={selected?.id} inputRef={addInput} color={curList.color}
@@ -702,7 +790,7 @@ export default function TasksView() {
             onPhotoRemove={async item => { try { await api.del(`/api/pim/lists/${curList.id}/photo?item=${encodeURIComponent(item)}`); loadMeta() } catch (e) { fail(e) } }} />
         )}
         {!system && listType === 'tasks' && <form className={s.add} onSubmit={e => { e.preventDefault(); add() }}>
-          <Input ref={addInput} style={{ flex: 1 }} placeholder={t('Aufgabe hinzufügen – z. B. „Zahnarzt morgen Nachmittag“')} value={title} onChange={(_, d) => { setTitle(d.value); if (!d.value) setIgnoreDate(false) }} contentBefore={<Add20Regular />} />
+          <Input ref={addInput} style={{ flex: 1 }} placeholder={p3 ? t('Aufgabe hinzufügen') : t('Aufgabe hinzufügen – z. B. „Zahnarzt morgen Nachmittag“')} value={title} onChange={(_, d) => { setTitle(d.value); if (!d.value) setIgnoreDate(false) }} contentBefore={<Add20Regular />} />
           {/* Erkanntes Datum in der Eingabezeile, damit die Liste darunter nicht springt */}
           {!ignoreDate && parsed && <DateHint nd={parsed} onIgnore={() => setIgnoreDate(true)} />}
           <Button appearance="primary" type="submit" disabled={!title.trim()}>{t('Hinzufügen')}</Button>
@@ -715,12 +803,31 @@ export default function TasksView() {
             {showDone && done.map(row)}
           </>
         )}
+        {/* Erste Ansicht wie in den anderen Bereichen, solange es noch keine einzige Aufgabe gibt */}
+        {!p3 && loaded && tasks.length === 0 && !searching && !sysView && effType === 'tasks' && (
+          <EmptyState icon={<TaskListLtr24Regular />} title={t('Noch keine Aufgaben')}
+            text={t('Trage oben eine Aufgabe ein. Ein Datum wie „morgen Nachmittag“ erkennt dmOffice von selbst.')}
+            action={{ label: t('Neue Aufgabe'), icon: <TaskListAdd20Regular />, onClick: newTask }} />
+        )}
       </div>
-      {selected && detailW.handle('left')}
-      {selected && (
-        <TaskDetail width={detailW.width} key={selected.id} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={me.id} onClose={() => { select(null) }} dirtyRef={detailDirty}
+      {!p3 && selected && detailW.handle('left')}
+      {(!p3 || mobile) && selected && (
+        <TaskDetail onContext={linksOn ? e => rowMenu(e, selected) : undefined} width={p3 ? undefined : detailW.width} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={me.id} onClose={() => { select(null) }} dirtyRef={detailDirty}
           onSave={async x => { await save(x); setSelected(null) }} onDelete={() => remove(selected)} />
       )}
+      {/* Rechts immer der Inhaltsbereich: gewählte Aufgabe, erste Ansicht oder Hinweis */}
+      {/* [feature:panes3] */}
+      {p3 && listW.handle('right')}
+      {p3 && !mobile && <div className={s.right}>
+        {selected ? <TaskDetail fill onContext={linksOn ? e => rowMenu(e, selected) : undefined} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={me.id} onClose={() => { select(null) }} dirtyRef={detailDirty}
+            onSave={async x => { await save(x); setSelected(null) }} onDelete={() => remove(selected)} />
+          : loaded && tasks.length === 0 && !searching && !sysView && effType === 'tasks'
+            ? <EmptyState icon={<TaskListLtr24Regular />} title={t('Noch keine Aufgaben')}
+                text={t('Trage oben eine Aufgabe ein. Ein Datum wie „morgen Nachmittag“ erkennt dmOffice von selbst.')}
+                action={{ label: t('Neue Aufgabe'), icon: <TaskListAdd20Regular />, onClick: newTask }} />
+          : !sysView && <Text className={s.hint}>{picked.length > 1 ? t('{n} Aufgaben ausgewählt', { n: picked.length }) : t('Wähle eine Aufgabe aus.')}</Text>}
+      </div>}
+      {/* [/feature:panes3] */}
       </div>
       </div>
       <ContextMenu at={cm.ctx?.at} onClose={cm.close}>{ctxMenu()}</ContextMenu>
@@ -735,9 +842,13 @@ export default function TasksView() {
   )
 }
 
-function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelete, width, dirtyRef }: {
+function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelete, width, dirtyRef, fill, onContext }: {
   task: Task; lists: Collection[]; sections?: string[]; check?: boolean; me: string; onSave: (x: any) => void; onClose: () => void; onDelete: () => void
   width?: number
+  /** Rechtsklick außerhalb der Felder: Menü der Aufgabe */
+  onContext?: (e: React.MouseEvent) => void
+  /** Als Inhaltsbereich rechts (panes3): volle Breite, ohne Kopfzeile mit „Schließen“ */
+  fill?: boolean
   /** true, sobald etwas geändert ist - für die Rückfrage beim Verlassen */
   dirtyRef: React.MutableRefObject<boolean>
 }) {
@@ -754,11 +865,12 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
   const [people, setPeople] = useState<{ id: string; displayName: string }[]>([])
   useEffect(() => { api.get<{ id: string; displayName: string }[]>(`/api/pim/lists/${moveTo}/people`).then(setPeople).catch(() => setPeople([])) }, [moveTo])
   return (
-    <div className={s.detail} style={width ? { width } : undefined}>
-      <div style={{ display: 'flex', alignItems: 'center' }}>
+    <div className={mergeClasses(s.detail, fill && s.fill)} style={width ? { width } : undefined}
+      onContextMenu={e => { if (onContext && !(e.target as HTMLElement).closest('input, textarea') && !window.getSelection()?.toString()) onContext(e) }}>
+      {!fill && <div style={{ display: 'flex', alignItems: 'center' }}>
         <Text weight="semibold" style={{ flex: 1 }}>{t('Aufgabe')}</Text>
         <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label={t('Schließen')} />
-      </div>
+      </div>}
       {typed ? <>
         <Field label={t('Artikel')}><Input value={cur.item ?? ''} onChange={(_, d) => set({ item: d.value })} /></Field>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -803,13 +915,14 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
         })}>{t('Speichern')}</Button>
         <Button icon={<Delete20Regular />} onClick={async () => { if (await askConfirm('', t('Aufgabe löschen?'), t('Löschen'))) onDelete() }}>{t('Löschen')}</Button>
       </div>
-      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Angelegt {date}', { date: new Date(cur.created).toLocaleString(locale) })}</Text>
+      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Angelegt {date}', { date: fmtStamp(cur.created) })}</Text>
     </div>
   )
 }
 
 /** Abteilungen (Einkauf) bzw. Kategorien (Checkliste) in der gewuenschten Reihenfolge: ziehen oder mit den Pfeilen verschieben. */
 function SectionsDialog({ sections, check, onClose }: { sections: string[]; check: boolean; onClose: (v: string[] | null) => void }) {
+  const s = useStyles()
   const words = sectionWords(check)
   const [rows, setRows] = useState(() => sections.map((name, i) => ({ id: i, name: sectionLabel(name) })))
   const [drag, setDrag] = useState<number | null>(null)
@@ -835,7 +948,8 @@ function SectionsDialog({ sections, check, onClose }: { sections: string[]; chec
           <DialogTitle>{words.many}</DialogTitle>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <Text>{words.intro}</Text>
-            <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 380, overflowY: 'auto' }}>
+            <div className={s.sections}>
+            {rows.length > 0 && <div className={s.sectionRows}>
               {rows.map((r, i) => (
                 <div key={r.id} draggable={grab === r.id}
                   onDragStart={e => { setDrag(i); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.name) }}
@@ -843,9 +957,9 @@ function SectionsDialog({ sections, check, onClose }: { sections: string[]; chec
                   onDrop={e => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null) }}
                   onDragEnd={() => { setDrag(null); setOver(null); setGrab(null) }}
                   style={{
-                    display: 'flex', alignItems: 'center', gap: 4, padding: '2px 0', opacity: drag === i ? 0.4 : 1,
-                    borderTop: `2px solid ${over === i && drag !== null && drag > i ? tokens.colorBrandStroke1 : 'transparent'}`,
-                    borderBottom: `2px solid ${over === i && drag !== null && drag < i ? tokens.colorBrandStroke1 : 'transparent'}`,
+                    display: 'flex', alignItems: 'center', gap: 4, padding: '2px 4px 2px 8px', flexShrink: 0, opacity: drag === i ? 0.4 : 1,
+                    // Einfügestelle beim Ziehen: Linie oben oder unten (als Schatten, die Trennlinie zwischen den Zeilen bleibt)
+                    boxShadow: over === i && drag !== null && drag !== i ? `inset 0 ${drag > i ? 2 : -2}px 0 ${tokens.colorBrandStroke1}` : undefined,
                   }}>
                   <ReOrderDotsVertical20Regular style={{ color: tokens.colorNeutralForeground3, flexShrink: 0, cursor: 'grab' }}
                     onMouseDown={() => setGrab(r.id)} onMouseUp={() => setGrab(null)} />
@@ -856,11 +970,12 @@ function SectionsDialog({ sections, check, onClose }: { sections: string[]; chec
                   <Button appearance="subtle" size="small" icon={<Dismiss20Regular />} title={t('Entfernen')} onClick={() => setRows(x => x.filter(y => y.id !== r.id))} />
                 </div>
               ))}
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
+            </div>}
+            <div className={s.sectionAdd}>
               <Input value={added} placeholder={words.add} style={{ flex: 1 }} onChange={(_, d) => setAdded(d.value)}
                 onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add() } }} />
               <Button icon={<Add20Regular />} disabled={!added.trim()} onClick={add}>{t('Hinzufügen')}</Button>
+            </div>
             </div>
           </DialogContent>
           <DialogActions>

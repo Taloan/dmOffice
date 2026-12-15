@@ -38,6 +38,10 @@ public sealed class PlainBackupSettings
     /// <summary>Ältere Versionen geänderter Dateien nach .trash statt überschreiben.</summary>
     public bool Versions { get; set; } = true;
     public List<string> Areas { get; set; } = [.. PlainBackup.AllAreas];
+    // [feature:exportmore]
+    /// <summary>Neuere Bereiche (<see cref="PlainBackup.MoreAreas"/>), die schon einmal angeboten und dabei vorgewählt wurden.</summary>
+    public List<string> MoreOffered { get; set; } = [];
+    // [/feature:exportmore]
     /// <summary>Bereiche von Plugins (p:&lt;Kennung&gt;), die schon einmal angeboten und dabei vorgewählt wurden.</summary>
     public List<string> PluginOffered { get; set; } = [];
     // [feature:journal]
@@ -73,6 +77,11 @@ public sealed record PlainLang
     public string DmsList { get; init; } = "";
     public string Profile { get; init; } = "";
     public string ReadMe { get; init; } = "";
+    // [feature:exportmore]
+    public string Household { get; init; } = ""; // [feature:household]
+    public string Audio { get; init; } = "";
+    public string Headlines { get; init; } = ""; // [feature:headlines]
+    // [/feature:exportmore]
 
     public static readonly PlainLang De = new()
     {
@@ -93,6 +102,11 @@ public sealed record PlainLang
         DmsList = "Dokumente",
         Profile = "Profil.json",
         ReadMe = "LIESMICH.txt",
+        // [feature:exportmore]
+        Household = "Haushalt", // [feature:household]
+        Audio = "Audiothek",
+        Headlines = "Schlagzeilen", // [feature:headlines]
+        // [/feature:exportmore]
     };
     public static readonly PlainLang En = new()
     {
@@ -113,6 +127,11 @@ public sealed record PlainLang
         DmsList = "Documents",
         Profile = "Profile.json",
         ReadMe = "README.txt",
+        // [feature:exportmore]
+        Household = "Household", // [feature:household]
+        Audio = "Music library",
+        Headlines = "Headlines", // [feature:headlines]
+        // [/feature:exportmore]
     };
     public static PlainLang For(string? lang) => lang == "en" ? En : De;
 }
@@ -163,11 +182,29 @@ public static class PlainBackup
     public const string OneDriveFolder = "Datensicherung";
     public const string Files = "files", Gallery = "gallery", Calendar = "calendar", Tasks = "tasks", Contacts = "contacts", Notes = "notes", Dms = "dms";
     public const string Journal = "journal"; // [feature:journal]
+    // [feature:exportmore]
+    public const string Household = "household"; // [feature:household]
+    public const string Audio = "audio";
+    public const string Headlines = "headlines"; // [feature:headlines]
+    // [/feature:exportmore]
     /// <summary>Bereiche in der Reihenfolge der Oberfläche. Der Tresor braucht keinen eigenen: als Cryptomator-Ordner in der Dateiablage
     /// (docs/tresor-cryptomator-konzept.md) kommt er mit „Dateien“ so ins Ziel, wie er ist.</summary>
     public static readonly string[] AllAreas = [Files, Gallery, Calendar, Tasks, Contacts, Notes, Dms,
         Journal, // [feature:journal]
+        // [feature:exportmore]
+        Household, // [feature:household]
+        Audio,
+        Headlines, // [feature:headlines]
+        // [/feature:exportmore]
     ];
+    // [feature:exportmore]
+    /// <summary>Die Bereiche, die mit der Kennung exportmore dazugekommen sind.</summary>
+    public static readonly string[] MoreAreas = [
+        Household, // [feature:household]
+        Audio,
+        Headlines, // [feature:headlines]
+    ];
+    // [/feature:exportmore]
     /// <summary>Kennung eines Bereichs aus einem Plugin: „p:“ und die Kennung des Bereichs.</summary>
     public const string PluginPrefix = "p:";
     /// <summary>Gültige Bereichskennung: fester Bereich oder Bereich eines geladenen Plugins.</summary>
@@ -180,6 +217,14 @@ public static class PlainBackup
     public static PlainBackupSettings Settings(UserDb db)
     {
         var s = db.GetJson<PlainBackupSettings>(Key);
+        // [feature:exportmore]
+        // Wie bei Finanzen: neuere Bereiche einmal aufnehmen, sobald ihr Modul eingeschaltet ist
+        foreach (var area in MoreAreas.Where(a => PlainBackupAreas.ModuleOn(a) && !s.MoreOffered.Contains(a)))
+        {
+            s.MoreOffered.Add(area);
+            if (!s.Areas.Contains(area)) s.Areas.Add(area);
+        }
+        // [/feature:exportmore]
         // Bereiche neuer Plugins einmal vorwählen (Datenexport bleibt offen für alles); abwählen bleibt abgewählt
         foreach (var area in PlainBackupAreas.PluginAreaKeys().Where(a => !s.PluginOffered.Contains(a)))
         {

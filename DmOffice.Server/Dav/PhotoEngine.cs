@@ -126,7 +126,8 @@ public static class PhotoEngine
     // [feature:lenscorr]
     /// <param name="lens">Objektivkorrektur (Block „lens“, LensProfiles.Block); null: keine</param>
     public static async Task<byte[]?> DevelopAsync(byte[] jpeg, PhotoAdjust.Values v, int? maxEdge, int quality, ILogger? log, CancellationToken ct,
-        System.Text.Json.Nodes.JsonObject? lens = null)
+        System.Text.Json.Nodes.JsonObject? lens = null
+        )
     // [feature:lenscorr:else]
     // public static async Task<byte[]?> DevelopAsync(byte[] jpeg, PhotoAdjust.Values v, int? maxEdge, int quality, ILogger? log, CancellationToken ct)
     // [/feature:lenscorr]
@@ -155,7 +156,6 @@ public static class PhotoEngine
             if (maxEdge != null) limit.CancelAfter(TimeSpan.FromSeconds(30));
             // 413: Foto zu groß für die Engine (PHOTO_ENGINE_MAX_PIXELS) - wie jeder Fehler: dmOffice rechnet selbst
             using var res = await Http.SendAsync(req, limit.Token);
-            if (!res.IsSuccessStatusCode) { log?.LogWarning("Photo-Engine /develop: {Status}", (int)res.StatusCode); return null; }
             var bytes = await res.Content.ReadAsByteArrayAsync(limit.Token);
             if (!PhotoEdit.IsJpeg(bytes)) return null;
             // Den Farbmischer kennt die Engine nicht: den rechnet dmOffice danach selbst

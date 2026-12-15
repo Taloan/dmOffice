@@ -122,6 +122,7 @@ export const journal: Record<string, string> = {
   'Du bekommst eine ZIP-Datei: je Eintrag eine Markdown-Datei, die sich mit jedem Texteditor lesen lässt, die Fotos und Videos in der Größe, in der sie im Tagebuch liegen, und eine Datei tagebuch.json mit allen Daten. Mit ihr lässt sich der Export wieder einlesen, auch in ein anderes dmOffice.': 'You get a ZIP file: one Markdown file per entry that any text editor can read, the photos and videos in the size stored in the journal, and a file tagebuch.json with all data. It lets you import the export again, also into another dmOffice.',
   'Von – bis': 'From – to',
   'Fotos und Videos mitnehmen': 'Include photos and videos',
+  'Nimm einen Export aus dmOffice (ZIP), aus Diarium (JSON mit Medien als ZIP) oder aus Journey (ZIP). Schon vorhandene Einträge werden nicht doppelt angelegt. Auch große Exporte gehen, sie werden in Stücken übertragen.': 'Use an export from dmOffice (ZIP), Diarium (JSON with media as ZIP) or Journey (ZIP). Entries that already exist are not created twice. Large exports work too, they are transferred in chunks.',
   'Nimm einen Export aus dmOffice (ZIP), aus Diarium (JSON mit Medien als ZIP) oder aus Journey (ZIP). Schon vorhandene Einträge werden nicht doppelt angelegt. Liegt die ZIP-Datei schon in deiner Dateiablage (zum Beispiel vom Handy geteilt), wähle sie dort aus – sonst lade sie hier hoch; auch große Exporte gehen, sie werden in Stücken übertragen.': 'Use an export from dmOffice (ZIP), Diarium (JSON with media as ZIP) or Journey (ZIP). Entries that already exist are not created twice. If the ZIP file is already in your files (for example shared from your phone), pick it there – otherwise upload it here; large exports work too, they are transferred in chunks.',
   'Mahlzeiten': 'Meals',
   'Mahlzeiten:': 'Meals:',
@@ -136,10 +137,10 @@ export const journal: Record<string, string> = {
   '„{name}“ kommt mit allen Einträgen, Fotos und Dateien aus dem Tresor in den offenen Bereich; dort liegt es unverschlüsselt.': '“{name}” moves out of the vault with all entries, photos and files; outside the vault it is not encrypted.',
   '„{name}“ kommt mit allen Einträgen, Fotos und Dateien in den Tresor und wird im offenen Bereich endgültig gelöscht. Aus der Dateiablage angehängte Dateien kommen als Kopie mit, das Original bleibt.': '“{name}” moves into the vault with all entries, photos and files and is permanently deleted outside the vault. Files attached from your files are copied; the originals stay.',
   '„{name}“ mit allen Einträgen, Fotos und Dateien endgültig löschen?': 'Permanently delete “{name}” with all entries, photos and files?',
-  'Nur sichtbar, solange der Tresor offen ist. Teilen ist nicht möglich.': 'Only visible while the vault is open. Sharing is not possible.',
+  'Nur sichtbar, solange der Tresor entsperrt ist. Teilen ist nicht möglich.': 'Only visible while the vault is unlocked. Sharing is not possible.',
   'Im Tresor anlegen': 'Create in vault',
   'Neuer Eintrag im Tresor …': 'New entry in vault …',
-  'Der Tresor ist geschlossen. Der Eintrag wird verschlüsselt abgelegt und beim nächsten Öffnen übernommen.': 'The vault is closed. The entry is stored encrypted and added the next time the vault is opened.',
+  'Der Tresor ist gesperrt. Der Eintrag wird verschlüsselt abgelegt und beim nächsten Entsperren übernommen.': 'The vault is locked. The entry is stored encrypted and added the next time the vault is unlocked.',
   'Auswählen': 'Select',
   'Einträge auswählen, um sie in ein anderes Tagebuch zu verschieben': 'Select entries to move them to another journal',
   'Einträge anklicken, um sie auszuwählen.': 'Click entries to select them.',
@@ -157,4 +158,6 @@ export const journal: Record<string, string> = {
   'Der Name stimmt nicht. Das Tagebuch wurde nicht gelöscht.': 'The name does not match. The journal was not deleted.',
   // 2.2: einheitliches Rückgängig (undoall)
   'Tagebuch-Eintrag gelöscht': 'Journal entry deleted',
+  // Einheitliche Leer-Ansicht (EmptyState)
+  'Dein Tagebuch ist noch leer': 'Your journal is still empty',
 }

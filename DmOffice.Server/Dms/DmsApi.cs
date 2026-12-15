@@ -58,23 +58,21 @@ public static class DmsApi
             Dms.Ensure(space.Db);
             return space.Db.Query("SELECT fileid FROM dms_docs WHERE fileid IS NOT NULL", r => r.GetInt64(0)).ToHashSet();
         };
-        FilesApi.HiddenFolders = space => Features.On(Features.Dms) && Features.On(Features.DmsHide)
+        FilesApi.HiddenFolders["dms"] = space => Features.On(Features.Dms) && Features.On(Features.DmsHide)
             ? space.Db.GetJson<List<DmsProfile>>(DmsFiling.Key).Where(p => p.Target == "files" && p.HideInFiles && p.Folder.Length > 0)
                 .Select(p => FileStore.Normalize(p.Folder)).ToList()
             : [];
 
         var api = app.MapGroup("/api/dms").RequireAuthorization();
-        api.AddEndpointFilter(async (ctx, next) =>
-        {
-            var space = ctx.HttpContext.Space();
-            if (FileStore.FilesOff(space.Db)) return Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403);
-            return await next(ctx);
-        });
         DmsHost Host() => DmsHost.Current!;
         // Bereich der Anfrage: area=tresor → Tresor (nur offen auf diesem Gerät, sonst 423), sonst der offene Bereich
         DmsStore Store(HttpContext http, string? area)
         {
-            if (area != "tresor") return http.Space().Db;
+            if (area != "tresor")
+            {
+                DmsStore fs = http.Space().Db;
+                return fs;
+            }
             var store = DmsStore.ForTresor(http.Space().Db, Core.Tresor.Db(http));
             // Bei geschlossenem Tresor zusammengeführte Einträge (dmsmerge): jetzt nachholen
             if (Features.On(Features.DmsMerge))
@@ -121,8 +119,10 @@ public static class DmsApi
             static bool Used(DmsStore s) => s.Scalar("SELECT 1 FROM sqlite_master WHERE name = 'dms_docs'") != null;
             DmsStore files = space.Db;
             var n = Used(files) ? Dms.InboxCount(files) : 0;
-            if (Core.Tresor.IsOpen(http, touch: false) && Core.Tresor.DbOf(space.User.Id) is { } tdb && DmsStore.ForTresor(space.Db, tdb) is var t && Used(t))
-                n += Dms.InboxCount(t);
+            if (Core.Tresor.IsOpen(http, touch: false) && Core.Tresor.DbOf(space.User.Id) is { } tdb && DmsStore.ForTresor(space.Db, tdb) is var t)
+            {
+                if (Used(t)) n += Dms.InboxCount(t);
+            }
             // Vor dem geschlossenen Tresor Wartendes zählt mit (es landet nach dem Öffnen in der Tresor-Inbox)
             if (Core.Tresor.Exists(space.User.Id)) n += Core.Tresor.Pending(space.User.Id, "dms");
             return new { count = n };
@@ -342,6 +342,7 @@ public static class DmsApi
             var changed = DmsAiCheck.Apply(space, b.Ids, b.Refile, d => DmsImport.Refile(space, Host(), d, force: true));
             return Results.Ok(new { changed = changed.Count });
         });
+        DmsReclass.Map(api, Store); // [feature:dmsreclass]
         api.MapPost("/ai/suggestions/drop", (IdsBody b, HttpContext http) => Results.Ok(new { dropped = DmsAiCheck.Drop(http.Space().Db, b.Ids) }));
 
         // Ablage passt nicht zur Vorgabe (dmsplace): je Dokument der Pfad, wohin es gehört - für die gezeigten (ids) oder alle Bestätigten

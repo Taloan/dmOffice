@@ -135,7 +135,7 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
             }
             var items = PlainBackupAreas.Items(space, s, services);
             var tmp = Path.Combine(paths.Root, "tmp", "plainbackup", space.User.Id);
-            result = await PlainBackup.RunAsync(db, s, d, items, tmp, () => PlainBackupReadMe.Text(space, s, started),
+            result = await PlainBackup.RunAsync(db, s, d, items, tmp, () => PlainBackupReadMe.Text(space, s, started, services),
                 p => Running[space.User.Id] = p, stop.Token);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -220,6 +220,7 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
     private static List<ExternalFolders.Mount> Targets(UserSpace space, ServerConfig config) =>
         ExternalFolders.TargetsOf(space, config).Concat(ExternalFolders.MountsOf(space, config).Where(m => !m.ReadOnly && m.Kind != "folder")).ToList();
 
+
     /// <summary>OneDrive direkt als Ziel: Anmeldung bei Microsoft eingerichtet und OneDrive für Benutzer freigegeben.</summary>
     private static bool OneDriveAllowed(ServerConfig config, DmOffice.Mail.MicrosoftOAuth? oauth) => oauth?.Enabled == true && config.Current.ExternalOneDriveForUsers;
 
@@ -231,16 +232,16 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
     public sealed record PreviewBody(string? ScheduleKind, string? At, int? EveryCount, string? EveryUnit, int? Weekday, string? Cron);
     public sealed record TestBody(string? Target, string? Mount, string? Folder, string? Url, string? User, string? Password);
 
-    private static object View(UserSpace space, ServerConfig config, DmOffice.Mail.MicrosoftOAuth? oauth)
+    private static object View(UserSpace space, ServerConfig config, DmOffice.Mail.MicrosoftOAuth? oauth, IServiceProvider services)
     {
         var s = Settings(space);
         var state = PlainBackup.State(space.Db);
         return new
         {
             allowed = !config.Current.PlainBackupOff,
-            available = PlainBackupAreas.Available(space),
+            available = PlainBackupAreas.Available(space, services),
             // Bereiche der Plugins (W5): Kennung und Name in beiden Sprachen
-            pluginAreas = PlainBackupAreas.PluginAreas().Select(a => new { key = a.Key, label = new { de = a.Label.De, en = a.Label.En } }),
+            pluginAreas = PlainBackupAreas.PluginAreas(space.User.Id, services).Select(a => new { key = a.Key, label = new { de = a.Label.De, en = a.Label.En } }),
             settings = new
             {
                 s.Enabled, s.Target, s.Mount, s.Folder, s.Url, s.User, hasPassword = !string.IsNullOrEmpty(s.Password), s.Time, s.ScheduleKind, s.EveryCount, s.EveryUnit, s.Weekday, s.Cron, s.TrashDays, s.Versions, s.Areas, s.Skip,
@@ -386,7 +387,7 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
             if (s.Target != PlainBackup.OneDrive && !s.Enabled) { s.Target = PlainBackup.OneDrive; if (StoragePath.Clean(s.Folder).Length == 0) s.Folder = PlainBackup.OneDriveFolder; }
             PlainBackup.Save(space.Db, s);
             oauth.Forget(body.Flow);
-            return Results.Ok(View(space, config, oauth));
+            return Results.Ok(View(space, config, oauth, http.RequestServices));
         });
         // Trennen: Anmeldung vergessen; bei Microsoft bleibt alles, was schon dort liegt
         api.MapDelete("/onedrive", (HttpContext http, ServerConfig config) =>
@@ -396,11 +397,11 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
             s.OneDriveToken = null;
             s.OneDriveAccount = null;
             PlainBackup.Save(space.Db, s);
-            return Results.Ok(View(space, config, Ms(http)));
+            return Results.Ok(View(space, config, Ms(http), http.RequestServices));
         });
 
         api.MapGet("", (HttpContext http, ServerConfig config) =>
-            Results.Ok(View(http.Space(), config, Ms(http))));
+            Results.Ok(View(http.Space(), config, Ms(http), http.RequestServices)));
 
         // Vorschau der nächsten Läufe (Kennung exportcron), in der Zeitzone der Person
         api.MapPost("/preview", (PreviewBody body, HttpContext http) =>
@@ -465,7 +466,7 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
             s.Enabled = body.Enabled;
             PlainBackup.Save(space.Db, s);
             if (newTarget) SecurityNotice.Important(http.RequestServices, space.User.Id, "Ziel des Datenexports geändert");
-            return Results.Ok(View(space, config, Ms(http)));
+            return Results.Ok(View(space, config, Ms(http), http.RequestServices));
         });
 
         // Verbindungstest: Probe schreiben, lesen, löschen
@@ -498,14 +499,14 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
             if (config.Current.PlainBackupOff || !PlainBackup.Ready(Settings(space)))
                 return Results.BadRequest(new { error = "Der Datenexport ist nicht eingeschaltet." });
             RunNow(space.User.Id);
-            return Results.Ok(View(space, config, Ms(http)));
+            return Results.Ok(View(space, config, Ms(http), http.RequestServices));
         });
 
         api.MapPost("/stop", (HttpContext http, ServerConfig config) =>
         {
             var space = http.Space();
             Stop(space.User.Id);
-            return Results.Ok(View(space, config, Ms(http)));
+            return Results.Ok(View(space, config, Ms(http), http.RequestServices));
         });
 
         // Zum Abwählen: Unterordner der Dateiablage bzw. die Sammlungen eines Bereichs
@@ -520,7 +521,7 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
                 // [feature:journal:else]
                 // // Ohne den reservierten Systemordner
                 // [/feature:journal]
-                PlainBackup.Files => FileStore.FilesOff(db) ? [] : FileStore.Children(db, FileStore.Normalize(path ?? ""))
+                PlainBackup.Files => FileStore.Children(db, FileStore.Normalize(path ?? ""))
                     .Where(f => f.IsDir && !FileStore.InRoot(f.Path, FileStore.ReservedRoot))
                     .Select(f => new { id = f.Path, name = f.Name, folder = true }).ToList(),
                 PlainBackup.Calendar or PlainBackup.Tasks => DmOffice.Pim.PimStore.Collections(db, DmOffice.Pim.PimStore.Calendar)

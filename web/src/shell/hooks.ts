@@ -40,6 +40,10 @@ export function useVersion(): { release: string; build: string; extra: string[] 
   return v
 }
 
+/** Version als Text zum Kopieren: „v2.4 + kennung (Build 2026.12.08-abc1234)“. */
+export const versionText = (v: { release: string; build: string; extra: string[] }, build: string) =>
+  `v${v.release}${v.extra.length ? ' + ' + v.extra.join(', ') : ''}${v.build ? ` (${build} ${v.build})` : ''}`
+
 /** Ist der Server erreichbar? Prueft regelmaessig /api/health; false bei Netzfehler, Zeitueberschreitung oder 5xx vom Proxy. */
 export const REACHABLE_RECHECK = 'dmoffice:reachable'
 export function useReachable(): boolean {
@@ -112,12 +116,13 @@ export function useDebounced<T>(value: T, ms = 300): T {
 // Datum und Uhrzeit nach Einstellungen -> Allgemein -> Sprache und Zeit
 const p2 = (n: number) => String(n).padStart(2, '0')
 
-export function fmtTime(d: Date): string {
+export function fmtTime(d: Date, withSeconds = false): string {
+  const sec = withSeconds ? `:${p2(d.getSeconds())}` : ''
   if (currentPrefs.timeFormat === '12') {
     const h = d.getHours() % 12 || 12
-    return `${h}:${p2(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`
+    return `${h}:${p2(d.getMinutes())}${sec} ${d.getHours() < 12 ? 'AM' : 'PM'}`
   }
-  return `${p2(d.getHours())}:${p2(d.getMinutes())}`
+  return `${p2(d.getHours())}:${p2(d.getMinutes())}${sec}`
 }
 
 export function fmtDay(d: Date, withYear = true): string {
@@ -128,6 +133,25 @@ export function fmtDay(d: Date, withYear = true): string {
     case 'yyyy-MM-dd': return withYear ? `${y}-${p2(m)}-${p2(day)}` : `${p2(m)}-${p2(day)}`
     default: return withYear ? `${p2(day)}.${p2(m)}.${y}` : `${p2(day)}.${p2(m)}.`
   }
+}
+
+/** Datum und Uhrzeit nach Einstellung, z. B. „01.09.2027 14:30“. */
+export function fmtDayTime(d: Date, withSeconds = false, withYear = true): string {
+  return `${fmtDay(d, withYear)} ${fmtTime(d, withSeconds)}`
+}
+
+/** Zeitpunkt (ISO-Text, Zahl oder Date) als Datum mit Uhrzeit; leer oder ungültig → ''. */
+export function fmtStamp(v: string | number | Date | null | undefined, withSeconds = false): string {
+  if (v == null || v === '') return ''
+  const d = v instanceof Date ? v : new Date(v)
+  return isNaN(d.getTime()) ? '' : fmtDayTime(d, withSeconds)
+}
+
+/** Reiner Tag 'YYYY-MM-DD' (oder ISO-Zeitpunkt) als Datum nach Einstellung, ohne Zeitzonenversatz; leer → ''. */
+export function fmtIsoDay(s: string | null | undefined, withYear = true): string {
+  if (!s) return ''
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s + 'T12:00:00' : s)
+  return isNaN(d.getTime()) ? '' : fmtDay(d, withYear)
 }
 
 export function fmtDate(iso: string, withTime = true): string {

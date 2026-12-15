@@ -16,6 +16,7 @@ public sealed class TextIndexer(Spaces spaces, ILogger<TextIndexer> log) : Backg
 
     private readonly SemaphoreSlim _wake = new(0, 1);
     private DateTime _pruned = DateTime.MinValue;
+    private DateTime _back = DateTime.MinValue;
 
     /// <summary>Gleich nachsehen statt erst beim naechsten Durchgang (nach Einschalten oder Neuaufbau).</summary>
     public void Kick()
@@ -71,6 +72,7 @@ public sealed class TextIndexer(Spaces spaces, ILogger<TextIndexer> log) : Backg
                 catch (Exception e) { Activity.Start(space.User.Id, Activity.TextIndex).Fail(e.Message); log.LogWarning("Volltextindex {User}: {Error}", space.User.Id, e.Message); }
             }
             if (DateTime.UtcNow - _pruned > TimeSpan.FromHours(1)) _pruned = DateTime.UtcNow;
+            if (DateTime.UtcNow - _back > TimeSpan.FromMinutes(5)) _back = DateTime.UtcNow;
             if (busy) continue;
             try { await _wake.WaitAsync(TimeSpan.FromSeconds(10), stop); } catch (OperationCanceledException) { break; }
         }

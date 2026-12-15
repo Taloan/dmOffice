@@ -40,6 +40,7 @@ public static class PluginHost
     /// <summary>Ordner der Plugins: DMOFFICE_PLUGINS, sonst „plugins“ neben dem Programm.</summary>
     public static string Root => Environment.GetEnvironmentVariable("DMOFFICE_PLUGINS") is { Length: > 0 } dir ? dir : Path.Combine(AppContext.BaseDirectory, "plugins");
 
+
     /// <summary>Kernbereiche, die ein Plugin unter „requires“ nennen kann (dazu jede Kennung aus features.json).</summary>
     public static readonly string[] CoreAreas = ["mail", "chat", "pukki", "calendar", "contacts", "tasks", "notes", "files", "gallery", "audio", "dms", "vault", "overview"];
 
@@ -192,6 +193,11 @@ public static class PluginHost
     public static string? HostPath(HttpContext http)
     {
         if (http.Request.Host.Host.Length == 0) return null;
+        // [feature:publicurl]
+        // Die öffentliche Adresse des Servers selbst wird nie umgeschrieben (Anmeldung, DAV und Apps bleiben erreichbar)
+        if (PublicAddress.Configured(http.RequestServices.GetService(typeof(ServerConfig)) as ServerConfig) is { } pub
+            && Uri.TryCreate(pub, UriKind.Absolute, out var pu) && string.Equals(pu.Host, http.Request.Host.Host, StringComparison.OrdinalIgnoreCase)) return null;
+        // [/feature:publicurl]
         foreach (var e in Loaded)
         {
             if (e.Instance == null || !On(e.Key)) continue;

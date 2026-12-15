@@ -4,7 +4,7 @@ import {
 } from '@fluentui/react-components'
 import { ArrowUp20Regular, Folder20Regular, Note20Regular, Search20Regular } from '@fluentui/react-icons'
 import { useEffect, useMemo, useState } from 'react'
-import { useOnce } from '../shell/hooks'
+import { useOnce, fmtTime } from '../shell/hooks'
 import { api, fmtSize, q } from '../api'
 import { useApp } from '../App'
 import { locale, t } from '../i18n'
@@ -549,7 +549,7 @@ export function ItemDialog({ message, index, canSave, onClose, onSave }: { messa
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <Text className={s.sub}>{t('Von {name}', { name: item.ownerName })}</Text>
                 {item.type === 'event' && <>
-                  <Text>{when(item.start, item.allDay)}{item.end && !item.allDay ? ' – ' + new Date(item.end).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : ''}</Text>
+                  <Text>{when(item.start, item.allDay)}{item.end && !item.allDay ? ' – ' + fmtTime(new Date(item.end)) : ''}</Text>
                   {item.recurring && <Text className={s.sub}>{t('Wiederholt sich')}</Text>}
                   {item.location && <Text>{item.location}</Text>}
                 </>}

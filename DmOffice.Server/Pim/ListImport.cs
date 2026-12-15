@@ -12,9 +12,10 @@ public static partial class ListImport
 {
     public sealed record Item(string Name, string? Unit);
 
-    [GeneratedRegex(@"ALAutocompleteSuggestionItemName""><span>(?<name>.*?)<span class=""ALAutocompleteSuggestionItemDetails"">(?<details>.*?)</span>", RegexOptions.Singleline)]
+    // Zeitgrenze: ohne schließende Gegenstücke wachsen beide Muster quadratisch mit der Textlänge (bis 5 MB)
+    [GeneratedRegex(@"ALAutocompleteSuggestionItemName""><span>(?<name>.*?)<span class=""ALAutocompleteSuggestionItemDetails"">(?<details>.*?)</span>", RegexOptions.Singleline, matchTimeoutMilliseconds: 2000)]
     private static partial Regex AnyListCell();
-    [GeneratedRegex(@"<!--.*?-->|<[^>]+>", RegexOptions.Singleline)]
+    [GeneratedRegex(@"<!--.*?-->|<[^>]+>", RegexOptions.Singleline, matchTimeoutMilliseconds: 2000)]
     private static partial Regex Tags();
     // "(ca. 300 g) Lasagneplatten" - Mengenangabe aus einem Rezept vorne weg
     [GeneratedRegex(@"^\([^)]*\)\s*")]

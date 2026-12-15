@@ -263,8 +263,19 @@ public static class ExternalFolders
 
     private static async Task<List<ListEntry>> ReadListAsync(IStorageDriver d, string path, CancellationToken ct) =>
         (await d.ListAsync(path, ct)).Where(i => !i.Name.EndsWith(".dmoffice-part"))
-            .Select(i => new ListEntry(i.Name, i.IsDir, i.Size, i.Modified == DateTime.MinValue ? null : i.Modified))
+            .Select(i => new ListEntry(i.Name, i.IsDir, i.Size, KnownTime(i.Modified)))
             .OrderByDescending(i => i.IsDir).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    /// <summary>
+    /// Änderungszeit für die Liste; ohne Angabe null. Zeiten bis 01.01.1970 (Unix-Zeit 0, z. B. Platzhalterordner ohne Zeit) gelten
+    /// als unbekannt, sonst stünde „01.01.1970 01:00“ in der Spalte „Geändert“.
+    /// </summary>
+    internal static DateTime? KnownTime(DateTime t)
+    {
+        if (t == DateTime.MinValue) return null;
+        var utc = t.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(t, DateTimeKind.Utc) : t.ToUniversalTime();
+        return utc <= DateTime.UnixEpoch.AddDays(1) ? null : t;
+    }
 
     /// <summary>Liste eines Ordners - aus dem Zwischenspeicher, wenn vorhanden (dann im Hintergrund frisch), sonst jetzt.</summary>
     public static async Task<(List<ListEntry> Items, bool ReadOnly, DateTime At)> ListAsync(UserSpace space, ServerConfig config, string mount, string path, bool fresh, CancellationToken ct)
@@ -511,10 +522,55 @@ public static class ExternalFolders
     public record PathBody(string Mount, string Path);
     /// <summary>Name: neuer Name der Einbindung in Dateien (leer: bleibt).</summary>
     public record IncludeBody(List<string>? Include, string? Name = null);
-    public record MoveBody(string Mount, string From, string To);
+    /// <summary>Conflict, wenn es To schon gibt: „replace“ (Vorhandenes weg), „rename“ (freier Name „Name (2).ext“), „skip“; ohne: 409.</summary>
+    public record MoveBody(string Mount, string From, string To, string? Conflict = null);
     public record DeleteBody(string Mount, List<string> Paths);
-    /// <summary>Kopieren in einen Ordner desselben externen Ordners (To: der Ordner, in den kopiert wird).</summary>
-    public record CopyBody(string Mount, List<string> Paths, string To);
+    /// <summary>Kopieren in einen Ordner desselben externen Ordners (To: der Ordner, in den kopiert wird); Conflict wie bei MoveBody.</summary>
+    public record CopyBody(string Mount, List<string> Paths, string To, string? Conflict = null);
+    /// <summary>Welche dieser Pfade es schon gibt (Rückfrage vor dem Hochladen).</summary>
+    public record ExistsBody(string Mount, List<string> Paths);
+
+    /// <summary>„Name (2).ext“, „Name (3).ext“ … - der erste Pfad, den es im Ordner noch nicht gibt.</summary>
+    internal static async Task<string> FreePath(IStorageDriver d, string path, CancellationToken ct)
+    {
+        if (await d.StatAsync(path, ct) == null) return path;
+        var slash = path.LastIndexOf('/');
+        var dir = slash < 0 ? "" : path[..slash];
+        var name = path[(slash + 1)..];
+        var ext = System.IO.Path.GetExtension(name);
+        if (ext.Length == name.Length) ext = "";
+        var stem = name[..^ext.Length];
+        for (var n = 2; n < 10000; n++)
+        {
+            var candidate = StoragePath.Join(dir, $"{stem} ({n}){ext}");
+            if (await d.StatAsync(candidate, ct) == null) return candidate;
+        }
+        throw new IOException("Kein freier Name gefunden.");
+    }
+
+    /// <summary>
+    /// Ziel gibt es schon: nach conflict auflösen. Rückgabe: der Pfad, unter dem abgelegt wird; null = überspringen. Wirft ConflictException
+    /// ohne Angabe. „replace“ löscht das Vorhandene vorher (nicht bei Dateien, die WriteAsync ohnehin ersetzt: keepFile).
+    /// </summary>
+    internal static async Task<string?> Resolve(IStorageDriver d, string target, string? conflict, bool keepFile, CancellationToken ct, string? source = null)
+    {
+        var there = await d.StatAsync(target, ct);
+        if (there == null) return target;
+        switch (conflict)
+        {
+            case "skip": return null;
+            case "rename": return await FreePath(d, target, ct);
+            case "replace":
+                // Das Vorhandene ist die Quelle selbst oder enthält sie: Ersetzen hieße die Quelle löschen
+                if (source != null && (target == source || source.StartsWith(target + "/")))
+                    throw new InvalidOperationException($"„{there.Name}“ lässt sich nicht durch sich selbst ersetzen.");
+                if (there.IsDir || !keepFile) await d.DeleteAsync(target, ct);
+                return target;
+            default: throw new ConflictException(there.Name, there.IsDir);
+        }
+    }
+
+    internal sealed class ConflictException(string name, bool folder) : Exception($"In diesem Ordner gibt es „{name}“ schon.") { public bool Folder { get; } = folder; }
 
     /// <summary>So tief verschachtelt kopiert /copy höchstens.</summary>
     private const int MaxCopyDepth = 64;
@@ -636,7 +692,8 @@ public static class ExternalFolders
             var max = Math.Clamp(limit ?? 100, 1, 500);
             var hits = index.Search(mounts.Select(m => m.Id), q, mount != null ? path : null, max)
                 // Auswahl der obersten Ebene inzwischen geändert und noch nicht neu gelesen: nichts außerhalb zeigen
-                .Where(h => defs.TryGetValue(h.Mount, out var d) && (d.Include.Count == 0 || d.Include.Contains(h.Path.Split('/')[0])));
+                .Where(h => defs.TryGetValue(h.Mount, out var d) && (d.Include.Count == 0 || d.Include.Contains(h.Path.Split('/')[0])))
+                ;
             var stand = mounts.Select(m =>
             {
                 var d = defs[m.Id];
@@ -891,7 +948,20 @@ public static class ExternalFolders
             return Results.Stream(stream, inline ? mime : "application/octet-stream", inline ? null : stat.Name, enableRangeProcessing: stream.CanSeek);
         });
 
-        api.MapPost("/upload", async (string mount, string? path, HttpRequest request, HttpContext http, ServerConfig config, CancellationToken ct) =>
+        api.MapPost("/exists", async (ExistsBody body, HttpContext http, ServerConfig config, CancellationToken ct) =>
+        {
+            var (d, _) = Open(http.Space(), config, body.Mount);
+            using (d)
+            {
+                var existing = new List<string>();
+                foreach (var p in (body.Paths ?? []).Take(10000))
+                    if (await d.StatAsync(StoragePath.Clean(p), ct) != null) existing.Add(p);
+                return Results.Ok(new { existing });
+            }
+        });
+
+        // conflict: gibt es die Datei schon - „replace“ (Vorgabe, wie bisher), „rename“ (Beide behalten), „skip“
+        api.MapPost("/upload", async (string mount, string? path, string? conflict, HttpRequest request, HttpContext http, ServerConfig config, CancellationToken ct) =>
         {
             var (d, ro) = Open(http.Space(), config, mount);
             using (d)
@@ -902,8 +972,10 @@ public static class ExternalFolders
                 await foreach (var file in MultipartUpload.Files(request, ct, http.Space().Db))
                 {
                     var name = System.IO.Path.GetFileName(file.FileName.Replace('\\', '/'));
-                    await d.WriteAsync(StoragePath.Join(dir, StoragePath.Clean(name)), file.Body, ct);
-                    names.Add(name);
+                    var target = await Resolve(d, StoragePath.Join(dir, StoragePath.Clean(name)), conflict ?? "replace", keepFile: true, ct);
+                    if (target == null) continue;
+                    await d.WriteAsync(target, file.Body, ct);
+                    names.Add(target[(target.LastIndexOf('/') + 1)..]);
                 }
                 Changed(http.Space(), mount, dir);
                 return Results.Ok(new { files = names });
@@ -928,11 +1000,22 @@ public static class ExternalFolders
             using (d)
             {
                 if (ro) return Results.Json(new { error = "Dieser Ordner ist nur zum Lesen." }, statusCode: 403);
-                if (await d.StatAsync(body.To, ct) != null) return Results.Conflict(new { error = "Unter diesem Namen gibt es schon etwas." });
-                await d.MoveAsync(StoragePath.Clean(body.From), StoragePath.Clean(body.To), ct);
-                Changed(http.Space(), body.Mount, StoragePath.Clean(body.From));
-                Changed(http.Space(), body.Mount, StoragePath.Clean(body.To));
-                return Results.Ok();
+                var from = StoragePath.Clean(body.From);
+                string? to;
+                // Groß/klein umbenennen („a“ → „A“): StatAsync findet auf manchen Speichern die Quelle selbst
+                if (string.Equals(from, StoragePath.Clean(body.To), StringComparison.OrdinalIgnoreCase)) to = StoragePath.Clean(body.To);
+                else
+                {
+                    try { to = await Resolve(d, StoragePath.Clean(body.To), body.Conflict, keepFile: false, ct, from); }
+                    catch (ConflictException e) { return Results.Conflict(new { error = "Unter diesem Namen gibt es schon etwas.", conflict = true, folder = e.Folder }); }
+                }
+                if (to == null) return Results.Ok(new { path = from, skipped = true });
+                // Quelle inzwischen außerhalb von dmOffice gelöscht (Ausschneiden, dann im Explorer gelöscht): mit Namen melden
+                if (await d.StatAsync(from, ct) == null) return Results.NotFound(new { error = DmOffice.Dav.FileStore.GoneText(from) });
+                await d.MoveAsync(from, to, ct);
+                Changed(http.Space(), body.Mount, from);
+                Changed(http.Space(), body.Mount, to);
+                return Results.Ok(new { path = to, skipped = false });
             }
         });
 
@@ -944,18 +1027,23 @@ public static class ExternalFolders
             {
                 if (ro) return Results.Json(new { error = "Dieser Ordner ist nur zum Lesen." }, statusCode: 403);
                 var to = StoragePath.Clean(body.To);
+                var done = new List<string>();
+                int skipped = 0;
                 foreach (var p in body.Paths)
                 {
                     var from = StoragePath.Clean(p);
                     if (from.Length == 0) continue;
                     if (to == from || to.StartsWith(from + "/")) return Results.BadRequest(new { error = "Ein Ordner lässt sich nicht in sich selbst kopieren." });
                     var name = from[(from.LastIndexOf('/') + 1)..];
-                    var target = StoragePath.Join(to, name);
-                    if (await d.StatAsync(target, ct) != null) return Results.Conflict(new { error = $"In diesem Ordner gibt es „{name}“ schon." });
+                    string? target;
+                    try { target = await Resolve(d, StoragePath.Join(to, name), body.Conflict, keepFile: false, ct, from); }
+                    catch (ConflictException e) { return Results.Conflict(new { error = e.Message, conflict = true, folder = e.Folder }); }
+                    if (target == null) { skipped++; continue; }
                     await CopyAsync(d, from, target, ct);
+                    done.Add(target);
                 }
                 Changed(http.Space(), body.Mount, to);
-                return Results.Ok();
+                return Results.Ok(new { paths = done, skipped });
             }
         });
 

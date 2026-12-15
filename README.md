@@ -4,15 +4,16 @@
 
 **Website: [dmoffice.de](https://dmoffice.de)** (in German) – features, guides and news · **Source code and issues:** here on GitHub
 
-> ## 🎉 New in 2.2
-> - **Mail:** conversation view, **reply with AI**, similar emails, tracker protection, junk lock, text snippets, signatures per sender address, catch-all domains
-> - **Files:** **two panes**, folder tabs, address bar, view per folder, function keys; server mounts via SFTP, OneDrive and pCloud
-> - **Gallery:** **photo export**, **lens correction**, mosaic view, quick collection, relink folder
-> - New areas: **Journal**, **Emergency access** and **GateKeeper** (ad and tracker filter for phone apps)
-> - Calendar reminders, custom fields in the DMS, note versions, schedules for backups, dark mode with lime accent
+> ## 🎉 New in 2.3
+> - **Household** with **inventory**: record entries, take them over from receipts, evaluate costs; items with units, locations and documents – also in the Android app
+> - **Headlines**: news sources (RSS/Atom) with reader view, ratings and views as list, tiles or by topic
+> - **Journal:** **book view**, left column with saved searches, tags and mood
+> - **Emergency access:** grant access right away
+> - **Mail:** extended scam check, attachment preview next to the mail
+> - **Documents** with preview column and *Reclassify*; left bar with groups, customizable ribbon
 > - Security audit performed
 >
-> **Update the server first, then the app.** New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.2.3) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Update the server first, then the app.** New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.0) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 A self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files – plus a server of its own. Everything lives in one container, with one encrypted database per user.
 
@@ -29,6 +30,11 @@ A self-hosted office suite in the browser: mail, calendar, contacts, tasks, note
 | **Music** | Your own music folders: play, covers, search, playlists – in the browser and in the app |
 | **Vault** | A separately encrypted area per person, opened with its own password or a passkey, for files and notes databases |
 | **Documents (DMS)** | Scan inboxes, text recognition, document types, correspondents, roles and versions |
+| **Journal** | Entries with photos, videos, voice recordings, mood, tags, place and weather; timeline, calendar, book view and *On this day*; import from Diarium, export as ZIP |
+| **Household** | Household budget with categories, recurring bookings and receipts; inventory with photos, locations and receipts |
+| **Headlines** | News from your own list of feeds, in several views, with a reading view in dmOffice |
+| **Emergency access** | Emergency packages give chosen users access to chosen folders or the whole account after a waiting period without objection |
+| **GateKeeper** | Ad and tracker filter for phone apps: the Android app routes the apps you choose through your server |
 | **Android app** | Calendar (with meal plan and drag to move), tasks and shopping lists, mail, contacts, notes and files on your phone, with home screen widgets, offline files, checklists you can tick off without a connection, automatic photo upload and “free up space” |
 | **Server** | Its own **CalDAV**, **CardDAV** and **WebDAV** service with **app passwords** – no extra cloud server needed. Compatible with DAVx⁵, Thunderbird, Apple Calendar/Contacts, the Windows Explorer and Nextcloud desktop/mobile clients |
 | **Security** | Multiple users, one **encrypted database** per user (SQLCipher), every stored file encrypted on its own, two-factor sign-in (TOTP) with recovery codes |

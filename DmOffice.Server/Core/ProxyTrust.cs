@@ -12,7 +12,8 @@ public static class ProxyTrust
     /// <summary>Eingetragene Netze aus DMOFFICE_TRUSTED_PROXIES. Ohne Eintrag: bisher alle privaten Netze;
     /// mit Kennung proxytrust nur die eigene Maschine und die Netze der eigenen Schnittstellen (Docker-Netz,
     /// Gateway mit Portweiterleitung) - ein Gerät im Heimnetz kann dann keine Adresse mehr vorgeben.</summary>
-    public static List<IPNetwork> Networks(string? configured, bool strict, IEnumerable<(IPAddress Address, int Prefix)>? own = null)
+    public static List<IPNetwork> Networks(string? configured, bool strict, IEnumerable<(IPAddress Address, int Prefix)>? own = null
+        )
     {
         if (!string.IsNullOrWhiteSpace(configured))
             return configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(IPNetwork.Parse).ToList();
@@ -45,6 +46,7 @@ public static class ProxyTrust
         catch (NetworkInformationException) { }
         return result;
     }
+
 
     private static IPAddress Mask(IPAddress address, int prefix)
     {

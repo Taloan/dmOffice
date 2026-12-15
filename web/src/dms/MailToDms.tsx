@@ -7,19 +7,27 @@ import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
 import { lang, t } from '../i18n'
 import { RibbonButton } from '../shell/Ribbon'
-import { Profile } from './model'
+import { DMS_SETTINGS_EVENT, Profile } from './model'
 
 interface MailRef { account: string; folder: string; uid: number }
 type What = 'whole' | 'attachments' | 'both'
 
 let cache: Promise<Profile[]> | null = null
-/** Ablageprofile (einmal je Seite geladen). */
+// Vor den Zuhörern der Ansichten angemeldet: erst vergessen, dann holen sie einmal neu
+if (typeof window !== 'undefined') window.addEventListener(DMS_SETTINGS_EVENT, () => { cache = null })
+/** Ablageprofile (einmal je Seite geladen; nach Änderungen in den Einstellungen neu). */
 function useProfiles(): Profile[] {
   const [list, setList] = useState<Profile[]>([])
   useEffect(() => {
     if (!featureOn('dms')) return
-    cache ??= api.get<Profile[]>('/api/dms/profiles?' + q({ lang })).catch(() => { cache = null; return [] })
-    cache.then(setList)
+    let live = true
+    const load = () => {
+      cache ??= api.get<Profile[]>('/api/dms/profiles?' + q({ lang })).catch(() => { cache = null; return [] })
+      cache.then(l => { if (live) setList(l) })
+    }
+    load()
+    window.addEventListener(DMS_SETTINGS_EVENT, load)
+    return () => { live = false; window.removeEventListener(DMS_SETTINGS_EVENT, load) }
   }, [])
   return list
 }

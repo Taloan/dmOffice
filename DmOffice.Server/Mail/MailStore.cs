@@ -254,7 +254,7 @@ public static class MailStore
     {
         var text = BodyText(message);
         var preview = Preview(text);
-        bool hasAtt = message.Attachments.Any();
+        bool hasAtt = message.Attachments.Any(a => !a.ContentType.IsMimeType("application", "pgp-signature") && !(a is MimePart p && OpenPgpMail.HiddenKey(db, message, p, junk: false)));
         var gz = Compress(raw);
         Ensure(db);
         using var conn = db.Open();
@@ -419,12 +419,15 @@ public static class MailStore
 
     /// <summary>Schluessel je Mail, ueber Ordner und Verschieben hinweg gleich:
     /// die Message-ID, ohne sie ein Hash aus Betreff, Datum und Absender.</summary>
-    public static Dictionary<uint, string> ProcessKeys(UserDb db, string account, string folder)
+    public static Dictionary<uint, string> ProcessKeys(UserDb db, string account, string folder, uint? onlyUid = null)
     {
         var result = new Dictionary<uint, string>();
-        foreach (var (uid, mid, subject, date, from) in db.Query("SELECT uid, message_id, subject, date, from_addr FROM mail WHERE account=$a AND folder=$f",
+        (string, object?)[] args = onlyUid is uint uidFilter
+            ? [("$a", account), ("$f", folder), ("$u", (long)uidFilter)]
+            : [("$a", account), ("$f", folder)];
+        foreach (var (uid, mid, subject, date, from) in db.Query("SELECT uid, message_id, subject, date, from_addr FROM mail WHERE account=$a AND folder=$f" + (onlyUid.HasValue ? " AND uid=$u" : ""),
                      r => ((uint)r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetInt64(3), r.IsDBNull(4) ? null : r.GetString(4)),
-                     ("$a", account), ("$f", folder)))
+                     args))
         {
             var id = mid?.Trim().Trim('<', '>').Trim();
             result[uid] = !string.IsNullOrEmpty(id)
@@ -752,7 +755,10 @@ public static class MailStore
     /// dieselbe Mail in zwei Ordnern zählt einmal.</summary>
     public static (int Total, List<MailRow> Items) Threads(UserDb db, string account, string folder, int page, int size, string? filter, string? sort = null)
     {
-        var (where, args) = ListWhere(db, account, folder, filter, sort);
+        var (aliasScope, aliasArgs) = ThreadAliasScope(db, account, folder);
+        var view = aliasScope.Length > 0 && folder.StartsWith("ca:", StringComparison.Ordinal);
+        var (where, args) = ListWhere(db, account, folder, filter, sort, view ? "account=$a" + NotDeleted + aliasScope : null);
+        if (view) args = [.. args, .. aliasArgs];
         const string key = "COALESCE(thread, 'id:' || id)";
         var total = Convert.ToInt32(db.Scalar($"SELECT COUNT(DISTINCT {key}) FROM mail WHERE {where}", args));
         // Ohne eigenen Spaltenwert liefert SQLite bei MAX() die übrigen Spalten der Zeile mit dem größten Datum
@@ -767,8 +773,8 @@ public static class MailStore
             if (!rows.TryGetValue(id, out var row)) continue;
             var (count, unread) = k.StartsWith("id:") ? (1, row.Seen ? 0 : 1) : db.Query($@"SELECT COUNT(DISTINCT COALESCE(message_id, 'id:' || id)),
                     COUNT(DISTINCT CASE WHEN seen=0 THEN COALESCE(message_id, 'id:' || id) END)
-                FROM mail WHERE account=$a AND thread=$k AND (folder=$f OR (1{NotDeleted}))", r => (r.GetInt32(0), r.GetInt32(1)),
-                ("$a", account), ("$k", k), ("$f", folder)).First();
+                FROM mail WHERE account=$a AND thread=$k AND (folder=$f OR (1{NotDeleted})){aliasScope}", r => (r.GetInt32(0), r.GetInt32(1)),
+                [("$a", account), ("$k", k), ("$f", folder), .. aliasArgs]).First();
             items.Add(row with { ThreadKey = k, ThreadCount = Math.Max(1, count), ThreadUnread = unread });
         }
         return (total, items);
@@ -778,20 +784,44 @@ public static class MailStore
     /// Junk nur, wenn die Liste gerade diesen Ordner zeigt; dieselbe Mail in mehreren Ordnern einmal (der gezeigte Ordner zuerst).</summary>
     public static List<MailRow> Conversation(UserDb db, string account, string key, string? folder)
     {
+        var (aliasScope, aliasArgs) = ThreadAliasScope(db, account, folder);
         if (key.StartsWith("id:"))
-            return long.TryParse(key[3..], out var id) ? Rows(db, "account=$a AND id=$i", ("$a", account), ("$i", id)) : new();
-        var all = Rows(db, $"account=$a AND thread=$k AND (folder=$f OR (1{NotDeleted})) ORDER BY date DESC, id DESC LIMIT 500",
-            ("$a", account), ("$k", key), ("$f", folder));
+            return long.TryParse(key[3..], out var id) ? Rows(db, "account=$a AND id=$i" + aliasScope,
+                [("$a", account), ("$i", id), ("$f", folder), .. aliasArgs]) : new();
+        var all = Rows(db, $"account=$a AND thread=$k AND (folder=$f OR (1{NotDeleted})){aliasScope} ORDER BY date DESC, id DESC LIMIT 500",
+            [("$a", account), ("$k", key), ("$f", folder), .. aliasArgs]);
         return all.GroupBy(r => Bare(r.MessageId) ?? "id:" + r.Id)
             .Select(g => g.OrderByDescending(r => r.Folder == folder).ThenByDescending(r => r.Folder == "INBOX").First())
             .OrderByDescending(r => r.Date).ThenByDescending(r => r.Id).ToList();
     }
+
+    private static (string Scope, (string, object?)[] Args) ThreadAliasScope(UserDb db, string account, string? folder)
+    {
+        if (folder == null) return ("", []);
+        // [feature:catchalldomains]
+        if (CatchallAliases.View(db, folder) is { } view && view.Accounts?.Contains(account) == true && view.Aliases?.SingleOrDefault() is { } key)
+        {
+            CatchallAliases.Ensure(db);
+            var matches = key.StartsWith('@') ? "substr(h.alias,-length($threadAlias))=$threadAlias" : "h.alias=$threadAlias";
+            return ($" AND EXISTS (SELECT 1 FROM mail_alias_hit h WHERE h.message_id=mail.message_id AND {matches})"
+                + " AND NOT EXISTS (SELECT 1 FROM mail_folders mf WHERE mf.account=mail.account AND mf.path=mail.folder AND mf.special='drafts')",
+                [("$threadAlias", key)]);
+        }
+        // [/feature:catchalldomains]
+        var config = CatchallAliases.Load(db);
+        if (!CatchallAliases.ActiveFor(config, account)) return ("", []);
+        var domains = CatchallAliases.DomainsOf(config, account);
+        var alias = CatchallAliases.List(db).FirstOrDefault(a => a.Folder == folder && domains.Contains(CatchallAliases.DomainOf(a.Address)));
+        if (alias == null) return ("", []);
+        return (" AND (folder=$f OR NOT EXISTS (SELECT 1 FROM mail_alias_hit h WHERE h.message_id=mail.message_id AND h.alias<>$threadAlias))",
+            [("$threadAlias", alias.Address)]);
+    }
     // [/feature:mailthreads]
 
     /// <summary>Bedingung der Mailliste (Ordner bzw. „Markiert“ samt Filter) und ihre Parameter.</summary>
-    private static (string Where, (string, object?)[] Args) ListWhere(UserDb db, string account, string folder, string? filter, string? sort)
+    private static (string Where, (string, object?)[] Args) ListWhere(UserDb db, string account, string folder, string? filter, string? sort, string? scopeOverride = null)
     {
-        var scope = folder == FlaggedFolder ? "account=$a AND flagged=1" + NotDeleted : "account=$a AND folder=$f";
+        var scope = scopeOverride ?? (folder == FlaggedFolder ? "account=$a AND flagged=1" + NotDeleted : "account=$a AND folder=$f");
         var where = scope + filter switch
         {
             "unread" => " AND seen=0",
@@ -1091,6 +1121,7 @@ public static class MailStore
                 ("$a", account), ("$f", folder), ("$m", mid), ("$b", "<" + mid + ">")));
         return uids.Distinct().ToList();
     }
+
 
     public static MailRow? Row(UserDb db, string account, string folder, uint uid) =>
         db.Query($"SELECT {RowColumns} FROM mail WHERE account=$a AND folder=$f AND uid=$u", ReadRow,

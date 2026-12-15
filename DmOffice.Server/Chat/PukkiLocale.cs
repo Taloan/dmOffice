@@ -70,7 +70,7 @@ public static partial class Pukki
         return new Scope(before, null);
     }
 
-    private const string HelpEn =
+    internal const string HelpEn =
         "I'm Pukki. Here's what I can do:\n" +
         "• appointment tomorrow 3pm dentist – I add it to your calendar\n" +
         "• task buy milk (with a day if you like: task Friday taxes) – goes to your tasks\n" +

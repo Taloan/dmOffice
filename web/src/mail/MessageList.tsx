@@ -101,6 +101,8 @@ interface Props {
   onRemoveCategory?: (i: MailItem, key: string) => void
   /** Rechtsklick: Mail (ggf. erst auswaehlen) und Mausposition. */
   onContextMenu?: (item: MailItem, x: number, y: number) => void
+  /** Rechtsklick neben die Mails (freie Fläche, leere Liste) */
+  onEmptyContext?: (e: React.MouseEvent) => void
   /** Was eine leere Liste bedeutet: leerer Posteingang, keine Treffer, nichts fuer den Filter, leerer Ordner. */
   empty?: 'inbox' | 'search' | 'filter' | 'folder'
   /** Doppelklick: Mail im eigenen Fenster oeffnen */
@@ -138,7 +140,7 @@ const inboxZero = () => [
   t('Alles abgearbeitet. Der Rest des Tages gehört dir.'),
 ]
 
-export function MessageList({ items, selected, onSelect, loading, showFolder, folders, more, loadingMore = false, onMore, onToggleFlag, snoozeOf, expiryOf, onContextMenu, onRemoveCategory, empty, onOpen, grouped = true, groupOf
+export function MessageList({ items, selected, onSelect, loading, showFolder, folders, more, loadingMore = false, onMore, onToggleFlag, snoozeOf, expiryOf, onContextMenu, onEmptyContext, onRemoveCategory, empty, onOpen, grouped = true, groupOf
   , toOf // [feature:mailtocolumn]
   , onSenderFilter // [feature:mailavatarfilter]
   , expanded, onToggleThread // [feature:mailthreads]
@@ -251,7 +253,7 @@ export function MessageList({ items, selected, onSelect, loading, showFolder, fo
 
   if (!items.length && loading) return <Spinner style={{ marginTop: 40 }} />
   if (!items.length) return (
-    <div className={s.empty}>
+    <div className={s.empty} onContextMenu={onEmptyContext}>
       <Text>{empty === 'inbox' ? saying : empty === 'search' ? t('Keine Treffer.') : empty === 'filter' ? t('Keine Mails für diesen Filter.')
         : empty === 'folder' ? t('Dieser Ordner ist leer.') : t('Hier ist nichts.')}</Text>
     </div>
@@ -347,7 +349,7 @@ export function MessageList({ items, selected, onSelect, loading, showFolder, fo
   }
 
   return (
-    <div ref={attach} className={s.root} onScroll={onScroll} role="listbox" aria-multiselectable style={{ zoom }}>
+    <div ref={attach} className={s.root} onScroll={onScroll} role="listbox" aria-multiselectable style={{ zoom }} onContextMenu={onEmptyContext ? e => { if (!e.defaultPrevented) onEmptyContext(e) } : undefined}>
       <div style={{ height: offsets[first] }} />
       {entries.slice(first, last).map(e => 'head' in e
         ? <div className={s.group} key={e.key} data-vkey={e.key} data-vhead="1">{e.head}</div>

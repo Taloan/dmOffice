@@ -28,10 +28,29 @@ import { ContextMenu, askConfirm, askText, useContextMenu } from '../shell/conte
 import { sendToChat } from '../chat/SendToChat'
 import { OPEN_COLOR, requestTresorOpen, TRESOR_EVENT, useTresor } from '../tresor/tresor'
 import { printHtml } from '../print'
+import { fmtDay, fmtTime, fmtIsoDay } from '../shell/hooks'
+import { JournalBook } from './JournalBook' // [feature:journalbook]
+import { Book20Regular } from '@fluentui/react-icons' // [feature:journalbook]
+import { EmptyState } from '../shell/EmptyState'
+import { Book24Regular } from '@fluentui/react-icons'
+// [feature:journalnav]
+import { PanelLeft20Regular, SearchSquare20Regular } from '@fluentui/react-icons'
+import { useSidePane } from '../shell/Ribbon'
+import { JournalNav, moodName, NavFilter, useSavedSearches } from './JournalNav'
+import type { Facets, SavedSearch } from './api'
+// [/feature:journalnav]
 
 const JournalAtlas = lazy(() => import('./JournalAtlas'))
 
-type View = 'timeline' | 'calendar' | 'media' | 'onthisday' | 'mood' | 'atlas'
+// [feature:journalbook]
+type View = 'timeline' | 'calendar' | 'media' | 'onthisday' | 'mood' | 'atlas' | 'book'
+// [feature:journalbook:else]
+// type View = 'timeline' | 'calendar' | 'media' | 'onthisday' | 'mood' | 'atlas'
+// [/feature:journalbook]
+// Ansichten mit Filterleiste (Stimmung, Tags) bzw. Suchfeld
+const FILTER_VIEWS: View[] = ['timeline', 'media']
+const SEARCH_VIEWS: View[] = ['timeline']
+if (featureOn('journalbook')) { FILTER_VIEWS.push('book'); SEARCH_VIEWS.push('book') } // [feature:journalbook]
 
 const useStyles = makeStyles({
   // flex: 1 - <main> ist eine Flex-Zeile, ohne wäre das Tagebuch nur so breit wie sein Inhalt
@@ -39,6 +58,8 @@ const useStyles = makeStyles({
   bar: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '10px 16px', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   filters: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', padding: '6px 16px' },
   scroll: { flex: 1, overflowY: 'auto', padding: '8px 16px 32px' },
+  // Buch (Kennung journalbook): füllt die Fläche, blättert und rollt selbst
+  scrollBook: { flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }, // [feature:journalbook]
   // Zeitleiste: eine lesbare Spalte statt über die ganze Breite
   column: { maxWidth: '760px', margin: '0 auto' },
   // Kacheln: mehrere Einträge nebeneinander, Monats-/Rückblick-Überschrift über die ganze Breite
@@ -118,6 +139,12 @@ const useStyles = makeStyles({
   mediaTile: { aspectRatio: '1', borderRadius: tokens.borderRadiusMedium, overflow: 'hidden', cursor: 'pointer', position: 'relative' },
   empty: { margin: '48px auto', textAlign: 'center', color: tokens.colorNeutralForeground3, maxWidth: '420px' },
   chart: { width: '100%', maxWidth: '900px', height: 'auto', display: 'block' },
+  // [feature:journalnav]
+  // Linke Spalte neben Leiste und Inhalt (unter dem Menüband)
+  split: { display: 'flex', flex: 1, minWidth: 0, minHeight: 0, position: 'relative' },
+  main: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 },
+  side: { width: '240px', flexShrink: 0, borderRight: `1px solid ${tokens.colorNeutralStroke2}` },
+  // [/feature:journalnav]
 })
 
 const fmtMonth = (d: Date) => d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
@@ -138,6 +165,14 @@ export default function JournalView() {
   const [tag, setTag] = useState<string | null>(null)
   const [mood, setMood] = useState<number | null>(null)
   const [day, setDay] = useState<Date | null>(null)
+  // [feature:journalnav]
+  // Linke Spalte: Tagebücher, gespeicherte Suchen, Schlagwörter, Stimmung, Orte; ersetzt die Auswahlliste über dem Inhalt
+  const nav = featureOn('journalnav')
+  const [place, setPlace] = useState<string | null>(null)
+  const [facets, setFacets] = useState<Facets | null>(null)
+  const [sideOpen, toggleSide, closeSide] = useSidePane('journal')
+  const searches = useSavedSearches()
+  // [/feature:journalnav]
   const [list, setList] = useState<Preview[] | null>(null)
   const [complete, setComplete] = useState(false)
   const [tags, setTags] = useState<{ tag: string; count: number }[]>([])
@@ -203,14 +238,24 @@ export default function JournalView() {
   const params = useMemo(() => {
     const p: Parameters<typeof journalApi.entries>[0] = { journal: journal ?? undefined, q: query.trim() || undefined, tag: tag ?? undefined, mood: mood ?? undefined, limit: 100 }
     if (day) { const from = new Date(day); from.setHours(0, 0, 0, 0); const to = new Date(from); to.setDate(to.getDate() + 1); p.from = from.toISOString(); p.to = to.toISOString() }
+    if (place) p.place = place // [feature:journalnav]
     return p
-  }, [journal, query, tag, mood, day])
+  // [feature:journalnav]
+  }, [journal, query, tag, mood, day, place])
+  // [feature:journalnav:else]
+  // }, [journal, query, tag, mood, day])
+  // [/feature:journalnav]
 
   const load = useCallback(() => {
     journalApi.entries(params).then(r => { setList(r); setComplete(r.length < 100) }).catch(fail)
     // Tags: im Tresor nur die des gewählten Tagebuchs, sonst die aller Tagebücher im offenen Bereich
     journalApi.tags(inTresor(params.journal) ? params.journal : undefined).then(setTags).catch(() => {})
-  }, [params, fail])
+    if (nav) journalApi.facets(params.journal).then(setFacets).catch(() => {}) // [feature:journalnav]
+  // [feature:journalnav]
+  }, [params, fail, nav])
+  // [feature:journalnav:else]
+  // }, [params, fail])
+  // [/feature:journalnav]
   useEffect(() => { const timer = setTimeout(load, query ? 250 : 0); return () => clearTimeout(timer) }, [load, query])
   // Gelöschter Eintrag per „Rückgängig“ zurück (Kennung undoall)
   useEffect(() => {
@@ -234,7 +279,11 @@ export default function JournalView() {
     return () => { alive = false; clearTimeout(timer) }
   }, [dialog]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const resetFilters = () => { setQuery(''); setTag(null); setMood(null); setDay(null); setFromCalendar(false) }
+  // [feature:journalnav]
+  const resetFilters = () => { setQuery(''); setTag(null); setMood(null); setPlace(null); setDay(null); setFromCalendar(false) }
+  // [feature:journalnav:else]
+  // const resetFilters = () => { setQuery(''); setTag(null); setMood(null); setDay(null); setFromCalendar(false) }
+  // [/feature:journalnav]
   // Rollposition je Ansicht merken; neue Filter beginnen oben
   const scroller = useRef<HTMLDivElement>(null)
   const scrollPos = useRef<Record<string, number>>({})
@@ -246,7 +295,11 @@ export default function JournalView() {
     shownView.current = view
     requestAnimationFrame(() => { el.scrollTop = scrollPos.current[view] ?? 0 })
   }, [view])
-  useEffect(() => { if (scroller.current && view === 'timeline') scroller.current.scrollTop = 0 }, [query, tag, mood, day]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [feature:journalnav]
+  useEffect(() => { if (scroller.current && view === 'timeline') scroller.current.scrollTop = 0 }, [query, tag, mood, day, place]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [feature:journalnav:else]
+  // useEffect(() => { if (scroller.current && view === 'timeline') scroller.current.scrollTop = 0 }, [query, tag, mood, day]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:journalnav]
   // Ansicht Medien: Foto groß, blättern durch alle gezeigten
   const [mediaBig, setMediaBig] = useState<{ list: { entry: string; journal: number; media: Media }[]; index: number } | null>(null)
 
@@ -262,11 +315,15 @@ export default function JournalView() {
   // Rechtsklick auf einen Eintrag (Kennung ctxall): dieselben Aktionen wie in Ansicht und Editor
   const menu = useContextMenu<Preview>()
   const onMenu = featureOn('ctxall') ? (p: Preview, e: React.MouseEvent) => menu.open(e, p) : undefined
+  // Rechtsklick auf einen Tag im Monat (Kennung pimmenus)
+  const dayMenu = useContextMenu<{ d: Date; here: Preview[] }>()
+  const mediaMenu = useContextMenu<{ x: MediaItem; show: () => void }>()
+  const openDay = (d: Date) => { setQuery(''); setTag(null); setMood(null); setDay(d); setFromCalendar(true); setView('timeline') }
   const editEntry = async (p: Preview) => { try { setEditing(await journalApi.entry(p.journal, p.uri)) } catch (e) { fail(e) } }
   const entryToChat = async (p: Preview) => { try { const r = await journalApi.forChat(p.journal, p.uri); sendToChat(r.refs, r.text) } catch (e) { fail(e) } }
   const removeEntry = async (p: Preview) => {
     if (!await askConfirm('', inTresor(p.journal) ? t('Diesen Eintrag samt Fotos und Dateien löschen?')
-      : t('Diesen Eintrag löschen? Fotos und Dateien bleiben in der Dateiablage.'), t('Löschen'))) return
+      : (featureOn('filearea') ? t('Diesen Eintrag löschen? Fotos und Dateien bleiben in der Dateiablage.') : t('Diesen Eintrag löschen?')) /* [feature:desktop] */, t('Löschen'))) return
     try {
       const r = await journalApi.remove(p.journal, p.uri); load(); loadJournals(); setVersion(v => v + 1)
       // Einheitliches Rückgängig (Kennung undoall): nicht im Tresor (dort gehen Fotos und Dateien mit)
@@ -278,7 +335,7 @@ export default function JournalView() {
   const ownJournals = (journals ?? []).filter(j => !j.owner && !j.tresor)
   // Eigenes Tagebuch zum Teilen, Umbenennen, Löschen, Verschieben: das gewählte - oder das einzige, wenn es nur eins gibt
   const mine = current && !current.owner ? current : !current && ownJournals.length === 1 ? ownJournals[0] : null
-  const moveArea = async () => {
+  const moveArea = async (mine: Journal | null) => {
     if (!mine) return
     const shared = !mine.tresor && (mine.sharedWith?.length ?? 0) > 0
     const text = mine.tresor
@@ -291,14 +348,118 @@ export default function JournalView() {
       await loadJournals(); setJournal(r.id); load()
     } catch (e) { fail(e) }
   }
-  const viewName = ({ timeline: t('Zeitleiste'), calendar: t('Kalender'), media: t('Medien'), onthisday: t('Heute vor …'), mood: t('Stimmung'), atlas: t('Atlas') } as Record<View, string>)[view]
+  const leaveJournal = async (j: Journal) => {
+    if (!await askConfirm('', t('„{name}“ nicht mehr anzeigen? {owner} kann es wieder mit dir teilen.', { name: j.name, owner: j.owner! }))) return
+    try { await journalApi.leaveJournal(j.id); setJournal(null); loadJournals(); load() } catch (e) { fail(e) }
+  }
+  const deleteJournal = async (mine: Journal | null) => {
+    if (!mine) return
+    // Wie beim Kalender: zum Bestätigen den Namen eintippen
+    const typed = await askText(mine.tresor ? t('„{name}“ mit allen Einträgen, Fotos und Dateien endgültig löschen?', { name: mine.name })
+      : (featureOn('filearea') ? t('„{name}“ mit allen Einträgen löschen? Fotos und Dateien bleiben in der Dateiablage.', { name: mine.name }) : t('„{name}“ mit allen Einträgen löschen?', { name: mine.name })) /* [feature:desktop] */,
+      '', t('Zum Bestätigen den Namen eingeben'), mine.tresor ? t('Endgültig löschen') : t('Löschen'))
+    if (typed == null) return
+    if (typed !== mine.name.trim()) { notify(t('Der Name stimmt nicht. Das Tagebuch wurde nicht gelöscht.'), undefined, 'warning'); return }
+    try { await journalApi.deleteJournal(mine.id); setJournal(null); loadJournals(); load() } catch (e) { fail(e) }
+  }
+  // [feature:journalnav]
+  const chooseOwn = nav ? t('Dafür muss links ein eigenes Tagebuch gewählt sein.') : t('Erst oben ein eigenes Tagebuch wählen')
+  // [feature:journalnav:else]
+  // const chooseOwn = t('Erst oben ein eigenes Tagebuch wählen')
+  // [/feature:journalnav]
+  const viewName = ({
+    timeline: t('Zeitleiste'), calendar: t('Kalender'), media: t('Medien'), onthisday: t('Heute vor …'), mood: t('Stimmung'), atlas: t('Atlas'),
+    book: t('Buch'), // [feature:journalbook]
+  } as Record<View, string>)[view]
+  // Buch: rechte Seite (anfangs heute), bleibt beim Wechsel der Ansicht erhalten
+  const [bookDay, setBookDay] = useState(() => new Date()) // [feature:journalbook]
   // Neuer Eintrag: ins gewählte Tagebuch, wenn man darin schreiben darf, sonst ins erste eigene
   const target = current?.canWrite ? current.id : journals?.find(j => !j.owner && !j.tresor)?.id ?? 0
 
+  // Filterleiste: Tag (aus Kalender/Stimmung) und Filter nach Stimmung und Tags
+  const dayButtons = day && <>
+    {fromCalendar && <Button size="small" icon={<ChevronLeft20Regular />} onClick={backToCalendar}>{fromView === 'mood' ? t('Zurück zur Stimmung') : t('Zurück zum Kalender')}</Button>}
+    <Button size="small" appearance="primary" icon={<Dismiss16Regular />} iconPosition="after"
+      onClick={() => { if (fromCalendar) backToCalendar(); else setDay(null) }}>{fmtDay(day)}</Button>
+  </>
+  // [feature:journalnav]
+  // Mit linker Spalte: hier nur die gesetzten Filter (zum Aufheben) - die Listen stehen links
+  const navChip = (key: string, label: string, off: () => void) =>
+    <Button key={key} size="small" shape="circular" appearance="primary" icon={<Dismiss16Regular />} iconPosition="after" onClick={off}>{label}</Button>
+  const navButtons = <>
+    {(query || tag || mood || place || day) && !fromCalendar && <Button size="small" appearance="subtle" onClick={resetFilters}>{t('Filter zurücksetzen')}</Button>}
+    {tag && navChip('tag', '#' + tag, () => setTag(null))}
+    {mood && navChip('mood', `${moodEmoji(mood)} ${moodName(mood)}`, () => setMood(null))}
+    {place && navChip('place', '📍 ' + place, () => setPlace(null))}
+  </>
+  // [/feature:journalnav]
+  const listButtons = <>
+    {(query || tag || mood || day) && !fromCalendar && <Button size="small" appearance="subtle" onClick={resetFilters}>{t('Filter zurücksetzen')}</Button>}
+    {MOODS.map(m => (
+      <Button key={m.value} size="small" appearance={mood === m.value ? 'primary' : 'subtle'} onClick={() => setMood(mood === m.value ? null : m.value)} aria-pressed={mood === m.value} style={{ minWidth: 32, padding: '0 6px', fontSize: 16 }}>{m.emoji}</Button>
+    ))}
+    {tags.slice(0, 20).map(x => (
+      <Button key={x.tag} size="small" shape="circular" appearance={tag === x.tag ? 'primary' : 'outline'} onClick={() => setTag(tag === x.tag ? null : x.tag)}>#{x.tag}</Button>
+    ))}
+  </>
+  // [feature:journalnav]
+  const filterButtons = nav ? navButtons : listButtons
+  // [feature:journalnav:else]
+  // const filterButtons = listButtons
+  // [/feature:journalnav]
+  // [feature:journalfilters]
+  // [feature:journalnav]
+  const filtersInRibbon = featureOn('journalfilters') && !nav
+  // [feature:journalnav:else]
+  // const filtersInRibbon = featureOn('journalfilters')
+  // [/feature:journalnav]
+  // [/feature:journalfilters]
+  // Filterleiste zeigen: ohne linke Spalte, sobald es Schlagwörter oder eine Stimmung gibt; mit ihr, sobald ein Filter gesetzt ist
+  // [feature:journalnav]
+  const showChips = nav ? !!(tag || mood || place || (query && !SEARCH_VIEWS.includes(view))) : (tags.length > 0 || !!mood)
+  // [feature:journalnav:else]
+  // const showChips = tags.length > 0 || !!mood
+  // [/feature:journalnav]
+  // [feature:journalnav]
+  const isFiltered = !!(query || tag || mood || day || place)
+  // [feature:journalnav:else]
+  // const isFiltered = !!(query || tag || mood || day)
+  // [/feature:journalnav]
+  // [feature:journalnav]
+  const navFilter: NavFilter = { journal, q: query, tag, mood, place }
+  const hasFilter = !!(query.trim() || tag || mood || place)
+  // Filter aus der linken Spalte: wirkt in der Ansicht, die ihn versteht; sonst geht es in die Zeitleiste
+  const toFilterView = () => { if (!FILTER_VIEWS.includes(view)) { setView('timeline'); setFromCalendar(false) } }
+  const applySearch = (x: SavedSearch | null) => {
+    if (!x) { resetFilters(); return }
+    if (x.journal != null && !journals?.some(j => j.id === x.journal)) {
+      notify(t('Das Tagebuch dieser Suche ist nicht verfügbar. Liegt es im Tresor, muss der Tresor entsperrt sein.'), undefined, 'warning'); return
+    }
+    setJournal(x.journal ?? null); setQuery(x.q ?? ''); setTag(x.tag ?? null); setMood(x.mood ?? null); setPlace(x.place ?? null); setDay(null); setFromCalendar(false)
+    if (x.q ? !SEARCH_VIEWS.includes(view) : !FILTER_VIEWS.includes(view)) setView('timeline')
+  }
+  // Kontextmenü an einem Tagebuch links: dieselben Aktionen wie im Menüband (wählt das Tagebuch dabei aus)
+  const journalMenu = (j: Journal) => {
+    const own = !j.owner
+    const pick = () => setJournal(j.id)
+    return <>
+      {j.canWrite && featureOn('pimmenus') && <><MenuItem icon={<Add20Regular />} onClick={() => { setNewIn(j.id); setNewDay(null); setEditing('new') }}>{t('Neuer Eintrag')}</MenuItem><MenuDivider /></>}
+      {own && featureOn('sharing') && !j.tresor && <MenuItem icon={<Share20Regular />} onClick={() => { pick(); setDialog('share') }}>{t('Teilen …')}</MenuItem>}
+      {own && <MenuItem icon={<Rename20Regular />} onClick={() => { pick(); setDialog('rename') }}>{t('Umbenennen …')}</MenuItem>}
+      {own && tresor?.exists && <MenuItem icon={j.tresor ? <LockOpen20Regular /> : <LockClosed20Regular />} onClick={() => { pick(); moveArea(j) }}>
+        {j.tresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')}</MenuItem>}
+      {own ? <><MenuDivider />
+        <MenuItem icon={<Delete20Regular />} disabled={!j.tresor && ownJournals.length < 2} onClick={() => { pick(); deleteJournal(j) }}>{t('Löschen …')}</MenuItem></>
+        : <MenuItem icon={<EyeOff20Regular />} onClick={() => leaveJournal(j)}>{t('Nicht mehr anzeigen')}</MenuItem>}
+    </>
+  }
+  // [/feature:journalnav]
   return (
     <div className={s.root}>
       {/* Menüband wie in den anderen Bereichen: Start (Einträge, Tagebücher) und Ansicht */}
       <RibbonHeader area="journal"
+        viewBelow={filtersInRibbon && FILTER_VIEWS.includes(view) && showChips ? <div className={s.filters}>{filterButtons}</div> : undefined} // [feature:journalfilters]
+        onMenu={nav ? toggleSide : undefined} // [feature:journalnav]
         start={<>
           <RibbonButton primary icon={<Add20Regular />} label={t('Neuer Eintrag')} disabled={!journals} onClick={() => { setNewDay(null); setEditing('new') }} />
           <RibbonDivider />
@@ -306,30 +467,23 @@ export default function JournalView() {
             title={t('Einträge auswählen, um sie in ein anderes Tagebuch zu verschieben')} onClick={() => selecting ? stopSelecting() : setSelecting(true)} />
           {selecting && <RibbonButton icon={<ArrowMove20Regular />} label={t('Verschieben …')} disabled={selected.size === 0}
             onClick={() => setMoving({ ids: [...selected], from: [...new Set((list ?? []).filter(e => selected.has(e.id)).map(e => e.journal))] })} />}
+          {/* [feature:journalnav] */}
+          {nav && <RibbonButton icon={<SearchSquare20Regular />} label={t('Suche speichern')} disabled={!hasFilter} onClick={() => searches.save(navFilter)}
+            title={hasFilter ? t('Speichert die aktuelle Suche mit ihren Filtern links unter „Gespeicherte Suchen“. Eine gespeicherte Suche zeigt immer den aktuellen Stand, auch neue Einträge.')
+              : t('Dafür muss eine Suche eingegeben oder ein Filter gewählt sein.')} />}
+          {/* [/feature:journalnav] */}
           <RibbonDivider />
           <RibbonButton icon={<NotebookAdd20Regular />} label={t('Neues Tagebuch')} onClick={() => setDialog('journal')} />
-          <RibbonButton icon={<Share20Regular />} label={t('Teilen')} disabled={!mine || mine.tresor}
-            title={mine?.tresor ? t('Tagebücher im Tresor können nicht geteilt werden.') : mine ? t('„{name}“ teilen', { name: mine.name }) : t('Erst oben ein eigenes Tagebuch wählen')} onClick={() => setDialog('share')} />
+          {featureOn('sharing') && <RibbonButton icon={<Share20Regular />} label={t('Teilen')} disabled={!mine || mine.tresor}
+            title={mine?.tresor ? t('Tagebücher im Tresor können nicht geteilt werden.') : mine ? t('„{name}“ teilen', { name: mine.name }) : chooseOwn} onClick={() => setDialog('share')} />}
           <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!mine} onClick={() => setDialog('rename')} />
           {tresor?.exists && <RibbonButton icon={mine?.tresor ? <LockOpen20Regular /> : <LockClosed20Regular />}
             label={mine?.tresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')} disabled={!mine}
-            title={mine ? undefined : t('Erst oben ein eigenes Tagebuch wählen')} onClick={moveArea} />}
+            title={mine ? undefined : chooseOwn} onClick={() => moveArea(mine)} />}
           {current?.owner
-            ? <RibbonButton icon={<EyeOff20Regular />} label={t('Nicht mehr anzeigen')} onClick={async () => {
-                if (!await askConfirm('', t('„{name}“ nicht mehr anzeigen? {owner} kann es wieder mit dir teilen.', { name: current.name, owner: current.owner! }))) return
-                try { await journalApi.leaveJournal(current.id); setJournal(null); loadJournals(); load() } catch (e) { fail(e) }
-              }} />
+            ? <RibbonButton icon={<EyeOff20Regular />} label={t('Nicht mehr anzeigen')} onClick={() => leaveJournal(current)} />
             : <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!mine || (!mine.tresor && ownJournals.length < 2)}
-                title={mine && !mine.tresor && ownJournals.length < 2 ? t('Das einzige eigene Tagebuch lässt sich nicht löschen.') : undefined} onClick={async () => {
-                if (!mine) return
-                // Wie beim Kalender: zum Bestätigen den Namen eintippen
-                const typed = await askText(mine.tresor ? t('„{name}“ mit allen Einträgen, Fotos und Dateien endgültig löschen?', { name: mine.name })
-                  : t('„{name}“ mit allen Einträgen löschen? Fotos und Dateien bleiben in der Dateiablage.', { name: mine.name }),
-                  '', t('Zum Bestätigen den Namen eingeben'), mine.tresor ? t('Endgültig löschen') : t('Löschen'))
-                if (typed == null) return
-                if (typed !== mine.name.trim()) { notify(t('Der Name stimmt nicht. Das Tagebuch wurde nicht gelöscht.'), undefined, 'warning'); return }
-                try { await journalApi.deleteJournal(mine.id); setJournal(null); loadJournals(); load() } catch (e) { fail(e) }
-              }} />}
+                title={mine && !mine.tresor && ownJournals.length < 2 ? t('Das einzige eigene Tagebuch lässt sich nicht löschen.') : undefined} onClick={() => deleteJournal(mine)} />}
           <RibbonDivider />
           <RibbonButton icon={<ArrowImport20Regular />} label={t('Importieren')} title={t('Aus einem Export von dmOffice, Diarium oder Journey importieren …')} onClick={() => setDialog('import')} />
           <RibbonButton icon={<ArrowExport20Regular />} label={t('Exportieren')} title={t('Als ZIP mit Markdown, Fotos und Videos exportieren …')} onClick={() => setDialog('export')} />
@@ -341,14 +495,33 @@ export default function JournalView() {
           {([
             ['timeline', <Timeline20Regular />, t('Zeitleiste')], ['calendar', <CalendarLtr20Regular />, t('Kalender')], ['media', <Image20Regular />, t('Medien')],
             ['onthisday', <History20Regular />, t('Heute vor …')], ['mood', <Emoji20Regular />, t('Stimmung')], ['atlas', <Map20Regular />, t('Atlas')],
+            ...(featureOn('journalbook') ? [['book', <Book20Regular />, t('Buch')]] : []), // [feature:journalbook]
           ] as [View, JSX.Element, string][]).map(([v, icon, label]) => (
             <RibbonButton key={v} icon={icon} label={label} pressed={view === v} onClick={() => { setView(v); setFromCalendar(false); if (v !== 'timeline' && v !== 'media') setDay(null) }} />
           ))}
           <RibbonDivider />
           <RibbonButton icon={<Grid20Regular />} label={t('Kacheln')} pressed={tiles} disabled={view !== 'timeline' && view !== 'onthisday'} onClick={toggleTiles} />
+          {/* [feature:journalnav] */}
+          {nav && <><RibbonDivider /><RibbonButton icon={<PanelLeft20Regular />} label={t('Ordnerbereich')} pressed={sideOpen} onClick={toggleSide} /></>}
+          {/* [/feature:journalnav] */}
         </>} />
+      {/* [feature:journalnav] */}
+      <div className={s.split}>
+      {nav && <JournalNav open={sideOpen} onClose={closeSide} className={s.side} journals={journals} tresor={tresor ? { exists: !!tresor.exists, open: !!tresor.open } : null}
+        filter={navFilter} facets={facets} onJournal={setJournal} onOpenTresor={requestTresorOpen}
+        onNewInTresor={() => { setNewIn(TRESOR_ANY); setNewDay(null); setEditing('new') }} journalMenu={journalMenu}
+        onTag={x => { setTag(tag?.toLowerCase() === x.toLowerCase() ? null : x); toFilterView() }}
+        onMood={x => { setMood(mood === x ? null : x); toFilterView() }}
+        onPlace={x => { setPlace(place?.toLowerCase() === x.toLowerCase() ? null : x); toFilterView() }}
+        onSearch={applySearch} />}
+      <div className={s.main}>
+      {/* [/feature:journalnav] */}
       <div className={s.bar}>
         {current?.tresor && <LockOpen20Regular color={OPEN_COLOR} aria-label={t('Tresor')} />}
+        {/* [feature:journalnav] */}
+        {nav && current && <Text weight="semibold">{current.name}{current.owner ? ` (${current.owner})` : ''} ·</Text>}
+        {!nav && <>
+        {/* [/feature:journalnav] */}
         {journals && (journals.length > 1 || tresor?.exists) && (
           <Dropdown value={current ? current.name + (current.owner ? ` (${current.owner})` : '') : t('Alle Tagebücher')} selectedOptions={[String(journal ?? '')]}
             onOptionSelect={(_, d) => {
@@ -362,15 +535,18 @@ export default function JournalView() {
               <OptionGroup label={t('Tresor')}>
                 {tresor.open
                   ? journals.filter(j => j.tresor).map(j => <Option key={j.id} value={String(j.id)} text={j.name}>{j.name}</Option>)
-                  : [<Option key="open" value="open-tresor" text={t('Tresor öffnen …')}>{t('Tresor öffnen …')}</Option>,
+                  : [<Option key="open" value="open-tresor" text={t('Tresor entsperren …')}>{t('Tresor entsperren …')}</Option>,
                     <Option key="new" value="new-tresor" text={t('Neuer Eintrag im Tresor …')}>{t('Neuer Eintrag im Tresor …')}</Option>]}
               </OptionGroup>
             )}
           </Dropdown>
         )}
+        {/* [feature:journalnav] */}
+        </>}
+        {/* [/feature:journalnav] */}
         <Text weight="semibold">{viewName}</Text>
         <div style={{ flex: 1 }} />
-        {view === 'timeline' && <SearchBox placeholder={t('Tagebuch durchsuchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ minWidth: 180 }} />}
+        {SEARCH_VIEWS.includes(view) && <SearchBox placeholder={t('Tagebuch durchsuchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ minWidth: 180 }} />}
       </div>
 
       {selecting && (
@@ -389,37 +565,67 @@ export default function JournalView() {
         </MessageBar>
       )}
 
-      {(view === 'timeline' || view === 'media') && (tags.length > 0 || mood || day) && (
-        <div className={s.filters}>
-          {day && fromCalendar && <Button size="small" icon={<ChevronLeft20Regular />} onClick={backToCalendar}>{fromView === 'mood' ? t('Zurück zur Stimmung') : t('Zurück zum Kalender')}</Button>}
-          {day && <Button size="small" appearance="primary" icon={<Dismiss16Regular />} iconPosition="after"
-            onClick={() => { if (fromCalendar) backToCalendar(); else setDay(null) }}>{day.toLocaleDateString()}</Button>}
-          {(query || tag || mood || day) && !fromCalendar && <Button size="small" appearance="subtle" onClick={resetFilters}>{t('Filter zurücksetzen')}</Button>}
-          {MOODS.map(m => (
-            <Button key={m.value} size="small" appearance={mood === m.value ? 'primary' : 'subtle'} onClick={() => setMood(mood === m.value ? null : m.value)} aria-pressed={mood === m.value} style={{ minWidth: 32, padding: '0 6px', fontSize: 16 }}>{m.emoji}</Button>
-          ))}
-          {tags.slice(0, 20).map(x => (
-            <Button key={x.tag} size="small" shape="circular" appearance={tag === x.tag ? 'primary' : 'outline'} onClick={() => setTag(tag === x.tag ? null : x.tag)}>#{x.tag}</Button>
-          ))}
-        </div>
+      {/* [feature:journalfilters] */}
+      {/* Stimmung und Tags stehen im Reiter „Ansicht“ des Menübands (klappt mit ihm ein); hier bleibt nur der Tag aus Kalender/Stimmung */}
+      {filtersInRibbon && FILTER_VIEWS.includes(view) && day && (
+        <div className={`${s.filters} dm-card dm-card-box dm-filterbar dm-filterbar-inset`}>{dayButtons}</div>
       )}
+      {!filtersInRibbon && FILTER_VIEWS.includes(view) && (showChips || day) && (
+        <div className={`${s.filters} dm-card dm-card-box dm-filterbar dm-filterbar-inset`}>{dayButtons}{filterButtons}</div>
+      )}
+      {/* [feature:journalfilters:else] */}
+      {/* {FILTER_VIEWS.includes(view) && (showChips || day) && ( */}
+      {/*   <div className={s.filters}>{dayButtons}{filterButtons}</div> */}
+      {/* )} */}
+      {/* [/feature:journalfilters] */}
 
-      <div className={s.scroll} ref={scroller}>
+      {/* [feature:journalbook] */}
+      {view === 'book' && <div className={s.scrollBook}>
+        <JournalBook journal={journal} query={query} tag={tag} mood={mood} version={version} day={bookDay} onDay={setBookDay}
+          active={!viewing && !editing && !mediaBig && !dialog && !moving} canNew={!!journals?.some(j => j.canWrite)}
+          onOpen={open} onNew={d => { setNewDay(d); setEditing('new') }} onMenu={onMenu}
+          place={place} // [feature:journalnav]
+        />
+      </div>}
+      {/* [/feature:journalbook] */}
+      {/* [feature:journalbook] */}
+      <div className={s.scroll} ref={scroller} style={view === 'book' ? { display: 'none' } : undefined}>
+      {/* [feature:journalbook:else] */}
+      {/* <div className={s.scroll} ref={scroller}> */}
+      {/* [/feature:journalbook] */}
         {view === 'timeline' && <Timeline list={list} complete={complete} onMore={more}
           onOpen={selecting ? p => { if (!p.owner) setSelected(x => { const n = new Set(x); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n }) } : open}
-          selected={selecting ? selected : undefined} onNew={() => { setNewDay(null); setEditing('new') }} filtered={!!(query || tag || mood || day)} onReset={resetFilters} highlight={highlight} tiles={tiles} onMenu={onMenu} />}
+          selected={selecting ? selected : undefined} onNew={() => { setNewDay(null); setEditing('new') }} filtered={isFiltered} onReset={resetFilters} highlight={highlight} tiles={tiles} onMenu={onMenu} />}
         {/* Bleibt geladen (nur versteckt): zurück aus einem Tag steht der Kalender wieder an derselben Stelle */}
         {calendarSeen && <div style={view === 'calendar' ? undefined : { display: 'none' }}>
           <MonthView journal={journal} version={version}
-            onDay={(d, here) => { if (here.length === 1) open(here[0]); else { setQuery(''); setTag(null); setMood(null); setDay(d); setFromCalendar(true); setView('timeline') } }}
+            onDay={(d, here) => { if (here.length === 1) open(here[0]); else openDay(d) }}
+            onDayMenu={featureOn('pimmenus') ? (e, d, here) => dayMenu.open(e, { d, here }) : undefined}
             onNew={d => { setNewDay(d); setEditing('new') }} />
         </div>}
-        {view === 'media' && <MediaView journal={journal} tag={tag} mood={mood} day={day} onShow={(list, index) => setMediaBig({ list, index })} />}
+        {view === 'media' && <MediaView journal={journal} tag={tag} mood={mood} day={day} onShow={(list, index) => setMediaBig({ list, index })}
+          onMenu={featureOn('pimmenus') ? (e, x, show) => mediaMenu.open(e, { x, show }) : undefined}
+          place={place} // [feature:journalnav]
+        />}
         {view === 'onthisday' && <OnThisDayView onOpen={open} highlight={highlight} tiles={tiles} onMenu={onMenu} />}
         {view === 'mood' && <MoodView journal={journal} onDay={d => { setQuery(''); setTag(null); setMood(null); setDay(d); setFromView('mood'); setView('timeline') }} />}
         {view === 'atlas' && <Suspense fallback={<Spinner style={{ marginTop: 32 }} />}><JournalAtlas journal={journal} onOpen={open} /></Suspense>}
       </div>
+      {/* [feature:journalnav] */}
+      </div>
+      </div>
+      {/* [/feature:journalnav] */}
 
+      <ContextMenu at={dayMenu.ctx?.at} onClose={dayMenu.close}>{dayMenu.ctx && (({ d, here }) => <>
+        {here.length === 1 && <MenuItem icon={<Open20Regular />} onClick={() => open(here[0])}>{t('Öffnen')}</MenuItem>}
+        {here.length > 1 && <MenuItem icon={<Open20Regular />} onClick={() => openDay(d)}>{t('Einträge anzeigen')}</MenuItem>}
+        {!!journals?.some(j => j.canWrite) && <MenuItem icon={<Add20Regular />} onClick={() => { setNewDay(d); setEditing('new') }}>{t('Neuer Eintrag')}</MenuItem>}
+        <MenuItem icon={<CalendarLtr20Regular />} onClick={() => { location.hash = '#/calendar/' + d.toLocaleDateString('sv-SE') }}>{t('Tag im Kalender anzeigen')}</MenuItem>
+      </>)(dayMenu.ctx.data)}</ContextMenu>
+      <ContextMenu at={mediaMenu.ctx?.at} onClose={mediaMenu.close}>{mediaMenu.ctx && (({ x, show }) => <>
+        <MenuItem icon={<Image20Regular />} onClick={show}>{t('Groß anzeigen')}</MenuItem>
+        <MenuItem icon={<Open20Regular />} onClick={() => open({ journal: x.journal, uri: x.entry.slice(x.entry.indexOf('/') + 1) })}>{t('Zum Eintrag')}</MenuItem>
+      </>)(mediaMenu.ctx.data)}</ContextMenu>
       {menu.ctx && (p => {
         // Im Auswählen-Modus gilt „Verschieben nach“ für alle gewählten, wenn der angeklickte dazugehört
         const ids = selecting && selected.has(p.id) ? [...selected] : [p.id]
@@ -427,7 +633,8 @@ export default function JournalView() {
         return <ContextMenu at={menu.ctx.at} onClose={menu.close}>
           {!many && <MenuItem icon={<Open20Regular />} onClick={() => open(p)}>{t('Öffnen')}</MenuItem>}
           {!many && p.canWrite && <MenuItem icon={<Edit20Regular />} onClick={() => editEntry(p)}>{t('Bearbeiten')}</MenuItem>}
-          {!many && !p.owner && !inTresor(p.journal) && <MenuItem icon={<Chat20Regular />} onClick={() => entryToChat(p)}>{t('Im Chat zeigen …')}</MenuItem>}
+          {!many && !p.owner && !inTresor(p.journal) && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => entryToChat(p)}>{t('Im Chat zeigen …')}</MenuItem>}
+          {!many && featureOn('pimmenus') && <MenuItem icon={<CalendarLtr20Regular />} onClick={() => { location.hash = '#/calendar/' + p.date.slice(0, 10) }}>{t('Tag im Kalender anzeigen')}</MenuItem>}
           {!p.owner && <MenuItem icon={<ArrowMove20Regular />}
             onClick={() => setMoving({ ids, from: [...new Set((list ?? []).filter(e => ids.includes(e.id)).map(e => e.journal).concat(p.journal))] })}>{t('Verschieben …')}</MenuItem>}
           {!many && p.canWrite && <><MenuDivider />
@@ -508,14 +715,14 @@ function Timeline({ list, complete, onMore, onOpen, onNew, filtered, onReset, hi
   const marked = useRef<HTMLDivElement>(null)
   useEffect(() => { marked.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [highlight, list])
   if (!list) return <Spinner style={{ marginTop: 32 }} />
-  if (!list.length) return (
+  if (!list.length) return filtered ? (
     <div className={s.empty}>
-      {filtered ? <><Text block>{t('Dazu gibt es keinen Eintrag.')}</Text><Button style={{ marginTop: 12 }} onClick={onReset}>{t('Filter zurücksetzen')}</Button></> : <>
-        <Text size={500} block>{t('Dein Tagebuch ist noch leer.')}</Text>
-        <Text block style={{ margin: '8px 0 16px' }}>{t('Schreib auf, was dich heute bewegt hat – mit Fotos, Ort und Stimmung.')}</Text>
-        <Button appearance="primary" icon={<Add20Regular />} onClick={onNew}>{t('Ersten Eintrag schreiben')}</Button>
-      </>}
+      <Text block>{t('Dazu gibt es keinen Eintrag.')}</Text><Button style={{ marginTop: 12 }} onClick={onReset}>{t('Filter zurücksetzen')}</Button>
     </div>
+  ) : (
+    <EmptyState icon={<Book24Regular />} title={t('Dein Tagebuch ist noch leer')}
+      text={t('Schreib auf, was dich heute bewegt hat – mit Fotos, Ort und Stimmung.')}
+      action={{ label: t('Ersten Eintrag schreiben'), icon: <Add20Regular />, onClick: onNew }} />
   )
   let lastMonth = ''
   return (
@@ -554,7 +761,7 @@ function StoryCard({ e, onOpen, tile, onMenu }: { e: Preview; onOpen: () => void
   const shown = (wide > 0 ? [pics[wide], ...pics.filter((_, i) => i !== wide)] : pics).slice(0, tile ? 1 : 3)
   const when = <>
     <span style={{ fontWeight: 600, color: shown.length ? '#fff' : tokens.colorBrandForeground1 }}>{d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
-    <span>{d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+    <span>{fmtTime(d)}</span>
     <span style={{ flex: 1 }} />
     {e.private && <LockClosed16Regular aria-label={t('Privat')} />}
     {e.mood != null && <span style={{ fontSize: 20 }} title={t('Stimmung')}>{moodEmoji(e.mood)}</span>}
@@ -610,7 +817,7 @@ export function EntryCard({ e, onOpen }: { e: Preview; onOpen: () => void }) {
       <div className={s.day}>
         <div className={s.dayNum}>{d.getDate()}</div>
         <div className={s.dayName}>{d.toLocaleDateString(undefined, { weekday: 'short' })}</div>
-        <div className={s.dayName}>{d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</div>
+        <div className={s.dayName}>{fmtTime(d)}</div>
       </div>
       <div className={s.body}>
         {e.title && <Text className={s.title}>{e.title}</Text>}
@@ -638,7 +845,10 @@ export function EntryCard({ e, onOpen }: { e: Preview; onOpen: () => void }) {
  * Kalender: Monate untereinander zum Durchrollen (neueste oben, ältere laden beim Rollen nach), Sprung zu Monat und Jahr.
  * Tage mit Eintrag markiert - mit dem ersten Foto des Tages, sonst mit Titel bzw. Textanfang.
  */
-function MonthView({ journal, version, onDay, onNew }: {
+type DayMenu = (e: React.MouseEvent, d: Date, here: Preview[]) => void
+
+function MonthView({ journal, version, onDay, onNew, onDayMenu }: {
+  onDayMenu?: DayMenu
   journal: number | null; version: number; onDay: (d: Date, here: Preview[]) => void; onNew: (d: Date) => void
 }) {
   const s = useStyles()
@@ -679,14 +889,15 @@ function MonthView({ journal, version, onDay, onNew }: {
         <Input type="month" size="small" value={jump} aria-label={t('Monat anspringen')} max={key(thisMonth)}
           onChange={(_, d) => { setJump(d.value); if (d.value) go(d.value) }} />
       </div>
-      {months.map((m, i) => <CalendarMonth key={key(m)} id={'jm-' + key(m)} eager={i < 2} month={m} journal={journal} version={version} onDay={onDay} onNew={onNew} />)}
+      {months.map((m, i) => <CalendarMonth key={key(m)} id={'jm-' + key(m)} eager={i < 2} month={m} journal={journal} version={version} onDay={onDay} onNew={onNew} onDayMenu={onDayMenu} />)}
       <div ref={end} style={{ height: 1 }} />
     </>
   )
 }
 
 /** Ein Monat im Kalender; lädt seine Einträge erst, wenn er ins Bild kommt. */
-function CalendarMonth({ id, eager, month, journal, version, onDay, onNew }: {
+function CalendarMonth({ id, eager, month, journal, version, onDay, onNew, onDayMenu }: {
+  onDayMenu?: DayMenu
   id: string; eager?: boolean; month: Date; journal: number | null; version: number; onDay: (d: Date, here: Preview[]) => void; onNew: (d: Date) => void
 }) {
   const s = useStyles()
@@ -724,10 +935,10 @@ function CalendarMonth({ id, eager, month, journal, version, onDay, onNew }: {
           const pic = withPic?.media.find(m => isImage(m) || isVideo(m))
           const label = !pic ? here.map(e => e.title || e.snippet).find(Boolean) : null
           return (
-            <button key={i} className={mergeClasses(s.calCell, here.length > 0 ? s.calHas : s.calEmpty)} onClick={() => (here.length ? onDay(d, here) : onNew(d))}
+            <button key={i} className={mergeClasses(s.calCell, here.length > 0 ? s.calHas : s.calEmpty)} onClick={() => (here.length ? onDay(d, here) : onNew(d))} onContextMenu={onDayMenu && (e => onDayMenu(e, d, here))}
               style={sameDay(d, today) ? { fontWeight: 700, boxShadow: `inset 0 0 0 2px ${tokens.colorBrandForeground1}` } : undefined}
-              title={here.length ? here.map(e => e.title || e.snippet).filter(Boolean).join('\n') : t('Neuer Eintrag am {day}', { day: d.toLocaleDateString() })}
-              aria-label={here.length ? d.toLocaleDateString() + ' · ' + (here.length === 1 ? t('1 Eintrag') : t('{n} Einträge', { n: here.length })) : t('Neuer Eintrag am {day}', { day: d.toLocaleDateString() })}>
+              title={here.length ? here.map(e => e.title || e.snippet).filter(Boolean).join('\n') : t('Neuer Eintrag am {day}', { day: fmtDay(d) })}
+              aria-label={here.length ? fmtDay(d) + ' · ' + (here.length === 1 ? t('1 Eintrag') : t('{n} Einträge', { n: here.length })) : t('Neuer Eintrag am {day}', { day: fmtDay(d) })}>
               {pic && withPic && <JournalThumb journal={withPic.journal} m={pic} size={256} className={s.calImg} />}
               <span className={s.calNum}>{i + 1}{here.length > 1 ? ` · ${here.length}` : ''}{here[0]?.mood ? ' ' + moodEmoji(here[0].mood) : ''}</span>
               {label && <span className={s.calText}>{label}</span>}
@@ -754,8 +965,12 @@ function mediaPrefs(): { newest: boolean; group: MediaGroup } {
 }
 
 type MediaItem = { entry: string; journal: number; date: string; media: Media }
-function MediaView({ journal, tag, mood, day, onShow }: {
+function MediaView({ journal, tag, mood, day, onShow, onMenu,
+  place, // [feature:journalnav]
+}: {
   journal: number | null; tag: string | null; mood: number | null; day: Date | null; onShow: (list: MediaItem[], index: number) => void
+  onMenu?: (e: React.MouseEvent, x: MediaItem, show: () => void) => void
+  place?: string | null // [feature:journalnav]
 }) {
   const s = useStyles()
   const { fail } = useApp()
@@ -766,7 +981,11 @@ function MediaView({ journal, tag, mood, day, onShow }: {
     try { localStorage.setItem(MEDIA_PREFS, JSON.stringify(next)) } catch { /* nur nicht gemerkt */ }
     return next
   })
-  useEffect(() => { setList(null); journalApi.media(journal ?? undefined, tag, mood).then(setList).catch(fail) }, [journal, tag, mood, fail])
+  // [feature:journalnav]
+  useEffect(() => { setList(null); journalApi.media(journal ?? undefined, tag, mood, place).then(setList).catch(fail) }, [journal, tag, mood, place, fail])
+  // [feature:journalnav:else]
+  // useEffect(() => { setList(null); journalApi.media(journal ?? undefined, tag, mood).then(setList).catch(fail) }, [journal, tag, mood, fail])
+  // [/feature:journalnav]
   const groups = useMemo(() => {
     // Aufnahmezeit des Fotos, sonst die Zeit des Eintrags
     const when = (x: { date: string; media: Media }) => new Date(x.media.taken ?? x.date)
@@ -803,19 +1022,20 @@ function MediaView({ journal, tag, mood, day, onShow }: {
       {groups.map(g => (
         <div key={g.label || 'all'}>
           {g.label && <div className={s.month}>{g.label} · {g.items.length}</div>}
-          <MediaTiles list={g.items} onOpen={x => { const all = groups.flatMap(gr => gr.items); onShow(all, all.indexOf(x)) }} />
+          <MediaTiles list={g.items} onOpen={x => { const all = groups.flatMap(gr => gr.items); onShow(all, all.indexOf(x)) }}
+            onMenu={onMenu && ((e, x) => onMenu(e, x, () => { const all = groups.flatMap(gr => gr.items); onShow(all, all.indexOf(x)) }))} />
         </div>
       ))}
     </>
   )
 }
 
-function MediaTiles({ list, onOpen }: { list: MediaItem[]; onOpen: (x: MediaItem) => void }) {
+function MediaTiles({ list, onOpen, onMenu }: { list: MediaItem[]; onOpen: (x: MediaItem) => void; onMenu?: (e: React.MouseEvent, x: MediaItem) => void }) {
   const s = useStyles()
   return (
     <div className={s.mediaGrid}>
       {list.map(x => (
-        <div key={x.entry + x.media.path} className={s.mediaTile} onClick={() => onOpen(x)} title={new Date(x.date).toLocaleDateString()}>
+        <div key={x.entry + x.media.path} className={s.mediaTile} onClick={() => onOpen(x)} onContextMenu={onMenu && (e => onMenu(e, x))} title={fmtIsoDay(x.date)}>
           <JournalThumb journal={x.journal} m={x.media} size={256} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
           {isVideo(x.media) && <span style={{ position: 'absolute', left: 6, bottom: 4, color: 'white', textShadow: '0 0 4px black' }}>▶</span>}
         </div>
@@ -907,13 +1127,13 @@ function MoodView({ journal, onDay }: { journal: number | null; onDay: (d: Date)
           {ticks.map(d => <g key={d.toISOString()}>
             <line x1={xd(d)} x2={xd(d)} y1={pad - 10} y2={H - bottom + 6} stroke={tokens.colorNeutralStroke3} />
             <text x={xd(d)} y={H - bottom + 22} fontSize="12" textAnchor="middle" fill={tokens.colorNeutralForeground3}>
-              {range <= 31 ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'numeric' }) : d.toLocaleDateString(undefined, { month: 'short', year: range > 120 ? '2-digit' : undefined })}</text>
+              {range <= 31 ? fmtDay(d, false) : d.toLocaleDateString(undefined, { month: 'short', year: range > 120 ? '2-digit' : undefined })}</text>
           </g>)}
           {segments.map((seg, i) => seg.length > 1 && <polyline key={i} fill="none" stroke={brand} strokeWidth={2.5} strokeLinejoin="round" points={seg.map(p => `${x(p.day)},${y(p.mood)}`).join(' ')} />)}
           {list.map(p => (
             <circle key={p.day} cx={x(p.day)} cy={y(p.mood)} r={6} fill={brand} stroke={tokens.colorNeutralBackground1} strokeWidth={2} style={{ cursor: 'pointer' }}
               onClick={() => onDay(new Date(p.day + 'T12:00:00'))}>
-              <title>{new Date(p.day + 'T12:00:00').toLocaleDateString()} · {moodEmoji(p.mood)} {p.mood} · {t('Klicken zeigt den Tag')}</title>
+              <title>{fmtIsoDay(p.day)} · {moodEmoji(p.mood)} {p.mood} · {t('Klicken zeigt den Tag')}</title>
             </circle>
           ))}
         </svg>
@@ -971,7 +1191,7 @@ function MoveDialog({ count, journals, from, tresorExists, tresorOpen, onClose, 
                 {tresorExists && <OptionGroup label={t('Tresor')}>
                   {tresorOpen
                     ? targets.filter(j => j.tresor).map(j => <Option key={j.id} value={String(j.id)}>{j.name}</Option>)
-                    : <Option value="open-tresor" text={t('Tresor öffnen …')}>{t('Tresor öffnen …')}</Option>}
+                    : <Option value="open-tresor" text={t('Tresor entsperren …')}>{t('Tresor entsperren …')}</Option>}
                 </OptionGroup>}
               </Dropdown>
             </Field>
@@ -1001,7 +1221,7 @@ function NameDialog({ title, initial, canTresor, onClose, onSave }: {
           <DialogTitle>{title}</DialogTitle>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <Field label={t('Name')}><Input autoFocus value={name} onChange={(_, d) => setName(d.value)} onKeyDown={e => e.key === 'Enter' && name.trim() && onSave(name.trim(), inVault)} /></Field>
-            {canTresor && <Field hint={inVault ? t('Nur sichtbar, solange der Tresor offen ist. Teilen ist nicht möglich.') : undefined}>
+            {canTresor && <Field hint={inVault ? t('Nur sichtbar, solange der Tresor entsperrt ist. Teilen ist nicht möglich.') : undefined}>
               <Checkbox checked={inVault} onChange={(_, d) => setInVault(!!d.checked)} label={t('Im Tresor anlegen')} />
             </Field>}
           </DialogContent>
@@ -1152,9 +1372,10 @@ function ImportDialog({ journal, journals, onClose }: { journal: number; journal
           <DialogTitle>{t('Tagebuch importieren')}</DialogTitle>
           <DialogContent>
             {!status && <>
-              <Text block>{t('Nimm einen Export aus dmOffice (ZIP), aus Diarium (JSON mit Medien als ZIP) oder aus Journey (ZIP). Schon vorhandene Einträge werden nicht doppelt angelegt. Liegt die ZIP-Datei schon in deiner Dateiablage (zum Beispiel vom Handy geteilt), wähle sie dort aus – sonst lade sie hier hoch; auch große Exporte gehen, sie werden in Stücken übertragen.')}</Text>
+              <Text block>{(featureOn('filearea') ? t('Nimm einen Export aus dmOffice (ZIP), aus Diarium (JSON mit Medien als ZIP) oder aus Journey (ZIP). Schon vorhandene Einträge werden nicht doppelt angelegt. Liegt die ZIP-Datei schon in deiner Dateiablage (zum Beispiel vom Handy geteilt), wähle sie dort aus – sonst lade sie hier hoch; auch große Exporte gehen, sie werden in Stücken übertragen.')
+                : t('Nimm einen Export aus dmOffice (ZIP), aus Diarium (JSON mit Medien als ZIP) oder aus Journey (ZIP). Schon vorhandene Einträge werden nicht doppelt angelegt. Auch große Exporte gehen, sie werden in Stücken übertragen.'))}</Text>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '12px 0' }}>
-                <Button appearance={path ? 'secondary' : 'primary'} disabled={!!upload} onClick={() => setPicking(true)}>{t('Aus der Dateiablage wählen …')}</Button>
+                {featureOn('filearea') && <Button appearance={path ? 'secondary' : 'primary'} disabled={!!upload} onClick={() => setPicking(true)}>{t('Aus der Dateiablage wählen …')}</Button>}
                 <Button disabled={!!upload} onClick={() => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.zip,application/zip'; i.onchange = () => i.files?.[0] && uploadZip(i.files[0]); i.click() }}>{t('ZIP-Datei hochladen …')}</Button>
                 {upload && <ProgressBar value={upload.loaded / upload.total} style={{ flex: 1, minWidth: 120 }} />}
               </div>

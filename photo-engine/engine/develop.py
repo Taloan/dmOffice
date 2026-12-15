@@ -164,6 +164,13 @@ class _Plan:
         self.dehaze = g["dehaze"] / 100.0
         self.sat = g["saturation"] / 100.0 + 0.15 * max(self.dehaze, 0)
         self.vib = g["vibrance"] / 100.0
+        # Kräftig zurückgenommene Lichter bei angehobener Belichtung: helle Stellen gar nicht erst über Weiß
+        # schieben (siehe _light); der Rest der Lichter-Regel wirkt dafür schwächer.
+        hl = g["highlights"] / 100.0
+        self.hl_hold = float(smoothstep(0.3, 0.75, np.float32(-hl))) if g["exposure_ev"] > 0 else 0.0
+        self.hl_tone = hl * (1.0 - 0.7 * self.hl_hold)
+        # Hautschutz nur, wenn etwas aufgehellt wird (Belichtung, Tiefen, Motiv)
+        self.skin_guard = bool(g["exposure_ev"] > 0 or g["shadows"] > 0 or self.sub_ev > 0 or self.sub_sh > 0)
 
 
 # Belichtung wie Lightroom (gemessen 31.10.2026 an einem JPG, nur Belichtung −2 in LR Classic): LR fährt eine Kurve, die auf
@@ -206,7 +213,12 @@ def _light(p: _Plan, img: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
         out = lin_to_srgb(lin)
     if p.ev_lut is not None:
         idx = np.clip(out * np.float32(4096.0), 0.0, 4096.0)
-        out = p.ev_lut[(idx + 0.5).astype(np.int32)]
+        lit = p.ev_lut[(idx + 0.5).astype(np.int32)]
+        if p.hl_hold:
+            # je heller die Stelle im Original, desto weniger Anhebung: Zeichnung und Farbe im Fenster bleiben
+            hold = np.float32(0.78 * p.hl_hold) * smoothstep(0.3, 1.0, luma(out))[..., None]
+            lit = lit + (out - lit) * hold
+        out = lit
     return out
 
 
@@ -223,7 +235,7 @@ def _tone(p: _Plan, L: np.ndarray, base: np.ndarray, mask: np.ndarray | None) ->
     if g["highlights"] < 0:
         # ausgebranntes Weiß enthält keine Zeichnung → weiß lassen statt grau ziehen
         wh *= 1.0 - smoothstep(0.94, 0.99, base)
-    b = b + np.float32(0.25) * shadows * ws * (1.0 - b) + np.float32(0.25 * g["highlights"] / 100.0) * wh * b
+    b = b + np.float32(0.25) * shadows * ws * (1.0 - b) + np.float32(0.25 * p.hl_tone) * wh * b
     b = np.clip(b, 0.0, 1.0)
     if g["contrast"]:
         b = contrast_curve(b, g["contrast"] / 100.0)
@@ -231,9 +243,20 @@ def _tone(p: _Plan, L: np.ndarray, base: np.ndarray, mask: np.ndarray | None) ->
     return b + detail * (1.0 + np.float32(1.2 * k) * (4.0 * b * (1.0 - b)))
 
 
-def _color(p: _Plan, rgb: np.ndarray) -> np.ndarray:
-    """Sättigung / Dynamik in Lab, Hauttöne geschützt."""
-    if not (p.sat or p.vib):
+SKIN_LIFT = (1.3, 2.2)   # Aufhellung (Faktor auf die Luminanz), ab der der Hautschutz greift … voll wirkt
+SKIN_C_PER_L = 0.7       # höchste Buntheit aufgehellter Haut: C ≤ 0,7·L + 6
+
+
+def _color(p: _Plan, rgb: np.ndarray, lift: np.ndarray | None = None) -> np.ndarray:
+    """Sättigung / Dynamik in Lab, Hauttöne geschützt.
+
+    lift: Aufhellungsfaktor je Pixel (Luminanz nachher/vorher). Kamera-JPGs geben tiefe Schatten
+    deutlich zu bunt wieder (Tonkurve je Kanal). Werden sie stark aufgehellt, bleibt dieses
+    Verhältnis erhalten – Haut wird rot. Daher wird die Buntheit stark aufgehellter Hauttöne
+    auf ein natürliches Maß im Verhältnis zur Helligkeit begrenzt.
+    """
+    guard = lift is not None and p.skin_guard and float(lift.max()) > SKIN_LIFT[0]
+    if not (p.sat or p.vib or guard):
         return rgb
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2Lab)
     A, B = lab[..., 1], lab[..., 2]
@@ -241,6 +264,15 @@ def _color(p: _Plan, rgb: np.ndarray) -> np.ndarray:
     hue = np.degrees(np.arctan2(B, A))
     skin = smoothstep(10, 25, hue) * (1 - smoothstep(60, 75, hue)) * (1 - smoothstep(35, 55, C))
     f = 1.0 + p.sat + p.vib * (1.0 - np.clip(C / 60.0, 0, 1)) * (1.0 - 0.6 * skin)
+    if guard:
+        # Hautfarbton ohne Buntheitsgrenze: gerade die übersättigte Haut soll erfasst werden
+        w = smoothstep(12, 25, hue) * (1 - smoothstep(58, 70, hue)) * smoothstep(SKIN_LIFT[0], SKIN_LIFT[1], lift)
+        c_max = np.float32(SKIN_C_PER_L) * lab[..., 0] + np.float32(6.0)
+        cf = C * f
+        # weit bunter als jede Haut (rotes Kleidungsstück): Grenze weich verdoppeln, der Gegenstand bleibt kräftig
+        c_max = c_max * (1.0 + smoothstep(1.8, 2.4, cf / c_max))
+        capped = np.minimum(cf, c_max)
+        f = f * (1.0 - w) + (capped / np.maximum(cf, 1e-4)) * f * w
     lab[..., 1] = A * f
     lab[..., 2] = B * f
     return np.clip(cv2.cvtColor(lab, cv2.COLOR_Lab2RGB), 0.0, 1.0)
@@ -300,6 +332,8 @@ def apply_corrections(img_rgb: np.ndarray, corr: dict, *, simulate: bool = False
     for y0 in range(0, h, STRIP):
         y1 = min(h, y0 + STRIP)
         mask = subject_mask(h, w, p.region, y0, y1) if p.region else None
+        L_in = (luma(img_rgb[y0:y1].astype(np.float32) * np.float32(1 / 255.0))
+                if p.skin_guard else None)
         rgb = _light(p, img_rgb[y0:y1], mask)
         L = luma(rgb)
         base = _upsample_rows(A_s, w, h, y0, y1) * L + _upsample_rows(B_s, w, h, y0, y1)
@@ -309,7 +343,7 @@ def apply_corrections(img_rgb: np.ndarray, corr: dict, *, simulate: bool = False
         Ln = np.clip(Ln, 0.0, 1.0)
         ratio = np.clip(Ln / np.maximum(L, 1e-4), 0.0, 4.0)
         rgb = np.clip(rgb * ratio[..., None], 0.0, 1.0)
-        rgb = _color(p, rgb)
+        rgb = _color(p, rgb, Ln / np.maximum(L_in, np.float32(0.02)) if p.skin_guard else None)
         out[y0:y1] = (rgb * 255.0 + 0.5).astype(np.uint8)
 
     if not simulate:

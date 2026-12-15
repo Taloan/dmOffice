@@ -3,7 +3,7 @@ import {
   Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
 import {
-  Add20Regular, ArrowDownload20Regular, ArrowReply20Regular, Attach20Regular, Checkmark12Regular, CheckmarkCircle12Filled, CheckmarkCircle12Regular, Chat48Regular, Clock12Regular, ChatAdd20Regular, PanelLeft20Regular, PanelRight20Regular, Settings20Regular, Filter20Regular,
+  ArrowDownload20Regular, ArrowReply20Regular, Attach20Regular, Checkmark12Regular, CheckmarkCircle12Filled, CheckmarkCircle12Regular, Chat48Regular, Clock12Regular, ChatAdd20Regular, PanelLeft20Regular, PanelRight20Regular, Settings20Regular, Filter20Regular,
   Copy20Regular, Delete20Regular, Dismiss20Regular, Edit20Regular, Emoji20Regular, Folder20Regular, ImageMultiple20Regular, MoreHorizontal20Regular,
   Note20Regular, People20Regular, Search20Regular, Send20Filled, Speaker220Regular, SpeakerMute20Regular, ArrowExit20Regular,
   Rename20Regular, DocumentArrowUp20Regular, Save20Regular, Eye16Regular, ArrowForward16Regular, ArrowForward20Regular,
@@ -23,7 +23,8 @@ import { PickPhotoDialog } from '../files/PickPhotoDialog'
 import { UploadBar, useLeaveWarning } from '../files/UploadBar'
 import type { SendProgress } from '../files/chunked'
 import { ChatMessage, ChatMode, ChatRef, ChatRoom, chatRefItem, chatRefSource, chatStatusChanged, fromDevice, isPukki, PUKKI, refUrl, systemText, uploadToRoom, useChat } from './store'
-import { ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLike16Regular } from '@fluentui/react-icons'
+import { ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLike16Regular, Chat24Regular } from '@fluentui/react-icons'
+import { EmptyState } from '../shell/EmptyState'
 import { SpacesBar, SpacesMenu, spaceKinds, useSpaces } from './Spaces'
 import { RibbonActions, RibbonButton, RibbonDivider, RibbonHeader, RibbonSlot, useSidePane } from '../shell/Ribbon'
 import { attach, cancel, offline, queue, useOutbox } from './outbox'
@@ -32,6 +33,7 @@ import { pukkiPose, RoomAvatar, UserAvatar, usePukkiFigure, usePukkiImage } from
 import { AlbumRefDialog, CollectionPickDialog, FilePickerDialog, FolderRefDialog, ForwardDialog, ItemDialog,MembersDialog, NewChatDialog, NotePickerDialog, NotePreviewDialog, SaveRefDialog } from './Dialogs'
 import { usePaneWidth } from '../shell/Splitter'
 import { copyText } from '../shell/browser'
+import { grantNow } from '../settings/emergencyGrant' // [feature:emergrant]
 
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 // Schmale Knöpfe: mit der üblichen Mindestbreite passten nur vier der sechs ins Menü
@@ -195,8 +197,16 @@ let locationRightOnce: Promise<boolean> | null = null
 function useLocationRight() {
   const [ok, setOk] = useState(false)
   useEffect(() => {
-    locationRightOnce ??= api.get<{ rights: { locationRequests: boolean } }>('/api/chat/settings').then(r => r.rights.locationRequests).catch(() => false)
-    locationRightOnce.then(setOk)
+    let alive = true
+    const load = () => {
+      locationRightOnce ??= api.get<{ rights: { locationRequests: boolean } }>('/api/chat/settings').then(r => r.rights.locationRequests).catch(() => false)
+      void locationRightOnce.then(v => { if (alive) setOk(v) })
+    }
+    load()
+    // Rechte unter Einstellungen geändert: neu fragen
+    const changed = () => { locationRightOnce = null; load() }
+    window.addEventListener('dmoffice:chatsettings', changed)
+    return () => { alive = false; window.removeEventListener('dmoffice:chatsettings', changed) }
   }, [])
   return ok
 }
@@ -330,13 +340,6 @@ export default function ChatView() {
       })()}
       <div className={s.rooms}>
         {chat.rooms == null && <Spinner size="small" />}
-        {chat.rooms != null && rooms.length === 0 && (
-          <div className={s.empty}>
-            <Chat48Regular />
-            <Text>{t('Noch keine Unterhaltungen. Schreib jemandem auf diesem Server.')}</Text>
-            <Button appearance="primary" icon={<Add20Regular />} onClick={() => setCreating(true)}>{t('Neue Unterhaltung')}</Button>
-          </div>
-        )}
         {shown.map(r => (
           <div key={r.id} className={mergeClasses(s.room, r.id === selected && s.roomActive)} onClick={() => open(r.id)} onContextMenu={e => cm.open(e, r)}
             style={{ boxShadow: `inset 3px 0 0 ${r.color ?? tokens.colorBrandStroke1}` }}>
@@ -383,8 +386,10 @@ export default function ChatView() {
   const ribbon = (
     <RibbonHeader area="chat" onMenu={mobile ? undefined : toggleList}
       start={<>
-        <RibbonButton primary icon={<ChatAdd20Regular />} label={t('Neue Unterhaltung')} onClick={() => setCreating(true)} />
-        <RibbonDivider />
+        {<>
+          <RibbonButton primary icon={<ChatAdd20Regular />} label={t('Neue Unterhaltung')} onClick={() => setCreating(true)} />
+          <RibbonDivider />
+        </>}
         <RibbonButton icon={room?.muted ? <Speaker220Regular /> : <SpeakerMute20Regular />} label={room?.muted ? t('Benachrichtigungen an') : t('Stummschalten')} disabled={!room}
           onClick={() => room && roomCall(() => api.put(`/api/chat/rooms/${room.id}`, { muted: !room.muted }))} />
         {room && canAskLocation(room, locationRight) && <RibbonButton icon={<Location20Regular />} label={t('Standort anfragen')} onClick={() => room && askForLocation(room, notify, roomCall)} />}
@@ -407,12 +412,21 @@ export default function ChatView() {
       </>} />
   )
 
+  // Noch keine Unterhaltung: erste Ansicht statt leerer Liste, wie in den anderen Bereichen
+  const noRooms = chat.rooms != null && rooms.length === 0
   return (
     <div className={s.outer}>
     {(!mobile || !room) && ribbon}
     <div className={s.root}>
-      {(!mobile || !room) && (mobile || listOn || !room) && list}
-      {room ? (
+      {(!mobile || !room) && (mobile || listOn || !room) && !noRooms && list}
+      {noRooms ? (
+        <div style={{ flex: 1, minWidth: 0, overflow: 'auto' }}>
+          <EmptyState icon={<Chat24Regular />} title={t('Noch keine Unterhaltungen')}
+            text={t('Du kannst jedem Benutzer auf diesem Server schreiben oder eine Gruppe anlegen.')}
+            action={
+              { label: t('Neue Unterhaltung'), icon: <ChatAdd20Regular />, onClick: () => setCreating(true) }} />
+        </div>
+      ) : room ? (
         <div className={mergeClasses(s.conv, mobile && ms.full)}>
           <RibbonSlot.Provider value={slot}><Conversation key={room.id} room={room} chat={chat} onBack={back} focus={focus} /></RibbonSlot.Provider>
         </div>
@@ -620,6 +634,15 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
   const [acting, setActing] = useState<number | null>(null)
   const act = async (m: ChatMessage, key: string) => {
     if (key === 'loc-yes') return sendLocation(m)
+    // [feature:emergrant]
+    // „Sofort gewähren“ unter Pukkis Nachricht: erst mit Passwort (und Code) bestätigen, dann direkt beim Notfallzugang
+    const grantFor = key === 'emergency-grant' ? m.actions?.find(a => a.key === key)?.data : undefined
+    if (grantFor) {
+      setActing(m.id)
+      try { if (await grantNow(grantFor)) notify(t('Zugriff gewährt')) } catch (e) { fail(e) } finally { setActing(null) }
+      return
+    }
+    // [/feature:emergrant]
     setActing(m.id)
     try { atBottom.current = true; await api.post(`/api/chat/messages/${m.id}/actions/${encodeURIComponent(key)}`) } catch (e) { fail(e) } finally { setActing(null) }
   }
@@ -1084,8 +1107,8 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
               <MenuDivider /></>}
               <MenuGroup>
                 <MenuGroupHeader title={t('Liegt schon auf dem Server – die Nachricht zeigt nur darauf')}>{t('Aus dmOffice')}</MenuGroupHeader>
-                {me.files !== false && <MenuItem icon={<ImageMultiple20Regular />} onClick={() => setPicker('gallery')}>{t('Galerie')}</MenuItem>}
-                {me.files !== false && <MenuItem icon={<Folder20Regular />} onClick={() => setPicker('file')}>{t('Dateiablage')}</MenuItem>}
+                <MenuItem icon={<ImageMultiple20Regular />} onClick={() => setPicker('gallery')}>{t('Galerie')}</MenuItem>
+                <MenuItem icon={<Folder20Regular />} onClick={() => setPicker('file')}>{t('Dateiablage')}</MenuItem>
                 <MenuItem icon={<Note20Regular />} onClick={() => setPicker('note')}>{t('Notiz')}</MenuItem>
               </MenuGroup>
             </MenuList>

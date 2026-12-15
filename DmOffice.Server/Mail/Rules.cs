@@ -21,10 +21,18 @@ public sealed class RuleOutcome
     public List<string> RedirectTo { get; } = new();
     public List<string> Categories { get; } = new();
     public List<string> Applied { get; } = new();
+    // [feature:household]
+    /// <summary>In den Haushalt (Kennung des Haushalts): Anhänge bzw. Mailtext als Belege zum Prüfen.</summary>
+    public List<string> Household { get; } = new();
+    // [/feature:household]
 }
 
 public static class Rules
 {
+    // [feature:household]
+    /// <summary>Aktion „In den Haushalt“: setzt der Haushalt (Person, Konto, Ordner, UID, Mail, Kennung des Haushalts).</summary>
+    public static Func<UserSpace, string, string, uint, MimeMessage, string, CancellationToken, Task>? Household;
+    // [/feature:household]
 
     public static RuleOutcome Evaluate(IEnumerable<MailRule> rules, string accountId, MimeMessage m)
     {
@@ -62,6 +70,9 @@ public static class Rules
                         if (Features.On(Features.RuleForward) && m.Headers["X-dmOffice-Forwarded"] == null)
                             outcome.RedirectTo.AddRange(a.Value.Split(',', ';').Select(x => x.Trim()).Where(x => x.Contains('@')));
                         break;
+                    // [feature:household]
+                    case "household": if (Features.On(Features.Household) && a.Value.Length > 0) outcome.Household.Add(a.Value); break;
+                    // [/feature:household]
                     case "stop": stop = true; break;
                 }
             }

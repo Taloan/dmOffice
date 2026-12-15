@@ -28,6 +28,18 @@ public class CatchallAliasesTests : IClassFixture<ChatFixture>
 
     private static string? Find(MimeMessage m) => CatchallAliases.Of(new CatchallAliases.Config { Domains = [.. Domains] }, m);
 
+    [Fact]
+    public void Zustellpostfach_ist_Rueckfall_wenn_ein_Alias_adressiert_ist()
+    {
+        const string mailbox = "dimes@alias.example";
+        const string alias = "support@alias.example";
+        var config = new CatchallAliases.Config { Domains = [.. Domains] };
+        var reply = Mail($"Delivered-To: {mailbox}\r\nTo: {alias}\r\n");
+        Assert.Equal(alias, CatchallAliases.Of(config, reply, mailbox: mailbox));
+        var forwarded = Mail($"Delivered-To: {mailbox}\r\nTo: customer@other.example\r\n");
+        Assert.Equal(mailbox, CatchallAliases.Of(config, forwarded, mailbox: mailbox));
+    }
+
     private (UserSpace Space, MailAccount Account) Setup(string login, string unknown = "accept")
     {
         var space = _fx.Space(login);

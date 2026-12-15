@@ -5,10 +5,11 @@ import { useEffect, useState } from 'react'
 import { api, featureOn, q } from '../api'
 import { RibbonActions, RibbonButton, RibbonDivider } from '../shell/Ribbon'
 import { useApp } from '../App'
-import { t, locale } from '../i18n'
+import { t } from '../i18n'
 import { askConfirm } from '../shell/context'
-import { AdminHeading } from './AdminHeading'
+import { AdminHeading, AdminCards } from './AdminHeading'
 import { AdminCol, AdminTable, pickCol } from './AdminTable'
+import { fmtStamp } from '../shell/hooks'
 import { useAdminSave } from './draft' // [feature:savemode]
 import { useAdminPart, useShows } from './AdminPage' // [feature:adminclean]
 import { useRef } from 'react' // [feature:savemode]
@@ -60,7 +61,7 @@ const KINDS: [string, () => string, () => string][] = [
 /** Handlungen in der Verwaltung - in der Liste der Ereignisse, nicht in der Übersicht */
 const ADMIN_KINDS: [string, () => string][] = [['von-hand', () => t('Von Hand gesperrt')], ['freigegeben', () => t('Freigegeben')], ['gemeldet', () => t('An AbuseIPDB gemeldet')]]
 const kindName = (k: string) => KINDS.find(x => x[0] === k)?.[1]() ?? ADMIN_KINDS.find(x => x[0] === k)?.[1]() ?? k
-const when = (iso: string) => new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
+const when = (iso: string) => fmtStamp(iso)
 const ms = (iso: string | null) => iso ? Date.parse(iso) : Number.MAX_SAFE_INTEGER
 
 /**
@@ -149,7 +150,7 @@ export function SecurityAdmin() {
   // [/feature:savemode]
   if (!data) return null
   if (data.off) return <>
-    {!tabbed && <AdminHeading first>{t('Security Center')}</AdminHeading>}
+    <AdminHeading first>{t('Security Center')}</AdminHeading>
     <MessageBar intent="warning"><MessageBarBody>{t('Abgeschaltet (DMOFFICE_SECURITY=off): Es wird nichts erkannt und nichts gesperrt.')}</MessageBarBody></MessageBar>
     {featureOn('proxyconfirm') && <SecurityProxies ribbon={ribbon} />} {/* [feature:proxyconfirm] */}
   </>
@@ -190,7 +191,7 @@ export function SecurityAdmin() {
     ...(ribbon ? [] : [{ key: 'act', label: () => '', width: 110, fixed: true, render: (a: AllowRow) => a.fixed ? null : <Button size="small" onClick={() => disallow(a.cidr)}>{t('Entfernen')}</Button> }]),
   ]
   const eventCols: AdminCol<Ev>[] = [
-    { key: 'at', label: () => t('Zeit'), width: 140, sort: e => e.id, render: e => new Date(e.at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'medium' }) },
+    { key: 'at', label: () => t('Zeit'), width: 140, sort: e => e.id, render: e => fmtStamp(e.at, true) },
     { key: 'key', label: () => t('Adresse'), width: 160, sort: e => e.key, render: e => e.key },
     { key: 'kind', label: () => t('Art'), width: 120, sort: e => e.kind, render: e => kindName(e.kind) },
     { key: 'path', label: () => t('Anfrage'), width: 0, sort: e => e.path, render: e => e.method === '-' ? '' : `${e.method} ${e.path}` },
@@ -199,10 +200,10 @@ export function SecurityAdmin() {
   ]
 
   return (
-    <div className={s.page}>
+    <AdminCards className={s.page}>
       {ribbon && <RibbonActions>
         {shows('blocks') && <>
-        <RibbonButton icon={<LockClosed20Regular />} label={t('Adresse sperren …')} onClick={() => setDialog('block')} />
+        <RibbonButton primary icon={<LockClosed20Regular />} label={t('Adresse sperren …')} onClick={() => setDialog('block')} />
         <RibbonButton icon={<LockOpen20Regular />} label={t('Sperre aufheben')} disabled={!pickedBlock} onClick={() => pickedBlock && unblock(pickedBlock)} />
         <RibbonDivider />
         <RibbonButton icon={<ShieldCheckmark20Regular />} label={t('Netz erlauben …')} onClick={() => setDialog('allow')} />
@@ -210,11 +211,11 @@ export function SecurityAdmin() {
         <RibbonButton icon={<Delete20Regular />} label={t('Aus der Erlaubt-Liste entfernen')} disabled={!pickedAllow} onClick={() => pickedAllow && disallow(pickedAllow)} />
         </>}
         {!tabbed && <RibbonDivider />}
-        {shows('events') && <RibbonButton icon={<ArrowDownload20Regular />} label={t('Ereignisse exportieren')} onClick={exportEvents} />}
+        {shows('events') && <RibbonButton primary={tabbed} icon={<ArrowDownload20Regular />} label={t('Ereignisse exportieren')} onClick={exportEvents} />}
         {/* [feature:adminclean] */}
         {tabbed && shows('events') && events && events.length % 500 === 0 && events.length > 0 && <RibbonButton icon={<ArrowClockwise20Regular />} label={t('Ältere laden')} onClick={() => loadEvents(true)} />}
         {tabbed && shows('abuse') && <>
-          <RibbonButton icon={<Checkmark20Regular />} label={t('Schlüssel prüfen')} disabled={!abuseKey.trim() && !data.abuseKey} onClick={() => run(() => api.post('/api/admin/security/abuseipdb/verify', { key: abuseKey.trim() || null }), t('Der Schlüssel funktioniert.'))} />
+          <RibbonButton primary icon={<Checkmark20Regular />} label={t('Schlüssel prüfen')} disabled={!abuseKey.trim() && !data.abuseKey} onClick={() => run(() => api.post('/api/admin/security/abuseipdb/verify', { key: abuseKey.trim() || null }), t('Der Schlüssel funktioniert.'))} />
           {data.abuseKey && <RibbonButton icon={<Delete20Regular />} label={t('Schlüssel entfernen')} onClick={() => run(() => api.put('/api/admin/security/abuseipdb/key', { key: null }), t('Entfernt'))} />}
         </>}
         {/* [/feature:adminclean] */}
@@ -232,8 +233,7 @@ export function SecurityAdmin() {
         </DialogBody></DialogSurface>
       </Dialog>}
       {shows('overview') && <>
-      <AdminHeading first>{t('Security Center')}</AdminHeading>
-      <Text>{t('Ohne Anmeldung gibt es nur feste Wege: die Anmeldung, das Koppeln der App, Freigabelinks und die Zugänge für Kalender, Kontakte und Dateien mit eigener Anmeldung. Wer ohne jedes Anmeldemerkmal etwas anderes abfragt, tastet ab und wird sofort gesperrt. Nie gesperrt werden die Netze der Erlaubt-Liste und Adressen, von denen sich in letzter Zeit jemand gültig angemeldet hat.')}</Text>
+      <AdminHeading first hint={t('Ohne Anmeldung gibt es nur feste Wege: die Anmeldung, das Koppeln der App, Freigabelinks und die Zugänge für Kalender, Kontakte und Dateien mit eigener Anmeldung. Wer ohne jedes Anmeldemerkmal etwas anderes abfragt, tastet ab und wird sofort gesperrt. Nie gesperrt werden die Netze der Erlaubt-Liste und Adressen, von denen sich in letzter Zeit jemand gültig angemeldet hat.')}>{t('Security Center')}</AdminHeading>
 
       {KINDS.every(([k]) => !data.week[k]) && <Text weight="semibold">{t('Alles ruhig')}</Text>}
       <div className={s.tiles}>
@@ -258,17 +258,15 @@ export function SecurityAdmin() {
       </>}
       {shows('blocks') && <>
       <AdminHeading>{t('Gesperrte Adressen')}</AdminHeading>
-      {data.blocks.length === 0 ? <Text className={s.muted}>{t('Keine.')}</Text>
-        : <AdminTable id="security.blocks" cols={blockCols} rows={data.blocks} rowKey={b => b.key} initialSort={{ col: 'last', desc: true }}
+      {<AdminTable empty={t('Keine.')} id="security.blocks" cols={blockCols} rows={data.blocks} rowKey={b => b.key} initialSort={{ col: 'last', desc: true }}
           onRowClick={ribbon ? b => setSelBlock(b.key) : undefined} active={ribbon ? pickedBlock : undefined} />}
       {!ribbon && <div className={s.row}>
         {blockFields}
         <Button disabled={!block.address.trim()} onClick={doBlock}>{t('Sperren')}</Button>
       </div>}
 
-      <AdminHeading>{t('Erlaubt-Liste')}</AdminHeading>
-      <Text size={200} className={s.muted}>{t('Diese Netze werden nie gesperrt.')}</Text>
-      <AdminTable id="security.allow" cols={allowCols} rows={allowRows} rowKey={a => a.cidr}
+      <AdminHeading hint={t('Diese Netze werden nie gesperrt.')}>{t('Erlaubt-Liste')}</AdminHeading>
+      <AdminTable id="security.allow" empty={t('Keine Einträge.')} cols={allowCols} rows={allowRows} rowKey={a => a.cidr}
         onRowClick={ribbon ? a => setSelAllow(a.fixed ? null : a.cidr) : undefined} active={ribbon ? pickedAllow : undefined} />
       {!ribbon && <div className={s.row}>
         {allowFields}
@@ -278,15 +276,14 @@ export function SecurityAdmin() {
       {shows('proxies') && featureOn('proxyconfirm') && <SecurityProxies ribbon={ribbon} />} {/* [feature:proxyconfirm] */}
 
       {shows('events') && <>
-      <AdminHeading first={tabbed}>{t('Ereignisse')}</AdminHeading>
-      <Text size={200} className={s.muted}>{t('Jeder einzelne Versuch, aufbewahrt {n} Tage. Bei gesperrten Adressen stehen die ersten 20 abgewiesenen Anfragen einzeln hier, danach werden sie nur noch gezählt.', { n: data.settings.keepDays })}</Text>
+      <AdminHeading first={tabbed} hint={t('Jeder einzelne Versuch, aufbewahrt {n} Tage. Bei gesperrten Adressen stehen die ersten 20 abgewiesenen Anfragen einzeln hier, danach werden sie nur noch gezählt.', { n: data.settings.keepDays })}>{t('Ereignisse')}</AdminHeading>
       <div className={s.row}>
         <Input contentBefore={<Search20Regular />} placeholder={t('Adresse, Pfad, Art durchsuchen')} value={query} onChange={(_, d) => setQuery(d.value)} style={{ minWidth: 260 }} />
         {!ribbon && <Button icon={<ArrowClockwise20Regular />} onClick={() => { load(); loadEvents() }}>{t('Aktualisieren')}</Button>}
         {!ribbon && <Button icon={<ArrowDownload20Regular />} onClick={exportEvents}>{t('Exportieren')}</Button>}
       </div>
-      {events && (events.length === 0 ? <Text className={s.muted}>{t('Keine Ereignisse.')}</Text> : <>
-        <AdminTable id="security.events" cols={eventCols} rows={allEvents || tabbed ? events : events.slice(0, 10)} rowKey={e => e.id} initialSort={{ col: 'at', desc: true }} max={5000} />
+      {events && (<>
+        <AdminTable empty={t('Keine Ereignisse.')} id="security.events" cols={eventCols} rows={allEvents || tabbed ? events : events.slice(0, 10)} rowKey={e => e.id} initialSort={{ col: 'at', desc: true }} max={5000} />
         {!tabbed && <div className={s.row}>
           {events.length > 10 && <Button size="small" onClick={() => setAllEvents(a => !a)}>
             {allEvents ? t('Nur die letzten 10 zeigen') : t('Alle {n} zeigen', { n: events.length })}</Button>}
@@ -297,7 +294,7 @@ export function SecurityAdmin() {
 
       {form && <>
       {shows('settings') && <>
-      <AdminHeading first={tabbed}>{t('Einstellungen')}</AdminHeading>
+      <AdminHeading first={tabbed}>{t('Sperrregeln')}</AdminHeading>
         <Switch checked={form.traps} onChange={(_, d) => setForm({ ...form, traps: d.checked })} label={t('Abtasten sofort sperren (unbekannter Pfad ohne Anmeldung, Scanner)')} />
         <div className={s.form}>
           <InfoLabel info={t('Wiederholt innerhalb von 90 Tagen: 30 Tage, danach dauerhaft.')}>{t('Erste Sperre (Tage)')}</InfoLabel>
@@ -333,6 +330,6 @@ export function SecurityAdmin() {
         {shows('settings') && !drafting && <div><Button appearance="primary" onClick={() => run(() => api.put('/api/admin/security/settings', form), t('Gespeichert'))}>{t('Einstellungen speichern')}</Button></div>}
         {shows('settings') && <Text size={200} className={s.muted}>{t('Notbremse, falls eine Sperre die eigenen Zugänge trifft: im Container DMOFFICE_SECURITY=off setzen und neu starten.')}</Text>}
       </>}
-    </div>
+    </AdminCards>
   )
 }

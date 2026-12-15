@@ -537,6 +537,25 @@ public class ImportProfilesTests : IClassFixture<ChatFixture>
     });
 
     [Fact]
+    public Task Externe_Datei_mit_alter_Aenderungszeit_gleich_beim_ersten_Lauf_einsortieren() => WithFolderAsync(false, async (root, mount) =>
+    {
+        var (space, _) = NewUser();
+        var db = space.Db;
+        Directory.CreateDirectory(Path.Combine(root, "In"));
+        var file = Path.Combine(root, "In", "DSCF0042.JPG");
+        File.WriteAllBytes(file, Jpeg());
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-2));
+        var p = Add(db, x => { x.Sources = [new(mount, "In")]; x.Folders = ""; });
+        var settle = ImportProfiles.Settle;
+        try
+        {
+            ImportProfiles.Settle = TimeSpan.FromHours(1);
+            Assert.Equal(1, await ImportProfiles.RunAsync(space, Config, p.Id, CancellationToken.None));
+        }
+        finally { ImportProfiles.Settle = settle; }
+    });
+
+    [Fact]
     public async Task Alte_Profile_mit_Pfaden_als_Quellordner_werden_gelesen()
     {
         var (space, _) = NewUser();

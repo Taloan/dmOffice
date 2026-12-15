@@ -1,11 +1,14 @@
 import {
-  Button, Card, Link, MessageBar, MessageBarBody, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Tooltip, makeStyles, tokens,
+  Button, Card, Link, MessageBar, MessageBarBody, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
 import { useEffect, useRef, useState } from 'react'
+import { featureOn } from '../api' // [feature:boxdepth]
 import { api, fmtSize } from '../api'
 import { useApp } from '../App'
 import { folderLabel } from '../mail/FolderPane'
 import { t, locale } from '../i18n'
+import { fmtIsoDay } from '../shell/hooks'
+import { TableFrame } from '../shell/Table'
 
 const useStyles = makeStyles({
   tiles: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '10px' },
@@ -42,10 +45,15 @@ interface Stats {
 }
 
 const n = (x: number) => x.toLocaleString(locale)
-const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(locale) : '–')
+const day = (iso: string | null) => (fmtIsoDay(iso) || '–')
 
 /** Wie viel wo liegt: Ordner je Konto, nach Groesse, und die Datenbank insgesamt. */
 /** Verdichten schreibt die belegten Seiten neu: etwa eine Minute je GB, das Freie kostet kaum etwas. */
+// [feature:boxdepth]
+const titleSize = () => featureOn('boxdepth') ? 400 : 500
+// [feature:boxdepth:else]
+// const titleSize = () => 500 as const
+// [/feature:boxdepth]
 function compactDuration(used: number): string {
   const min = Math.max(1, Math.ceil(used / 1024 / 1024 / 1024))
   return min === 1 ? t('etwa eine Minute') : min < 60 ? t('etwa {n} Minuten', { n: min }) : t('etwa {h} Std. {m} Min.', { h: Math.floor(min / 60), m: min % 60 })
@@ -61,7 +69,7 @@ export function StatsSettings() {
   const saved = slim.reduce((sum, a) => sum + (a.serverOnly ?? 0), 0)
 
   const tile = (value: string, label: string, hint?: string) => (
-    <Card className={s.tile}>
+    <Card className={mergeClasses('dm-card dm-card-own', s.tile)}>
       <span className={s.value}>{value}</span>
       <Tooltip content={hint ?? label} relationship="description"><span className={s.label}>{label}</span></Tooltip>
     </Card>
@@ -82,7 +90,7 @@ export function StatsSettings() {
         {tile(n(stats.tasks), t('Aufgaben'))}
         {tile(n(stats.contacts), t('Kontakte'))}
         {tile(n(stats.notes), t('Notizen'), t('Bilder und Anhänge: {size}', { size: fmtSize(stats.noteBlobs) }))}
-        {tile(`${n(stats.files)} · ${fmtSize(stats.fileBytes)}`, t('Dateiablage (Anzahl · Größe)'))}
+        {tile(`${n(stats.files)} · ${fmtSize(stats.fileBytes)}`, featureOn('filearea') ? t('Dateiablage (Anzahl · Größe)') : t('Dateien (Anzahl · Größe)'))}
         {tile(n(stats.appPasswords), t('App-Passwörter'))}
       </div>
 
@@ -93,8 +101,8 @@ export function StatsSettings() {
         const sum = a.folders.reduce((acc, f) => ({ local: acc.local + f.local, size: acc.size + f.size, stored: acc.stored + f.stored, server: acc.server + f.serverTotal }),
           { local: 0, size: 0, stored: 0, server: 0 })
         return (
-          <div key={a.id} style={{ marginTop: 12 }}>
-            <Text weight="semibold" size={500} block>{a.name}</Text>
+          <div key={a.id} className="dm-card dm-card-box dm-card-pad" style={{ marginTop: 12 }}>
+            <Text weight="semibold" size={titleSize()} block className="dm-card-title">{a.name}</Text>
             <Text className={s.muted} block style={{ marginBottom: 6 }}>
               {a.email} · {a.syncMonths === 1 ? t('letzter Monat synchronisiert') : a.syncMonths ? t('letzte {n} Monate synchronisiert', { n: a.syncMonths }) : t('alles synchronisiert')} ·
               {' '}{sum.server === 1 ? t('{local} von 1 Mail hier', { local: n(sum.local) }) : t('{local} von {server} Mails hier', { local: n(sum.local), server: n(sum.server) })}
@@ -102,7 +110,7 @@ export function StatsSettings() {
               {a.storage === 'slim' && <>{' · '}{t('Slim Mode: vollständig hier sind die Mails der letzten {days} Tage (neue und zuletzt geöffnete zuerst, zusammen höchstens {max}), von älteren Kopfdaten und Vorschau; {saved} liegen nur beim Anbieter', {
                 days: a.slimDays ?? 30, max: fmtSize((a.slimMb ?? 200) * 1024 * 1024), saved: fmtSize(a.serverOnly ?? 0) })}</>}
             </Text>
-            <div style={{ overflowX: 'auto' }}>
+            <TableFrame>
             {/* Spalten nach Inhalt (Fluent legt sie sonst gleich breit fest - der Zeitraum wurde abgeschnitten) */}
             <Table size="small" style={{ minWidth: 960, tableLayout: 'auto' }}>
               <TableHeader>
@@ -138,7 +146,7 @@ export function StatsSettings() {
                 ))}
               </TableBody>
             </Table>
-            </div>
+            </TableFrame>
           </div>
         )
       })}

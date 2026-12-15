@@ -38,8 +38,6 @@ public static class TextIndexApi
         app.MapGet("/api/files/search/content", (string q, string? path, int? limit, HttpContext http) =>
         {
             var space = http.Space();
-            if (FileStore.FilesOff(space.Db))
-                return Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403);
             var under = SharedFiles.Resolve(http, FileStore.Normalize(path ?? ""));
             if (under.Protected(under.Path)) throw new KeyNotFoundException("Ordner nicht gefunden.");
             var max = Math.Clamp(limit ?? 100, 1, 500);

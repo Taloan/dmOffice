@@ -9,8 +9,8 @@ anything and does not write tags.
 
 ## Turning it on
 
-The music library is off until the administrator turns it on: *Administration* → *Services* → *Music library*. It is then
-available to every user with file storage. While it is off, scanned tracks and listening history are kept.
+The music library can be enabled in the administration under *Extensions* → *Modules*. It is then available to every
+user. While it is disabled, scanned tracks and listening history are kept.
 
 ## Music folders
 

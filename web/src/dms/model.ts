@@ -1,6 +1,9 @@
 // DMS: Typen und Aufrufe (Server: DmOffice.Server/Dms, API /api/dms). docs/dms-konzept.md
-import { api, q } from '../api'
+import { api, featureOn, q } from '../api'
 import { t } from '../i18n'
+
+/** Name des eigenen Speichers der Dokumente: auf Servern die Dateiablage („Meine Dateien“), in dmOffice Desktop (ohne Ablage) der interne Speicher. */
+export const ownStore = (files = t('Dateiablage')) => featureOn('filearea') ? files : t('Interner Speicher')
 
 /** Meldung nach dem Übernehmen: mit richtiger Einzahl, „schon vorhanden“ nur, wenn es das gab. */
 export const importedText = (n: number, dup: number) => [n === 1 ? t('1 Dokument übernommen') : t('{n} Dokumente übernommen', { n }),
@@ -104,6 +107,7 @@ export interface State {
   /** Bei geschlossenem Tresor abgelegt, wartet aufs Öffnen */
   tresorWaiting: number
 }
+
 
 export interface Node { level: string; key: string | null; name: string; count: number; children: Node[] }
 
@@ -240,3 +244,7 @@ export function monthName(key: string, locale: string) {
   const [y, m] = key.split('-').map(Number)
   return new Date(y, m - 1, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' })
 }
+
+/** Profile oder Ordnerrollen geändert: offene Auswahllisten (Mail „Ins DMS“) laden neu. */
+export const DMS_SETTINGS_EVENT = 'dmoffice:dmssettings'
+export const dmsSettingsChanged = () => window.dispatchEvent(new Event(DMS_SETTINGS_EVENT))

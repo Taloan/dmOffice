@@ -32,3 +32,5 @@ The Android app is built from `apps/mobile` (JDK 17 and the Android SDK, see [ap
 ## License
 
 By contributing you agree that your contribution is licensed under the [GNU Affero General Public License, version 3](LICENSE), like the rest of dmOffice.
+
+You also grant the maintainer a perpetual, worldwide, non-exclusive, royalty-free and irrevocable right to use, modify and distribute your contribution under other license terms as well, including in products that are not published as source code. You confirm that you wrote the contribution yourself or otherwise have the right to submit it under these terms.

@@ -163,12 +163,24 @@ Rechner haben will, synchronisiert das Ziel dorthin.
   Uhrzeit. Einschalten erst nach der Bestätigung, dass die Daten im Ziel lesbar liegen.
 - **Inhalt:** Dateien bytegenau als Originale in ihrer Ordnerstruktur, Kalender und Aufgaben als `.ics`, Kontakte als
   <!-- [feature:journal] -->
-  `.vcf`, Notizen und Tagebuch als `.md`, DMS als Liste (`.csv`, `.json`), Coach als `.csv`, Alben als `.json`. Jeder
+  `.vcf`, Notizen und Tagebuch als `.md`, Dokumente als Liste (`.csv`, `.json`), Coach als `.csv`, Alben als `.json`. Jeder
   <!-- [feature:journal:else] -->
   <!-- `.vcf`, Notizen als `.md`, DMS als Liste (`.csv`, `.json`), Alben als `.json`. Jeder -->
   <!-- [/feature:journal] -->
   Bereich und einzelne Ordner lassen sich abwählen. Nicht enthalten: E-Mails (liegen beim Mailanbieter), externe Ordner,
   Chat. Ein Tresor im Cryptomator-Format in der Dateiablage kommt mit den Dateien verschlüsselt ins Ziel.
+<!-- [feature:exportmore] -->
+- **Weitere Bereiche:** Zusätzlich lassen sich diese Bereiche wählen. Bei einem bereits eingerichteten Datenexport sind neue
+  Bereiche einmal vorausgewählt. Auch ein Plugin kann eigene Bereiche mitbringen.
+<!-- [feature:household] -->
+  - **Haushalt:** je Haushalt mit eigener Mitgliedschaft die sichtbaren Buchungen und das Inventar als `.csv`, dazu Belege,
+    Fotos und Dokumente.
+<!-- [/feature:household] -->
+  - **Audiothek:** eine `.m3u8`-Datei je Wiedergabeliste, ohne die Musikdateien.
+<!-- [feature:headlines] -->
+  - **Schlagzeilen:** die abonnierten Quellen als `.opml`.
+<!-- [/feature:headlines] -->
+<!-- [/feature:exportmore] -->
 - **Ablauf:** täglich zur gewählten Uhrzeit und mit **Jetzt exportieren**; übertragen wird nur Geändertes. Bei mehreren Personen
   läuft der Datenexport nacheinander. Zustand, letzter Lauf und letzter Fehler stehen in den Einstellungen; schlägt der
   Datenexport mehrmals nacheinander fehl, gibt Pukki Bescheid.

@@ -28,6 +28,7 @@ public class GalleryTimelineTests : IClassFixture<ChatFixture>
     private static async Task<JsonElement> Get(HttpClient c, string url) => await c.GetFromJsonAsync<JsonElement>(url);
     private static List<string> Ids(JsonElement bucket) => bucket.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("i").GetString()!).ToList();
 
+
     [Fact]
     public async Task Monate_Fotos_Stapel_Filter_und_Stand()
     {

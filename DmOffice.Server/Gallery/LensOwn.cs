@@ -31,6 +31,7 @@ public static class LensOwn
     /// <summary>Datenbank einer Person nach Kennung (Server: über Spaces; Tests: eigene).</summary>
     public static void Use(Func<string, UserDb?> db) { _db = db; Cache.Clear(); }
 
+
     public static bool IsOwn(string? id) => id != null && id.StartsWith(Prefix, StringComparison.Ordinal);
 
     private static Store Load(string? user)

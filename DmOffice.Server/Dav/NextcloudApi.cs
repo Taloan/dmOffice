@@ -151,7 +151,6 @@ public static class NextcloudApi
         var db = space.Db;
         // Vorschau fuer Nextcloud-Clients (Geraete-Abgleich): nur gezeigte Ordner fehlen
         http.Items[SharedFiles.DeviceSync] = true;
-        if (FileStore.FilesOff(db)) return Results.StatusCode(403);
         // Auch in mit mir geteilten Ordnern (fileid mit Freigabe in den oberen Bits, Pfad unter "Mit mir geteilt") - nur mit Freigabe
         FileEntry? f;
         FileLoc? loc;
@@ -189,7 +188,7 @@ public static class NextcloudApi
     }
 
     /// <summary>Basis-Adresse, wie der Client sie sieht (hinter einem Proxy aus X-Forwarded-*).</summary>
-    private static string Origin(HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
+    internal static string Origin(HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
 
     /// <summary>Name des App-Passworts aus dem User-Agent des Clients.</summary>
     internal static string DeviceName(string userAgent)
@@ -224,6 +223,9 @@ public static class NextcloudApi
             public string From { get; init; } = "";
             public DateTime Expires { get; } = DateTime.UtcNow.AddMinutes(20);
             public Result? Result { get; set; }
+            /// <summary>Bereich des App-Passworts, das die Anmeldung anlegt: „dav“ (Nextcloud-Weg) oder ein eigener Bereich.
+            /// Fest beim Start, über die Bestätigungsseite nicht wählbar.</summary>
+            public string Scope { get; init; } = AppPasswords.ScopeDav;
         }
 
         public sealed record Result(string Server, string LoginName, string AppPassword);
@@ -231,12 +233,20 @@ public static class NextcloudApi
         private static readonly ConcurrentDictionary<string, Flow> ByPoll = new();
         private static readonly ConcurrentDictionary<string, Flow> ByLogin = new();
 
+
         public static Flow Start(string name, bool v1, string from = "")
+            => Start(name, v1, from, AppPasswords.ScopeDav);
+
+        public static Flow Start(string name, bool v1, string from, string scope)
         {
             Cleanup();
             // Obergrenze gegen anonymes Zumuellen: so viele offene Flows kann es nicht geben
             if (ByPoll.Count > 10_000) throw new InvalidOperationException("Zu viele offene Anmeldungen. Bitte später erneut versuchen.");
-            var f = new Flow { PollToken = Passwords.NewToken() + Passwords.NewToken(), LoginToken = Passwords.NewToken(), Name = name, V1 = v1, From = from };
+            var f = new Flow
+            {
+                PollToken = Passwords.NewToken() + Passwords.NewToken(), LoginToken = Passwords.NewToken(), Name = name, V1 = v1, From = from,
+                Scope = scope,
+            };
             ByPoll[f.PollToken] = f;
             ByLogin[f.LoginToken] = f;
             return f;
@@ -245,9 +255,20 @@ public static class NextcloudApi
         public static Flow? ByLoginToken(string token) =>
             ByLogin.TryGetValue(token ?? "", out var f) && f.Expires > DateTime.UtcNow ? f : null;
 
+
         public static Result? TakeResult(string token)
         {
             if (!ByPoll.TryGetValue(token ?? "", out var f) || f.Expires <= DateTime.UtcNow || f.Result == null) return null;
+            if (f.Scope != AppPasswords.ScopeDav) return null; // andere Bereiche haben eigene Wege
+            ByPoll.TryRemove(f.PollToken, out _);
+            ByLogin.TryRemove(f.LoginToken, out _);
+            return f.Result;
+        }
+
+        /// <summary>Ergebnis einer Anmeldung mit Bereich <paramref name="scope"/> abholen (einmalig).</summary>
+        public static Result? TakeResult(string token, string scope)
+        {
+            if (!ByPoll.TryGetValue(token ?? "", out var f) || f.Expires <= DateTime.UtcNow || f.Result == null || f.Scope != scope) return null;
             ByPoll.TryRemove(f.PollToken, out _);
             ByLogin.TryRemove(f.LoginToken, out _);
             return f.Result;
@@ -321,14 +342,20 @@ public static class NextcloudApi
         return Page(http, body, flow == null ? 404 : error != null ? 400 : 200);
     }
 
-    private static IResult Page(HttpContext http, string body, int status = 200)
+
+
+
+
+    private static IResult Page(HttpContext http, string body, int status = 200) => Page(http, body, status, "de");
+
+    private static IResult Page(HttpContext http, string body, int status, string lang)
     {
         http.Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
         http.Response.Headers["X-Frame-Options"] = "DENY";
         http.Response.Headers.CacheControl = "no-store";
         var html = $$"""
-            <!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>dmOffice – Anmeldung</title>
+            <!doctype html><html lang="{{lang}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>{{(lang == "en" ? "dmOffice – Sign in" : "dmOffice – Anmeldung")}}</title>
             <style>
             body{font-family:system-ui,sans-serif;max-width:26rem;margin:3rem auto;padding:0 1rem;color:#1b1b1b;background:#fafafa}
             h1{font-size:1.4rem} label{display:block;margin:.8rem 0;font-size:.9rem}
@@ -345,6 +372,7 @@ public static class NextcloudApi
     {
         var flow = Flows.ByLoginToken(token);
         if (flow == null) return FlowPage(http, token, null);
+        static string T(string de, string enText) => de;
 
         UserRecord? user;
         {
@@ -356,23 +384,25 @@ public static class NextcloudApi
             var code = form?["code"].ToString() ?? "";
             var ip = Auth.IpKey(http.Connection.RemoteIpAddress);
             var nameKey = Auth.NameKey(login);
-            if (Auth.Blocked(ip) || Auth.Blocked(nameKey)) return FlowPage(http, token, "Zu viele Versuche, bitte kurz warten.");
+            if (Auth.Blocked(ip) || Auth.Blocked(nameKey)) return FlowPage(http, token, T("Zu viele Versuche, bitte kurz warten.", "Too many attempts. Please wait a moment."));
             var u = users.ByLogin(login);
             var ok = await Passwords.VerifyLimitedAsync(password, u?.PasswordHash ?? Auth.DummyHash, http.RequestAborted);
-            if (ok == null) return FlowPage(http, token, "Der Server ist gerade ausgelastet. Bitte gleich noch einmal versuchen.");
+            if (ok == null) return FlowPage(http, token, T("Der Server ist gerade ausgelastet. Bitte gleich noch einmal versuchen.", "The server is busy right now. Please try again shortly."));
             if (ok == false || u == null)
             {
                 Auth.Failed(ip); Auth.Failed(nameKey);
                 await Task.Delay(700);
-                return FlowPage(http, token, "Anmeldename oder Passwort falsch.");
+                return FlowPage(http, token, T("Anmeldename oder Passwort falsch.", "Wrong user name or password."));
             }
+            // Gesperrte Konten bekommen kein App-Passwort (wie beim Anmelden im Browser)
+            if (u.LockedOut) return FlowPage(http, token, T(Auth.LockedError, "This account is locked. Please contact the administration."));
             if (u.TwoFactor && (string.IsNullOrWhiteSpace(code) || !Auth.CheckSecondFactor(users, u, code)))
             {
                 if (!string.IsNullOrWhiteSpace(code)) { Auth.Failed(ip); Auth.Failed(nameKey); await Task.Delay(700); }
-                return FlowPage(http, token, string.IsNullOrWhiteSpace(code) ? "Bitte den Code aus der Authenticator-App eingeben." : "Code falsch oder abgelaufen.");
+                return FlowPage(http, token, string.IsNullOrWhiteSpace(code) ? T("Bitte den Code aus der Authenticator-App eingeben.", "Please enter the code from the authenticator app.") : T("Code falsch oder abgelaufen.", "Wrong or expired code."));
             }
             if (Oidc.PasswordBlocked(http.RequestServices.GetRequiredService<ServerConfig>(), u))
-                return FlowPage(http, token, "Die Anmeldung mit Passwort ist abgeschaltet. Ein App-Passwort lässt sich in dmOffice unter Einstellungen anlegen.");
+                return FlowPage(http, token, T("Die Anmeldung mit Passwort ist abgeschaltet. Ein App-Passwort lässt sich in dmOffice unter Einstellungen anlegen.", "Signing in with a password is disabled. An app password can be created in dmOffice under Settings."));
             Auth.SucceededLogin(ip, nameKey);
             users.UpgradeHash(u, password);
             user = u;

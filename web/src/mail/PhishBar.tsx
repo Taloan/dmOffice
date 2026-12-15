@@ -38,6 +38,22 @@ export function phishText(f: PhishFinding): string {
     case 'newsender':
       if (f.detail) return t('Von {sender} (weitergeleitet über {service}) kam bisher keine Mail, und diese enthält einen Link zum Anmelden oder Bestätigen von Daten ({target}).', { sender: f.domain ?? '', service: f.detail, target: f.target ?? '' })
       return t('Von {sender} kam bisher keine Mail, und diese enthält einen Link zum Anmelden oder Bestätigen von Daten ({target}).', { sender: f.domain ?? '', target: f.target ?? '' })
+    // [feature:phish23]
+    case 'impersonate':
+      return f.detail === 'footer'
+        ? t('Die Mail ist mit „{name}“ unterschrieben, kommt aber von {sender}. Diese Adresse gehört nicht zu {name}.', { name: f.like ?? '', sender: f.domain ?? '' })
+        : t('Der Absender nennt sich „{name}“, schreibt aber von {sender}. Diese Adresse gehört nicht zu {name}.', { name: f.like ?? '', sender: f.domain ?? '' })
+    case 'brandlogo':
+      return t('Die Mail zeigt ein Bild von {target} und gibt sich als {name} aus, kommt aber von {sender}. Echte Logos lassen sich leicht in fremde Mails einbinden.', { target: f.target ?? '', name: f.like ?? '', sender: f.domain ?? '' })
+    case 'redirect':
+      return f.shown
+        ? t('Der Link „{shown}“ führt über einen Weiterleitungsdienst ({target}). Wohin er am Ende führt, ist erst nach dem Klicken zu sehen.', { shown: f.shown, target: f.target ?? '' })
+        : t('Ein Link führt über einen Weiterleitungsdienst ({target}). Wohin er am Ende führt, ist erst nach dem Klicken zu sehen.', { target: f.target ?? '' })
+    case 'lure':
+      return t('Die Mail verspricht Geld oder einen Gewinn, setzt eine Frist und bittet um Bankverbindung oder persönliche Daten. Auf diese Weise versuchen Betrüger, an Daten zu kommen.')
+    case 'filler':
+      return t('Unter dem sichtbaren Text folgen viele leere Zeilen und danach weiterer, fremder Inhalt. Damit sollen Spamfilter getäuscht werden.')
+    // [/feature:phish23]
   }
 }
 

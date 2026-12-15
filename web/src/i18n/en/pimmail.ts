@@ -1,0 +1,20 @@
+// Englische Texte der Kontextmenüs im PIM-Bereich (Kennung pimmenus): E-Mail
+export const pimmail: Record<string, string> = {
+  'E-Mails von diesem Absender': 'Emails from this sender',
+  'E-Mails von dieser Adresse': 'Emails from this address',
+  'mail|Empfänger': 'Recipient',
+  'Termin planen': 'Schedule event',
+  'Adresse kopiert': 'Address copied',
+  'Zu Kontakten hinzufügen': 'Add to contacts',
+  'Schlüssel anzeigen': 'Show key',
+  'Bild speichern': 'Save image',
+  'Bild kopiert': 'Image copied',
+  'Alles markieren': 'Select all',
+  'Aufgabe aus Markierung': 'Task from selection',
+  'Notiz aus Markierung': 'Note from selection',
+  'Aufgabe aus E-Mail': 'Task from email',
+  'Aufgabe dazu erstellen': 'Create related task',
+  'E-Mail an alle Teilnehmer': 'Email all attendees',
+  'Tag im Kalender öffnen': 'Open day in calendar',
+  'Ort kopieren': 'Copy location',
+}

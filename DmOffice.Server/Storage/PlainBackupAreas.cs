@@ -15,7 +15,7 @@ namespace DmOffice.Storage;
 /// als Liste (CSV, JSON) plus getrennt gehaltene Originale, Tagebuch als .md je Eintrag, Alben als JSON.
 /// Nur Pfade, Stempel und wie der Inhalt entsteht - gelesen wird erst beim Übertragen, eins nach dem anderen.
 /// </summary>
-public static class PlainBackupAreas
+public static partial class PlainBackupAreas
 {
     private static readonly UTF8Encoding Utf8 = new(false);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -24,28 +24,30 @@ public static class PlainBackupAreas
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    /// <summary>Welche Bereiche es für diese Person gibt (Module der Verwaltung, Dateiablage nicht abgeschaltet).</summary>
-    public static List<string> Available(UserSpace space)
+    /// <summary>Welche Bereiche es für diese Person gibt (Module der Verwaltung).</summary>
+    /// <param name="services">Für Bereiche, die vom Stand außerhalb der Datenbank des Benutzers abhängen (Rechte in Modulen und Plugins)</param>
+    public static List<string> Available(UserSpace space, IServiceProvider? services = null)
     {
-        var filesOn = !FileStore.FilesOff(space.Db);
         var list = new List<string>();
         foreach (var a in PlainBackup.AllAreas)
         {
             var on = a switch
             {
-                PlainBackup.Files => filesOn,
-                PlainBackup.Gallery => filesOn && Features.On(Features.Gallery),
+                PlainBackup.Gallery => Features.On(Features.Gallery),
                 PlainBackup.Tasks => Features.On(Features.Tasks),
                 PlainBackup.Notes => Features.On(Features.Notes),
-                PlainBackup.Dms => filesOn && Features.On(Features.Dms),
+                PlainBackup.Dms => Features.On(Features.Dms),
                 // [feature:journal]
                 PlainBackup.Journal => Features.On(Features.Journal),
                 // [/feature:journal]
+                // [feature:exportmore]
+                _ when PlainBackup.MoreAreas.Contains(a) => MoreAvailable(a, space, services),
+                // [/feature:exportmore]
                 _ => true,
             };
             if (on) list.Add(a);
         }
-        list.AddRange(PluginAreaKeys());
+        list.AddRange(PluginAreas(space.User.Id, services).Select(a => a.Key));
         return list;
     }
 
@@ -53,16 +55,36 @@ public static class PlainBackupAreas
     public static List<(string Key, DmOffice.Sdk.LocalText Label, DmOffice.Sdk.IExportArea Area)> PluginAreas() =>
         DmOffice.Plugins.PluginHost.ExportAreas().Select(x => (PlainBackup.PluginPrefix + x.Area.Key, x.Area.Label, x.Area)).ToList();
 
+    /// <summary>Alle Kennungen, unabhängig davon, für wen es dort etwas gibt (Gültigkeit und einmalige Vorwahl).</summary>
     public static List<string> PluginAreaKeys() => PluginAreas().Select(a => a.Key).ToList();
 
+    /// <summary>Die Plugin-Bereiche, die es für diesen Benutzer gibt. Ein Fehler im Plugin blendet nur seinen Bereich aus.</summary>
+    public static List<(string Key, DmOffice.Sdk.LocalText Label, DmOffice.Sdk.IExportArea Area)> PluginAreas(string userId, IServiceProvider? services)
+    {
+        var all = PluginAreas();
+        // [feature:exportmore]
+        if (services != null)
+            all.RemoveAll(a =>
+            {
+                try { return !a.Area.Offered(userId, services); }
+                catch (Exception) { return true; }
+            });
+        // [/feature:exportmore]
+        return all;
+    }
+
     /// <summary>Dateien der gewählten Plugin-Bereiche, im Ordner mit dem Namen des Bereichs. Ein Fehler im Plugin bricht nur seinen Bereich ab.</summary>
-    private static IEnumerable<PlainItem> PluginItems(UserSpace space, HashSet<string> on, PlainBackup.Names names, string lang)
+    private static IEnumerable<PlainItem> PluginItems(UserSpace space, HashSet<string> on, PlainBackup.Names names, string lang, IServiceProvider? services)
     {
         var user = new DmOffice.Plugins.UserDataAdapter(space);
         foreach (var (key, label, area) in PluginAreas().Where(a => on.Contains(a.Key)))
         {
             List<DmOffice.Sdk.ExportItem> items;
-            try { items = area.Items(user).ToList(); }
+            // [feature:exportmore]
+            try { items = (services == null ? area.Items(user) : area.Items(user, services)).ToList(); }
+            // [feature:exportmore:else]
+            // try { items = area.Items(user).ToList(); }
+            // [/feature:exportmore]
             catch (Exception) { continue; }
             foreach (var i in items)
                 yield return new PlainItem(names.Take(PlainBackup.Join(label.In(lang), i.Path)), null, 0, null, i.Write, Collection: i.Collection);
@@ -73,7 +95,7 @@ public static class PlainBackupAreas
     public static List<PlainItem> Items(UserSpace space, PlainBackupSettings s, IServiceProvider? services)
     {
         var db = space.Db;
-        var on = Available(space).Where(s.Areas.Contains).ToHashSet();
+        var on = Available(space, services).Where(s.Areas.Contains).ToHashSet();
         var skip = s.Skip.ToHashSet(StringComparer.Ordinal);
         var names = new PlainBackup.Names(PlainLang.For(s.Lang));
         var items = new List<PlainItem>();
@@ -86,18 +108,17 @@ public static class PlainBackupAreas
         // Nicht unter „Dateien“: der Abgleichordner von notizi (dieselben Notizen stehen als .md unter „Notizen“) und die Kopien
         // von Mail-Anhängen zum Ansehen im Office-Editor (nach drei Tagen wieder weg). Der Tresor (dmVAULT) geht unverändert mit.
         var notiziRoot = space.Settings.Notizi.Root ?? "";
-        if (!FileStore.FilesOff(db))
-            foreach (var f in FileStore.Descendants(db, ""))
-            {
-                // Medien des Tagebuchs kommen mit dem Tagebuch in dessen Ordner, nicht unter „Dateien“
-                if (f.IsDir || FileStore.InRoot(f.Path, FileStore.ReservedRoot)) continue;
-                if (FileStore.InRoot(f.Path, DmOffice.Mail.MailAttachmentCopy.Root) || FileStore.InRoot(f.Path, notiziRoot)) continue;
-                var target = names.Take(PlainBackup.Join(names.L.Files, f.Path));
-                fileMap[f.Path] = target;
-                if (!on.Contains(PlainBackup.Files) || Skipped(skip, f.Path)) continue;
-                var path = f.Path;
-                items.Add(new PlainItem(target, "f:" + f.Etag.Trim('"'), f.Size, () => FileStore.OpenRead(db, path), null, Modified: f.Modified));
-            }
+        foreach (var f in FileStore.Descendants(db, ""))
+        {
+            // Medien des Tagebuchs kommen mit dem Tagebuch in dessen Ordner, nicht unter „Dateien“
+            if (f.IsDir || FileStore.InRoot(f.Path, FileStore.ReservedRoot)) continue;
+            if (FileStore.InRoot(f.Path, DmOffice.Mail.MailAttachmentCopy.Root) || FileStore.InRoot(f.Path, notiziRoot)) continue;
+            var target = names.Take(PlainBackup.Join(names.L.Files, f.Path));
+            fileMap[f.Path] = target;
+            if (!on.Contains(PlainBackup.Files) || Skipped(skip, f.Path)) continue;
+            var path = f.Path;
+            items.Add(new PlainItem(target, "f:" + f.Etag.Trim('"'), f.Size, () => FileStore.OpenRead(db, path), null, Modified: f.Modified));
+        }
         if (on.Contains(PlainBackup.Gallery) && services?.GetService(typeof(DmOffice.Gallery.AlbumStore)) is DmOffice.Gallery.AlbumStore albums
             && albums.ForUser(space.User.Id).Count > 0)
             items.Add(new PlainItem(PlainBackup.Join(names.L.Gallery, names.L.Albums), null, 0, null, o => Albums(o, space, albums, fileMap), Collection: true));
@@ -127,7 +148,10 @@ public static class PlainBackupAreas
         // [feature:journal]
         if (on.Contains(PlainBackup.Journal)) items.AddRange(JournalItems(space, skip, names));
         // [/feature:journal]
-        items.AddRange(PluginItems(space, on, names, s.Lang == "en" ? "en" : "de"));
+        // [feature:exportmore]
+        items.AddRange(MoreItems(space, on, names, fileMap, items.Select(i => i.Path).ToHashSet(StringComparer.Ordinal), s.Lang == "en", services));
+        // [/feature:exportmore]
+        items.AddRange(PluginItems(space, on, names, s.Lang == "en" ? "en" : "de", services));
         return items;
     }
 

@@ -88,7 +88,8 @@ public static partial class MailHtml
         sanitizer.PostProcessNode += (_, e) =>
         {
             if (e.Node is not IElement el) return;
-            if (el.LocalName == "a")
+            // Klickbereiche einer Bildkarte (area) sind Links wie a: gleiche Sperren, Tracker-Bereinigung und Ziel-Hinweis
+            if (el.LocalName is "a" or "area")
             {
                 el.SetAttribute("target", "_blank");
                 el.SetAttribute("rel", "noopener noreferrer");

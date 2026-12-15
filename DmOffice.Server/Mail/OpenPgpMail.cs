@@ -34,6 +34,25 @@ public static class OpenPgpMail
 
     private static bool IsKeyPart(MimePart p) => p.ContentType.IsMimeType("application", "pgp-keys");
 
+    /// <summary>Schlüssel und Signaturen sind keine Dokumente: beim Ablegen aller Anhänge (DMS) bleiben sie draußen.</summary>
+    internal static bool IsPgpPart(MimeEntity p) => p.ContentType.IsMimeType("application", "pgp-keys") || p.ContentType.IsMimeType("application", "pgp-signature");
+
+    /// <summary>Angehängter Schlüssel, der nicht als Anhang erscheint: der eigene, der des Absenders (den übernimmt
+    /// Harvest, also nicht bei Spam) und ein schon bestätigter, der nichts Neues enthält. Ein unbekannter Schlüssel eines
+    /// Dritten bleibt ein Anhang - sonst wäre er nicht erreichbar.</summary>
+    internal static bool HiddenKey(UserDb db, MimeMessage m, MimePart p, bool junk)
+    {
+        var typed = IsKeyPart(p);
+        if (!typed && p.FileName?.EndsWith(".asc", StringComparison.OrdinalIgnoreCase) != true) return false;
+        List<PgpPublicKeyRing> rings;
+        try { rings = OpenPgpKeys.ReadPublic(MailCompose.Decode(p)); }
+        catch (ArgumentException) { return false; }
+        var from = m.From.Mailboxes.FirstOrDefault()?.Address?.Trim().ToLowerInvariant();
+        return rings.All(r => OpenPgpKeys.IsOwn(db, OpenPgpKeys.Fingerprint(r.GetPublicKey()))
+            || (typed && !junk && from != null && OpenPgpKeys.Emails(r).Contains(from))
+            || OpenPgpKeys.KnownConfirmed(db, r));
+    }
+
     /// <summary>Der erste PGP/MIME-signierte Teil (auch innerhalb von multipart/mixed, z. B. mit Fußzeile einer Liste).</summary>
     internal static MultipartSigned? FindSigned(MimeEntity? e)
     {
@@ -178,7 +197,9 @@ public static class OpenPgpMail
     {
         var lines = block.Replace("\r\n", "\n").Split('\n');
         int i = 1;
-        while (i < lines.Length && lines[i].Trim().Length > 0) i++;   // Hash: …
+        // Kopfzeilen bis zur Leerzeile: nur „Hash: …“ (RFC 4880 7.). Alles andere stünde in der Mail, ohne signiert zu sein.
+        for (; i < lines.Length && lines[i].Trim().Length > 0; i++)
+            if (!lines[i].StartsWith("Hash: ", StringComparison.Ordinal)) return new Status("error", "inline");
         i++;
         var text = new List<string>();
         for (; i < lines.Length && !lines[i].StartsWith("-----BEGIN PGP SIGNATURE-----", StringComparison.Ordinal); i++)
@@ -229,8 +250,29 @@ public static class OpenPgpMail
         var key = OpenPgpKeys.SigningKey(own.Secret) ?? throw new ArgumentException("Der OpenPGP-Schlüssel dieses Kontos kann nicht signieren.");
         var body = m.Body ?? throw new ArgumentException("Die Mail ist leer.");
         if (opts.AttachKey)
+        {
+            // Beim Weiterleiten einer eigenen Mail kommt der Schlüssel schon als Anhang mit - nicht ein zweites Mal anhängen
+            DropKey(body, OpenPgpKeys.Fingerprint(own.Public.GetPublicKey()));
             body = new Multipart("mixed") { body, KeyAttachment(own.Public, account.Email) };
+        }
         m.Body = MultipartSigned.Create(new Context(db, own.Secret), key, DigestAlgorithm.Sha256, body);
+    }
+
+    /// <summary>Angehängte Schlüsseldateien entfernen, die nur den Schlüssel mit diesem Fingerabdruck enthalten.</summary>
+    private static void DropKey(MimeEntity e, string fingerprint)
+    {
+        if (e is not Multipart mp || e is MultipartSigned) return;
+        foreach (var child in mp.ToList())
+        {
+            if (child is Multipart) { DropKey(child, fingerprint); continue; }
+            if (child is not MimePart part || !(IsKeyPart(part) || part.FileName?.EndsWith(".asc", StringComparison.OrdinalIgnoreCase) == true)) continue;
+            try
+            {
+                var rings = OpenPgpKeys.ReadPublic(MailCompose.Decode(part));
+                if (rings.Count > 0 && rings.All(r => OpenPgpKeys.Fingerprint(r.GetPublicKey()) == fingerprint)) mp.Remove(child);
+            }
+            catch (Exception x) when (x is ArgumentException) { } // kein Schlüssel: Anhang bleibt
+        }
     }
 
     public static MimePart KeyAttachment(PgpPublicKeyRing ring, string email) =>

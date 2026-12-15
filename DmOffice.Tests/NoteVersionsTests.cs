@@ -187,4 +187,34 @@ public class NoteVersionsApiTests : IClassFixture<SharedCalendarFixture>
         Assert.Equal(2, annas.GetArrayLength());
         Assert.Equal("Cleo", annas[0].GetProperty("author").GetString());
     }
+
+    [Fact]
+    public async Task Geteilte_Notiz_Versionen_erst_ab_der_Freigabe()
+    {
+        var anna = _fx.As("anna");
+        var folder = (await Json(await anna.PostAsJsonAsync("/api/notes/folders", new { name = "Versionen ab Freigabe" }))).GetProperty("id").GetString()!;
+        var id = (await Json(await anna.PostAsJsonAsync("/api/notes", new { folder }))).GetProperty("id").GetInt64();
+        await Json(await Save(anna, id, "Vor der Freigabe"));
+        await Json(await Save(anna, id, "Bei der Freigabe"));
+        Assert.Equal(1, (await Json(await anna.GetAsync($"/api/notes/{id}/versions"))).GetArrayLength());
+        var vid = (await Json(await anna.GetAsync($"/api/notes/{id}/versions")))[0].GetProperty("id").GetInt64();
+        // Versionen zählen ganze Sekunden: die Freigabe sicher danach
+        await Task.Delay(1100);
+        await Json(await anna.PutAsJsonAsync($"/api/notes/shares/{folder}", new { members = new[] { _fx.Users["cleo"].Id } }));
+
+        // Cleo sieht die Version von vor der Freigabe nicht, auch nicht einzeln oder zum Wiederherstellen
+        var cleo = _fx.As("cleo");
+        var wire = (await Json(await cleo.GetAsync($"/api/notes?folder={folder}"))).GetProperty("items")[0].GetProperty("id").GetInt64();
+        Assert.Equal(0, (await Json(await cleo.GetAsync($"/api/notes/{wire}/versions"))).GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await cleo.GetAsync($"/api/notes/{wire}/versions/{vid}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await cleo.PostAsync($"/api/notes/{wire}/versions/{vid}/restore", null)).StatusCode);
+
+        // Was nach der Freigabe als Version bleibt, sieht sie
+        await Json(await Save(cleo, wire, "Nach der Freigabe"));
+        var list = await Json(await cleo.GetAsync($"/api/notes/{wire}/versions"));
+        Assert.Equal(1, list.GetArrayLength());
+        Assert.Contains("Bei der Freigabe", (await Json(await cleo.GetAsync($"/api/notes/{wire}/versions/{list[0].GetProperty("id").GetInt64()}"))).GetProperty("blocks")[0].GetString());
+        // Anna sieht weiter alle
+        Assert.Equal(2, (await Json(await anna.GetAsync($"/api/notes/{id}/versions"))).GetArrayLength());
+    }
 }

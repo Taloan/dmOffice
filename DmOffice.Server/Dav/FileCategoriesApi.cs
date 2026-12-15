@@ -13,10 +13,6 @@ public static class FileCategoriesApi
     public static void Map(WebApplication app)
     {
         var api = app.MapGroup("/api/files").RequireAuthorization();
-        api.AddEndpointFilter(async (ctx, next) =>
-            FileStore.FilesOff(ctx.HttpContext.Space().Db)
-                ? Results.Json(new { error = "Die Dateiablage ist für dieses Konto abgeschaltet." }, statusCode: 403)
-                : await next(ctx));
 
         // Baum mit Anzahl (direkt zugeordnet, davon noch nicht bestaetigt) und alle Tags
         api.MapGet("/categories", (HttpContext http) => Tree(http.Space().Db));

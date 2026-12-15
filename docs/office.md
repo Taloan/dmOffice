@@ -1,4 +1,4 @@
-# Office in the browser (Collabora, ONLYOFFICE)
+# Office (Collabora, ONLYOFFICE)
 
 [Deutsch](office.de.md) · English
 
@@ -43,7 +43,7 @@ Sources (retrieved 20 Oct 2026):
 
 ## How it works in dmOffice
 
-- **Admin → Office in the browser**: enter the office server's address and choose "Check and save". dmOffice reads
+- **Admin → Office**: enter the office server's address and choose "Check and save". dmOffice reads
   `<address>/hosting/discovery` and says clearly what is wrong (unreachable, certificate, redirect, no WOPI).
   Empty = off; without an office server, Files behaves as before.
 - **Files**: office files open in the editor on double-click (or tap). The context menu has "Edit in browser", and
@@ -98,7 +98,7 @@ docker run -d --name collabora -p 9980:9980 -e "aliasgroup1=https://office.examp
 
 **3. Proxy host** `collabora.example.com` → `http://<unraid-ip>:9980`, **websockets on**, SSL certificate as for dmOffice.
 
-**4. dmOffice → Admin → Office in the browser**: address `https://collabora.example.com`, "Check and save".
+**4. dmOffice → Admin → Office**: address `https://collabora.example.com`, "Check and save".
 Green means: "Connected to Collabora Online … Requests are verified with proof keys." Then in Files choose
 "New → Word document" – the document opens in the editor.
 
@@ -189,7 +189,7 @@ Example: ONLYOFFICE as a container on Unraid (port 8900), reachable at `https://
    *Check: `https://onlyoffice.example.com/healthcheck` answers `true` and `api.js` loads.*
 2. **HTTPS is required**: if dmOffice runs over https, an editor from `http://<unraid-ip>:8900` would be blocked as
    mixed content and is unreachable on the go. dmOffice warns when you enter an `http://` address.
-3. **dmOffice → Admin → Office in the browser**:
+3. **dmOffice → Admin → Office**:
    - Office server address: `https://onlyoffice.example.com`
    - JWT secret: the value of `JWT_SECRET` in the ONLYOFFICE container (Unraid: edit the container → variable
      `JWT_SECRET`; if none was set, the image generates one on first start – then find it inside the container in

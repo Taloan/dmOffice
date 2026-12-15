@@ -56,7 +56,73 @@ public static class DmsRegion
         catch (Exception) { return ""; }
     }
 
-    private static string Lines(List<Word> words)
+    // [feature:attpreview]
+    /// <summary>Zusammenhängendes Stück einer Zeile: Lage in Anteilen der Seite (Ursprung oben links) und Text.</summary>
+    public sealed record Span(double X, double Y, double W, double H, string T);
+    /// <summary>Seite für die Anhang-Vorschau: Größe in Punkt und die Textschicht, je Zeile von links nach rechts.</summary>
+    public sealed record PageText(double W, double H, List<List<Span>> Lines);
+
+    /// <summary>
+    /// Textschicht der ersten Seiten zum Markieren in der Vorschau. Weiter auseinander stehende Wörter einer Zeile (Spalten,
+    /// Tabellen) bleiben getrennte Stücke, damit die Markierung über ihrem Text liegt. Leer, wenn sich die Datei nicht lesen lässt.
+    /// </summary>
+    public static List<PageText> Layer(byte[] pdf, int maxPages, CancellationToken ct)
+    {
+        var pages = new List<PageText>();
+        try
+        {
+            using var doc = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+            var chars = 0;
+            for (var n = 1; n <= Math.Min(doc.NumberOfPages, maxPages); n++)
+            {
+                ct.ThrowIfCancellationRequested();
+                double w = 595, h = 842;
+                var lines = new List<List<Span>>();
+                try
+                {
+                    var page = doc.GetPage(n);
+                    if (page.Width > 0 && page.Height > 0) (w, h) = (page.Width, page.Height);
+                    // Obergrenze: eine Seite voller Buchstaben soll weder Server noch Browser aufhalten
+                    if (chars < MaxLayerChars && page.Letters.Count < MaxLayerChars)
+                        foreach (var line in Rows(page.GetWords(NearestNeighbourWordExtractor.Instance).Where(x => !string.IsNullOrWhiteSpace(x.Text)).ToList()))
+                        {
+                            var spans = new List<Span>();
+                            var part = new List<Word>();
+                            foreach (var word in line)
+                            {
+                                if (part.Count > 0 && word.BoundingBox.Left - part[^1].BoundingBox.Right > Math.Max(4, word.BoundingBox.Height * 1.2))
+                                { spans.Add(Join(part, w, h)); part = []; }
+                                part.Add(word);
+                                chars += word.Text.Length;
+                            }
+                            if (part.Count > 0) spans.Add(Join(part, w, h));
+                            lines.Add(spans);
+                        }
+                }
+                catch (Exception e) when (e is not OperationCanceledException) { }
+                pages.Add(new(w, h, lines));
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { }
+        return pages;
+    }
+
+    private const int MaxLayerChars = 200_000;
+
+    private static Span Join(List<Word> words, double w, double h)
+    {
+        double left = words.Min(x => x.BoundingBox.Left), right = words.Max(x => x.BoundingBox.Right);
+        double top = words.Max(x => x.BoundingBox.Top), bottom = words.Min(x => x.BoundingBox.Bottom);
+        return new(R(left / w), R(1 - top / h), R((right - left) / w), R((top - bottom) / h), string.Join(" ", words.Select(x => x.Text)));
+        static double R(double v) => double.IsFinite(v) ? Math.Round(v, 5) : 0;
+    }
+    // [/feature:attpreview]
+
+    private static string Lines(List<Word> words) =>
+        string.Join("\n", Rows(words).Select(l => string.Join(" ", l.Select(w => w.Text))));
+
+    /// <summary>Wörter zu Zeilen von oben nach unten, in der Zeile von links.</summary>
+    private static List<List<Word>> Rows(List<Word> words)
     {
         var lines = new List<List<Word>>();
         foreach (var w in words.OrderByDescending(w => w.BoundingBox.Top))
@@ -65,7 +131,7 @@ public static class DmsRegion
             var line = lines.FirstOrDefault(l => Math.Abs((l[0].BoundingBox.Top + l[0].BoundingBox.Bottom) / 2 - mid) < Math.Max(2, l[0].BoundingBox.Height / 2));
             if (line == null) lines.Add([w]); else line.Add(w);
         }
-        return string.Join("\n", lines.Select(l => string.Join(" ", l.OrderBy(w => w.BoundingBox.Left).Select(w => w.Text))));
+        return lines.Select(l => l.OrderBy(w => w.BoundingBox.Left).ToList()).ToList();
     }
 
     private static byte[] Crop(byte[] jpeg, double x0, double y0, double x1, double y1)

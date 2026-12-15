@@ -77,6 +77,12 @@ public static class GalleryInfo
 
         // Sofort in den Index (Galerie und Details zeigen es gleich), die Datei schreibt der Hintergrund nacheinander - ein großes
         // JPEG neu zu schreiben dauert Sekunden, schnell hintereinander gesetzte Angaben würden sich sonst gegenseitig überholen
+        // [feature:photodbfirst]
+        // Datenbank zuerst: Angaben sofort als „noch nicht in der Datei“ vermerken, der Hintergrund schreibt sie (PhotoPending);
+        // nur der Ort geht weiter den bisherigen Weg
+        var dbFirst = PhotoPending.Active(space) && rest.HasXmpOnly;
+        var gpsOnly = new PhotoMeta.Fields(rest.Lat, rest.Lon);
+        // [/feature:photodbfirst]
         var write = new List<string>();
         foreach (var id in items)
         {
@@ -89,6 +95,14 @@ public static class GalleryInfo
                 // RAW im Galerie-Ordner ohne XMP-Dateien: die Angaben stünden nirgends, wo die Galerie sie liest
                 if (id.StartsWith("ext:", StringComparison.Ordinal) && PhotoMeta.UsesSidecar(name) && !GalleryFolders.Resolve(space, config, id[4..]).Source.Sidecars)
                     throw new InvalidOperationException("XMP-Dateien sind für diesen externen Galerie-Ordner ausgeschaltet - bei RAW-Fotos stehen die Angaben dort.");
+                // [feature:photodbfirst]
+                if (dbFirst)
+                {
+                    PhotoPending.Note(space, config, id, rest);
+                    if (rest.HasGps) { IndexNow(space, config, id, gpsOnly); write.Add(id); }
+                    continue;
+                }
+                // [/feature:photodbfirst]
                 IndexNow(space, config, id, rest);
                 write.Add(id);
             }
@@ -98,6 +112,14 @@ public static class GalleryInfo
             }
         }
         // Demo: nur Index (der Ort gilt bis zum nächsten Zurücksetzen), keine Datei
+        // [feature:photodbfirst]
+        if (dbFirst)
+        {
+            if (write.Count > 0) Later(space, () => WriteFilesAsync(space, config, write, gpsOnly));
+            PhotoPending.Request(space, config);
+            return failed;
+        }
+        // [/feature:photodbfirst]
         if (write.Count > 0 && !Demo.Enabled) Later(space, () => WriteFilesAsync(space, config, write, rest));
         return failed;
     }
@@ -110,7 +132,7 @@ public static class GalleryInfo
     public static Task Pending(string userId) => Chains.TryGetValue(userId, out var t) ? t : Task.CompletedTask;
     public static Task AllPending() => Task.WhenAll(Chains.Values);
 
-    private static void Later(UserSpace space, Func<Task> work)
+    internal static void Later(UserSpace space, Func<Task> work)
     {
         lock (Chains)
         {

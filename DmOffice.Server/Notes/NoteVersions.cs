@@ -135,20 +135,24 @@ CREATE TABLE IF NOT EXISTS note_version_head (sync_id TEXT PRIMARY KEY, source T
             ("$s", syncId), ("$k", by.Kind), ("$d", by.Device), ("$a", by.Author));
     }
 
-    public static List<Entry> List(ISqlStore db, string syncId)
+    /// <param name="since">Nur Versionen, die ab diesem Zeitpunkt aufgehoben wurden (geteilte Notizen: ab der Aufnahme in die Freigabe).</param>
+    public static List<Entry> List(ISqlStore db, string syncId, DateTime? since = null)
     {
         Ensure(db);
-        return db.Query("SELECT id, at, source, device, author, title, length(plain) FROM note_versions WHERE sync_id=$s ORDER BY id DESC",
-            r => new Entry(r.GetInt64(0), Time(r.GetString(1)), Str(r, 2), Str(r, 3), Str(r, 4), r.GetString(5), r.GetInt32(6)), ("$s", syncId));
+        return db.Query("SELECT id, at, source, device, author, title, length(plain) FROM note_versions WHERE sync_id=$s AND kept >= $k ORDER BY id DESC",
+            r => new Entry(r.GetInt64(0), Time(r.GetString(1)), Str(r, 2), Str(r, 3), Str(r, 4), r.GetString(5), r.GetInt32(6)), ("$s", syncId), ("$k", Kept(since)));
     }
 
-    public static Version? Get(ISqlStore db, string syncId, long id)
+    public static Version? Get(ISqlStore db, string syncId, long id, DateTime? since = null)
     {
         Ensure(db);
-        return db.Query("SELECT id, at, source, device, author, title, html, plain FROM note_versions WHERE sync_id=$s AND id=$i",
+        return db.Query("SELECT id, at, source, device, author, title, html, plain FROM note_versions WHERE sync_id=$s AND id=$i AND kept >= $k",
             r => new Version(r.GetInt64(0), Time(r.GetString(1)), Str(r, 2), Str(r, 3), Str(r, 4), r.GetString(5), r.GetString(6), r.GetString(7)),
-            ("$s", syncId), ("$i", id)).FirstOrDefault();
+            ("$s", syncId), ("$i", id), ("$k", Kept(since))).FirstOrDefault();
     }
+
+    /// <summary>Kleinster Wert von kept ab since (kept zählt ganze Sekunden).</summary>
+    private static long Kept(DateTime? since) => since == null ? long.MinValue : new DateTimeOffset(DateTime.SpecifyKind(since.Value, DateTimeKind.Utc)).ToUnixTimeSeconds();
 
     /// <summary>Notiz endgültig weg: ihre Versionen auch.</summary>
     public static void Forget(ISqlStore db, string syncId)

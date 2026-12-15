@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../App'
 import { kindOf } from '../files/common'
 import { gallerySource } from '../files/GalleryFolders'
-import { SourceCloud } from '../files/SourceCloud'
+import { SourceCloud, showSource } from '../files/SourceCloud'
 import { featureOn } from '../api'
 import { t } from '../i18n'
 import { DayEvent, DayPhoto, journalApi, Media } from './api'
@@ -106,7 +106,7 @@ export function SuggestDialog({ day, media, onClose }: { day: string; media: Med
                     <div key={p.path} className={mergeClasses(s.tile, on && s.on)} title={p.name} onClick={() => toggle(photos, setPhotos, p.path)}>
                       {kindOf(item) === 'video' ? <Video20Regular /> : <img className={s.img} src={gallerySource.thumb(item, 256)} alt={p.name} loading="lazy" />}
                       {on && <CheckmarkCircle20Filled className={s.mark} />}
-                      {featureOn('galdupes') && <SourceCloud path={p.path} />}
+                      {featureOn('galdupes') && showSource && <SourceCloud path={p.path} />}
                     </div>
                   )
                 })}

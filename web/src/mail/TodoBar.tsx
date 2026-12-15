@@ -8,6 +8,16 @@ import { fmtDay, fmtTime } from '../shell/hooks'
 import { locale, t } from '../i18n'
 import { parseNaturalDate } from '../shell/naturalDate'
 import { taskDue } from '../shell/DateHint'
+import { MenuItem } from '@fluentui/react-components'
+import { CalendarAdd20Regular, CalendarLtr20Regular, Checkmark20Regular, Location20Regular, MailAdd20Regular, Open20Regular, PersonEdit20Regular, TaskListAdd20Regular } from '@fluentui/react-icons'
+import { ContextMenu, useContextMenu } from '../shell/context'
+import { goPim, showMailsFrom, writeMail } from '../shell/pimLinks'
+import { addressEntry, pimMenus, useCopy, useSenderMenu } from './SenderMenu'
+
+const isoDay = (d: Date) => d.toLocaleDateString('sv-SE')
+const at9 = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9)
+const openDay = (d: Date) => { location.hash = '#/calendar/' + isoDay(d) }
+const openEvent = (e: CalEvent, d: Date) => { location.hash = `#/calendar/event/${encodeURIComponent(e.uri)}/${isoDay(d)}` }
 
 // Aufgabenleiste wie in Outlook: rechts neben der Mail Kalender, Personen und Aufgaben auf einen Blick.
 
@@ -81,6 +91,10 @@ function CalendarPart({ onClose }: { onClose: () => void }) {
     api.get<Collection[]>('/api/pim/collections/calendars').then(c => setColors(Object.fromEntries(c.map(x => [x.id, x.color ?? '#0F6CBD'])))).catch(() => {})
   }, [])
 
+  const menu = useContextMenu<{ day: Date; event?: CalEvent }>()
+  const copy = useCopy()
+  const planOn = (d: Date) => goPim('event', { start: at9(d), end: new Date(at9(d).getTime() + 3600000) })
+
   const dayOf = (e: CalEvent) => (e.allDay ? new Date(e.start + 'T00:00') : new Date(e.start))
   const busyDays = useMemo(() => new Set(events.map(e => startOfDay(dayOf(e)).toDateString())), [events])
   const first = (prefs.firstDay ?? 1)
@@ -107,7 +121,7 @@ function CalendarPart({ onClose }: { onClose: () => void }) {
       <div className={s.mini}>
         {Array.from({ length: 7 }, (_, i) => <div key={i} className={s.miniHead}>{names[(i + first) % 7]}</div>)}
         {days.map(d => (
-          <div key={d.toISOString()} onClick={() => setPicked(startOfDay(d))}
+          <div key={d.toISOString()} onClick={() => setPicked(startOfDay(d))} onContextMenu={pimMenus() ? e => menu.open(e, { day: d }) : undefined}
             className={mergeClasses(s.day, d.toDateString() === today && s.today, d.getMonth() !== month.getMonth() && s.other,
               d.toDateString() === picked.toDateString() && d.toDateString() !== today && s.picked)}>
             {d.getDate()}
@@ -124,7 +138,7 @@ function CalendarPart({ onClose }: { onClose: () => void }) {
           <div key={k}>
             <div className={s.dayHead}>{label}</div>
             {list.map(e => (
-              <div key={e.id} className={s.event} onClick={() => { location.hash = `#/calendar/event/${encodeURIComponent(e.uri)}/${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` }} title={e.location ?? ''}>
+              <div key={e.id} className={s.event} onContextMenu={pimMenus() ? x => menu.open(x, { day: d, event: e }) : undefined} onClick={() => { location.hash = `#/calendar/event/${encodeURIComponent(e.uri)}/${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` }} title={e.location ?? ''}>
                 <span className={s.bar} style={{ backgroundColor: colors[e.calendar] ?? tokens.colorBrandBackground }} />
                 <div className={s.ellipsis}>
                   <div className={s.ellipsis}>{e.title || t('(ohne Titel)')}</div>
@@ -135,6 +149,21 @@ function CalendarPart({ onClose }: { onClose: () => void }) {
           </div>
         )
       })}
+      {menu.ctx && (() => {
+        const { day, event } = menu.ctx.data
+        const pick = (f: () => void) => () => { menu.close(); f() }
+        const guests = event?.attendees?.filter(a => a.email) ?? []
+        return (
+          <ContextMenu at={menu.ctx.at} onClose={menu.close}>
+            {event && <MenuItem icon={<Open20Regular />} onClick={pick(() => openEvent(event, day))}>{t('Öffnen')}</MenuItem>}
+            {!event && <MenuItem icon={<CalendarAdd20Regular />} onClick={pick(() => planOn(day))}>{t('Neuer Termin')}</MenuItem>}
+            {guests.length > 0 && <MenuItem icon={<MailAdd20Regular />} onClick={pick(() => writeMail(guests.map(a => addressEntry(a.email, a.name)), event!.title))}>{t('E-Mail an alle Teilnehmer')}</MenuItem>}
+            {event && <MenuItem icon={<TaskListAdd20Regular />} onClick={pick(() => goPim('task', { title: event.title, due: isoDay(day), dueAllDay: true }))}>{t('Aufgabe dazu erstellen')}</MenuItem>}
+            {event?.location && <MenuItem icon={<Location20Regular />} onClick={pick(() => copy(event.location!))}>{t('Ort kopieren')}</MenuItem>}
+            <MenuItem icon={<CalendarLtr20Regular />} onClick={pick(() => openDay(day))}>{t('Tag im Kalender öffnen')}</MenuItem>
+          </ContextMenu>
+        )
+      })()}
     </div>
   )
 }
@@ -144,6 +173,8 @@ function PeoplePart({ onWrite, onClose }: { onWrite: (address: string, name?: st
   const [all, setAll] = useState<Contact[]>([])
   const [term, setTerm] = useState('')
   useEffect(() => { api.get<Contact[]>('/api/pim/contacts').then(setAll).catch(() => {}) }, [])
+  const who = useSenderMenu({ onWriteTo: (a, n) => onWrite(a, n ?? undefined), onSenderMails: showMailsFrom, canPlan: true })
+  const menu = useContextMenu<Contact>()
   const needle = term.trim().toLowerCase()
   const shown = needle
     ? all.filter(c => [c.displayName, c.org, ...c.emails.map(e => e.value), ...c.phones.map(p => p.value)].some(x => x.toLowerCase().includes(needle))).slice(0, 30)
@@ -155,6 +186,7 @@ function PeoplePart({ onWrite, onClose }: { onWrite: (address: string, name?: st
       {needle && shown.length === 0 && <Text className={s.small}>{t('Niemand gefunden.')}</Text>}
       {shown.map(c => (
         <div key={c.id} className={s.person} title={c.emails[0] ? t('E-Mail an {address}', { address: c.emails[0].value }) : ''}
+          onContextMenu={!pimMenus() ? undefined : e => c.emails[0]?.value ? who.open(e, { address: c.emails[0].value, name: c.displayName, recipient: true }) : menu.open(e, c)}
           onClick={() => c.emails[0] && onWrite(c.emails[0].value, c.displayName)}>
           <Avatar name={c.displayName} size={28} color="colorful" />
           <div className={s.ellipsis}>
@@ -163,6 +195,10 @@ function PeoplePart({ onWrite, onClose }: { onWrite: (address: string, name?: st
           </div>
         </div>
       ))}
+      {who.node}
+      {menu.ctx && <ContextMenu at={menu.ctx.at} onClose={menu.close}>
+        <MenuItem icon={<PersonEdit20Regular />} onClick={() => { const c = menu.ctx!.data; menu.close(); who.openContact(c) }}>{t('Kontakt bearbeiten')}</MenuItem>
+      </ContextMenu>}
     </div>
   )
 }
@@ -187,6 +223,13 @@ function TasksPart({ onClose }: { onClose: () => void }) {
       load()
     } catch (e) { fail(e) }
   }
+  const menu = useContextMenu<Task>()
+  const finish = (task: Task) => { setTasks(x => x.map(y => y.id === task.id ? { ...y, completed: true } : y)); save({ ...task, completed: true }) }
+  const planFor = (task: Task) => {
+    const day = task.due ? new Date(task.due.slice(0, 10) + 'T00:00') : null
+    const start = !day ? undefined : task.dueAllDay ? at9(day) : new Date(task.due!)
+    goPim('event', { title: task.title, description: task.description ?? undefined, ...(start ? { start, end: new Date(start.getTime() + 3600000) } : {}) })
+  }
   const add = async () => {
     const list = lists.find(l => !l.components.includes('VEVENT'))?.id ?? lists[0]?.id
     if (!title.trim() || !list) return
@@ -207,8 +250,8 @@ function TasksPart({ onClose }: { onClose: () => void }) {
       {open.slice(0, 25).map(task => {
         const late = !!task.due && task.due.slice(0, 10) < today
         return (
-          <div key={task.id} className={s.task}>
-            <Checkbox shape="circular" size="medium" checked={false} onChange={() => { setTasks(x => x.map(y => y.id === task.id ? { ...y, completed: true } : y)); save({ ...task, completed: true }) }} />
+          <div key={task.id} className={s.task} onContextMenu={pimMenus() ? e => menu.open(e, task) : undefined}>
+            <Checkbox shape="circular" size="medium" checked={false} onChange={() => finish(task)} />
             <div className={s.ellipsis} style={{ flex: 1 }}>
               <div className={s.ellipsis}>{task.title}</div>
               {task.due && <div className={mergeClasses(s.small, late && s.late)}>{t('fällig {date}', { date: fmtDay(new Date(task.due.slice(0, 10) + 'T00:00'), false) })}</div>}
@@ -217,6 +260,11 @@ function TasksPart({ onClose }: { onClose: () => void }) {
         )
       })}
       {open.length > 25 && <Button appearance="transparent" size="small" onClick={() => { location.hash = '#/tasks' }}>{t('Alle {n} Aufgaben', { n: open.length })}</Button>}
+      {menu.ctx && <ContextMenu at={menu.ctx.at} onClose={menu.close}>
+        <MenuItem icon={<Checkmark20Regular />} onClick={() => { menu.close(); finish(menu.ctx!.data) }}>{t('Erledigt')}</MenuItem>
+        <MenuItem icon={<CalendarAdd20Regular />} onClick={() => { menu.close(); planFor(menu.ctx!.data) }}>{t('Termin planen')}</MenuItem>
+        <MenuItem icon={<Open20Regular />} onClick={() => { menu.close(); location.hash = '#/tasks/' + menu.ctx!.data.list }}>{t('Liste öffnen')}</MenuItem>
+      </ContextMenu>}
     </div>
   )
 }

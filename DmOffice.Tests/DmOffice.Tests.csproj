@@ -32,4 +32,10 @@
     <ProjectReference Include="..\DmOffice.Tests.Plugin\DmOffice.Tests.Plugin.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+
+
+
+
+
+
 </Project>

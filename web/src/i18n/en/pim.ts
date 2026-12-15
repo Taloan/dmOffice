@@ -1,5 +1,19 @@
 // Englische Texte: Kalender, Kontakte, Aufgaben, Notizen, Dateien
 export const pim: Record<string, string> = {
+  // [feature:moduleplaces]
+  'Angeheftet': 'Pinned',
+  'Aktuelles Modul lösen': 'Unpin current module',
+  'Aktuelles Modul anheften': 'Pin current module',
+  'Zuletzt besucht': 'Recently visited',
+  'Alle Kalender': 'All calendars',
+  'Aktuellen Ort anheften': 'Pin current location',
+  'Aktuellen Ort lösen': 'Unpin current location',
+  // [/feature:moduleplaces]
+  // [feature:ribboncustom]
+  'Menüband anpassen': 'Customize ribbon',
+  'Menüband-Reiter': 'Ribbon tab',
+  'Standardreihenfolge wiederherstellen': 'Restore default layout',
+  // [/feature:ribboncustom]
   // Korrekturen 2.1
   'Teilnehmer': 'Attendees',
   'VIP': 'VIP',
@@ -208,9 +222,9 @@ export const pim: Record<string, string> = {
   'Einzug verkleinern': 'Decrease indent',
   'Einzug vergrößern': 'Increase indent',
   'Codeblock (Strg+Umschalt+C)': 'Code block (Ctrl+Shift+C)',
-  'Tabellen und Bilder bearbeitet notizi am PC – hier bleiben sie unverändert.': 'Tables and images are edited in notizi on the PC – they stay unchanged here.',
+  'Tabellen und Bilder bearbeitet notizi für Windows – hier bleiben sie unverändert.': 'Tables and images are edited in notizi on the device – they stay unchanged here.',
   'gesperrte Blöcke': 'locked blocks',
-  'Tabellen und andere Blöcke aus notizi bearbeitest du in notizi am PC – hier bleiben sie unverändert.': 'Tables and other blocks from notizi are edited in notizi on the PC – they stay unchanged here.',
+  'Tabellen und andere Blöcke aus notizi bearbeitest du in notizi für Windows – hier bleiben sie unverändert.': 'Tables and other blocks from notizi are edited in notizi on the device – they stay unchanged here.',
   'Bild wird eingefügt …': 'Inserting picture …',
   'Das Bild steht jetzt am Ende der Notiz „{title}“.': 'The picture is now at the end of the note “{title}”.',
   '1280 px (empfohlen)': '1280 px (recommended)',
@@ -229,6 +243,7 @@ export const pim: Record<string, string> = {
   'Dateien': 'Files',
   'Noch nichts gespeichert. Hier landen Fotos und Dateien, die du im Chat mit „Speichern“ ablegst.': 'Nothing saved yet. Photos and files you save in the chat with "Save" end up here.',
   'Leer. Dateien hierher ziehen oder „Hochladen“.': 'Empty. Drag files here or use "Upload".',
+  'Noch leer. Hier speichert der Bereich Dokumente seine Dateien.': 'Empty. The Documents area stores its files here.',
   'Geändert': 'Modified',
   'Größe': 'Size',
   'Herunterladen': 'Download',
@@ -451,8 +466,11 @@ export const pim: Record<string, string> = {
   'Noch keine Fotos. Fotos, die du unter Dateien hochlädst, erscheinen hier.': 'No photos yet. Photos you upload under Files appear here.',
   'Zu den Dateien': 'Go to Files',
   'Noch keine Fotos': 'No photos yet',
+  'Noch keine Dateien': 'No files yet',
+  'Hier liegen deine Dateien und Ordner. Du kannst Dateien hochladen oder einfach in dieses Fenster ziehen.': 'Your files and folders are kept here. You can upload files or simply drag them into this window.',
   'Fotos werden geladen …': 'Loading photos …',
   'Hier erscheinen die Fotos und Videos aus deiner Ablage. Ordner aus externen Speichern nimmst du über „Externe Galerie-Ordner“ auf – die Dateien bleiben, wo sie sind.': 'Photos and videos from your storage appear here. Use “External gallery folders” to add folders from external storage – the files stay where they are.',
+  'Hier erscheinen die Fotos und Videos aus den Ordnern, die du über „Externe Galerie-Ordner“ aufnimmst. Die Dateien bleiben, wo sie sind.': 'Photos and videos from the folders you add under “External gallery folders” appear here. The files stay where they are.',
   'Externe Galerie-Ordner einrichten': 'Set up external gallery folders',
   'Geteilten Ordner nicht mehr anzeigen': 'Stop showing shared folder',
   '„{name}“ von {owner} nicht mehr anzeigen? Es bleibt beim Besitzer. Du siehst es erst wieder, wenn es noch einmal mit dir geteilt wird.': 'Stop showing “{name}” from {owner}? It stays with the owner. You will only see it again if it is shared with you once more.',
@@ -690,6 +708,8 @@ export const pim: Record<string, string> = {
   '{n} Aufgaben gelöscht': '{n} tasks deleted',
   'Aufgaben durchsuchen': 'Search tasks',
   'Keine Aufgaben zu „{q}“.': 'No tasks matching “{q}”.',
+  'Noch keine Aufgaben': 'No tasks yet',
+  'Trage oben eine Aufgabe ein. Ein Datum wie „morgen Nachmittag“ erkennt dmOffice von selbst.': 'Enter a task above. dmOffice recognises dates such as “tomorrow afternoon” by itself.',
   // Kalender-Erinnerungen (calremind, calremdefault, calbulkremind, calremtask – 2.2)
   '(am Tag)': '(same day)',
   '(am Vortag)': '(day before)',
@@ -760,4 +780,7 @@ export const pim: Record<string, string> = {
   'Haushalt': 'Household',
   'Sonstiges': 'Other',
   'Die Seite ist nicht abrufbar, Statuscode': 'The page cannot be retrieved, status code',
+  // Einheitliche Leer-Ansicht (EmptyState)
+  'Noch keine Notizen': 'No notes yet',
+  'Noch keine Kontakte': 'No contacts yet',
 }

@@ -14,7 +14,7 @@ namespace DmOffice.Dms;
 /// späteren Läufen nicht wieder. Nur der offene Bereich - der Tresor geht nie an die KI. Läuft im Hintergrund, höchstens 200 Dokumente
 /// je Lauf, in Paketen zu acht; an die KI gehen Titel, Angaben und ein Auszug des Texts (1500 Zeichen).
 /// </summary>
-public static class DmsAiCheck
+public static partial class DmsAiCheck
 {
     public const string Check = "check", Assign = "assign";
     public const string Existing = "existing", AllowNew = "new";
@@ -145,6 +145,7 @@ public static class DmsAiCheck
         var db = space.Db;
         var all = Dms.Entries(db);
         var list = all.Where(e => e.Kind == field).ToList();
+        if (kind == Assign && entry != null) list = list.Where(e => e.Id != entry).ToList(); // [feature:dmsreclass]
         var numbered = list.Select((e, i) => (No: i + 1, Entry: e)).ToList();
         var listText = string.Join("\n", numbered.Select(x => $"{x.No}: {string.Join(" › ", Dms.PathOf(all, x.Entry.Id))}"));
         string Name(string? id) => id == null ? "" : string.Join(" › ", Dms.PathOf(all, id));

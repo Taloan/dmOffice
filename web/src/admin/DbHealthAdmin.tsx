@@ -1,17 +1,19 @@
+import { AdminCards, AdminHeading } from './AdminHeading'
 import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, MessageBar, MessageBarBody, Option, Spinner, Text, tokens } from '@fluentui/react-components'
 import { ArrowClockwise20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
 import { api, featureOn, fmtSize } from '../api'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { useApp } from '../App'
-import { t, locale } from '../i18n'
+import { t } from '../i18n'
 import { askConfirm } from '../shell/context'
+import { fmtStamp } from '../shell/hooks'
 
 type Result = { name: string; label: string; ok: boolean; problem?: string | null; repaired: boolean; ms: number }
 type State = { running: boolean; report: { at: string; items: Result[] } | null }
 type Stand = { name: string; created: string; bytes: number }
 
-const when = (iso: string) => new Date(iso).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
+const when = (iso: string) => fmtStamp(iso)
 const nameOf = (i: Result) => i.name.startsWith('user:') ? i.label : t(i.label)
 
 /**
@@ -19,7 +21,7 @@ const nameOf = (i: Result) => i.name.startsWith('user:') ? i.label : t(i.label)
  * Kaputte Indizes baut der Server selbst neu auf. Bei einem anderen Befund hilft die Seite für genau diese eine Datenbank:
  * reparieren (alles Lesbare übernehmen) oder aus einem Core-Stand ersetzen. Alle anderen Datenbanken bleiben, wie sie sind.
  */
-export function DbHealthAdmin() {
+export function DbHealthAdmin({ dataDir }: { dataDir?: string }) {
   const { fail, notify } = useApp()
   const [st, setSt] = useState<State | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -44,8 +46,9 @@ export function DbHealthAdmin() {
     catch (e) { fail(e) } finally { setBusy(null) }
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 640 }}>
-      <Text>{t('Nächtliche Prüfung aller Datenbanken (SQLite integrity_check). Beschädigte Indizes baut dmOffice neu auf.')}</Text>
+    <AdminCards style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 640 }}>
+      <AdminHeading hint={t('Nächtliche Prüfung aller Datenbanken (SQLite integrity_check). Beschädigte Indizes baut dmOffice neu auf.')}>{t('Datenbankprüfung')}</AdminHeading>
+      {dataDir && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Datenverzeichnis: {dir}', { dir: dataDir })}</Text>}
       {r == null ? <Text style={{ color: tokens.colorNeutralForeground3 }}>{t('Noch nicht geprüft.')}</Text> : (
         <>
           <MessageBar intent={bad.length ? 'error' : 'success'} layout="multiline"><MessageBarBody>
@@ -77,7 +80,7 @@ export function DbHealthAdmin() {
         <Button icon={st.running ? <Spinner size="tiny" /> : <ArrowClockwise20Regular />} disabled={st.running} onClick={run}>{st.running ? t('Prüft …') : t('Jetzt prüfen')}</Button>
       </div>}
       {replace && <ReplaceDialog item={replace} onClose={() => setReplace(null)} onDone={msg => { setReplace(null); notify(t('Ersetzt'), msg); load() }} />}
-    </div>
+    </AdminCards>
   )
 }
 

@@ -134,7 +134,6 @@ public static class OnlyOffice
         UserSpace space;
         try { space = services.GetRequiredService<Spaces>().Get(grant.U); }
         catch (KeyNotFoundException) { return null; }
-        if (FileStore.FilesOff(space.Db)) return null;
         if (grant.T)
         {
             http.Items[AnonThrottle.TrustedItem] = true;
@@ -188,7 +187,7 @@ public static class OnlyOffice
                 if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) header = header[7..];
                 if (!SignedFetch(Jwt.Read(header, secret), t)) return Results.StatusCode(403);
             }
-            if (r.File is not { } f) return Results.Json(new { error = "Der Tresor ist geschlossen.", locked = Tresor.Locked }, statusCode: 423);
+            if (r.File is not { } f) return Results.Json(new { error = "Der Tresor ist gesperrt.", locked = Tresor.Locked }, statusCode: 423);
             http.Response.Headers.CacheControl = "no-store";
             return Results.Stream(r.Grant.T ? TresorOffice.OpenRead(r.Grant.U, r.Grant.F) : FileStore.OpenRead(r.Space.Db, f.Path), "application/octet-stream");
         });
@@ -251,11 +250,11 @@ public static class OnlyOffice
                 try
                 {
                     using var res = await client.GetAsync(fetch, HttpCompletionOption.ResponseHeadersRead, http.RequestAborted);
-                    if (!res.IsSuccessStatusCode) { log.LogWarning("ONLYOFFICE-Ergebnis {Url}: {Status}", fetch, (int)res.StatusCode); return Answer(1); }
+                    if (!res.IsSuccessStatusCode) { log.LogWarning("ONLYOFFICE-Ergebnis von {Host} (Vorgang {Request}): {Status}", fetch.Authority, http.TraceIdentifier, (int)res.StatusCode); return Answer(1); }
                     await using var result = await res.Content.ReadAsStreamAsync(http.RequestAborted);
                     content = await TresorOffice.ReadBody(result, http.RequestAborted);
                 }
-                catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException) { log.LogWarning("ONLYOFFICE-Ergebnis {Url}: {Error}", fetch, ex.Message); return Answer(1); }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException) { log.LogWarning("ONLYOFFICE-Ergebnis von {Host} (Vorgang {Request}): {Error}", fetch.Authority, http.TraceIdentifier, ex.Message); return Answer(1); }
                 var basis = Written.TryGetValue(key, out var last) ? last : r.Grant.E;
                 var stamp = TresorOffice.Save(r.Grant.U, r.Grant.F, content, long.TryParse(basis, out var b) ? b : null);
                 Written[key] = stamp.ToString();
@@ -266,30 +265,44 @@ public static class OnlyOffice
             try
             {
                 using var res = await client.GetAsync(fetch, HttpCompletionOption.ResponseHeadersRead, http.RequestAborted);
-                if (!res.IsSuccessStatusCode) { log.LogWarning("ONLYOFFICE-Ergebnis {Url}: {Status}", fetch, (int)res.StatusCode); return Answer(1); }
+                if (!res.IsSuccessStatusCode) { log.LogWarning("ONLYOFFICE-Ergebnis von {Host} (Vorgang {Request}): {Status}", fetch.Authority, http.TraceIdentifier, (int)res.StatusCode); return Answer(1); }
                 if (res.Content.Headers.ContentLength > 512L * 1024 * 1024) return Answer(1);
                 await using var result = await res.Content.ReadAsStreamAsync(http.RequestAborted);
                 blob = await r.Space.Db.Blobs.WriteAsync(result, 512L * 1024 * 1024, () => new IOException("Zu groß."), http.RequestAborted);
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException) { log.LogWarning("ONLYOFFICE-Ergebnis {Url}: {Error}", fetch, ex.Message); return Answer(1); }
+            catch (Exception ex) when (ex is HttpRequestException or IOException) { log.LogWarning("ONLYOFFICE-Ergebnis von {Host} (Vorgang {Request}): {Error}", fetch.Authority, http.TraceIdentifier, ex.Message); return Answer(1); }
             // Inzwischen anderswo geaendert (WebDAV, Handy, Nextcloud-Client)? Dann nicht ueberschreiben, sondern daneben legen.
             var db = r.Space.Db;
             var opened = r.File!;
             var current = FileStore.Get(db, opened.Path)!;
             var path = opened.Path;
-            if (current.Etag != r.Grant.E && (!Written.TryGetValue(key, out var mine) || mine != current.Etag))
+            var mime = current.Mime ?? DavServer.Mime(path);
+            var original = current.Etag == r.Grant.E || (Written.TryGetValue(key, out var mine) && mine == current.Etag);
+            try
             {
-                var ext = Path.GetExtension(path);
-                var stem = path[..^ext.Length];
-                path = FileStore.FreeName(db, stem + " (Konflikt)" + ext);
-                log.LogInformation("ONLYOFFICE: {Path} wurde inzwischen geändert - gespeichert als {Copy}", opened.Path, path);
+                if (original)
+                {
+                    // Der gelesene Stand gilt beim Schreiben (gleiche Transaktion): ändert sich die Datei dazwischen, entsteht die Kopie
+                    try { Written[key] = FileStore.PutBlob(db, path, blob, mime, ifMatch: current.Etag).Etag; }
+                    catch (Pim.PreconditionFailedException) { original = false; }
+                }
+                if (!original) SaveConflictCopy(db, opened.Path, blob, mime, log);
             }
-            try { FileStore.PutBlob(db, path, blob, current.Mime ?? DavServer.Mime(path)); }
             catch (QuotaExceededException) { return Answer(1); }
-            if (path == opened.Path) Written[key] = FileStore.Get(db, path)!.Etag;
             FileStore.Used(db, opened.FileId);
             return Answer(0);
         });
+    }
+
+    /// <summary>Ergebnis neben die inzwischen geänderte Datei legen: „Name (Konflikt).ext“, bei Belegung mit Nummer.</summary>
+    public static string SaveConflictCopy(UserDb db, string path, BlobInfo blob, string? mime, ILogger log)
+    {
+        var ext = Path.GetExtension(path);
+        var stem = path[..^ext.Length];
+        var copy = FileStore.FreeName(db, stem + " (Konflikt)" + ext);
+        FileStore.PutBlob(db, copy, blob, mime);
+        log.LogInformation("ONLYOFFICE: {Path} wurde inzwischen geändert - gespeichert als {Copy}", path, copy);
+        return copy;
     }
 
     /// <summary>Verbindung und Geheimnis pruefen: api.js da, CommandService "version" mit signierter Anfrage.</summary>

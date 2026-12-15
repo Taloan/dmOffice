@@ -2,11 +2,11 @@
 // ⋯-Menü mit dem anderen Ziel, Hinweis „gespeichert in …“ mit Sprung in die Ablage.
 import { Button, Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, makeStyles, tokens } from '@fluentui/react-components'
 import {
-  ArrowDownload20Regular, Attach16Regular, Dismiss16Regular, FolderOpen20Regular, MoreHorizontal20Regular, Open20Regular, Save20Regular, SaveArrowRight20Regular,
+  ArrowDownload20Regular, Attach16Regular, Dismiss16Regular, Eye20Regular, FolderOpen20Regular, MoreHorizontal20Regular, Open20Regular, Save20Regular, SaveArrowRight20Regular,
 } from '@fluentui/react-icons'
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, featureOn } from '../api'
 import { t } from '../i18n'
 
 export interface AttachSettings { attachSaveTarget: 'ablage' | 'browser'; attachSaveFolder: string | null; attachSaveAsk: boolean }
@@ -23,7 +23,7 @@ export function useAttachSettings(): { settings: AttachSettings; save: (p: Parti
   useEffect(() => {
     listeners.add(setS)
     if (!current) loading ??= api.get<AttachSettings>('/api/settings/').then(r => publish({
-      attachSaveTarget: r.attachSaveTarget === 'browser' ? 'browser' : 'ablage', attachSaveFolder: r.attachSaveFolder ?? null, attachSaveAsk: !!r.attachSaveAsk,
+      attachSaveTarget: r.attachSaveTarget === 'browser' || !featureOn('filearea') ? 'browser' : 'ablage', attachSaveFolder: r.attachSaveFolder ?? null, attachSaveAsk: !!r.attachSaveAsk,
     })).catch(() => { loading = null })
     else setS(current)
     return () => { listeners.delete(setS) }
@@ -63,17 +63,19 @@ const useStyles = makeStyles({
 })
 
 /** Eine Anhangszeile: Name und Größe, Hauptknopf „In Ablage“ / „Herunterladen“, ⋯ mit dem Rest. Ein Klick auf die Zeile öffnet die Vorschau. */
-export function AttachRow({ name, sub, target, onOpen, onSave, onSaveOther, onSaveAs, onOpenTab, onContext, extra }: {
+export function AttachRow({ name, sub, target, onOpen, onSave, onSaveOther, onSaveAs, onOpenTab, onPreview, onContext, extra }: {
   name: string; sub: ReactNode; target: 'ablage' | 'browser'
   onOpen: () => void; onSave: () => void; onSaveOther: () => void
   onSaveAs?: () => void; onOpenTab?: () => void; onContext?: (e: React.MouseEvent) => void
+  /** Menüpunkt „Vorschau“ ganz oben */
+  onPreview?: () => void
   /** Weitere Menüeinträge (z. B. „Ins DMS“) */
   extra?: ReactNode
 }) {
   const s = useStyles()
   const intern = target === 'ablage'
   return (
-    <div className={s.row} role="button" tabIndex={0} onClick={onOpen} onContextMenu={onContext}
+    <div className={s.row} role="button" tabIndex={0} onClick={e => { if (e.currentTarget.contains(e.target as Node)) onOpen() }} onContextMenu={onContext}
       onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen() }} title={t('{name} – ansehen', { name })}>
       <div className={s.icon}><Attach16Regular /></div>
       <div className={s.text}><div className={s.name}>{name}</div><div className={s.sub}>{sub}</div></div>
@@ -86,7 +88,8 @@ export function AttachRow({ name, sub, target, onOpen, onSave, onSaveOther, onSa
           <Button appearance="subtle" size="small" icon={<MoreHorizontal20Regular />} aria-label={t('Mehr')} onClick={e => e.stopPropagation()} />
         </MenuTrigger>
         <MenuPopover><MenuList>
-          <MenuItem icon={intern ? <ArrowDownload20Regular /> : <Save20Regular />} onClick={onSaveOther}>{intern ? t('Herunterladen (Browser)') : t('In Ablage speichern')}</MenuItem>
+          {onPreview && <MenuItem icon={<Eye20Regular />} onClick={onPreview}>{t('Vorschau')}</MenuItem>}
+          {(intern || featureOn('filearea')) && <MenuItem icon={intern ? <ArrowDownload20Regular /> : <Save20Regular />} onClick={onSaveOther}>{intern ? t('Herunterladen (Browser)') : t('In Ablage speichern')}</MenuItem>}
           {onSaveAs && <MenuItem icon={<SaveArrowRight20Regular />} onClick={onSaveAs}>{t('Speichern unter …')}</MenuItem>}
           {onOpenTab && <MenuItem icon={<Open20Regular />} onClick={onOpenTab}>{t('In neuem Tab öffnen')}</MenuItem>}
           {extra && <><MenuDivider />{extra}</>}

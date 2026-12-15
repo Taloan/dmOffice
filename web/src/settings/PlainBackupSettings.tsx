@@ -15,8 +15,10 @@ import { Hint, Section, SectionTabs } from './parts'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { BrowseDialog } from '../files/ImportProfiles'
 import { askPassword } from '../shell/context'
+import { fmtStamp } from '../shell/hooks'
 import { useAutoSave } from './autosave' // [feature:savemode]
 import { useRef } from 'react' // [feature:savemode]
+import { LinkedText } from '../shell/LinkedText'
 
 const useStyles = makeStyles({
   page: { display: 'flex', flexDirection: 'column', gap: '20px' },
@@ -34,6 +36,11 @@ const useStyles = makeStyles({
 // Bereiche von Plugins: „p:<Kennung>“ (W5)
 type Area = 'files' | 'gallery' | 'calendar' | 'tasks' | 'contacts' | 'notes' | 'dms' | `p:${string}`
   | 'journal' // [feature:journal]
+  // [feature:exportmore]
+  | 'audio'
+  | 'household' // [feature:household]
+  | 'headlines' // [feature:headlines]
+  // [/feature:exportmore]
 
 interface Settings {
   enabled: boolean; mount: string | null; folder: string; time: string; trashDays: number; versions: boolean
@@ -58,15 +65,28 @@ const AREAS: { key: Area; label: () => string; hint: () => string; pick?: boolea
   { key: 'tasks', label: () => t('Aufgaben'), hint: () => t('eine .ics-Datei je Liste'), pick: true },
   { key: 'contacts', label: () => t('Kontakte'), hint: () => t('eine .vcf-Datei je Adressbuch'), pick: true },
   { key: 'notes', label: () => t('Notizen'), hint: () => t('eine .md-Datei je Notiz, Bilder und Anhänge daneben'), pick: true },
-  { key: 'dms', label: () => 'DMS', hint: () => t('Liste der Dokumente mit Titel, Datum, Korrespondent, Typ und Tags') },
+  // [feature:modgroups]
+  { key: 'dms', label: () => t('DMS'), hint: () => t('Liste der Dokumente mit Titel, Datum, Korrespondent, Typ und Tags') },
+  // [feature:modgroups:else]
+  // { key: 'dms', label: () => 'DMS', hint: () => t('Liste der Dokumente mit Titel, Datum, Korrespondent, Typ und Tags') },
+  // [/feature:modgroups]
   // [feature:journal]
   { key: 'journal', label: () => t('Tagebuch'), hint: () => t('eine .md-Datei je Eintrag'), pick: true },
   // [/feature:journal]
+  // [feature:exportmore]
+  // [feature:household]
+  { key: 'household', label: () => t('Haushalt'), hint: () => t('Je Haushalt, in dem du Mitglied bist: Buchungen und Inventar als Tabellen, dazu Belege, Fotos und Dokumente') },
+  // [/feature:household]
+  { key: 'audio', label: () => t('Audiothek'), hint: () => t('eine .m3u8-Datei je Wiedergabeliste, ohne die Musikdateien') },
+  // [feature:headlines]
+  { key: 'headlines', label: () => t('Schlagzeilen'), hint: () => t('Abonnierte Quellen als .opml-Datei') },
+  // [/feature:headlines]
+  // [/feature:exportmore]
 ]
 const TRASH = [7, 30, 90, 0]
 /** Erklärung zu einem Bereich aus einem Plugin (exportHints seines Web-Teils), sonst leer. */
 const pluginExportHint = (key: string) => plugins().map(p => p.module.exportHints?.[key.slice(2)]).find(Boolean) ?? ''
-const when = (iso: string) => new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
+const when = (iso: string) => fmtStamp(iso)
 
 export function PlainBackupSettings() {
   const s = useStyles()
@@ -174,7 +194,7 @@ export function PlainBackupSettings() {
   const run = view.running
   return (
     <div className={s.page}>
-      <Text>{t('dmOffice legt deine Daten regelmäßig entschlüsselt und in offenen Formaten an einem separaten Speicherort ab. Die Dateien lassen sich ohne dmOffice öffnen. Zurückspielen lässt sich ein Datenexport nicht.')}</Text>
+      <Text>{t('dmOffice kann deine Daten regelmäßig entschlüsselt und in offenen Formaten an einem separaten Speicherort ablegen. Die Dateien lassen sich ohne dmOffice öffnen. Zurückspielen lässt sich ein Datenexport nicht.')}</Text>
       <Text>{t('dmOffice schreibt ausschließlich an diesen Speicherort und liest keine Daten von dort zurück. Gelöschte Dateien bleiben zunächst im versteckten Ordner .trash erhalten und werden erst nach Ablauf der eingestellten Aufbewahrungsfrist endgültig entfernt.')}</Text>
 
       <RibbonActions>
@@ -212,14 +232,17 @@ export function PlainBackupSettings() {
         {dirty && view.ready && !auto && <Text size={200} className={s.muted}>{t('Erst speichern.')}</Text>}
       </Section>
 
-      <Section title={t('Ziel')} hint={t('Speicherort des Datenexports auf einem externen Server.')}>
+      <Section title={t('Ziel')} hint={
+        t('Speicherort des Datenexports auf einem externen Server.')}>
         <div className={s.form}>
           {/* Ziel ist ein externes Ziel (Einstellungen → Externe Ziele) und ein Ordner darin */}
-          {view.mounts.length === 0 ? <>
-            <Text>{t('Noch kein externes Ziel angelegt. Externe Ziele (WebDAV, OneDrive, pCloud) mit ihren Zugangsdaten werden unter Einstellungen → Dateien → Externe Ziele angelegt.')}</Text>
+          {
+          view.mounts.length === 0 ? <>
+            <Text><LinkedText text={t('Noch kein externes Ziel angelegt. Externe Ziele (WebDAV, OneDrive, pCloud) lassen sich mit ihren Zugangsdaten unter [Externe Ziele] anlegen.')} href="#/settings/external-targets" /></Text>
             <div className={s.row}><Button onClick={() => { location.hash = '#/settings/external-targets' }}>{t('Externe Ziele öffnen')}</Button></div>
           </> : <>
-            <Field label={t('Externes Ziel')}>
+            <Field label={
+              t('Externes Ziel')}>
               <div className={s.row}>
               <Select value={f.mount ?? ''} onChange={(_, d) => change({ mount: d.value || null, folder: '' })} style={{ maxWidth: 360 }}>
                 <option value="">{t('Bitte wählen')}</option>
@@ -228,7 +251,8 @@ export function PlainBackupSettings() {
               <Button onClick={() => { location.hash = '#/settings/external-targets' }}>{t('Neues Ziel anlegen')}</Button>
               </div>
             </Field>
-            <Field label={t('Ordner')} hint={t('Leer: direkt im externen Ziel.')}>
+            <Field label={t('Ordner')} hint={
+              t('Leer: direkt im externen Ziel.')}>
               <div className={s.row}>
                 <Input value={f.folder} onChange={(_, d) => change({ folder: d.value })} placeholder="Sicherung/dmOffice" style={{ flex: 1, maxWidth: 360 }} />
                 <Button disabled={!f.mount} onClick={() => setBrowse(true)}>{t('Wählen …')}</Button>

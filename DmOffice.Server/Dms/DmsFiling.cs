@@ -124,6 +124,7 @@ public static class DmsFiling
         return p;
     }
 
+
     /// <summary>Profil löschen; das letzte bleibt. Dokumente des Profils behalten ihren Ort (ohne Profil folgen sie dem Standard).</summary>
     public static void Delete(UserSpace space, string id)
     {
@@ -254,7 +255,7 @@ public static class DmsFiling
     public static string PathFor(DmsProfile p, Facts f, string ext, bool inbox = false) =>
         Storage.StoragePath.Join(Storage.StoragePath.Join(p.Folder, inbox ? InboxOf(p) : RenderFolder(p, f)), RenderName(p, f) + ext);
 
-    private static string InboxOf(DmsProfile p) => string.IsNullOrWhiteSpace(p.InboxFolder) ? DefaultInbox : p.InboxFolder;
+    internal static string InboxOf(DmsProfile p) => string.IsNullOrWhiteSpace(p.InboxFolder) ? DefaultInbox : p.InboxFolder;
 
     /// <summary>Liegt der Pfad im Inbox-Ordner des Profils?</summary>
     public static bool InInbox(DmsProfile p, string path) =>

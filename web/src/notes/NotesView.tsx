@@ -12,6 +12,9 @@ import {
   TextAlignLeft20Regular, TextAlignCenter20Regular, TextAlignRight20Regular, TextIndentIncreaseLtr20Regular, TextIndentDecreaseLtr20Regular,
   CheckboxChecked20Regular, Code20Regular, CalendarAdd20Regular, History20Regular,
 } from '@fluentui/react-icons'
+import { noteText } from './noteText'
+import { goPim, textToHtml, usePimLink, writeMail } from '../shell/pimLinks'
+import { ArrowDownload20Regular, Mail20Regular, TaskListAdd20Regular } from '@fluentui/react-icons'
 import { NoteVersionsDialog } from './NoteVersions'
 import { sendToChat } from '../chat/SendToChat'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -48,6 +51,11 @@ import { SidePane, useBackClose, useIsMobile } from '../shell/mobile'
 import { usePrefs } from '../prefs'
 import { ShareDialog } from '../calendar/ShareDialog'
 import { usePaneWidth } from '../shell/Splitter'
+import { EmptyState } from '../shell/EmptyState'
+import { Note24Regular } from '@fluentui/react-icons'
+
+// dmOffice Desktop hat kein WebDAV: kein Abgleich mit notizi, also auch kein Tipp dazu
+const notiziTip = true
 
 const useStyles = makeStyles({
   outer: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 },
@@ -144,6 +152,9 @@ interface NoteListItem { created?: string; image?: string | null; id: number; sy
 interface NoteFolder { syncId: string; parent: string | null; name: string; sharedWith?: { id: string; name: string; readOnly?: boolean; level?: string }[] | null }
 /** Ein mit mir geteilter Ordner samt Unterordnern (der oberste ohne Eltern) */
 interface SharedRoot { share: number; root: string; owner: string; name: string; canWrite: boolean; showOnly?: boolean; folders: NoteFolder[] }
+/** Wofür das Menü im Editor offen ist: Anhang oder Bild im Text */
+type EditorMenu = { kind: 'att'; a: NoteDetail['attachments'][number] } | { kind: 'img' }
+
 interface NoteDetail {
   id: number; folder: string | null; customTitle: string | null; title: string; color: string; important: boolean; tags?: string[]
   archived: string | null; deleted: string | null; blocks: string[]; protected: boolean[]; readOnly: boolean
@@ -193,6 +204,7 @@ interface SingleShared { id: number; share: number; title: string; snippet: stri
 
 export default function NotesView() {
   const s = useStyles()
+  let recipeScanShown = true
   const listW = usePaneWidth('notes.list', 300, 220, 720)
   const { fail, notify, undoable } = useApp()
   const [status, setStatus] = useState<any>(null)
@@ -271,9 +283,9 @@ export default function NotesView() {
 
   const loadFolders = () => Promise.all([
     api.get<NoteFolder[]>(NB + '/folders').then(setFolders).catch(() => {}),
-    // Im Tresor gibt es keine Freigaben
-    vault ? setShared([]) : api.get<SharedRoot[]>('/api/notes/shared').then(setShared).catch(() => {}),
-    vault ? setSingles([]) : api.get<SingleShared[]>('/api/notes/single-shared').then(setSingles).catch(() => {}),
+    // Im Tresor und ohne Teilen (z. B. dmOffice Desktop) gibt es keine Freigaben
+    vault || !featureOn('sharing') ? setShared([]) : api.get<SharedRoot[]>('/api/notes/shared').then(setShared).catch(() => {}),
+    vault || !featureOn('sharing') ? setSingles([]) : api.get<SingleShared[]>('/api/notes/single-shared').then(setSingles).catch(() => {}),
     loadTags(),
   ])
   /** Der mit mir geteilte Ordner, zu dem dieser Ordner gehoert. */
@@ -299,6 +311,22 @@ export default function NotesView() {
     api.get(NB + '/status').then(setStatus).catch(() => {})
     loadFolders()
   }, [vault]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Abgleich mit notizi in den Einstellungen geändert: ohne Neuladen der Seite
+  useEffect(() => {
+    const on = () => {
+      api.get('/api/settings/notizi').then(setConfig).catch(() => setConfig({}))
+      api.get(NB + '/status').then(setStatus).catch(() => {})
+      loadFolders(); loadNotes()
+    }
+    window.addEventListener('dmoffice:notessettings', on)
+    return () => window.removeEventListener('dmoffice:notessettings', on)
+  }, [loadNotes]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Notizen von einem anderen PC übernommen (Desktop-Abgleich): Liste gleich neu statt beim nächsten Takt
+  useEffect(() => {
+    const on = () => { loadNotes(); loadFolders(); loadTags() }
+    window.addEventListener('dmoffice:notes-remote', on)
+    return () => window.removeEventListener('dmoffice:notes-remote', on)
+  }, [loadNotes]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadNotes() }, [loadNotes])
   // Stabil fuer den Editor
   const onChanged = useCallback(() => { loadNotes(); loadTags() }, [loadNotes])
@@ -330,6 +358,20 @@ export default function NotesView() {
     } catch (e) { fail(e) } finally { creating.current = false }
   }
 
+  // Notiz aus einem anderen Bereich (Termin, Aufgabe, E-Mail, Kontakt): immer in den eigenen Notizen, nie im Tresor
+  usePimLink('note', notes != null && !switching, async ({ title, html }) => {
+    if (vault) { NB = '/api/notes'; setVault(null) }
+    try {
+      const r = await api.post<{ id: number }>('/api/notes', { folder: null })
+      const body = new DOMParser().parseFromString(html, 'text/html').body
+      const blocks = Array.from(body.children).map(el => ({ html: el.outerHTML }))
+      if (blocks.length) await api.put(`/api/notes/${r.id}/content`, { blocks, plain: Array.from(body.children).map(el => el.textContent ?? '').join('\r\n') })
+      if (title.trim()) await api.put(`/api/notes/${r.id}/meta`, { customTitle: title.trim() })
+      setSearch(''); setView({ kind: 'all' }); setSelected(r.id); setTypeInId(r.id)
+      void loadNotes()
+    } catch (e) { fail(e) }
+  })
+
   // ---------------- notizi-Datenbanken im Tresor ----------------
   const openVault = async (folder: string) => {
     if (!await requestTresorOpen()) return
@@ -337,7 +379,7 @@ export default function NotesView() {
     if (mobileRef.current) closeSide()
   }
   const toTresor = async (d: { folder: string; title: string }) => {
-    if (!await askConfirm(t('In den Tresor verschieben'), t('„{name}“ in den Tresor verschieben? Die Notizen sind danach nur noch bei geöffnetem Tresor zu sehen. Andere Geräte erhalten Änderungen erst, wenn der Tresor in dmOffice geöffnet ist.', { name: d.title }), t('Verschieben'))) return
+    if (!await askConfirm(t('In den Tresor verschieben'), t('„{name}“ in den Tresor verschieben? Die Notizen sind danach nur noch bei entsperrtem Tresor zu sehen. Andere Geräte erhalten Änderungen erst, wenn der Tresor in dmOffice entsperrt ist.', { name: d.title }), t('Verschieben'))) return
     if (!await requestTresorOpen()) return
     setSwitching(true); setSelected(null)
     try {
@@ -435,13 +477,10 @@ export default function NotesView() {
   const [eventDraft, setEventDraft] = useState<{ draft: EventDraft; calendars: Collection[] } | null>(null)
   const eventFrom = async (id: number) => {
     try {
-      const [n, cals] = await Promise.all([api.get<NoteDetail>(`${NB}/${id}`), api.get<Collection[]>('/api/pim/collections/calendars')])
+      const [n, cals] = await Promise.all([noteText(id, NB), api.get<Collection[]>('/api/pim/collections/calendars')])
       const calendars = cals.filter(c => c.components.includes('VEVENT'))
       if (calendars.length === 0) { notify(t('Kein Kalender vorhanden'), undefined, 'warning'); return }
-      const doc = new DOMParser().parseFromString(n.blocks.join('\n'), 'text/html')
-      doc.querySelectorAll('br').forEach(b => b.replaceWith('\n'))
-      doc.querySelectorAll('p,div,li,h1,h2,h3,h4,tr').forEach(b => b.append('\n'))
-      const text = (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000)
+      const text = n.text.slice(0, 8000)
       const start = guessStart(`${n.title}\n${text}`)
       setEventDraft({
         calendars,
@@ -449,6 +488,11 @@ export default function NotesView() {
       })
     } catch (e) { fail(e) }
   }
+  // Aufgabe und E-Mail aus einer Notiz (Kennung pimmenus)
+  const taskFrom = async (id: number) => { try { const n = await noteText(id, NB); goPim('task', { title: n.title, description: n.text.slice(0, 8000) }) } catch (e) { fail(e) } }
+  const mailFrom = async (id: number) => { try { const n = await noteText(id, NB); writeMail([], n.title, textToHtml(n.text)) } catch (e) { fail(e) } }
+  const [hasMail, setHasMail] = useState<boolean | null>(null)
+  useEffect(() => { if (featureOn('pimmenus')) api.get<unknown[]>('/api/mail/accounts').then(a => setHasMail(a.length > 0)).catch(() => {}) }, [])
   // Einheitliches Rückgängig (Kennung undoall): in den Papierkorb gelegte Notizen zurückholen - nur eigene (Wiederherstellen darf nur der Besitzer)
   const loadNotesRef = useRef(loadNotes)
   loadNotesRef.current = loadNotes
@@ -603,7 +647,7 @@ export default function NotesView() {
         <MenuItem icon={<FolderAdd20Regular />} onClick={() => newFolder(f.syncId)}>{t('Neuer Unterordner')}</MenuItem>
         <MenuDivider />
         <MenuItem icon={<Rename20Regular />} onClick={() => renameFolder(f)}>{t('Umbenennen')}</MenuItem>
-        {!vault && <MenuItem icon={<People20Regular />} onClick={() => setShareDialog(f)}>{t('Teilen …')}</MenuItem>}
+        {!vault && featureOn('sharing') && <MenuItem icon={<People20Regular />} onClick={() => setShareDialog(f)}>{t('Teilen …')}</MenuItem>}
         <TargetMenu kind="move" targets={[{ id: '', label: t('Oberste Ebene'), disabled: !f.parent }, ...folderTargets(below(f.syncId).concat(parentOf ? [parentOf.syncId] : []))]}
           onPick={id => moveFolder(f.syncId, id ? String(id) : null)} />
         <MenuDivider />
@@ -651,8 +695,10 @@ export default function NotesView() {
         <MenuItem icon={allImp ? <StarOff20Regular /> : <Star20Regular />} onClick={() => metaMany(ids, { important: !allImp })}>{allImp ? t('Nicht mehr wichtig') : t('Als wichtig markieren')}</MenuItem>
         <ColorMenu colors={noteColors} square current={one?.color} label={t('Farbe der Notiz')} onPick={c => { cm.close(); if (c) metaMany(ids, { color: c }) }} />
         {one && !vault && <MenuItem icon={<CalendarAdd20Regular />} onClick={() => eventFrom(one.id)}>{t('Termin erstellen')}</MenuItem>}
-        {ids.every(id => id > 0) && !vault && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(ids.map(id => ({ type: 'note', noteId: id })))}>{t('Im Chat …')}</MenuItem>}
-        {one && one.id > 0 && !vault && <MenuItem icon={<People20Regular />} onClick={() => setShareNote({ id: one.id, title: one.title })}>{t('Teilen …')}</MenuItem>}
+        {one && !vault && featureOn('pimmenus') && <MenuItem icon={<TaskListAdd20Regular />} onClick={() => taskFrom(one.id)}>{t('Aufgabe erstellen')}</MenuItem>}
+        {one && !vault && featureOn('pimmenus') && hasMail && <MenuItem icon={<Mail20Regular />} onClick={() => mailFrom(one.id)}>{t('Per E-Mail senden')}</MenuItem>}
+        {ids.every(id => id > 0) && !vault && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(ids.map(id => ({ type: 'note', noteId: id })))}>{t('Im Chat …')}</MenuItem>}
+        {one && one.id > 0 && !vault && featureOn('sharing') && <MenuItem icon={<People20Regular />} onClick={() => setShareNote({ id: one.id, title: one.title })}>{t('Teilen …')}</MenuItem>}
         {one && featureOn('notesversions') && <MenuItem icon={<History20Regular />} onClick={() => showVersions(one.id)}>{t('Frühere Versionen …')}</MenuItem>}
         <MenuDivider />
         <TargetMenu kind="move" targets={[{ id: '', label: t('Ohne Ordner') }, ...folderTargets(), ...sharedTargets()]} onPick={id => metaMany(ids, { folder: String(id) })} />
@@ -731,15 +777,19 @@ export default function NotesView() {
     )
   }
 
+  const noNotes = notes?.items.length === 0 && !search
   return (
     <div className={s.outer}>
       {/* Menueband ueber die ganze Breite wie in Office - auch ueber dem Navigationsbereich */}
       <RibbonHeader area="notes" onMenu={toggleSide}
         start={<>
           <RibbonButton primary icon={<NoteAdd20Regular />} label={t('Neue Notiz')} onClick={create} disabled={switching || !canCreate} />
+          {/* Erste Ansicht (noch gar keine Notiz): nur Neue Notiz und Neuer Ordner wie in den anderen Bereichen */}
+          {!(noNotes && view.kind === 'all') && <>
           <RibbonButton icon={<Link20Regular />} label={importing ? t('Lädt …') : t('Rezept aus Link')} onClick={importRecipe} disabled={switching || !canCreate || importing || !!vault} />
-          <RibbonButton icon={<Camera20Regular />} label={t('Rezept aus Foto')} onClick={() => setRecipeScan(true)} disabled={switching || !canCreate || !!vault} />
+          {recipeScanShown && <RibbonButton icon={<Camera20Regular />} label={t('Rezept aus Foto')} onClick={() => setRecipeScan(true)} disabled={switching || !canCreate || !!vault} />}
           <RibbonButton icon={<Search20Regular />} label={t('Rezepte suchen')} onClick={() => setRecipeSearch(true)} disabled={switching || !!vault} />
+          </>}
           <RibbonDivider />
           <RibbonButton icon={<FolderAdd20Regular />} label={t('Neuer Ordner')} onClick={() => newFolder()} />
           <RibbonDivider />
@@ -768,10 +818,10 @@ export default function NotesView() {
           {picked.length > 1 && <RibbonButton icon={<SelectAllOff20Regular />} label={t('Auswahl aufheben')} onClick={() => mx.clear()} />}
           {!vault && <>
             <RibbonDivider />
-            <RibbonButton icon={<People20Regular />} label={t('Teilen')} title={t('Teilen …')} disabled={target.length !== 1 || target[0].id <= 0 || inTrash}
-              onClick={() => setShareNote({ id: target[0].id, title: target[0].title })} />
-            <RibbonButton icon={<Chat20Regular />} label={t('Im Chat')} title={t('Im Chat …')} disabled={!target.length || targetTheirs || inTrash}
-              onClick={() => sendToChat(targetIds.map(id => ({ type: 'note', noteId: id })))} />
+            {featureOn('sharing') && <RibbonButton icon={<People20Regular />} label={t('Teilen')} title={t('Teilen …')} disabled={target.length !== 1 || target[0].id <= 0 || inTrash}
+              onClick={() => setShareNote({ id: target[0].id, title: target[0].title })} />}
+            {featureOn('chat') && <RibbonButton icon={<Chat20Regular />} label={t('Im Chat')} title={t('Im Chat …')} disabled={!target.length || targetTheirs || inTrash}
+              onClick={() => sendToChat(targetIds.map(id => ({ type: 'note', noteId: id })))} />}
             <RibbonButton icon={<CalendarAdd20Regular />} label={t('Termin erstellen')} disabled={target.length !== 1 || targetTheirs || inTrash} onClick={() => eventFrom(target[0].id)} />
           </>}
           {/* Die geöffnete Notiz: Anhängen (RibbonActions im Editor) */}
@@ -880,7 +930,7 @@ export default function NotesView() {
         {nav({ kind: 'trash' }, <Delete20Regular />, t('Papierkorb'), notes?.trashed)}
         {tresorSt && featureOn('vault') && <>
           <div className={nv.row} onClick={tresorRow} {...pressable(tresorRow)}
-            title={tresorSt.open ? t('Tresor – offen') : tresorSt.exists ? t('Tresor – geschlossen') : t('Tresor')}>
+            title={tresorSt.open ? t('Tresor – entsperrt') : tresorSt.exists ? t('Tresor – gesperrt') : t('Tresor')}>
             {tresorSt.open ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}<span className={nv.name}>{t('Tresor')}</span>
           </div>
           {tresorSt.open && (dbs?.tresor ?? []).map(d => (
@@ -907,7 +957,7 @@ export default function NotesView() {
           onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); cardsRef.current?.focus(); mx.step(1, false) } }} /></div>
         <div className={mergeClasses(s.cards, s.cardsFocus)} ref={cardsRef} tabIndex={0} role="listbox" aria-multiselectable aria-label={t('Notizen')} onKeyDown={onCardsKey} onContextMenu={e => cm.open(e, { kind: 'list' })}
           onClick={e => { if (e.target === e.currentTarget) mx.clear() }}>
-          {!notes ? <Spinner /> : items.length === 0 ? <Text style={{ padding: 8, color: tokens.colorNeutralForeground3 }}>{t('Keine Notizen.')}</Text>
+          {!notes ? <Spinner /> : items.length === 0 ? (notes.items.length > 0 || search ? <Text style={{ padding: 8, color: tokens.colorNeutralForeground3 }}>{t('Keine Notizen.')}</Text> : null)
             : items.map(n => (
               <div key={n.id} data-note={n.id} role="option" aria-selected={mx.selected.includes(n.id) || selected === n.id} className={mergeClasses(s.card, !preview && s.cardShort, mx.selected.includes(n.id) && s.cardMulti, selected === n.id && s.cardSel)}
                 onClick={e => clickCard(e, n.id)} onContextMenu={e => cardMenu(e, n.id)} draggable={!mobile}
@@ -923,7 +973,7 @@ export default function NotesView() {
             ))}
         </div>
         {/* Tipp unter der Liste: erscheint nach dem Laden, ohne die Liste zu verschieben */}
-        {config && !config.enabled && !prefs.notiziTipHidden && (
+        {notiziTip && config && !config.enabled && !prefs.notiziTipHidden && (
           <MessageBar intent="info" style={{ margin: '0 10px 10px', flexShrink: 0 }}>
             <MessageBarBody>
               {t('Tipp: Mit der App notizi hast du deine Notizen auch auf dem Windows-Desktop – mit Erinnerungen, Texterkennung und Abgleich.')}{' '}
@@ -936,19 +986,24 @@ export default function NotesView() {
       </div>
       {picked.length > 1 ? (
         // Mehrere markiert: die Befehle im Menüband wirken auf alle markierten (wie in Outlook)
-        <div className={mergeClasses(s.empty, s.emptyPane)} style={{ flexDirection: 'column', gap: 12 }}>
+        <div className={mergeClasses(s.empty, s.emptyPane)} style={{ flexDirection: 'column', gap: 12 }}
+          onContextMenu={featureOn('pimmenus') ? e => cm.open(e, { kind: 'note', ids: picked.map(n => n.id) }) : undefined}>
           <Text size={500} weight="semibold">{t('{n} Notizen ausgewählt', { n: picked.length })}</Text>
           <Text size={200}>{t('Die Befehle im Menüband wirken auf alle markierten Notizen.')}</Text>
         </div>
       ) : selected ? (
         <div className={s.editorWrap}><RibbonSlot.Provider value={edSlot}>
           <NoteEditor key={`${selected}-${editorRev}`} id={selected} folders={folders} shared={shared} sharedTargets={sharedTargets} focusTitle={renameId === selected} onTitleFocused={() => setRenameId(null)} focusText={typeInId === selected} onTextFocused={() => setTypeInId(null)}
+            onHeadMenu={e => { if (items.some(n => n.id === selected)) cm.open(e, { kind: 'note', ids: [selected] }) }}
             showVersions={versionsId === selected} onVersionsShown={() => setVersionsId(null)}
             onChanged={onChanged} onGone={onGone} onOpen={onOpen} notify={notify} fail={fail} onBack={() => setSelected(null)} knownTags={allTags.map(x => x.tag)} />
         </RibbonSlot.Provider>
         </div>
       ) : (
-        <div className={mergeClasses(s.empty, s.emptyPane)}><Text>{t('Wähle eine Notiz aus oder lege eine neue an.')}</Text></div>
+        noNotes
+          ? <EmptyState icon={<Note24Regular />} title={t('Noch keine Notizen')}
+            action={canCreate ? { label: t('Neue Notiz'), icon: <NoteAdd20Regular />, onClick: create } : undefined} />
+          : <div className={mergeClasses(s.empty, s.emptyPane)}><Text>{t('Wähle eine Notiz aus oder lege eine neue an.')}</Text></div>
       )}
       </div>
       </div>
@@ -972,7 +1027,9 @@ export default function NotesView() {
   )
 }
 
-function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onOpen, notify, fail, onBack, focusTitle, onTitleFocused, focusText, onTextFocused, knownTags, showVersions, onVersionsShown }: {
+function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onOpen, notify, fail, onBack, focusTitle, onTitleFocused, focusText, onTextFocused, knownTags, showVersions, onVersionsShown, onHeadMenu }: {
+  /** Rechtsklick auf den Kopf der Notiz: dasselbe Menü wie in der Liste */
+  onHeadMenu: (e: React.MouseEvent) => void
   knownTags: string[]; focusText?: boolean; onTextFocused?: () => void; showVersions?: boolean; onVersionsShown?: () => void
   id: number; folders: NoteFolder[]; shared: SharedRoot[]; sharedTargets: () => { id: string; label: string; depth: number }[]; onChanged: () => void; onGone: () => void; onOpen: (id: number) => void; onBack: () => void; focusTitle?: boolean; onTitleFocused?: () => void
   notify: (t: string, b?: string, i?: any) => void; fail: (e: unknown) => void
@@ -983,6 +1040,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const [note, setNote] = useState<NoteDetail | null>(null)
   const [title, setTitle] = useState('')
   const titleRef = useRef<HTMLInputElement>(null)
+  const em = useContextMenu<EditorMenu>()
   const [saving, setSaving] = useState<'idle' | 'dirty' | 'saving' | 'saved'>('idle')
   const root = useRef<HTMLDivElement | null>(null)
   // Das Element ueber das Aushaengen hinaus festhalten - beim Notizwechsel ist root.current schon null
@@ -1019,6 +1077,8 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const load = useCallback(async (force = false) => {
     try {
       const n = await api.get<NoteDetail>(`${NB}/${id}`)
+      // Neuer Stand von außen: die Liste links zieht mit (Titel, Vorschau)
+      if (version.current !== undefined && n.version !== version.current) onChangedRef.current()
       setNote(n)
       // Einen gerade getippten Titel nicht ueberschreiben
       if (document.activeElement !== titleRef.current) setTitle(n.customTitle ?? '')
@@ -1039,8 +1099,10 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     return false
   })()
   const sharedNote = !!note?.owner || !!note?.sharedWith || inSharedFolder
+  const onChangedRef = useRef(onChanged)
+  onChangedRef.current = onChanged
   useEffect(() => {
-    const iv = setInterval(async () => {
+    const check = async () => {
       if (document.hidden || inFlight.current || version.current === undefined) return
       const run = saveRun.current
       try {
@@ -1051,8 +1113,11 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
           setRejected(sharedNote ? t('Die Notiz wurde inzwischen von jemand anderem geändert.') : t('Die Notiz wurde inzwischen auf einem anderen Gerät geändert.'))
         } else load()
       } catch { /* weg oder nicht mehr geteilt: die Liste räumt auf */ }
-    }, sharedNote ? 5000 : 30000)
-    return () => clearInterval(iv)
+    }
+    const iv = setInterval(check, sharedNote ? 5000 : 30000)
+    // Desktop-Abgleich hat Notizen übernommen: gleich nachsehen
+    window.addEventListener('dmoffice:notes-remote', check)
+    return () => { clearInterval(iv); window.removeEventListener('dmoffice:notes-remote', check) }
   }, [sharedNote, id, load])
   // Frühere Versionen (notesversions): vorher Getipptes speichern, damit es als Version erhalten bleibt
   const [versionsOpen, setVersionsOpen] = useState(false)
@@ -1506,7 +1571,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const addFiles = async (files: File[], at?: Range | null) => {
     const images = files.filter(f => f.type.startsWith('image/'))
     const others = files.filter(f => !f.type.startsWith('image/'))
-    if (files.some(f => f.size > MAX_NOTE_FILE)) { fail(new Error(t('Zu groß für eine Notiz (höchstens 50 MB je Datei). Größere Dateien gehören in die Dateiablage.'))); return }
+    if (files.some(f => f.size > MAX_NOTE_FILE)) { fail(new Error(featureOn('filearea') ? t('Zu groß für eine Notiz (höchstens 50 MB je Datei). Größere Dateien gehören in die Dateiablage.') : t('Zu groß für eine Notiz (höchstens 50 MB je Datei).'))) /* [feature:desktop] */; return }
     if (images.length && !note?.readOnly) {
       // Schreibmarke merken - das Hochladen dauert
       const range = at !== undefined ? at : keepCaret()
@@ -1623,7 +1688,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const up = useUploadTask()
   const upload = async (files: FileList | null) => {
     if (!files?.length) return
-    if (Array.from(files).some(x => x.size > MAX_NOTE_FILE)) { fail(new Error(t('Zu groß für eine Notiz (höchstens 50 MB je Datei). Größere Dateien gehören in die Dateiablage.'))); return }
+    if (Array.from(files).some(x => x.size > MAX_NOTE_FILE)) { fail(new Error(featureOn('filearea') ? t('Zu groß für eine Notiz (höchstens 50 MB je Datei). Größere Dateien gehören in die Dateiablage.') : t('Zu groß für eine Notiz (höchstens 50 MB je Datei).'))) /* [feature:desktop] */; return }
     try {
       await flush()
       if (await up.run((onProgress, signal) => sendFiles(`${NB}/${id}/attachments`, Array.from(files).map(file => ({ file })), onProgress, signal)) === undefined) return
@@ -1658,12 +1723,37 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const attachItems = <>
     <MenuItem icon={<Desktop20Regular />} onClick={() => fileInput.current?.click()}>{t('Vom Computer')}</MenuItem>
     <MenuItem icon={<ImageMultiple20Regular />} onClick={() => setPickFrom('gallery')}>{t('Aus der dmOffice-Galerie')}</MenuItem>
-    <MenuItem icon={<Cloud20Regular />} onClick={() => setPickFrom('files')}>{t('Aus den dmOffice-Dateien')}</MenuItem>
+    {featureOn('filearea') && <MenuItem icon={<Cloud20Regular />} onClick={() => setPickFrom('files')}>{t('Aus den dmOffice-Dateien')}</MenuItem>}
   </>
+
+  const removeAtt = async (name: string) => {
+    if (!await askConfirm('', t('„{name}“ entfernen?', { name }))) return
+    await api.del(`${NB}/${id}/attachments/${encodeURIComponent(name)}`).catch(fail)
+    load()
+  }
+  const attUrl = (a: NoteDetail['attachments'][number]) => `${NB}/blob/${a.blob}?` + q({ download: true, file: a.name })
+  // Rechtsklick auf Anhang und Bild (Kennung pimmenus)
+  const editorMenu = (x: EditorMenu) => x.kind === 'att'
+    ? <>
+      {!note.showOnly && <MenuItem icon={<ArrowDownload20Regular />} onClick={() => { const a = document.createElement('a'); a.href = attUrl(x.a); a.download = x.a.name; a.click() }}>{t('Herunterladen')}</MenuItem>}
+      {!locked && !inTrash && <><MenuDivider /><MenuItem icon={<Delete20Regular />} onClick={() => removeAtt(x.a.name)}>{t('Entfernen')}</MenuItem></>}
+    </>
+    // [feature:noteimg]
+    : <>
+      {([[25, t('Klein')], [50, t('Mittel')], [75, t('Groß')], [100, t('Volle Breite')]] as const).map(([pct, label]) => (
+        <MenuItem key={pct} onClick={() => sizeImage(pct)}>{label}</MenuItem>
+      ))}
+      <MenuDivider />
+      <MenuItem icon={<Delete20Regular />} onClick={deleteImage}>{t('Löschen')}</MenuItem>
+    </>
+    // [feature:noteimg:else]
+    // : null
+    // [/feature:noteimg]
 
   return (
     <div className={s.editor}>
-      <div className={s.head}>
+      <ContextMenu at={em.ctx?.at} onClose={em.close}>{em.ctx && editorMenu(em.ctx.data)}</ContextMenu>
+      <div className={s.head} onContextMenu={e => { if (featureOn('pimmenus') && !(e.target as HTMLElement).closest('input')) onHeadMenu(e) }}>
         {mobile && <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={onBack} aria-label={t('Zurück')} title={t('Zurück')} />}
         <Input ref={titleRef} className={s.titleInput} appearance="underline" placeholder={note.title} value={title} readOnly={locked}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur() } }}
@@ -1728,7 +1818,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         <span style={{ flex: 1 }} />
         {inserting && <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'inline-flex', gap: 6, alignItems: 'center', marginRight: 8 }}><Spinner size="extra-tiny" /> {t('Bild wird eingefügt …')}</Text>}
         {note.protected.some(Boolean) && (
-          <Tooltip content={featureOn('noteimg') ? t('Tabellen und andere Blöcke aus notizi bearbeitest du in notizi am PC – hier bleiben sie unverändert.') : t('Tabellen und Bilder bearbeitet notizi am PC – hier bleiben sie unverändert.')} relationship="description">
+          <Tooltip content={featureOn('noteimg') ? t('Tabellen und andere Blöcke aus notizi bearbeitest du in notizi für Windows – hier bleiben sie unverändert.') : t('Tabellen und Bilder bearbeitet notizi für Windows – hier bleiben sie unverändert.')} relationship="description">
             <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'inline-flex', gap: 4, alignItems: 'center' }}><LockClosed16Regular /> {t('gesperrte Blöcke')}</Text>
           </Tooltip>
         )}
@@ -1794,6 +1884,14 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
             // [/feature:noteimg]
             onEditorClick()
           }}
+          // [feature:noteimg]
+          onContextMenu={e => {
+            const img = (e.target as HTMLElement).closest('img')
+            if (!featureOn('pimmenus') || !featureOn('noteimg') || !img || img.closest('[contenteditable="false"]') || note.readOnly || inTrash) return
+            selectImage(img as HTMLImageElement)
+            em.open(e, { kind: 'img' })
+          }}
+          // [/feature:noteimg]
           onPaste={e => {
             const files = Array.from(e.clipboardData.files)
             if (files.length) { e.preventDefault(); addFiles(files); return }
@@ -1827,13 +1925,13 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
       {note.attachments.length > 0 && (
         <div className={s.atts}>
           {note.attachments.map(a => (
-            <span key={a.name} className={s.att}>
+            <span key={a.name} className={s.att} onContextMenu={featureOn('pimmenus') && (!note.showOnly || (!locked && !inTrash)) ? e => em.open(e, { kind: 'att', a }) : undefined}>
               {note.showOnly
                 ? <Text title={t('Nur gezeigt – herunterladen ist nicht erlaubt.')}>{a.name}</Text>
-                : <a href={`${NB}/blob/${a.blob}?` + q({ download: true, file: a.name })} style={{ color: 'inherit' }}>{a.name}</a>}
+                : <a href={attUrl(a)} style={{ color: 'inherit' }}>{a.name}</a>}
               <Text size={200}>({fmtSize(a.size)})</Text>
               <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} aria-label={t('Entfernen')}
-                onClick={async () => { if (!await askConfirm('', t('„{name}“ entfernen?', { name: a.name }))) return; await api.del(`${NB}/${id}/attachments/${encodeURIComponent(a.name)}`).catch(fail); load() }} />
+                onClick={() => removeAtt(a.name)} />
             </span>
           ))}
         </div>

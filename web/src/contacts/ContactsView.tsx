@@ -1,5 +1,8 @@
-import { saveUrl } from '../shell/browser'
+import { copyText, saveUrl } from '../shell/browser'
+import { goPim, showMailsFrom } from '../shell/pimLinks'
+import { ContactKeys } from '../mail/PgpKeys'
 import { sendToChat } from '../chat/SendToChat'
+import { fmtIsoDay } from '../shell/hooks'
 import {
   Avatar, Button, Dropdown, Field, Input, Option, SearchBox, Spinner, Switch, Text, Textarea, makeStyles, mergeClasses, tokens,
   Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, Link,
@@ -9,7 +12,7 @@ import {
   Building20Regular, Gift20Regular, Globe20Regular, Book20Regular, Star20Regular, Star20Filled, Star12Filled,
   BookAdd20Regular, ArrowImport20Regular, ArrowExport20Regular, ArrowSort20Regular, PanelLeft20Regular,
   MoreHorizontal16Regular, Open20Regular, Rename20Regular, People20Regular, CheckboxChecked20Regular,
-  Chat20Regular,
+  Chat20Regular, CalendarAdd20Regular, CalendarLtr20Regular, Copy20Regular, Map20Regular, MailInbox20Regular, Key20Regular, NoteAdd20Regular, TaskListAdd20Regular,
 } from '@fluentui/react-icons'
 import { Cloud16Regular, Cloud20Regular } from '@fluentui/react-icons'
 import { graphAccounts, graphTitle } from '../calendar/graph'
@@ -26,6 +29,8 @@ import { CollectionDialog, importDetail, importInto, removeCollection } from '..
 import { locale, t } from '../i18n'
 import { usePaneWidth } from '../shell/Splitter'
 import { FilterSelect } from '../shell/FilterSelect'
+import { EmptyState } from '../shell/EmptyState'
+import { People24Regular } from '@fluentui/react-icons'
 
 const useStyles = makeStyles({
   outer: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 },
@@ -67,14 +72,32 @@ const firstChar = (text: string) => {
 /** Lange Namen und Adressen: umbrechen statt quer rollen */
 const wrap: React.CSSProperties = { overflowWrap: 'anywhere', minWidth: 0 }
 
-const empty = (book: number): Contact => ({
+export const empty = (book: number): Contact => ({
   id: '', book, uri: '', etag: '', displayName: '', prefix: '', given: '', additional: '', family: '', suffix: '', nickname: '',
   org: '', department: '', title: '', emails: [{ type: 'work', value: '' }], phones: [{ type: 'cell', value: '' }], addresses: [],
   urls: [], birthday: null, note: '', categories: [], photo: null,
 })
 
+/** Nächster Geburtstag als Kalendertag (JJJJ-MM-TT); der 29. Februar fällt in anderen Jahren auf den 1. März */
+const nextBirthday = (birthday: string) => {
+  const m = /(\d{2})-?(\d{2})$/.exec(birthday)
+  if (!m) return null
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const at = (y: number) => new Date(y, Number(m[1]) - 1, Number(m[2]))
+  const d = at(today.getFullYear()) < today ? at(today.getFullYear() + 1) : at(today.getFullYear())
+  return d.toLocaleDateString('sv-SE')
+}
+/** Geschenk: drei Tage vorher fällig (wie auf der Übersicht), frühestens heute */
+const giftDay = (birthday: string) => {
+  const d = new Date(nextBirthday(birthday) + 'T12:00:00'); d.setDate(d.getDate() - 3)
+  return new Date(Math.max(d.getTime(), Date.now())).toLocaleDateString('sv-SE')
+}
+const addressLines = (a: Contact['addresses'][number]) => [a.street, [a.zip, a.city].filter(Boolean).join(' '), a.region, a.country].filter(Boolean)
+const isWeb = (u: string) => /^https?:\/\//i.test(u.trim())
+
 export default function ContactsView() {
   const s = useStyles()
+  const pgpKeys = featureOn('pgp') && featureOn('contactkeys')
   const listW = usePaneWidth('contacts.list', 320, 220, 720)
   const { fail, notify, undoable } = useApp()
   const [books, setBooks] = useState<Collection[]>([])
@@ -100,7 +123,12 @@ export default function ContactsView() {
   useBackClose(open, closeDetail)
   // Ohne Mailkonto führt „E-Mail“ ins Leere: Knöpfe dann gesperrt (null: noch nicht geladen)
   const [hasMail, setHasMail] = useState<boolean | null>(null)
-  useEffect(() => { api.get<Account[]>('/api/mail/accounts').then(a => setHasMail(a.length > 0)).catch(() => setHasMail(null)) }, [])
+  useEffect(() => {
+    const loadAccounts = () => { api.get<Account[]>('/api/mail/accounts').then(a => setHasMail(a.length > 0)).catch(() => setHasMail(null)) }
+    loadAccounts()
+    window.addEventListener('dmoffice:mailaccounts', loadAccounts)
+    return () => window.removeEventListener('dmoffice:mailaccounts', loadAccounts)
+  }, [])
   const noMail = hasMail === false ? t('Kein Mailkonto eingerichtet.') : undefined
   const sortKey = (c: Contact) => (sort === 'family' ? c.family || c.displayName : sort === 'org' ? c.org || '~' + c.displayName : c.displayName).trim()
   const importTo = (id: number | undefined) => {
@@ -113,8 +141,34 @@ export default function ContactsView() {
   // Mit den Kontakten auch die Adressbücher neu - deren Zähler ändern sich bei jedem Anlegen, Löschen, Verschieben
   const load = () => { loadBooks(); return api.get<Contact[]>('/api/pim/contacts' + (book === 'all' ? '' : `?books=${book}`)).then(setContacts).catch(fail) }
   useEffect(() => { load() }, [book]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Mailkonto hinzugefügt, geändert oder entfernt, Microsoft-Abgleich verbunden oder getrennt: Adressbücher und Kontakte neu
+  useEffect(() => {
+    const on = () => { load() }
+    const events = ['dmoffice:pim-collections', 'dmoffice:mailaccounts']
+    events.forEach(e => window.addEventListener(e, on))
+    return () => events.forEach(e => window.removeEventListener(e, on))
+  }, [book]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Frisch geladener Kontakt: den Eintrag in der Liste mitziehen, sonst zeigt sie bis zum Neuladen den alten Stand
   const loadDetail = (c: Contact) =>
-    api.get<Contact>(`/api/pim/contacts/${c.book}/${encodeURIComponent(c.uri)}`).then(setDetail).catch(fail)
+    api.get<Contact>(`/api/pim/contacts/${c.book}/${encodeURIComponent(c.uri)}`).then(d => {
+      setDetail(d)
+      setContacts(l => l && l.some(x => x.id === d.id && x.etag !== d.etag) ? l.map(x => (x.id === d.id ? { ...x, ...d } : x)) : l)
+    }).catch(fail)
+  // Von außen geändert (Abgleich mit Microsoft oder anderen PCs, Handy per CardDAV): Liste neu, Auswahl bleibt
+  useEffect(() => {
+    const on = () => {
+      loadBooks()
+      api.get<Contact[]>('/api/pim/contacts' + (book === 'all' ? '' : `?books=${book}`)).then(list => {
+        setContacts(list)
+        if (!selected || edit) return
+        const now = list.find(x => x.id === selected.id)
+        if (now) loadDetail(now)
+        else setSelected(null)
+      }).catch(() => {})
+    }
+    window.addEventListener('dmoffice:pim-remote', on)
+    return () => window.removeEventListener('dmoffice:pim-remote', on)
+  }, [book, selected, edit]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!selected) { setDetail(null); return }
     loadDetail(selected)
@@ -163,7 +217,30 @@ export default function ContactsView() {
   const nv = useNavStyles()
   const mx = useMultiSelect<string>(useMemo(() => filtered.map(c => c.id), [filtered]))
   const picked = filtered.filter(c => mx.selected.includes(c.id))
-  type Ctx = { kind: 'contact'; ids: string[] } | { kind: 'book'; b: Collection } | { kind: 'side' } | { kind: 'list' }
+  type Ctx = { kind: 'contact'; ids: string[] } | { kind: 'book'; b: Collection } | { kind: 'side' } | { kind: 'list' } | { kind: 'all' }
+    // Zeilen der Detailansicht (Kennung pimmenus)
+    | { kind: 'mail'; value: string } | { kind: 'phone'; value: string } | { kind: 'url'; value: string } | { kind: 'text'; value: string } | { kind: 'birthday'; value: string }
+    | { kind: 'address'; a: Contact['addresses'][number] }
+  const links = featureOn('pimmenus')
+  /** Rechtsklick auf eine Zeile der Detailansicht; markierter Text behält das Menü zum Kopieren */
+  const lineMenu = (data: Ctx) => links ? { onContextMenu: (e: React.MouseEvent) => { if (!window.getSelection()?.toString()) cm.open(e, data) } } : {}
+  const copy = async (text: string) => { if (await copyText(text)) notify(t('Kopiert')) }
+  const plan = (list: Contact[]) => goPim('event', {
+    title: t('Termin mit {name}', { name: list.map(c => c.displayName).join(', ') }),
+    attendees: list.filter(c => c.emails[0]?.value).map(c => ({ email: c.emails[0].value, name: c.displayName })),
+  })
+  /** Erreichbarkeit als Text der Aufgabe */
+  const reach = (c: Contact) => [...c.phones, ...c.emails].map(v => v.value).filter(Boolean).join('\n')
+  /** Aktion für einen Wert; bei mehreren Werten (zwei Nummern) ein Untermenü */
+  const perValue = (icon: JSX.Element, label: string, values: { value: string; hint?: string }[], run: (v: string) => void, disabled = false) =>
+    values.length < 2 || disabled
+      ? <MenuItem icon={icon} disabled={disabled || !values.length} title={disabled ? noMail : undefined} onClick={() => run(values[0].value)}>{label}</MenuItem>
+      : <Menu>
+        <MenuTrigger disableButtonEnhancement><MenuItem icon={icon}>{label}</MenuItem></MenuTrigger>
+        <MenuPopover><MenuList>{values.map((v, i) => <MenuItem key={i} secondaryContent={v.hint} onClick={() => run(v.value)}>{v.value}</MenuItem>)}</MenuList></MenuPopover>
+      </Menu>
+  const call = (nr: string) => { location.href = 'tel:' + nr.replace(/[^\d+*#,;]/g, '') }
+  const toBirthday = (b: string) => { const d = nextBirthday(b); if (d) location.hash = '#/calendar/' + d }
   const cm = useContextMenu<Ctx>()
   const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => { mx.clear() }, [book]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -279,6 +356,45 @@ export default function ContactsView() {
       <MenuItem icon={<PersonAdd20Regular />} onClick={() => newContact()}>{t('Neuer Kontakt')}</MenuItem>
       {filtered.length > 0 && <MenuItem icon={<CheckboxChecked20Regular />} onClick={mx.all}>{t('Alle auswählen')}</MenuItem>}
     </>
+    if (x.kind === 'all') return <>
+      <MenuItem icon={<Open20Regular />} onClick={() => setBook('all')}>{t('Öffnen')}</MenuItem>
+      <MenuItem icon={<PersonAdd20Regular />} onClick={() => newContact()}>{t('Neuer Kontakt')}</MenuItem>
+      <MenuDivider />
+      <MenuItem icon={<BookAdd20Regular />} onClick={() => setBookDialog('new')}>{t('Neues Adressbuch')}</MenuItem>
+    </>
+    if (x.kind === 'mail') return <>
+      <MenuItem icon={<Mail20Regular />} disabled={hasMail === false} title={noMail} onClick={() => writeMail(x.value)}>{t('Neue E-Mail')}</MenuItem>
+      <MenuItem icon={<MailInbox20Regular />} disabled={hasMail === false} title={noMail} onClick={() => showMailsFrom(x.value)}>{t('E-Mails von dieser Adresse')}</MenuItem>
+      <MenuItem icon={<CalendarAdd20Regular />} onClick={() => goPim('event', { title: t('Termin mit {name}', { name: detail?.displayName ?? x.value }), attendees: [{ email: x.value, name: detail?.displayName }] })}>{t('Termin planen')}</MenuItem>
+      <MenuDivider />
+      <MenuItem icon={<Copy20Regular />} onClick={() => copy(x.value)}>{t('Adresse kopieren')}</MenuItem>
+    </>
+    if (x.kind === 'phone') return <>
+      <MenuItem icon={<Call20Regular />} onClick={() => call(x.value)}>{t('Anrufen')}</MenuItem>
+      <MenuItem icon={<TaskListAdd20Regular />} onClick={() => goPim('task', { title: t('{name} anrufen', { name: detail?.displayName ?? x.value }), description: x.value })}>{t('Anruf als Aufgabe vormerken')}</MenuItem>
+      <MenuDivider />
+      <MenuItem icon={<Copy20Regular />} onClick={() => copy(x.value)}>{t('Telefonnummer kopieren')}</MenuItem>
+    </>
+    if (x.kind === 'address') {
+      const lines = addressLines(x.a)
+      return <>
+        <MenuItem icon={<Map20Regular />} onClick={() => window.open('https://www.openstreetmap.org/search?query=' + encodeURIComponent(lines.join(', ')), '_blank', 'noopener')}>{t('In OpenStreetMap öffnen')}</MenuItem>
+        <MenuItem icon={<CalendarAdd20Regular />} onClick={() => goPim('event', { title: t('Termin mit {name}', { name: detail?.displayName ?? '' }), location: lines.join(', ') })}>{t('Termin an diesem Ort planen')}</MenuItem>
+        <MenuDivider />
+        <MenuItem icon={<Copy20Regular />} onClick={() => copy([detail?.displayName, ...lines].filter(Boolean).join('\n'))}>{t('Anschrift mit Name kopieren')}</MenuItem>
+        <MenuItem icon={<Copy20Regular />} onClick={() => copy(lines.join('\n'))}>{t('Anschrift kopieren')}</MenuItem>
+      </>
+    }
+    if (x.kind === 'birthday') return <>
+      <MenuItem icon={<CalendarLtr20Regular />} disabled={!nextBirthday(x.value)} onClick={() => toBirthday(x.value)}>{t('Geburtstag im Kalender anzeigen')}</MenuItem>
+      <MenuItem icon={<TaskListAdd20Regular />} disabled={!nextBirthday(x.value)} onClick={() => goPim('task', { title: t('Geschenk für {name}', { name: detail?.displayName ?? '' }), due: giftDay(x.value), dueAllDay: true })}>{t('Geschenk als Aufgabe vormerken')}</MenuItem>
+      <MenuDivider />
+      <MenuItem icon={<Copy20Regular />} onClick={() => copy(fmtIsoDay(x.value))}>{t('Kopieren')}</MenuItem>
+    </>
+    if (x.kind === 'url' || x.kind === 'text') return <>
+      {x.kind === 'url' && isWeb(x.value) && <MenuItem icon={<Globe20Regular />} onClick={() => window.open(x.value.trim(), '_blank', 'noopener')}>{t('In neuem Tab öffnen')}</MenuItem>}
+      <MenuItem icon={<Copy20Regular />} onClick={() => copy(x.value)}>{x.kind === 'url' ? t('Link kopieren') : t('Kopieren')}</MenuItem>
+    </>
     if (x.kind === 'book') {
       const b = x.b
       return <>
@@ -302,17 +418,41 @@ export default function ContactsView() {
     const mails = sel.map(c => c.emails[0]?.value).filter(Boolean) as string[]
     const allVip = sel.every(c => c.vip)
     const inBooks = new Set(sel.map(c => c.book))
+    // Aus der Detailansicht: der frisch geladene Kontakt hat alle Angaben
+    const whole = one && detail?.id === one.id ? detail : one
+    const addrs = (whole?.emails ?? []).filter(e => e.value).map(e => ({ value: e.value, hint: typeLabel(emailTypes, e.type) }))
+    const phones = (whole?.phones ?? []).filter(p => p.value).map(p => ({ value: p.value, hint: typeLabel(phoneTypes, p.type) }))
     return <>
       {!one && <MenuItem disabled>{t('{n} Kontakte ausgewählt', { n: sel.length })}</MenuItem>}
       {one && <MenuItem icon={<Open20Regular />} onClick={() => openContact(one)}>{t('Öffnen')}</MenuItem>}
       {one && <MenuItem icon={<Edit20Regular />} onClick={() => editContact(one)}>{t('Bearbeiten')}</MenuItem>}
-      <MenuItem icon={mails.length > 1 ? <People20Regular /> : <Mail20Regular />} disabled={!mails.length || hasMail === false} title={noMail} onClick={() => writeMail(mails)}>{t('E-Mail senden')}</MenuItem>
+      {!links && <MenuItem icon={mails.length > 1 ? <People20Regular /> : <Mail20Regular />} disabled={!mails.length || hasMail === false} title={noMail} onClick={() => writeMail(mails)}>{t('E-Mail senden')}</MenuItem>}
+      {/* Verknüpfungen mit Mail, Kalender, Aufgaben und Notizen (Kennung pimmenus) */}
+      {links && one && whole && <>
+        <MenuDivider />
+        {perValue(<Mail20Regular />, t('Neue E-Mail'), addrs, writeMail, hasMail === false)}
+        {perValue(<MailInbox20Regular />, t('E-Mails dieses Kontakts anzeigen'), addrs, showMailsFrom, hasMail === false)}
+        {phones.length > 0 && perValue(<Call20Regular />, t('Anrufen'), phones, call)}
+        <MenuItem icon={<CalendarAdd20Regular />} onClick={() => plan([whole])}>{t('Termin planen')}</MenuItem>
+        <MenuItem icon={<TaskListAdd20Regular />} onClick={() => goPim('task', { title: whole.displayName, description: reach(whole) })}>{t('Aufgabe erstellen')}</MenuItem>
+        <MenuItem icon={<NoteAdd20Regular />} onClick={() => goPim('note', { title: whole.displayName, html: '' })}>{t('Notiz erstellen')}</MenuItem>
+        {whole.birthday && nextBirthday(whole.birthday) && <MenuItem icon={<CalendarLtr20Regular />} onClick={() => toBirthday(whole.birthday!)}>{t('Geburtstag im Kalender anzeigen')}</MenuItem>}
+        <MenuDivider />
+        {perValue(<Copy20Regular />, t('Kopieren'), [{ value: whole.displayName }, ...addrs, ...phones].filter(v => v.value), copy)}
+      </>}
+      {links && !one && <>
+        <MenuDivider />
+        <MenuItem icon={<People20Regular />} disabled={!mails.length || hasMail === false} title={noMail} onClick={() => writeMail(mails)}>{t('Neue E-Mail an alle')}</MenuItem>
+        <MenuItem icon={<CalendarAdd20Regular />} onClick={() => plan(sel)}>{t('Termin planen')}</MenuItem>
+        <MenuItem icon={<Copy20Regular />} disabled={!mails.length} onClick={() => copy(mails.join('; '))}>{t('E-Mail-Adressen kopieren')}</MenuItem>
+        <MenuDivider />
+      </>}
       <MenuItem icon={allVip ? <Star20Filled /> : <Star20Regular />} onClick={() => setVip(sel, !allVip)}>{allVip ? t('Nicht mehr VIP') : t('Als VIP markieren')}</MenuItem>
       <MenuDivider />
       <TargetMenu kind="move" targets={books.filter(b => !(inBooks.size === 1 && inBooks.has(b.id))).map(b => ({ id: b.id, label: b.name }))} onPick={id => transfer(sel, Number(id), false)} />
       <TargetMenu kind="copy" targets={books.filter(b => !(inBooks.size === 1 && inBooks.has(b.id))).map(b => ({ id: b.id, label: b.name }))} onPick={id => transfer(sel, Number(id), true)} />
       {one && <MenuItem icon={<ArrowExport20Regular />} onClick={() => saveUrl(`/api/pim/contacts/${one.book}/${encodeURIComponent(one.uri)}/vcf`)}>{t('Exportieren (.vcf)')}</MenuItem>}
-      {sel.every(c => c.book > 0) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(c => ({ type: 'contact' as const, collection: c.book, item: c.uri })))}>{t('Im Chat …')}</MenuItem>}
+      {sel.every(c => c.book > 0) && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(c => ({ type: 'contact' as const, collection: c.book, item: c.uri })))}>{t('Im Chat …')}</MenuItem>}
       <MenuDivider />
       <MenuItem icon={<Delete20Regular />} onClick={() => removeMany(sel)}>{t('Löschen')}</MenuItem>
     </>
@@ -371,7 +511,7 @@ export default function ContactsView() {
       <div className={s.root}>
       <SidePane className={mergeClasses(s.books, nv.pane)} open={sidePane} onClose={closeSide} width={{ key: 'contacts.books', def: 240 }}>
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }} onContextMenu={e => cm.open(e, { kind: 'side' })}>
-        <div className={mergeClasses(nv.row, book === 'all' && nv.active)} onClick={() => setBook('all')}><People20Regular /><span className={nv.name}>{t('Alle Kontakte')}</span></div>
+        <div className={mergeClasses(nv.row, book === 'all' && nv.active)} onClick={() => setBook('all')} {...lineMenu({ kind: 'all' })}><People20Regular /><span className={nv.name}>{t('Alle Kontakte')}</span></div>
         {/* Neues Adressbuch: im Menüband und im Kontextmenü der Leiste */}
         <div className={nv.section}>{t('Adressbücher')}</div>
         {/* Mit Microsoft verbundene Adressbuecher stehen je Konto darunter */}
@@ -401,7 +541,7 @@ export default function ContactsView() {
         <div style={{ padding: 10 }}><SearchBox placeholder={t('Kontakte durchsuchen')} value={search} onChange={(_, d) => setSearch(d.value)} style={{ width: '100%' }} /></div>
         <div className={s.items} ref={listRef} tabIndex={-1} onKeyDown={onListKey}
           onContextMenu={e => cm.open(e, { kind: 'list' })}>
-          {!contacts ? <Spinner /> : filtered.length === 0 ? <Text style={{ padding: 16, display: 'block' }}>{t('Keine Kontakte.')}</Text> : filtered.map(c => {
+          {!contacts ? <Spinner /> : filtered.length === 0 ? (contacts.length > 0 ? <Text style={{ padding: 16, display: 'block' }}>{t('Keine Kontakte.')}</Text> : null) : filtered.map(c => {
             const letter = (firstChar(sortKey(c).replace(/^~/, '')) || '#').toUpperCase()
             const head = letter !== last ? <div key={'l' + letter} className={s.letter}>{letter}</div> : null
             last = letter
@@ -424,10 +564,10 @@ export default function ContactsView() {
       <div className={mergeClasses(mobile && open && ms.full)} style={mobile && !open ? { display: 'none' } : { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
       {mobile && <BackBar onBack={closeDetail} title={edit ? (edit.id ? t('Bearbeiten') : t('Neuer Kontakt')) : detail?.displayName} />}
       <div className={s.detail}>
-        {edit ? <ContactForm key={edit.id || 'new'} initial={edit} books={books} onSave={save} dirtyRef={formDirty} onCancel={async () => { if (await mayLeave()) setEdit(null) }} />
+        {edit ? <ContactForm key={edit.id || 'new'} initial={edit} books={books} keys={!!hasMail} onSave={save} dirtyRef={formDirty} onCancel={async () => { if (await mayLeave()) setEdit(null) }} />
           : detail ? (
             <>
-              <div className={s.head}>
+              <div className={s.head} {...lineMenu({ kind: 'contact', ids: [detail.id] })}>
                 <Avatar name={detail.displayName} image={detail.photo ? { src: detail.photo } : undefined} size={96} color="colorful" />
                 <div style={wrap}>
                   <Text size={700} weight="semibold" block>{detail.displayName}</Text>
@@ -435,22 +575,26 @@ export default function ContactsView() {
                 </div>
               </div>
               {detail.emails.map((e, i) => (
-                <div key={'e' + i} className={s.row}><Mail20Regular /><span className={s.label}>{typeLabel(emailTypes, e.type)}</span>{hasMail === false ? <span style={wrap}>{e.value}</span> : <Link style={wrap} onClick={() => writeMail(e.value)}>{e.value}</Link>}</div>
+                <div key={'e' + i} className={s.row} {...lineMenu({ kind: 'mail', value: e.value })}><Mail20Regular /><span className={s.label}>{typeLabel(emailTypes, e.type)}</span>{hasMail === false ? <span style={wrap}>{e.value}</span> : <Link style={wrap} onClick={() => writeMail(e.value)}>{e.value}</Link>}</div>
               ))}
               {detail.phones.map((p, i) => (
-                <div key={'p' + i} className={s.row}><Call20Regular /><span className={s.label}>{typeLabel(phoneTypes, p.type)}</span><Link style={wrap} href={`tel:${p.value}`}>{p.value}</Link></div>
+                <div key={'p' + i} className={s.row} {...lineMenu({ kind: 'phone', value: p.value })}><Call20Regular /><span className={s.label}>{typeLabel(phoneTypes, p.type)}</span><Link style={wrap} href={`tel:${p.value}`}>{p.value}</Link></div>
               ))}
               {detail.addresses.map((a, i) => (
-                <div key={'a' + i} className={s.row}><Location20Regular /><span className={s.label}>{typeLabel(emailTypes, a.type)}</span>
+                <div key={'a' + i} className={s.row} {...lineMenu({ kind: 'address', a })}><Location20Regular /><span className={s.label}>{typeLabel(emailTypes, a.type)}</span>
                   <span style={wrap}>{a.street}<br />{[a.zip, a.city].filter(Boolean).join(' ')}{a.region ? `, ${a.region}` : ''}<br />{a.country}</span></div>
               ))}
-              {detail.org && <div className={s.row}><Building20Regular /><span className={s.label}>{t('Firma')}</span><span style={wrap}>{detail.org}</span></div>}
-              {detail.birthday && <div className={s.row}><Gift20Regular /><span className={s.label}>{t('Geburtstag')}</span>{new Date(detail.birthday).toLocaleDateString(locale)}</div>}
+              {detail.org && <div className={s.row} {...lineMenu({ kind: 'text', value: detail.org })}><Building20Regular /><span className={s.label}>{t('Firma')}</span><span style={wrap}>{detail.org}</span></div>}
+              {detail.birthday && <div className={s.row} {...lineMenu({ kind: 'birthday', value: detail.birthday })}><Gift20Regular /><span className={s.label}>{t('Geburtstag')}</span>{fmtIsoDay(detail.birthday)}</div>}
               {/* Nur http(s) verlinken - eine vCard aus fremder Quelle koennte javascript: als Webadresse haben */}
-              {detail.urls.map((u, i) => <div key={'u' + i} className={s.row}><Globe20Regular /><span className={s.label}>{t('Web')}</span>{/^https?:\/\//i.test(u.trim()) ? <Link style={wrap} href={u} target="_blank" rel="noopener noreferrer">{u}</Link> : <span style={wrap}>{u}</span>}</div>)}
-              {detail.note && <div className={s.row}><span className={s.label}>{t('Notiz')}</span><span style={{ ...wrap, whiteSpace: 'pre-wrap' }}>{detail.note}</span></div>}
+              {detail.urls.map((u, i) => <div key={'u' + i} className={s.row} {...lineMenu({ kind: 'url', value: u })}><Globe20Regular /><span className={s.label}>{t('Web')}</span>{/^https?:\/\//i.test(u.trim()) ? <Link style={wrap} href={u} target="_blank" rel="noopener noreferrer">{u}</Link> : <span style={wrap}>{u}</span>}</div>)}
+              {pgpKeys && hasMail && <ContactKeys key={detail.id} emails={detail.emails.map(e => e.value)}
+                wrap={keys => <div className={s.row}><Key20Regular /><span className={s.label}>{t('OpenPGP')}</span>{keys}</div>} />}
+              {detail.note && <div className={s.row} {...lineMenu({ kind: 'text', value: detail.note })}><span className={s.label}>{t('Notiz')}</span><span style={{ ...wrap, whiteSpace: 'pre-wrap' }}>{detail.note}</span></div>}
             </>
-          ) : <Text style={{ color: tokens.colorNeutralForeground3 }}>{picked.length > 1 ? t('{n} Kontakte ausgewählt', { n: picked.length }) : t('Wähle einen Kontakt aus.')}</Text>}
+          ) : contacts?.length === 0 ? <EmptyState icon={<People24Regular />} title={t('Noch keine Kontakte')}
+            action={{ label: t('Neuer Kontakt'), icon: <PersonAdd20Regular />, onClick: () => newContact() }} />
+          : <Text style={{ color: tokens.colorNeutralForeground3 }}>{picked.length > 1 ? t('{n} Kontakte ausgewählt', { n: picked.length }) : t('Wähle einen Kontakt aus.')}</Text>}
       </div>
       </div>
       </div>
@@ -462,8 +606,11 @@ export default function ContactsView() {
   )
 }
 
-function ContactForm({ initial, books, onSave, onCancel, dirtyRef }: {
-  initial: Contact; books: Collection[]; onSave: (c: Contact) => Promise<void>; onCancel: () => void
+export function ContactForm({ initial, books, keys, onSave, onCancel, dirtyRef }: {
+  initial: Contact; books: Collection[]
+  /** Schlüssel des Kontakts verwalten (Kennung contactkeys), nur mit Mailkonto */
+  keys?: boolean
+  onSave: (c: Contact) => Promise<void>; onCancel: () => void
   /** true, sobald etwas geändert ist - für die Rückfrage beim Verlassen */
   dirtyRef: React.MutableRefObject<boolean>
 }) {
@@ -539,6 +686,10 @@ function ContactForm({ initial, books, onSave, onCancel, dirtyRef }: {
         <Field label={t('Firma')}><Input value={c.org} onChange={(_, d) => set({ org: d.value })} /></Field>
         <Field label={t('Position')}><Input value={c.title} onChange={(_, d) => set({ title: d.value })} /></Field>
         {listEditor('emails', emailTypes, t('contact|E-Mail'), t('E-Mail hinzufügen'), 'work')}
+        {keys && featureOn('pgp') && featureOn('contactkeys') && <div className={s.full}>
+          <Text weight="semibold" block style={{ marginBottom: 6 }}>{t('OpenPGP-Schlüssel')}</Text>
+          <ContactKeys emails={c.emails.map(e => e.value)} />
+        </div>}
         {listEditor('phones', phoneTypes, t('Telefon'), t('Telefon hinzufügen'), 'cell')}
         <Text className={s.section}>{t('Adressen')}</Text>
         {c.addresses.map((a, i) => {

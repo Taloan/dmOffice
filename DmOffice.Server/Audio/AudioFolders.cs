@@ -47,10 +47,10 @@ public static class AudioFolders
     public const string Feature = "audio";
 
     /// <summary>
-    /// Audiothek freigeschaltet (Release-Liste), eingeschaltet (Verwaltung) und für diesen Benutzer da: nicht
-    /// ohne Dateiablage. Aus: Schnittstelle 404, kein Einlesen, Bereich in Web und App ausgeblendet (Anmeldestand user.audio).
+    /// Audiothek freigeschaltet (Release-Liste), eingeschaltet (Verwaltung) und für diesen Benutzer da.
+    /// Aus: Schnittstelle 404, kein Einlesen, Bereich in Web und App ausgeblendet (Anmeldestand user.audio).
     /// </summary>
-    public static bool Enabled(UserRecord user) => Features.On(Feature) && !user.FilesOff;
+    public static bool Enabled(UserRecord user) => Features.On(Feature);
 
     public static List<AudioSource> Of(UserDb db) => db.GetJson<List<AudioSource>>(Key);
     public static void Save(UserDb db, List<AudioSource> list) => db.SetJson(Key, list);
@@ -475,7 +475,13 @@ public static class AudioFolders
         // den ganzen Durchgang ab, und alle folgenden Stücke blieben ohne Tags
         if (image.Length == 0) return null;
         SKBitmap? decoded;
-        try { decoded = SKBitmap.Decode(image); }
+        try
+        {
+            // Abmessungen aus dem Dateikopf prüfen, bevor dekodiert wird (Dekompressionsbombe im Cover)
+            using var codec = SKCodec.Create(new MemoryStream(image));
+            if (codec == null || (long)codec.Info.Width * codec.Info.Height > DmOffice.Dav.Thumbs.MaxPixels) return null;
+            decoded = SKBitmap.Decode(codec);
+        }
         catch (ArgumentException) { return null; }
         using var bmp = decoded;
         if (bmp == null || bmp.Width <= 0 || bmp.Height <= 0) return null;
@@ -547,10 +553,11 @@ public static class AudioFolders
     {
         Ensure(space.Db);
         var ok = Visible(space, config);
-        return space.Db.Query(@"SELECT t.source, t.path, s.plays, s.skips, s.last FROM audio_track t JOIN audio_stat s ON s.mount = t.mount AND s.path = t.path",
+        var stats = space.Db.Query(@"SELECT t.source, t.path, s.plays, s.skips, s.last FROM audio_track t JOIN audio_stat s ON s.mount = t.mount AND s.path = t.path",
                 r => (Source: r.GetString(0), Id: r.GetString(0) + "/" + r.GetString(1), Stat: new Stat(r.GetInt32(2), r.GetInt32(3), r.IsDBNull(4) ? null : r.GetInt64(4))))
             .Where(x => ok.Contains(x.Source))
             .GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Stat);
+        return stats;
     }
 }
 
