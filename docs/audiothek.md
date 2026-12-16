@@ -1,85 +1,88 @@
-# Music library
+# Audiothek
 
-English · [Deutsch](audiothek.de.md)
+[English](music-library.md) · Deutsch
 
-Status: version 2, stages 1 to 3 (web with playlists, Android app) ([concept, German](audiothek-konzept.md)).
+Stand: Version 2, Stufen 1 bis 3 (Web mit Playlists, Android-App).
 
-The music library plays your own music collection from external folders. dmOffice only reads the files: it does not rename
-anything and does not write tags.
+Die Audiothek spielt den eigenen Musikbestand aus externen Ordnern ab. dmOffice liest die Dateien nur: Es benennt nichts um und
+schreibt keine Tags.
 
-## Turning it on
+## Einschalten
 
-The music library can be enabled in the administration under *Extensions* → *Modules*. It is then available to every
-user. While it is disabled, scanned tracks and listening history are kept.
+Die Audiothek lässt sich in der Verwaltung unter *Erweiterungen* → *Module* aktivieren. Sie steht dann allen Benutzern
+zur Verfügung. Ist sie deaktiviert, bleiben eingelesene Titel und Hörverlauf erhalten.
 
-## Music folders
+## Audiothek-Ordner
 
-*Music library* → *Music folders*: pick an external folder (a server folder shared by the administrator or your own WebDAV
-folder, see [External folders](externe-ordner.md)) and, within it, the folder your music is in. Subfolders are included;
-hidden folders (`.name`, `@eaDir`, `#recycle`) are skipped.
+*Audiothek* → *Audiothek-Ordner*: einen externen Ordner wählen (Serverordner der Verwaltung oder eigener WebDAV-Ordner, siehe
+[Externe Ordner](externe-ordner.md)) und darin den Ordner, in dem die Musik liegt. Unterordner gehören dazu; versteckte Ordner
+(`.name`, `@eaDir`, `#recycle`) nicht.
 
-- **File types:** MP3, M4A, AAC, FLAC, OGG and Opus. The browser plays them directly; nothing is converted.
-- **Scanning:** first the list (title from the file name, album from the folder name), then title, artist, album, track and disc
-  number, year, genre, duration and cover art from the files. Without embedded cover art dmOffice uses `cover`, `folder`,
-  `front`, `album` or `albumart` (JPG or PNG) from the folder.
-- **Watch:** rescans every 15 minutes; new tracks appear, deleted ones disappear. Without *Watch* only on request.
-- **Not reachable:** if the external folder cannot be reached, its tracks stay in the list, greyed out with a red stop sign,
-  and cannot be played.
+- **Dateiarten:** MP3, M4A, AAC, FLAC, OGG und Opus. Der Browser spielt sie direkt; nichts wird umgewandelt.
+- **Einlesen:** erst die Liste (Titel aus dem Dateinamen, Album aus dem Ordnernamen), dann Titel, Interpret, Album, Titel- und
+  CD-Nummer, Jahr, Genre, Dauer und Cover aus den Dateien. Ohne eingebettetes Cover nimmt dmOffice `cover`, `folder`, `front`,
+  `album` oder `albumart` (JPG oder PNG) aus dem Ordner.
+- **Überwachen:** alle 15 Minuten neu einlesen; neue Titel erscheinen, gelöschte verschwinden. Ohne *Überwachen* nur auf Knopfdruck.
+- **Nicht erreichbar:** Ist der externe Ordner nicht erreichbar, bleiben seine Titel in der Liste, ausgegraut mit rotem
+  Stoppschild, und lassen sich nicht abspielen.
 
-## Views and search
+## Ansichten und Suche
 
-- **Tracks, Albums, Artists, Genres** in the pane on the left; click an album, artist or genre to see its tracks.
-- **Search** finds every word in title, artist, album, genre and year ("beatles 1969").
-- A track list can be sorted by clicking a column header. Double-click plays the list from that track (phone: tap).
-  Ctrl-click and Shift-click select several tracks, Ctrl+A selects all. The context menu offers *Play next*, *Add to queue*,
-  *Add to playlist*, *Open album* and *Open artist*.
+- **Titel, Alben, Interpreten, Genres** im Bereich links; ein Klick auf Album, Interpret oder Genre zeigt die Titel dazu.
+- **Suche** findet jedes Wort in Titel, Interpret, Album, Genre und Jahr („beatles 1969“).
+- Eine Titelliste sortiert ein Klick auf die Spaltenüberschrift. Doppelklick spielt die Liste ab diesem Titel (Handy: Tippen).
+  Strg-Klick und Umschalt-Klick wählen mehrere Titel, Strg+A alle. Das Kontextmenü bietet *Als Nächstes abspielen*,
+  *Zur Warteschlange hinzufügen*, *Zur Playlist hinzufügen*, *Album öffnen* und *Interpret öffnen*.
 
 ## Player
 
-The player bar at the bottom stays visible in all areas and keeps playing when you switch to mail or calendar. It has shuffle,
-previous/next, repeat (off, all, this track), position and volume. Media keys and the lock screen of the installed web app work
-via the browser's Media Session.
+Die Player-Leiste unten bleibt in allen Bereichen stehen und spielt weiter, wenn man zu Mail oder Kalender wechselt. Sie hat
+Zufall, vorheriger/nächster Titel, Wiederholen (aus, alle, diesen Titel), Position und Lautstärke. Medientasten und der
+Sperrbildschirm der installierten Web-App funktionieren über die Media Session des Browsers.
 
-The **queue** (*Music library* → *Queue*, or a click on the player bar) shows what plays next: click a track to jump to it,
-drag to reorder, × removes it. The queue is kept in the browser across reloads.
+Die **Warteschlange** (*Audiothek* → *Warteschlange* oder Klick auf die Player-Leiste) zeigt, was als Nächstes kommt: Klick
+springt zum Titel, Ziehen ändert die Reihenfolge, × nimmt ihn heraus. Die Warteschlange bleibt im Browser auch nach dem Neuladen.
 
 ## Playlists
 
-**Own playlists** are listed under *Playlists* on the left; *+* or *New playlist* in the ribbon creates one.
+**Eigene Playlists** stehen links unter *Playlists*; *+* oder *Neue Playlist* im Menüband legt eine an.
 
-- Add tracks with *Add to playlist* in the context menu (also for a selection), with the *Add to playlist* button of an album,
-  artist or genre, or by dragging selected tracks onto a playlist on the left. *Save as playlist* in the queue saves what is queued.
-- In an open playlist, drag tracks to reorder them; *Remove from playlist* (context menu) or the Delete key takes them out.
-  The same track may appear more than once. *Rename* and *Delete* are next to *Play*; deleting a playlist leaves the music files alone.
-- Like the listening history, entries belong to the external folder and path: if a music folder is removed, its tracks
-  disappear from the playlist and come back when the folder is added again.
+- Titel kommen dazu über *Zur Playlist hinzufügen* im Kontextmenü (auch für eine Auswahl), über den Knopf *Zur Playlist* bei
+  Album, Interpret oder Genre oder per Ziehen gewählter Titel auf eine Playlist links. *Als Playlist speichern* in der
+  Warteschlange speichert, was dort steht.
+- In einer geöffneten Playlist ändert Ziehen die Reihenfolge; *Aus der Playlist entfernen* (Kontextmenü) oder die Entf-Taste
+  nimmt Titel heraus. Derselbe Titel darf mehrmals vorkommen. *Umbenennen* und *Löschen* stehen neben *Abspielen*; Löschen
+  lässt die Musikdateien unberührt.
+- Wie der Hörverlauf hängen die Einträge an externem Ordner und Pfad: Nimmt man einen Audiothek-Ordner heraus, verschwinden
+  seine Titel aus der Playlist und kommen zurück, wenn man ihn wieder aufnimmt.
 
-**Auto playlists** are built from the listening history, at most 100 tracks each:
+**Auto-Playlists** entstehen aus dem Hörverlauf, je höchstens 100 Titel:
 
-| Auto playlist | Contents |
+| Auto-Playlist | Inhalt |
 |---|---|
-| Recently added | newest files first (file date) |
-| Recently played | last played first |
-| Most played | most plays first |
-| Rarely played | played before, but not in the last 90 days, fewest plays first |
-| Never played | never counted as played, in random order |
+| Zuletzt hinzugefügt | neueste Dateien zuerst (Dateidatum) |
+| Zuletzt gehört | zuletzt gehörte zuerst |
+| Am meisten gehört | meistgehörte zuerst |
+| Selten gehört | schon gehört, aber nicht in den letzten 90 Tagen, am seltensten gehörte zuerst |
+| Nie gehört | nie als gehört gezählt, in zufälliger Reihenfolge |
 
-Per-genre lists are under *Genres*.
+Listen je Genre stehen unter *Genres*.
 
-## Android app
+## Android-App
 
-The app shows the music library as its own area (*Music library* in the bar at the bottom, or under *More*) when the server
-offers it. Three views: **Playlists** (auto playlists and your own), **Albums** and **Tracks**; the search field searches
-all tracks. Tapping a track plays the list from there; an album or playlist has *Play* and *Shuffle*.
+Die App zeigt die Audiothek als eigenen Bereich (*Audiothek* in der Leiste unten oder unter *Mehr*), wenn der Server sie
+anbietet. Drei Ansichten: **Playlists** (Auto-Playlists und eigene), **Alben** und **Titel**; das Suchfeld durchsucht alle
+Titel. Tippen auf einen Titel spielt die Liste ab dort; Album und Playlist haben *Abspielen* und *Zufällig*.
 
-- It keeps playing in the background, with a notification, on the lock screen and with Bluetooth buttons.
-- The current track is shown above the bar at the bottom in every area; tapping it opens the player with position,
-  shuffle, repeat and the queue (tap to jump, × removes).
-- What you listen to counts towards the listening history; without network the app reports it later.
-- Playlists are created and edited in the web interface.
-- Home screen widget **dmOffice Music**: cover, title, artist, previous, play/pause and next; tapping it opens the music library.
+- Sie spielt im Hintergrund weiter, mit Benachrichtigung, auf dem Sperrbildschirm und mit Bluetooth-Tasten.
+- Der laufende Titel steht in allen Bereichen über der Leiste unten; Tippen öffnet den Player mit Position, Zufall,
+  Wiederholen und Warteschlange (Tippen springt hin, × nimmt heraus).
+- Was man hört, zählt in den Hörverlauf; ohne Netz meldet die App es später nach.
+- Playlists legt man im Web an und bearbeitet sie dort.
+- Widget **dmOffice Musik** für den Startbildschirm: Cover, Titel, Interpret, zurück, Abspielen/Pause und weiter; Tippen öffnet die Audiothek.
 
-## Listening history
+## Hörverlauf
 
-A track counts as played after half its duration, at most 4 minutes; stopped earlier it counts as skipped. The *Plays* column
-shows the count, the tooltip the last time. The history is stored per user and stays when a music folder is removed and added again.
+Als gehört zählt ein Titel nach der Hälfte seiner Dauer, höchstens nach 4 Minuten; früher abgebrochen zählt er als übersprungen.
+Die Spalte *Gehört* zeigt die Anzahl, der Tooltip das letzte Mal. Der Hörverlauf liegt je Benutzer und bleibt, wenn man einen
+Audiothek-Ordner herausnimmt und wieder aufnimmt.

@@ -2,7 +2,7 @@
 Wissensartikel für den Helpdesk aus der Hilfe von dmOffice erzeugen (Deutsch und Englisch).
 
 Quellen: docs/handbuch.md und docs/manual.md (je Kapitel bzw. Unterabschnitt ein Artikel, die häufigen Fragen je Frage) und die
-Themenseiten docs/*.de.md mit ihrer englischen Fassung docs/*.md. Ausgabe: DmOffice.Server/Helpdesk/help-articles.json - die
+Themenseiten docs/*.de.md mit docs/*.md sowie die Paare in PAIRS. Ausgabe: DmOffice.Server/Helpdesk/help-articles.json - die
 Knöpfe „Aus der Hilfe übernehmen“ in der Wissens-Ansicht legen daraus fehlende Artikel an.
 
 Aufruf (im Repo-Hauptordner):  python tools/helpdesk-wissen.py
@@ -18,7 +18,20 @@ DOCS = os.path.join(ROOT, 'docs')
 OUT = os.path.join(ROOT, 'DmOffice.Server', 'Helpdesk', 'help-articles.json')
 MAX = 5000
 # Themenseiten, die eher Entwicklerdokumentation sind als Hilfe
-SKIP = {'nextcloud-clients.de.md', 'duplikate.de.md'}
+SKIP = {'nextcloud-clients.de.md', 'duplikate.md'}
+# Themenseiten mit deutschem und englischem Dateinamen (deutsch: englisch); alle anderen heißen <name>.de.md und <name>.md
+PAIRS = {
+    'geteilte-kalender.md': 'shared-calendars.md',
+    'geteilte-notizen.md': 'shared-notes.md',
+    'geteilte-ordner.md': 'shared-folders.md',
+    'externe-ordner.md': 'external-folders.md',
+    'speicher-und-sicherung.md': 'storage-and-backup.md',
+    'duplikate.md': 'duplicates.md',
+    'catchall-aliase.md': 'catch-all-aliases.md',
+    'notizi-verbinden.md': 'connecting-notizi.md',
+    'galerie-fotos.md': 'photos.md',
+    'audiothek.md': 'music-library.md',
+}
 STOP = {'und', 'oder', 'mit', 'der', 'die', 'das', 'für', 'von', 'den', 'dem', 'des', 'ein', 'eine', 'im', 'in', 'auf', 'aus', 'zu',
         'and', 'or', 'with', 'the', 'for', 'from', 'of', 'a', 'an', 'in', 'on', 'to', 'by', 'via', 'dmoffice'}
 
@@ -106,12 +119,14 @@ def main():
     if [a['id'] for a in de] != [a['id'] for a in en]:
         raise SystemExit('Handbuch und Manual sind unterschiedlich gegliedert - bitte angleichen.')
     for f in sorted(os.listdir(DOCS)):
-        if f.endswith('.de.md') and f not in SKIP:
-            other = f.replace('.de.md', '.md')
+        if (f.endswith('.de.md') or f in PAIRS) and f not in SKIP:
+            if f.endswith('.de.md') and f.replace('.de.md', '.md') in PAIRS:   # nur noch Verweis auf die neue Adresse
+                continue
+            other = PAIRS.get(f) or f.replace('.de.md', '.md')
             if not os.path.exists(os.path.join(DOCS, other)):
                 continue
             de.append(topic(f, 'de'))
-            en.append(dict(topic(other, 'en'), id='thema-' + f.replace('.de.md', '')))
+            en.append(dict(topic(other, 'en'), id='thema-' + f.replace('.de.md', '').replace('.md', '')))
     out = []
     for a in de + en:
         if re.match(r'(Diese Seite ist umgezogen|This page has moved)', a['body']):   # Weiterleitungsseiten

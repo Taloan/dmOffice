@@ -8,7 +8,7 @@ namespace DmOffice.Dav;
 /// Neue Inhalte bekommen sie beim Schreiben (FileStore.Commit, der BlobWriter rechnet mit), ausgelagerte beim Auslagern
 /// (FileStore.MigrateBlobs). Fuer alles Fruehere rechnet <see cref="Compute"/> nach. Damit erkennt die App, ob ein Foto
 /// schon irgendwo in der Ablage liegt - egal unter welchem Namen und in welchem Ordner (<see cref="Lookup"/>).
-/// Spaeter auch Grundlage fuer "Duplikate finden" (docs/duplikate.md).
+/// Spaeter auch Grundlage fuer "Duplikate finden" (docs/duplicates.md).
 /// </summary>
 public static class FileHashes
 {

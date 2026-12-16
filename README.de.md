@@ -56,7 +56,6 @@ DmOffice.Server/        ASP.NET Core (net10.0) – API, Hintergrunddienste, DAV-
   Office/               WOPI- und ONLYOFFICE-Anbindung zum Bearbeiten im Browser
   Search/               Volltextindex und Texterkennung (OCR)
 web/                    React + Fluent UI 9, FullCalendar
-apps/mobile/            Android-App (Kotlin, Jetpack Compose)
 vendor/Notizi.Core/     Kopie aus notizi – tools/notizi-core-holen.ps1 aktualisiert sie
 DmOffice.Tests/         Prüfungen, darunter notizi als zweites Gerät über HTTP
 unraid/dmoffice.xml     Unraid-Vorlage (Community Applications), Icon dmoffice.png
@@ -79,7 +78,7 @@ dmOffice wird über Umgebungsvariablen eingestellt. Nötig ist eigentlich nur de
 | `DMOFFICE_PUBLIC_URL` | Optional: öffentliche Adresse des Servers, z. B. `https://office.example.org`, für Links, die andere öffnen (Abmeldelinks im Newsletter, Freigabelinks, Bestätigungsmails, Einladungen). Hat Vorrang vor der Einstellung unter Verwaltung → System → Öffentliche Adresse. Vorgabe: die Adresse, unter der dmOffice aufgerufen wird | <!-- [feature:publicurl] -->
 | `DMOFFICE_ANON_LIMIT` | Optional: ansteigende Bremse für Anfragen **ohne** Anmeldung, je Adresse (IPv6 je /64). Vorgabe: 300 auf einmal, dann 240 je Minute. Wer darüber liegt, ist 30 s gesperrt, und jeder weitere Verstoß verdoppelt die Sperre (bis 1 Stunde). Angemeldete Anfragen werden nie gebremst. Eine Zahl setzt die Anfragen je Minute, `off` schaltet die Bremse ab |
 | `DMOFFICE_INDEX_THREADS` | Optional: Parallelität von Volltextindex und Texterkennung (1–8). Vorgabe 1, ab vier Kernen 2 |
-| `DMOFFICE_FCM_CREDENTIALS` | Optional: Pfad zum Firebase-Dienstkonto-Schlüssel für Push zur Android-App (Vorgabe `<Daten>/keys/fcm.json`). Siehe [apps/mobile/README.de.md](apps/mobile/README.de.md) |
+| `DMOFFICE_FCM_CREDENTIALS` | Optional: Pfad zum Firebase-Dienstkonto-Schlüssel für Push zur Android-App (Vorgabe `<Daten>/keys/fcm.json`). |
 | `DMOFFICE_DAV_LOG` | `1` protokolliert CalDAV-/CardDAV-Anfragen zur Fehlersuche (nicht die Dateiablage, keine Passwörter) |
 | `TZ` | Zeitzone des Containers (Protokolle) |
 
@@ -139,7 +138,7 @@ dmOffice ist eine installierbare Web-App (PWA): unter Windows, macOS, Linux, And
 
 ### Android-App
 
-Die native Android-App (Android 8 und neuer) liegt als signierte APK bei den [GitHub-Releases](https://github.com/Taloan/dmOffice/releases) (`dmOffice.apk`) und aktualisiert sich von dort. In dmOffice zeigt *Einstellungen* → *Konto* → *Geräte & Sync* → *Handy-App koppeln* einen QR-Code, der die App einrichtet. Einzelheiten: [apps/mobile/README.de.md](apps/mobile/README.de.md).
+Die native Android-App (Android 8 und neuer) liegt als signierte APK bei den [GitHub-Releases](https://github.com/Taloan/dmOffice/releases) (`dmOffice.apk`) und aktualisiert sich von dort. In dmOffice zeigt *Einstellungen* → *Konto* → *Geräte & Sync* → *Handy-App koppeln* einen QR-Code, der die App einrichtet. Schritt für Schritt: [Android-App einrichten](https://hilfe.dmoffice.de/anleitung-android-app-einrichten).
 
 ## Outlook.com, Hotmail und Live
 
@@ -175,18 +174,18 @@ Die Nextcloud-Clients für Desktop und Handy arbeiten gegen `/remote.php/dav/` u
 |---|---|---|
 | Handbuch | [docs/handbuch.md](docs/handbuch.md) | [docs/manual.md](docs/manual.md) |
 | Office-Dateien im Browser bearbeiten (Collabora, ONLYOFFICE) | [docs/office.de.md](docs/office.de.md) | [docs/office.md](docs/office.md) |
-| Kalender und Aufgabenlisten teilen | [docs/geteilte-kalender.de.md](docs/geteilte-kalender.de.md) | [docs/geteilte-kalender.md](docs/geteilte-kalender.md) |
-| Notizordner teilen | [docs/geteilte-notizen.de.md](docs/geteilte-notizen.de.md) | [docs/geteilte-notizen.md](docs/geteilte-notizen.md) |
-| Dateiordner teilen | [docs/geteilte-ordner.de.md](docs/geteilte-ordner.de.md) | [docs/geteilte-ordner.md](docs/geteilte-ordner.md) |
-| Prüfsummen und Duplikate | [docs/duplikate.de.md](docs/duplikate.de.md) | [docs/duplikate.md](docs/duplikate.md) |
-| Catchall-Aliase | [docs/catchall-aliase.de.md](docs/catchall-aliase.de.md) | [docs/catchall-aliase.md](docs/catchall-aliase.md) |
+| Kalender und Aufgabenlisten teilen | [docs/geteilte-kalender.md](docs/geteilte-kalender.md) | [docs/shared-calendars.md](docs/shared-calendars.md) |
+| Notizordner teilen | [docs/geteilte-notizen.md](docs/geteilte-notizen.md) | [docs/shared-notes.md](docs/shared-notes.md) |
+| Dateiordner teilen | [docs/geteilte-ordner.md](docs/geteilte-ordner.md) | [docs/shared-folders.md](docs/shared-folders.md) |
+| Prüfsummen und Duplikate | [docs/duplikate.md](docs/duplikate.md) | [docs/duplicates.md](docs/duplicates.md) |
+| Catchall-Aliase | [docs/catchall-aliase.md](docs/catchall-aliase.md) | [docs/catch-all-aliases.md](docs/catch-all-aliases.md) |
 | Nextcloud-Clients | [docs/nextcloud-clients.de.md](docs/nextcloud-clients.de.md) | [docs/nextcloud-clients.md](docs/nextcloud-clients.md) |
-| notizi verbinden | [docs/notizi-verbinden.de.md](docs/notizi-verbinden.de.md) | [docs/notizi-verbinden.md](docs/notizi-verbinden.md) |
+| notizi verbinden | [docs/notizi-verbinden.md](docs/notizi-verbinden.md) | [docs/connecting-notizi.md](docs/connecting-notizi.md) |
 | Web-Push | [docs/web-push.de.md](docs/web-push.de.md) | [docs/web-push.md](docs/web-push.md) |
-| Fotos: Angaben, Ort, Bearbeiten | [docs/galerie-fotos.de.md](docs/galerie-fotos.de.md) | [docs/galerie-fotos.md](docs/galerie-fotos.md) |
-| Audiothek | [docs/audiothek.de.md](docs/audiothek.de.md) | [docs/audiothek.md](docs/audiothek.md) |
+| Fotos: Angaben, Ort, Bearbeiten | [docs/galerie-fotos.md](docs/galerie-fotos.md) | [docs/photos.md](docs/photos.md) |
+| Audiothek | [docs/audiothek.md](docs/audiothek.md) | [docs/music-library.md](docs/music-library.md) |
 | Wiederherstellen und Werkzeug restore-tool | [docs/restore.de.md](docs/restore.de.md) | [docs/restore.md](docs/restore.md) |
-| Android-App | [apps/mobile/README.de.md](apps/mobile/README.de.md) | [apps/mobile/README.md](apps/mobile/README.md) |
+| Android-App | [hilfe.dmoffice.de](https://hilfe.dmoffice.de/anleitung-android-app-einrichten) | [help.dmoffice.de](https://help.dmoffice.de/guide-android-app-setup) |
 
 ## Entwickeln
 

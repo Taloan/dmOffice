@@ -56,7 +56,6 @@ DmOffice.Server/        ASP.NET Core (net10.0) – API, background services, DAV
   Office/               WOPI and ONLYOFFICE integration for editing in the browser
   Search/               full-text index and text recognition (OCR)
 web/                    React + Fluent UI 9, FullCalendar
-apps/mobile/            Android app (Kotlin, Jetpack Compose)
 vendor/Notizi.Core/     copy from notizi – tools/notizi-core-holen.ps1 updates it
 DmOffice.Tests/         tests, including notizi as a second device over HTTP
 unraid/dmoffice.xml     Unraid template (Community Applications), icon dmoffice.png
@@ -79,7 +78,7 @@ dmOffice is configured with environment variables. Only the master key is really
 | `DMOFFICE_PUBLIC_URL` | Optional: public address of the server, e.g. `https://office.example.org`, for links that others open (newsletter unsubscribe links, share links, confirmation mails, invitations). Takes precedence over the setting under Admin → System → Public address. Default: the address dmOffice is opened at | <!-- [feature:publicurl] -->
 | `DMOFFICE_ANON_LIMIT` | Optional: rising limit for requests **without** login, per address (IPv6 per /64). Default: 300 at once, then 240 per minute; whoever exceeds it is blocked for 30 s, and every further violation doubles the block (up to 1 hour). Logged-in requests are never limited. A number sets the requests per minute, `off` turns the limit off |
 | `DMOFFICE_INDEX_THREADS` | Optional: parallelism of the full-text indexer and text recognition (1–8). Default 1, or 2 with four or more cores |
-| `DMOFFICE_FCM_CREDENTIALS` | Optional: path to a Firebase service-account key for push notifications to the Android app (default `<data>/keys/fcm.json`). See [apps/mobile/README.md](apps/mobile/README.md) |
+| `DMOFFICE_FCM_CREDENTIALS` | Optional: path to a Firebase service-account key for push notifications to the Android app (default `<data>/keys/fcm.json`). |
 | `DMOFFICE_DAV_LOG` | `1` logs CalDAV/CardDAV requests for troubleshooting (not the file storage, no passwords) |
 | `TZ` | Time zone of the container (logs) |
 
@@ -139,7 +138,7 @@ dmOffice is an installable web app (PWA): on Windows, macOS, Linux, Android and 
 
 ### Android app
 
-The native Android app (Android 8 and newer) is published as a signed APK in the [GitHub releases](https://github.com/Taloan/dmOffice/releases) (`dmOffice.apk`) and updates itself from there. In dmOffice, *Settings* → *Account* → *Devices & sync* → *Pair phone app* shows a QR code that sets up the app. Details: [apps/mobile/README.md](apps/mobile/README.md).
+The native Android app (Android 8 and newer) is published as a signed APK in the [GitHub releases](https://github.com/Taloan/dmOffice/releases) (`dmOffice.apk`) and updates itself from there. In dmOffice, *Settings* → *Account* → *Devices & sync* → *Pair phone app* shows a QR code that sets up the app. Step by step: [Setting up the Android app](https://help.dmoffice.de/guide-android-app-setup).
 
 ## Outlook.com, Hotmail and Live
 
@@ -175,20 +174,20 @@ The Nextcloud desktop and mobile clients work against `/remote.php/dav/` and `/r
 |---|---|---|
 | Manual | [docs/manual.md](docs/manual.md) | [docs/handbuch.md](docs/handbuch.md) |
 | Editing Office files in the browser (Collabora, ONLYOFFICE) | [docs/office.md](docs/office.md) | [docs/office.de.md](docs/office.de.md) |
-| Sharing calendars and task lists | [docs/geteilte-kalender.md](docs/geteilte-kalender.md) | [docs/geteilte-kalender.de.md](docs/geteilte-kalender.de.md) |
-| Sharing note folders | [docs/geteilte-notizen.md](docs/geteilte-notizen.md) | [docs/geteilte-notizen.de.md](docs/geteilte-notizen.de.md) |
-| Sharing file folders | [docs/geteilte-ordner.md](docs/geteilte-ordner.md) | [docs/geteilte-ordner.de.md](docs/geteilte-ordner.de.md) |
-| External folders | [docs/externe-ordner.md](docs/externe-ordner.md) | [docs/externe-ordner.de.md](docs/externe-ordner.de.md) |
-| Storage Extender and core backup | [docs/speicher-und-sicherung.md](docs/speicher-und-sicherung.md) | [docs/speicher-und-sicherung.de.md](docs/speicher-und-sicherung.de.md) |
+| Sharing calendars and task lists | [docs/shared-calendars.md](docs/shared-calendars.md) | [docs/geteilte-kalender.md](docs/geteilte-kalender.md) |
+| Sharing note folders | [docs/shared-notes.md](docs/shared-notes.md) | [docs/geteilte-notizen.md](docs/geteilte-notizen.md) |
+| Sharing file folders | [docs/shared-folders.md](docs/shared-folders.md) | [docs/geteilte-ordner.md](docs/geteilte-ordner.md) |
+| External folders | [docs/external-folders.md](docs/external-folders.md) | [docs/externe-ordner.md](docs/externe-ordner.md) |
+| Storage Extender and core backup | [docs/storage-and-backup.md](docs/storage-and-backup.md) | [docs/speicher-und-sicherung.md](docs/speicher-und-sicherung.md) |
 | Restoring and restore-tool | [docs/restore.md](docs/restore.md) | [docs/restore.de.md](docs/restore.de.md) |
-| Checksums and duplicates | [docs/duplikate.md](docs/duplikate.md) | [docs/duplikate.de.md](docs/duplikate.de.md) |
-| Catch-all aliases | [docs/catchall-aliase.md](docs/catchall-aliase.md) | [docs/catchall-aliase.de.md](docs/catchall-aliase.de.md) |
+| Checksums and duplicates | [docs/duplicates.md](docs/duplicates.md) | [docs/duplikate.md](docs/duplikate.md) |
+| Catch-all aliases | [docs/catch-all-aliases.md](docs/catch-all-aliases.md) | [docs/catchall-aliase.md](docs/catchall-aliase.md) |
 | Nextcloud clients | [docs/nextcloud-clients.md](docs/nextcloud-clients.md) | [docs/nextcloud-clients.de.md](docs/nextcloud-clients.de.md) |
-| Connecting notizi | [docs/notizi-verbinden.md](docs/notizi-verbinden.md) | [docs/notizi-verbinden.de.md](docs/notizi-verbinden.de.md) |
+| Connecting notizi | [docs/connecting-notizi.md](docs/connecting-notizi.md) | [docs/notizi-verbinden.md](docs/notizi-verbinden.md) |
 | Web push | [docs/web-push.md](docs/web-push.md) | [docs/web-push.de.md](docs/web-push.de.md) |
-| Photos: info, location, editing | [docs/galerie-fotos.md](docs/galerie-fotos.md) | [docs/galerie-fotos.de.md](docs/galerie-fotos.de.md) |
-| Music library | [docs/audiothek.md](docs/audiothek.md) | [docs/audiothek.de.md](docs/audiothek.de.md) |
-| Android app | [apps/mobile/README.md](apps/mobile/README.md) | [apps/mobile/README.de.md](apps/mobile/README.de.md) |
+| Photos: info, location, editing | [docs/photos.md](docs/photos.md) | [docs/galerie-fotos.md](docs/galerie-fotos.md) |
+| Music library | [docs/music-library.md](docs/music-library.md) | [docs/audiothek.md](docs/audiothek.md) |
+| Android app | [help.dmoffice.de](https://help.dmoffice.de/guide-android-app-setup) | [hilfe.dmoffice.de](https://hilfe.dmoffice.de/anleitung-android-app-einrichten) |
 
 ## Development
 

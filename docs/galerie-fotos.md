@@ -1,54 +1,57 @@
-# Photos in the gallery: info, location, editing
+# Fotos in der Galerie: Angaben, Ort, Bearbeiten
 
-[Deutsch](galerie-fotos.de.md) · English
+**Deutsch** · [English](photos.md)
 
-Status: version 2. Applies to photos in your own files and in external gallery folders (external folders added to the gallery).
+Stand: Version 2. Gilt für Fotos in der eigenen Ablage und in externen Galerie-Ordnern (externe Ordner, die in der Galerie stehen).
 
-## Where the information lives
+## Wo die Angaben landen
 
-dmOffice writes photo information where other programs (Lightroom, darktable, digiKam, Windows) read it, without exiftool:
+dmOffice schreibt Angaben dorthin, wo andere Programme (Lightroom, darktable, digiKam, Windows) sie lesen, ohne exiftool:
 
-- **JPEG:** into the file itself. Only the metadata blocks (EXIF, XMP) are replaced; the image data stays byte for byte the
-  same. Location goes into EXIF GPS, title, caption, rating and keywords into XMP.
-- **RAW:** never into the file. Changes go into the XMP sidecar next to it: an existing `photo.arw.xmp` or `photo.xmp`,
-  otherwise a new `photo.xmp`. Data from other programs in that file (Lightroom develop settings, darktable history,
-  hierarchical keywords …) is kept.
-- After writing, dmOffice reads the result back and checks it (image data unchanged, capture time and camera as before,
-  location as intended). If the check fails, the file is not changed.
+- **JPEG:** in die Datei selbst. Ersetzt werden nur die Metadaten-Abschnitte (EXIF, XMP), die Bilddaten bleiben Byte für
+  Byte gleich. Der Ort kommt ins EXIF-GPS, Titel, Bildunterschrift, Bewertung und Tags ins XMP.
+- **RAW:** nie in die Datei. Änderungen kommen in die XMP-Datei daneben: eine vorhandene `foto.arw.xmp` oder `foto.xmp`,
+  sonst eine neue `foto.xmp`. Angaben anderer Programme darin (Lightroom-Entwicklung, darktable-Verlauf, hierarchische
+  Tags …) bleiben erhalten.
+- Nach dem Schreiben liest dmOffice das Ergebnis zurück und prüft es (Bilddaten gleich, Aufnahmezeit und Kamera wie
+  vorher, Ort wie gewollt). Schlägt die Prüfung fehl, bleibt die Datei unverändert.
 
-For external gallery folders the folder must be mounted writable. For RAW photos in an external gallery folder, "XMP files" must be switched
-on for that folder (*Gallery* → *External gallery folders*); otherwise the gallery would not read what was written.
+Externe Galerie-Ordner müssen dafür beschreibbar eingebunden sein. Für RAW-Fotos in einem externen Galerie-Ordner müssen dort
+„XMP-Dateien“ eingeschaltet sein (*Galerie* → *Externe Galerie-Ordner*), sonst läse die Galerie das Geschriebene nicht.
 
-When reading, a sidecar takes precedence over the information inside the photo, and XMP takes precedence over IPTC.
+Beim Lesen geht eine XMP-Datei den Angaben im Foto vor, und XMP geht IPTC vor.
 
-## Title, caption, rating, keywords
+## Titel, Bildunterschrift, Bewertung, Tags
 
-Select one or more photos → *Info* in the ribbon, or *Title, keywords, rating …* in the context menu (app: selection →
-menu). With several photos:
+Ein oder mehrere Fotos markieren → im Menüband *Angaben* oder im Kontextmenü *Titel, Tags, Bewertung …* (App:
+Auswahl → Menü). Bei mehreren Fotos:
 
-- Fields you do not touch stay as they are on each photo. A field that differs shows "Varies".
-- Keywords show how many of the photos have them ("Mountains (3/5)"). Added keywords go to all selected photos, removed
-  ones are removed from all. Removing also removes them from Lightroom's hierarchical keywords, so they do not come back.
+- Felder, die man nicht anfasst, bleiben bei jedem Foto, wie sie sind. Ein Feld mit unterschiedlichen Werten zeigt
+  „Unterschiedlich“.
+- Tags zeigen, wie viele der Fotos sie haben („Berge (3/5)“). Hinzugefügte bekommen alle markierten Fotos,
+  entfernte verlieren alle. Entfernen nimmt sie auch aus Lightrooms hierarchischen Tags, damit sie nicht
+  zurückkommen.
 
-The gallery search finds titles, captions and keywords.
+Die Suche in der Galerie findet Titel, Bildunterschriften und Tags.
 
-## Location
+## Ort
 
-- **By hand:** select photos → *Atlas* → *Set location for n selected photos* → tap the map. An existing location is
-  replaced after a confirmation.
-- **From sidecars:** a location written by Lightroom into `photo.xmp` shows up in the atlas and the detail pane.
+- **Von Hand:** Fotos markieren → *Atlas* → *Ort für n markierte Fotos setzen* → auf die Karte tippen. Ein vorhandener Ort
+  wird nach Rückfrage ersetzt.
+- **Aus XMP-Dateien:** Ein Ort, den Lightroom in `foto.xmp` geschrieben hat, erscheint im Atlas und im Detailbereich.
 
-With photos selected, the atlas shows only those.
+Sind Fotos markiert, zeigt der Atlas nur diese.
 
-## Photo engine
+## Photo-Engine
 
-RAW development and editing suggestions are handled by the photo engine. It is included in dmOffice, runs only on your server
-and starts with the first job; after ten minutes without a job dmOffice stops it again. You can switch it off under *Administration* →
-*Modules*. On another computer: start `photo-engine/` there and give dmOffice `PHOTO_ENGINE_URL` (optionally `PHOTO_ENGINE_TOKEN`). Full
-resolution needs 0.3 to 1 GB of memory depending on the photo; a memory limit on the container should allow for that.
+RAW-Entwicklung und Bearbeitungsvorschläge rechnet die Photo-Engine. Sie ist in dmOffice enthalten, läuft nur auf deinem
+Server und startet erst beim ersten Auftrag; nach zehn Minuten ohne Auftrag beendet dmOffice sie wieder. Unter *Verwaltung* → *Module*
+lässt sie sich ausschalten. Auf einem anderen Rechner: dort `photo-engine/` starten und dmOffice `PHOTO_ENGINE_URL` geben (optional
+`PHOTO_ENGINE_TOKEN`). Eine Vollauflösung braucht je nach Foto 0,3 bis 1 GB Arbeitsspeicher, ein Speicherlimit des Containers sollte das einplanen.
 
-## Editing without changing the original
+## Bearbeiten, ohne das Original zu ändern
 
-The photo editor stores rotation, crop and sliders as settings in the database. The original file is not changed.
-Thumbnails and the viewer show the edited version; tiles and the viewer mark it as "edited" (hold *Original* to compare).
-*Export as JPG* creates a copy, *Remove editing* brings back the original. *Improve automatically* also stores only settings.
+Der Foto-Editor merkt sich Drehen, Ausschnitt und Regler als Einstellungen in der Datenbank. Die Originaldatei bleibt
+unverändert. Vorschaubilder und Betrachter zeigen die bearbeitete Fassung, Kacheln und Betrachter kennzeichnen sie als
+„bearbeitet“ (*Original* gedrückt halten zum Vergleich). *Als JPG exportieren* legt eine Kopie an, *Bearbeitung entfernen*
+holt das Original zurück. *Automatisch verbessern* merkt sich ebenfalls nur Einstellungen.

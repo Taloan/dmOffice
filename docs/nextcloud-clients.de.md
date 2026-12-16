@@ -71,7 +71,7 @@ Konto, eine zweite Instanz hätte nur die laufende angesprochen), die Android- u
 **Speicher:** Die Inhalte liegen nicht mehr als BLOB in der Datenbank, sondern als einzelne verschlüsselte Dateien neben der
 Benutzerdatenbank (Blöcke zu 64 KB, AES-GCM, eigener Schlüssel je Datei; `Core/BlobStore.cs`). Lesen und Schreiben laufen
 als Strom. Offen bleibt die Grenze von 512 MB je Anfrage (Kestrel). Eine Deduplizierung über getrennte Uploads hinweg ist
-bewusst nicht eingebaut (siehe `duplikate.de.md`).
+bewusst nicht eingebaut (siehe `duplikate.md`).
 
 **Hochladen in Stücken (nicht in der Probe):** Chunking v2 unter `/remote.php/dav/uploads/<login>/<transfer-id>/`:
 MKCOL für den Vorgang, PUT je Stück (`OC-Total-Length`, `Destination`), zum Schluss `MOVE …/.file` auf das Ziel;
@@ -92,7 +92,7 @@ Suche sehen solche Ordner nicht mehr.
 - Papierkorb und Versionen: Ein Löschen über den Client landet im Papierkorb von dmOffice und lässt sich dort in der
   Weboberfläche wiederherstellen. Der Papierkorb des Clients (`/remote.php/dav/trashbin/<login>/`, Fähigkeit
   `files.undelete`) und die Versionsliste (`versioning`) fehlen noch.
-- Prüfsummen: dmOffice speichert je Datei die SHA-256 (siehe `duplikate.de.md`). Noch offen: `OC-Checksum` beim Hochladen
+- Prüfsummen: dmOffice speichert je Datei die SHA-256 (siehe `duplikate.md`). Noch offen: `OC-Checksum` beim Hochladen
   auswerten, als `oc:checksums` und im Kopf beim GET zurückgeben und die Fähigkeit `checksums` melden. Dann prüft der
   Client jeden Download.
 - Sofortige Benachrichtigung (`notify_push`); heute fragt der Client etwa alle 30 Sekunden die Wurzel ab.

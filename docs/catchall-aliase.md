@@ -1,103 +1,108 @@
-# Catch-all aliases
+# Catchall-Aliase
 
-[Deutsch](catchall-aliase.de.md) · English
+Deutsch · [English](catch-all-aliases.md)
 
-Give every shop, club or forum its own email address, like SimpleLogin – without a third-party service. You need a domain
-of your own whose host accepts all addresses (catch-all) and forwards them to a mailbox that dmOffice already fetches.
-dmOffice is not a mail server: it only sorts what arrives in that mailbox. Each address you create is an **alias**.
+Jedem Shop, Verein oder Forum eine eigene E-Mail-Adresse geben, wie bei SimpleLogin – ohne Fremddienst. Dafür braucht es
+eine eigene Domain, deren Hoster alle Adressen annimmt (Catch-all) und an ein Postfach weiterleitet, das dmOffice schon
+abholt. dmOffice ist kein Mailserver: Es ordnet nur, was in diesem Postfach ankommt. Jede angelegte Adresse ist ein **Alias**.
 
-## Setting up
+## Einrichten
 
-1. At the domain's host, set up a **catch-all** for the domain (e.g. `example.com`) that forwards everything to your
-   mailbox (e.g. `me@example.net`). Without the catch-all, new aliases do not reach you.
-2. In dmOffice: *Settings* → *Email* → *Catch-all aliases*. Enter the domain (several separated by commas) and choose
-   the **mailbox where the emails arrive**.
-3. Choose what happens with **unknown addresses**, i.e. emails to an address at the domain that is not an alias:
-   - *Accept, into the domain's folder* (default).
-   - *Straight to junk*: only your aliases get through.
-4. Choose what **Block** means: *Move to junk* or *Delete (to the trash)*.
+1. Beim Hoster der Domain ein **Catch-all** für die Domain (z. B. `example.com`) einrichten, das alles an dein Postfach
+   (z. B. `ich@example.net`) weiterleitet. Ohne Catch-all kommen neue Aliase nicht an.
+2. In dmOffice: *Einstellungen* → *E-Mail* → *Catchall-Aliase*. Domain eintragen (mehrere mit Komma getrennt) und das
+   **Postfach wählen, in dem die Mails ankommen**.
+3. Festlegen, was mit **unbekannten Adressen** passiert, also Mails an eine Adresse der Domain, die kein Alias ist:
+   - *Annehmen, in den Ordner der Domain* (Vorgabe).
+   - *Gleich in Junk*: Nur deine Aliase kommen durch.
+4. Festlegen, was **Sperren** heißt: *In Junk verschieben* oder *Löschen (in den Papierkorb)*.
 
-## Folders
+## Ordner
 
-dmOffice files the emails into real IMAP folders of the mailbox, so other mail programs see the same order:
+dmOffice legt die Mails in echte IMAP-Ordner des Postfachs, damit andere Mailprogramme dieselbe Ordnung sehen:
 
-- one folder per domain, named after it (`example.com`) – emails to unknown addresses land here;
-- below it one folder per alias (`example.com/shop`).
+- je Domain ein Ordner mit ihrem Namen (`example.com`) – dort landen Mails an unbekannte Adressen;
+- darunter je Alias ein Ordner (`example.com/shop`).
 
-Unknown addresses do not get a folder of their own, otherwise spam to made-up addresses would create folders. If the
-server uses `.` as folder separator, the dot in the name becomes `_` (`example_com`); `*` and `%` are never used.
+Unbekannte Adressen bekommen keinen eigenen Ordner, sonst legte Spam an erfundene Adressen Ordner an. Nutzt der Server `.`
+als Trennzeichen, wird der Punkt im Namen zu `_` (`example_com`); `*` und `%` kommen nie vor.
 
-In dmOffice these folders do not appear in the mailbox's normal folder list but in their own section **Catch-all aliases**
-in the mail sidebar (like the categories): each domain with the number of emails to addresses without an alias, below it
-each alias with its note in brackets and its unread count, blocked ones with a lock; above the email list stands the address of
-the alias with its note, or the domain. Right-click (web) or long-press (app) on an alias: block/unblock, edit note, copy
-address, delete.
+In dmOffice stehen diese Ordner nicht in der normalen Ordnerliste des Postfachs, sondern in einem eigenen Abschnitt
+**Catchall-Aliase** in der Mail-Seitenleiste (wie die Kategorien): je Domain ein Eintrag mit der Zahl der Mails an Adressen
+ohne Alias, darunter je Alias einer mit Notiz in Klammern und Zähler, gesperrte mit Schloss; über der Mailliste steht die
+Adresse des Alias mit Notiz bzw. die Domain. Rechtsklick (Web) oder langes Drücken (App) auf einen Alias: Sperren/Entsperren,
+Notiz ändern, Adresse kopieren, Löschen.
 
-Emails are filed when new emails are classified, after the spam filter and the rules: what the spam filter sends to junk
-or a rule moves elsewhere stays there.
+Einsortiert wird beim Einstufen neuer Mails, nach Spamfilter und Regeln: Was der Spamfilter nach Junk schickt oder eine Regel
+woandershin legt, bleibt dort.
 
-## New alias
+## Neuer Alias
 
-- In the mail view: *Catch-all alias* in the ribbon (web), or the **@** icon at the top of the mail list (Android app),
-  then **+**.
-- Choose the name yourself or keep the random one (readable, e.g. `fuchs-7k2`: a short German word, a hyphen,
-  digit-letter-digit, without characters that are easy to confuse). Allowed are `a–z`, digits, `.`, `-` and `_`.
-- Add a note **what for** ("prize draw DIY store"). After creating, the alias is copied to the clipboard and its folder is
-  created in the mailbox.
+- In der Mail-Ansicht: *Catchall-Alias* im Menüband (Web) oder das **@**-Symbol oben in der Mailliste (Android-App),
+  dort **+**.
+- Namen selbst wählen oder den zufälligen nehmen (lesbar, z. B. `fuchs-7k2`: Wort, Bindestrich, Ziffer-Buchstabe-Ziffer,
+  ohne leicht verwechselbare Zeichen). Erlaubt sind `a–z`, Ziffern, `.`, `-` und `_`.
+- Eine Notiz **wofür** dazuschreiben („Gewinnspiel Baumarkt“). Nach dem Anlegen liegt der Alias in der Zwischenablage, sein
+  Ordner entsteht im Postfach.
 
-## Creating an alias from an email
+## Alias aus einer Mail anlegen
 
-An email to an address without an alias shows "To unknown address x@example.com · **Create as alias**" in the list and the
-reading view; the same is in the email's context menu (web) and menu (app). *Settings* → *Email* → *Catch-all aliases* also
-lists these addresses. dmOffice asks for the note (filled in with the sender's name), creates the alias and its folder and
-moves **all** emails to this address there from the domain's folder and the inbox.
+Eine Mail an eine Adresse ohne Alias zeigt in Liste und Lese-Ansicht „An unbekannte Adresse x@example.com · **Als Alias
+anlegen**“; dasselbe steht im Kontextmenü der Mail (Web) und im Menü (App). Auch *Einstellungen* → *E-Mail* → *Catchall-Aliase*
+listet diese Adressen. dmOffice fragt die Notiz ab (vorbelegt mit dem Absendernamen), legt Alias und Ordner an und verschiebt
+**alle** Mails an diese Adresse aus dem Domain-Ordner und dem Posteingang dorthin.
 
-## Which address an email went to
+## An welche Adresse eine Mail ging
 
-When fetching, dmOffice assigns every email in the mailbox to its address – also after forwarding. It looks at, in this order:
-`Delivered-To`, `X-Original-To`, `Envelope-To`, `X-Envelope-To`, `X-Forwarded-To`, then `To` and `Cc`, and last
-`Received: … for <…>`. The first address at one of the domains wins. Hosts write the original recipient into different headers;
-the envelope headers come first because `To` shows the mailing list or nothing at all for Bcc.
+Beim Abholen ordnet dmOffice jede Mail des Postfachs ihrer Adresse zu – auch nach einer Weiterleitung. Geprüft wird in dieser
+Reihenfolge: `Delivered-To`, `X-Original-To`, `Envelope-To`, `X-Envelope-To`, `X-Forwarded-To`, dann `An` und `Cc`, zuletzt
+`Received: … for <…>`. Die erste Adresse einer der Domains gilt. Hoster schreiben den ursprünglichen Empfänger in
+unterschiedliche Kopfzeilen; die Umschlag-Kopfzeilen kommen zuerst, weil in `An` bei Verteilern die Liste und bei Bcc gar
+nichts steht.
 
-The mail list and the reading view show it in small type, with a button: "via shop-9a4@example.com · Block".
+Die Mailliste und die Lese-Ansicht zeigen das klein, mit Knopf: „über shop-9a4@example.com · Sperren“.
 
-## Overview per alias
+## Übersicht je Alias
 
-*Settings* → *Email* → *Catch-all aliases* lists every alias with its note, when it was created, how many emails came in
-and when the last one arrived. A click shows the most frequent senders – so you see who passed an alias on. The Android app
-shows the same list.
+*Einstellungen* → *E-Mail* → *Catchall-Aliase* zeigt jeden Alias mit Notiz, wann er angelegt wurde, wie viele Mails kamen
+und wann die letzte. Ein Klick zeigt die häufigsten Absender – so sieht man, wer einen Alias weitergegeben hat. Die
+Android-App zeigt dieselbe Liste.
 
-## Blocking
+## Sperren
 
-One click on **Block** blocks an alias, another unblocks it – in the settings, at the email, or from the sidebar. The menu in
-the settings offers *Block – to junk* and *Block – delete* regardless of the default.
+Ein Klick auf **Sperren** sperrt einen Alias, ein weiterer gibt ihn wieder frei – in den Einstellungen, an der Mail oder in
+der Seitenleiste. Das Menü in den Einstellungen bietet unabhängig von der Vorgabe *Sperren – in Junk* und *Sperren – löschen*.
 
-Blocked means: **new** emails to this alias are moved to junk or to the trash on arrival – before everything else, also for
-senders in your address book (the alias is blocked precisely because it was passed on). "Why?" on such an email names the
-reason ("went to the blocked catch-all alias …"). The alias's folder with the older emails stays and is marked with a lock.
+Gesperrt heißt: **Neue** Mails an diesen Alias gehen beim Eingang in Junk oder in den Papierkorb – vor allem anderen, auch bei
+Absendern aus dem Adressbuch (der Alias ist ja gerade deshalb gesperrt, weil er weitergegeben wurde). „Warum?“ an so einer
+Mail nennt den Grund („ging an den gesperrten Catchall-Alias …“). Der Ordner des Alias mit den älteren Mails bleibt und trägt
+ein Schloss.
 
-## Timed removal per alias
+## Entfernen nach Zeit je Alias
 
-In the alias's menu (settings, Android app): *Timed removal …* – *Move to trash after …* or *Destroy after …* a number of
-days. It applies to **new** emails to this alias from their arrival, with the same timed removal as on a single email:
-the email shows an hourglass and it can be undone there until then. Destroying also deletes on the mail server, without the
-trash; copies elsewhere (other devices, the sender, the provider's backups) are out of dmOffice's reach.
+Im Menü des Alias (Einstellungen, Android-App): *Entfernen nach Zeit …* – *In den Papierkorb nach …* oder *Vernichten nach …*
+einer Zahl von Tagen. Das gilt für **neue** Mails an diesen Alias ab ihrem Eingang, mit demselben Entfernen nach Zeit wie an
+einer einzelnen Mail: Die Mail trägt eine Sanduhr, und bis dahin lässt es sich dort zurücknehmen. Vernichten löscht auch auf
+dem Mailserver, ohne Papierkorb; Kopien anderswo (andere Geräte, beim Absender, Sicherungen des Anbieters) erreicht dmOffice
+nicht.
 
-## Replying with the alias
+## Antworten mit dem Alias
 
-Optional, off by default: *Reply with the alias as sender*. When replying to an email that came in via an alias, the sender
-is then that alias; a switch in the compose window can turn it off for the individual email. The Message-ID then also
-carries the alias's domain, not that of your mailbox.
+Wahlweise, Vorgabe aus: *Antworten mit dem Alias als Absender*. Beim Antworten auf eine Mail, die über einen Alias kam, ist
+dann dieser Alias der Absender; ein Schalter im Verfassen-Fenster nimmt das für die einzelne Mail zurück. Die Message-ID trägt
+dann ebenfalls die Domain des Alias, nicht die des Postfachs.
 
-Only turn this on if the **SMTP server of the mailbox allows this sender** and **SPF and DKIM of the domain are set up
-for that server**. Otherwise the server rejects the email or it ends up in the recipient's spam. dmOffice sends via the
-mailbox's SMTP server and cannot check this itself.
+Nur einschalten, wenn der **SMTP-Server des Postfachs diesen Absender erlaubt** und **SPF und DKIM der Domain für diesen
+Server eingerichtet** sind. Sonst lehnt der Server die Mail ab oder sie landet beim Empfänger im Spam. dmOffice sendet über
+den SMTP-Server des Postfachs und kann das selbst nicht prüfen.
 
-## Notes
+## Hinweise
 
-- The settings are per user. Domain and mailbox are set in the web interface; the app can create, block, adopt and copy.
-- *Delete …* (in the alias's context menu in the sidebar, in the settings and in the app) moves the emails in the folder of
-  the alias to the domain's folder, deletes the folder of the alias on the mail server and then the alias with its overview.
-  New emails to the address land in the domain's folder (or in junk, as set). If moving fails, the alias stays.
-- For the assignment, dmOffice stores per email only the Message-ID, the address, the sender and the time
-  (table `mail_alias_hit` in the user database).
+- Die Einstellungen gelten je Benutzer. Domain und Postfach stellt man in der Weboberfläche ein; die App kann anlegen,
+  sperren, übernehmen und kopieren.
+- *Löschen …* (im Kontextmenü des Alias in der Seitenleiste, in den Einstellungen und in der App) verschiebt die Mails im
+  Ordner des Alias in den Ordner der Domain, löscht den Ordner des Alias auf dem Mailserver und dann den Alias samt
+  Übersicht. Neue Mails an die Adresse landen im Ordner der Domain (oder in Junk, wie eingestellt). Klappt das Verschieben
+  nicht, bleibt der Alias stehen.
+- Für die Zuordnung merkt sich dmOffice je Mail nur Message-ID, Adresse, Absender und Zeit (Tabelle `mail_alias_hit` in der
+  Benutzerdatenbank).

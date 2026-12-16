@@ -1,86 +1,86 @@
-# Shared note folders
-[Deutsch](geteilte-notizen.de.md) · English
+# Geteilte Notizordner
+Deutsch · [English](shared-notes.md)
 
-A note folder – e.g. "80 Recipes" – can be shared, together with its subfolders, with other users on the same server, either for
-**reading** or for **editing**. The owner grants the access and can change or withdraw it at any time. The model is the same as for
-calendars and task lists (see [geteilte-kalender.md](geteilte-kalender.md), which also answers the encryption question): the content
-**stays in the owner's database**, and the server reads and writes there for the recipient, checking the share on **every**
-request. No copies, no key exchange, and revoking takes effect immediately.
+Ein Notizordner – z. B. „80 Rezepte“ – lässt sich samt Unterordnern mit anderen Benutzern desselben Servers teilen:
+zum **Lesen** oder zum **Bearbeiten**, vom Besitzer vergeben und jederzeit änderbar oder entziehbar. Gleiches Modell wie
+bei Kalendern und Aufgabenlisten (siehe [geteilte-kalender.md](geteilte-kalender.md), dort auch die Antwort auf die
+Verschlüsselungsfrage): Der Inhalt **bleibt in der Datenbank des Besitzers**, der Server liest und schreibt dort für den
+Empfänger und prüft die Freigabe bei **jeder** Anfrage. Keine Kopien, kein Schlüsselaustausch, Widerruf wirkt sofort.
 
-## How it works
+## Ablauf
 
-- **Share:** `data/shares.json`, the same file as for calendars. An entry with `Folder` (= the folder's `sync_id` in the owner's
-  database) instead of `Collection` is a note folder share; the calendar functions (`ShareStore.Of/Set/Forget`, `SharedLists`)
-  skip such entries. Notes are handled by `ShareStore.OfFolder/SetFolder/ForgetFolder`.
-- **Scope of a share:** the folder and all subfolders below it (`NotesDb.FolderTree`), computed fresh from the owner's database on
-  every request. New subfolders are therefore shared immediately; if the owner moves a note out, it disappears for the recipient.
-- **Access:** `Notes/SharedNotes.cs`. `NoteScope` says which database is being worked on and whether writing is allowed. Folder ids
-  (GUIDs) are unique, which is how the server tells whether a folder is the user's own or a shared one. For the recipient, notes
-  in a shared folder carry a **negative identifier** `-(share id · 2³² + id)`; this way they never collide with the recipient's
-  own notes, and the existing endpoints (`/api/notes/{id}/…`) work unchanged with both. The recipient no longer sees archived or
-  deleted notes.
+- **Freigabe:** `data/shares.json`, dieselbe Datei wie für Kalender. Ein Eintrag mit `Folder` (= `sync_id` des Ordners in der
+  Datenbank des Besitzers) statt `Collection` ist eine Notizordner-Freigabe; die Kalender-Funktionen
+  (`ShareStore.Of/Set/Forget`, `SharedLists`) überspringen solche Einträge. Zuständig für Notizen: `ShareStore.OfFolder/SetFolder/ForgetFolder`.
+- **Bereich einer Freigabe:** der Ordner und alle Unterordner darunter (`NotesDb.FolderTree`), bei jeder Anfrage frisch aus der
+  Datenbank des Besitzers berechnet. Neue Unterordner sind also sofort mit geteilt; verschiebt der Besitzer eine Notiz heraus,
+  ist sie für den Empfänger weg.
+- **Zugriff:** `Notes/SharedNotes.cs`. `NoteScope` sagt, in welcher Datenbank gearbeitet wird und ob geschrieben werden darf.
+  Ordner-Ids (GUID) sind eindeutig, daran erkennt der Server, ob ein Ordner eigen oder geteilt ist. Notizen eines
+  geteilten Ordners tragen für den Empfänger eine **negative Kennung** `-(Freigabe-Id · 2³² + Id)`; so kollidieren sie nie mit
+  eigenen Notizen, und die vorhandenen Endpunkte (`/api/notes/{id}/…`) funktionieren mit beiden unverändert.
+  Archivierte oder gelöschte Notizen sieht der Empfänger nicht mehr.
 
-## Permissions
+## Rechte
 
-| | Owner | Edit | Read | no share |
+| | Besitzer | Bearbeiten | Lesen | ohne Freigabe |
 |---|---|---|---|---|
-| See folders, subfolders, notes, images, attachments; search | ✔ | ✔ | ✔ | – (404, empty list) |
-| Create and change notes, title/color/"important", attachments, move to the recycle bin | ✔ | ✔ | – (403) | – |
-| Move a note within the shared folder (and its subfolders) | ✔ | ✔ | – | – |
-| Create subfolders | ✔ | ✔ | – | – |
-| Move one of your own notes into the shared folder (it is copied there, the original disappears for the mover) | ✔ | ✔ | – (403) | – |
-| Move out of the folder, archive, delete permanently, rename/move/delete the folder | ✔ | – (403) | – | – |
-| Share and change permissions | ✔ | – | – | – |
-| Stop showing (leave) | – | ✔ | ✔ | – |
+| Ordner, Unterordner, Notizen, Bilder, Anhänge sehen; Suche | ✔ | ✔ | ✔ | – (404, leere Liste) |
+| Notizen anlegen, ändern, Titel/Farbe/„wichtig“, Anhänge, in den Papierkorb | ✔ | ✔ | – (403) | – |
+| Notiz innerhalb des geteilten Ordners (und seiner Unterordner) verschieben | ✔ | ✔ | – | – |
+| Unterordner anlegen | ✔ | ✔ | – | – |
+| Eigene Notiz in den geteilten Ordner verschieben (wird dorthin kopiert, das Original verschwindet bei ihr) | ✔ | ✔ | – (403) | – |
+| Aus dem Ordner herausverschieben, archivieren, endgültig löschen, Ordner umbenennen/verschieben/löschen | ✔ | – (403) | – | – |
+| Teilen und Rechte ändern | ✔ | – | – | – |
+| Nicht mehr anzeigen (aussteigen) | – | ✔ | ✔ | – |
 
-## The owner's sync (notizi)
+## Abgleich des Besitzers (notizi)
 
-When a recipient writes, the change lands in the owner's database like one of the owner's own: `sync_rev` increases (`SaveNote`,
-`SetColor`, …), the **owner's** sync is triggered and sends it as usual into the owner's encrypted sync folder, to notizi and the
-other devices. The recipient has no sync of their own for it. Images that an editor inserts (`POST /api/notes/images?note=<identifier>`)
-are named with the **owner's** key and stored in the owner's database.
+Schreibt ein Empfänger, landet die Änderung in der Datenbank des Besitzers wie eine eigene: `sync_rev` steigt (`SaveNote`,
+`SetColor`, …), der Abgleich des **Besitzers** wird angestoßen und schickt sie wie gewohnt in dessen verschlüsselten Abgleichordner
+zu notizi und den anderen Geräten. Der Empfänger hat keinen eigenen Abgleich dafür. Bilder, die ein Bearbeiter einfügt
+(`POST /api/notes/images?note=<Kennung>`), werden mit dem Schlüssel des **Besitzers** benannt und in dessen Datenbank abgelegt.
 
-## Images and attachments
+## Bilder und Anhänge
 
-`/api/notes/blob/<name>` (also with `?thumb=`) serves your own blobs as before; otherwise only if the name occurs in an active note
-of a folder shared with you (`NotesDb.BlobUsedIn`: images, attachments, text). If the note is moved out or the share is withdrawn,
-the link is dead immediately.
+`/api/notes/blob/<Name>` (auch `?thumb=`) liefert eigene Blobs wie bisher; sonst nur, wenn der Name in einer aktiven Notiz eines
+mit mir geteilten Ordners vorkommt (`NotesDb.BlobUsedIn`: Bilder, Anhänge, Text). Wird die Notiz herausverschoben oder die
+Freigabe entzogen, ist der Link sofort tot.
 
-## Moving your own note into a shared folder
+## Eigene Notiz in einen geteilten Ordner
 
-With edit permission, one of your own notes can be put into a shared folder with "Move to" (menu, editor, drag and drop).
-Technically this is a copy between two databases (`SharedNotes.MoveIntoShared`): a new `sync_id` with the owner, images and
-attachments renamed under the owner's key, alarm and sources are left behind; the original is deleted with a tombstone on the
-mover's side, so it also disappears from their notizi. Afterwards the note belongs to the owner of the folder (only the owner can
-take it out again).
+Mit Bearbeitungsrecht lässt sich eine eigene Notiz per „Verschieben nach“ (Menü, Editor, Ziehen) in einen geteilten Ordner legen.
+Technisch eine Kopie zwischen zwei Datenbanken (`SharedNotes.MoveIntoShared`): neue `sync_id` beim Besitzer, Bilder und Anhänge
+unter dem Schlüssel des Besitzers neu benannt, Alarm und Quellen bleiben zurück; das Original wird bei ihr mit Grabstein gelöscht,
+verschwindet also auch aus ihrem notizi. Danach gehört die Notiz dem Besitzer des Ordners (nur er kann sie wieder herausnehmen).
 
-## Concurrent editing
+## Gleichzeitiges Bearbeiten
 
-The version check remains: `PUT …/content` with `version` – if the state is stale, the server answers 409. Checking and saving now
-happen under one lock per database so that two users cannot overwrite each other. The web app polls a note opened from a shared
-folder every 15 seconds: if nothing is unsaved, it loads the new version; otherwise "The note was changed by someone else in the
-meantime." appears with "Save as copy" (a new note in the same folder) and "Discard changes".
+Die Versionsprüfung bleibt: `PUT …/content` mit `version` – ist der Stand veraltet, antwortet der Server 409. Prüfen und
+Speichern geschehen jetzt unter einer Sperre je Datenbank, damit zwei Benutzer sich nicht überschreiben. Die Weboberfläche
+fragt eine geteilt geöffnete Notiz alle 15 Sekunden ab: ist nichts ungespeichert, lädt sie die neue Version; sonst erscheint
+„Die Notiz wurde inzwischen von jemand anderem geändert“ mit „Als Kopie speichern“ (neue Notiz im selben Ordner) und „Änderungen verwerfen“.
 
-## Web app
+## Weboberfläche
 
-Right-click an own folder → "Share…" (the same dialog as for calendars; a person icon on the folder shows that it is shared).
-Recipients see "Name (from owner)" together with its subfolders under "Shared with me"; with Read, "New note" is disabled and the
-menu is limited to "Open". Full-text search includes shared folders (hits are marked "from owner").
+Rechtsklick auf einen eigenen Ordner → „Teilen …“ (derselbe Dialog wie bei Kalendern; ein Personensymbol am Ordner zeigt, dass er geteilt ist).
+Empfänger sehen unter „Geteilt mit mir“ „Name (von Besitzer)“ samt Unterordnern; bei Lesen ist „Neue Notiz“ gesperrt und das Menü auf „Öffnen“ beschränkt. Die Volltextsuche durchsucht
+geteilte Ordner mit (Treffer tragen „von Besitzer“).
 
-## Android app and notizi
+## Android-App und notizi
 
-Shared notes do **not** appear there – and never enter a recipient's sync (notizi) either: `NotesDb.Entries()` reads only the
-user's own `notes` table; shared notes live exclusively with the owner (test: `SharedNotesTests`). notizi also has no read-only
-concept yet, so a recipient would not be allowed to get any of it there. The app's notes come exclusively from the owner's sync
-folder, and notizi belongs to a different project. The owner's own changes and the changes of recipients (which land in the owner's
-database) go to the app by sync unchanged. Should the app show shared folders later, it needs: `GET /api/notes/shared` (shares
-with subfolders and `canWrite`), `GET /api/notes?folder=<id>` for the list, the negative identifier for notes,
-`PUT /api/notes/{id}/content` with `version`, and handling of 403 (read only) and 409 (stale) – plus a folder group of its own,
-"Shared with me", without sync into Room.
+Geteilte Notizen erscheinen dort **nicht** – und gehen auch nie in den Abgleich (notizi) eines Empfängers: `NotesDb.Entries()` liest nur die
+eigene `notes`-Tabelle, geteilte Notizen liegen ausschließlich beim Besitzer (Test: `SharedNotesTests`). notizi kennt auch noch kein
+Nur-Lesen, ein Empfänger dürfte dort also gar nichts davon bekommen. Die Notizen der App kommen ausschließlich aus dem Abgleichordner des Besitzers,
+und notizi gehört einem anderen Projekt. Eigene Änderungen des Besitzers und die Änderungen von Empfängern (die in seiner Datenbank landen) gehen
+unverändert per Abgleich dorthin. Soll die App später geteilte Ordner zeigen, braucht sie: `GET /api/notes/shared`
+(Freigaben mit Unterordnern und `canWrite`), `GET /api/notes?folder=<id>` für die Liste, die negative Kennung für Notizen,
+`PUT /api/notes/{id}/content` mit `version` und die Behandlung von 403 (nur lesen) und 409 (veraltet) – dazu eine eigene
+Ordnergruppe „Geteilt mit mir“ ohne Abgleich in Room.
 
-## Open decisions
+## Offene Entscheidungen
 
-1. **Who saved last?** A note has no editor field; the conflict message says "someone else". A field `modified_by` would need a
-   schema change (and notizi does not know it). Recommendation: do not build it.
-2. **Archive/recycle bin for recipients:** an editor who deletes a note sends it to the owner's recycle bin; only the owner can
-   restore it. Recommendation: leave it that way.
+1. **Wer hat zuletzt gespeichert?** Die Notiz kennt keinen Bearbeiter; die Meldung bei Konflikt sagt „jemand anderes“. Ein Feld
+   `modified_by` bräuchte eine Schemaänderung (und notizi kennt es nicht). Empfehlung: nicht bauen.
+2. **Archiv/Papierkorb für Empfänger:** Ein Bearbeiter, der eine Notiz löscht, schickt sie in den Papierkorb des Besitzers;
+   zurückholen kann nur der Besitzer. Empfehlung: so lassen.

@@ -243,7 +243,7 @@ Wird eine Datei überschrieben – im Browser, per WebDAV, vom Handy oder im Off
 
 ### Prüfsummen und Duplikate
 
-dmOffice hält zu jeder Datei eine SHA-256-Prüfsumme des Inhalts fest. Die Android-App erkennt damit, was schon gesichert ist, egal wo es liegt. Siehe [duplikate.de.md](duplikate.de.md).
+dmOffice hält zu jeder Datei eine SHA-256-Prüfsumme des Inhalts fest. Die Android-App erkennt damit, was schon gesichert ist, egal wo es liegt. Siehe [duplikate.md](duplikate.md).
 
 ---
 
@@ -256,7 +256,7 @@ Kalender, Aufgabenlisten, Notizordner und Dateiordner lassen sich mit anderen Be
 - **Dateiordner:** *Teilen* → *Mit Personen teilen* (über dem Link-Bereich). Empfänger bekommen oben in ihren Dateien einen virtuellen Ordner *Mit mir geteilt* – auch in WebDAV und den Nextcloud-Clients sichtbar. So lassen sich nur Ordner teilen; einzelne Dateien teilt man per Link.
 - Empfänger können eine Freigabe ausblenden (*Nicht mehr anzeigen*); der Besitzer kann sie erneut teilen.
 
-Das Geteilte **bleibt beim Besitzer**: nichts wird kopiert, es werden keine Schlüssel weitergegeben, der Server prüft die Freigabe bei jeder Anfrage – ein Entzug wirkt also sofort. Gelöschtes und frühere Versionen eines geteilten Ordners landen im Papierkorb des Besitzers, Uploads zählen auf dessen Speicher. Einzelheiten und Grenzen: [geteilte-kalender.de.md](geteilte-kalender.de.md), [geteilte-notizen.de.md](geteilte-notizen.de.md), [geteilte-ordner.de.md](geteilte-ordner.de.md).
+Das Geteilte **bleibt beim Besitzer**: nichts wird kopiert, es werden keine Schlüssel weitergegeben, der Server prüft die Freigabe bei jeder Anfrage – ein Entzug wirkt also sofort. Gelöschtes und frühere Versionen eines geteilten Ordners landen im Papierkorb des Besitzers, Uploads zählen auf dessen Speicher. Einzelheiten und Grenzen: [geteilte-kalender.md](geteilte-kalender.md), [geteilte-notizen.md](geteilte-notizen.md), [geteilte-ordner.md](geteilte-ordner.md).
 
 ---
 
@@ -284,7 +284,7 @@ Die native Android-App (Android 8 und neuer) bringt dmOffice aufs Handy. Sie lie
 - **Android-Kalender und -Kontakte:** auf Wunsch in Kalender und Kontakte des Handys gespiegelt, damit andere Apps sie sehen.
 - **Sicherheit:** verschlüsselte lokale Datenbank, optionale App-Sperre per Fingerabdruck, Gesicht oder PIN.
 
-Technik, Bauen und optionales Push: [apps/mobile/README.de.md](../apps/mobile/README.de.md).
+Schritt für Schritt: [Android-App einrichten](https://hilfe.dmoffice.de/anleitung-android-app-einrichten).
 
 ---
 

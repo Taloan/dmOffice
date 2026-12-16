@@ -1,85 +1,84 @@
-# Shared file folders
-[Deutsch](geteilte-ordner.de.md) · English
+# Geteilte Ordner der Dateiablage
+Deutsch · [English](shared-folders.md)
 
-A folder in the file storage can be shared with other users on the same server, either for **reading** or for **editing**. The
-owner grants the access and can change or withdraw it at any time. The model is the same as for calendars, task lists and note
-folders (see [geteilte-kalender.md](geteilte-kalender.md), [geteilte-notizen.md](geteilte-notizen.md)): the content **stays in the
-owner's storage**, and the server reads and writes there for the recipient, checking the share on **every** request. No copies, no
-key exchange, and revoking takes effect immediately. Only **folders** are shared; single files are still shared with a link.
+Ein Ordner der Dateiablage lässt sich mit anderen Benutzern desselben Servers teilen – zum **Lesen** oder zum **Bearbeiten**, vom
+Besitzer vergeben und jederzeit änderbar oder entziehbar. Gleiches Modell wie bei Kalendern, Aufgabenlisten und Notizordnern
+(siehe [geteilte-kalender.md](geteilte-kalender.md), [geteilte-notizen.md](geteilte-notizen.md)): Der Inhalt **bleibt in der
+Ablage des Besitzers**, der Server liest und schreibt dort für den Empfänger und prüft die Freigabe bei **jeder** Anfrage.
+Keine Kopien, kein Schlüsselaustausch, Widerruf wirkt sofort. Geteilt werden nur **Ordner**; einzelne Dateien teilt man weiter per Link.
 
-## How it works
+## Ablauf
 
-- **Share:** `data/file-shares.json` (`FolderShareStore`, `Dav/FileShares.cs`), a file of its own next to `shares.json`.
-  An entry holds the owner, the folder's `fileid` (which survives renaming and moving), the members, and which of them are
-  read-only. If the folder lands in the recycle bin, the share rests and comes back when the folder is restored.
-- **Share dialog** (Files): at the top "Share with people" (the same building block as for calendars: `usePeople`/`PeopleList`
-  in `calendar/ShareDialog.tsx`), below it "Link" as before (expiry, downloads, password). For single files there is only the link.
-- **On the recipient's side**, the root contains a virtual folder **"Shared with me"** (only while someone is sharing something),
-  holding the folders as "Name (from owner)". It appears in `GET /api/files` as a folder, in the WebDAV/Nextcloud root directory,
-  and in the web app additionally in the navigation on the left. An own entry of the same name is hidden while the area exists.
-- **Resolution:** `SharedFiles.Resolve(http, path)` turns the user's path into a `FileLoc` (storage, path within it, shared folder,
-  write permission). All endpoints (`/api/files/*`, `/dav`, `/remote.php`, preview, content search, Office) go through it.
-  Without a share: 404, as for a path that does not exist.
-- **File ids** (Nextcloud `oc:fileid`, preview `?fileId=`): for the recipient `share · 2^40 + fileid at the owner`. This never
-  collides with their own ids, and `SharedFiles.ById` checks the share and that the file lies within the shared folder.
+- **Freigabe:** `data/file-shares.json` (`FolderShareStore`, `Dav/FileShares.cs`), eigene Datei neben `shares.json`.
+  Ein Eintrag: Besitzer, `fileid` des Ordners (bleibt beim Umbenennen und Verschieben), Mitglieder, davon Nur-Lesen.
+  Landet der Ordner im Papierkorb, ruht die Freigabe und kommt mit dem Zurückholen wieder.
+- **Teilen-Dialog** (Dateien): oben „Mit Personen teilen“ (derselbe Baustein wie bei Kalendern: `usePeople`/`PeopleList`
+  in `calendar/ShareDialog.tsx`), darunter „Link“ wie bisher (Ablauf, Abrufe, Passwort). Bei Dateien nur der Link.
+- **Beim Empfänger** gibt es in der Wurzel einen virtuellen Ordner **„Mit mir geteilt“** (nur, solange jemand etwas teilt), darin die
+  Ordner als „Name (von Besitzer)“. Er erscheint in `GET /api/files` als Ordner, im WebDAV/Nextcloud-Wurzelverzeichnis und in der
+  Weboberfläche zusätzlich links in der Navigation. Ein eigener Eintrag gleichen Namens wird verdeckt, solange der Bereich existiert.
+- **Auflösung:** `SharedFiles.Resolve(http, pfad)` macht aus dem Pfad des Benutzers einen `FileLoc` (Ablage, Pfad dort, geteilter
+  Ordner, Schreibrecht). Alle Endpunkte (`/api/files/*`, `/dav`, `/remote.php`, Vorschau, Inhaltssuche, Office) gehen darüber.
+  Ohne Freigabe: 404, wie bei einem Pfad, den es nicht gibt.
+- **Datei-IDs** (Nextcloud `oc:fileid`, Vorschau `?fileId=`): beim Empfänger `Freigabe · 2^40 + fileid beim Besitzer`. Kollidiert nie mit
+  eigenen, und `SharedFiles.ById` prüft die Freigabe und dass die Datei im geteilten Ordner liegt.
 
-## Permissions
+## Rechte
 
-| | Owner | Edit | Read | no share |
+| | Besitzer | Bearbeiten | Lesen | ohne Freigabe |
 |---|---|---|---|---|
-| View, download, preview, search (name and content), ZIP | ✔ | ✔ | ✔ | 404 |
-| Upload, create folder/file, save text, edit in Office, restore an earlier version | ✔ | ✔ | 403 | – |
-| Rename, move (within the shared folder), delete | ✔ | ✔ | 403 | – |
-| Rename, move, delete the shared folder itself | ✔ | 403 | 403 | – |
-| "Move" out into your own storage | – | **copies**, original stays | copies | – |
-| "Move" something of your own into the shared folder | – | copied to the owner, gone on my side | 403 | – |
-| Share, links, favorites | ✔ | 403 | 403 | – |
-| Hide "Shared with me" entry (leave) | – | `POST /api/files/shared/leave` | ✔ | – |
+| Ansehen, Herunterladen, Vorschau, Suche (Name und Inhalt), ZIP | ✔ | ✔ | ✔ | 404 |
+| Hochladen, Ordner/Datei anlegen, Text speichern, Office bearbeiten, frühere Version zurückholen | ✔ | ✔ | 403 | – |
+| Umbenennen, verschieben (innerhalb des geteilten Ordners), löschen | ✔ | ✔ | 403 | – |
+| Den geteilten Ordner selbst umbenennen, verschieben, löschen | ✔ | 403 | 403 | – |
+| Heraus in die eigene Ablage „verschieben“ | – | **kopiert**, Original bleibt | kopiert | – |
+| Eigenes in den geteilten Ordner „verschieben“ | – | kopiert zum Besitzer, bei mir weg | 403 | – |
+| Teilen, Links, Favoriten | ✔ | 403 | 403 | – |
+| „Mit mir geteilt“ ausblenden (aussteigen) | – | `POST /api/files/shared/leave` | ✔ | – |
 
-Subfolders inherit the share, and new subfolders are included at once. The protected notizi folder cannot be shared, nor can a
-folder that contains it (400); its content is invisible to recipients, just as it is to the owner in the web app.
+Unterordner erben die Freigabe, neue Unterordner sind sofort dabei. Der geschützte notizi-Ordner lässt sich nicht teilen, auch nicht
+ein Ordner, der ihn enthält (400); sein Inhalt ist für Empfänger unsichtbar wie für den Besitzer in der Weboberfläche.
 
-## Recycle bin, versions, storage space
+## Papierkorb, Versionen, Speicherplatz
 
-Deleted items land in the **owner's** recycle bin, and so do earlier versions; only the owner can restore them. A recipient's upload
-checks and uses the **owner's** quota (message "There is no space left with the owner", 507). A copy into your own storage counts
-against the recipient. "Recently used" stays per user.
+Gelöschtes landet im Papierkorb des **Besitzers**, ebenso frühere Versionen; zurückholen kann nur er. Ein Upload des Empfängers prüft und
+verbraucht das Kontingent des **Besitzers** (Meldung „Beim Besitzer ist kein Platz mehr frei“, 507). Eine Kopie in die eigene Ablage zählt
+beim Empfänger. „Zuletzt verwendet“ bleibt je Benutzer.
 
-## WebDAV and Nextcloud clients
+## WebDAV und Nextcloud-Clients
 
-`/dav/files/<login>/`, `/remote.php/dav/files/<login>/` and `/remote.php/webdav/` show "Shared with me" in the root, with the
-folders inside. `oc:permissions` follows the permission (`SG` read only, `SGDNVW`/`SGDNVCK` edit, `SGCK` for the shared folder
-itself), and `oc:owner-id` is the owner. The root changes its ETag when something changes in a shared folder, so that the client
-descends into it. COPY/MOVE between your own storage and a shared folder write across two storages (`SharedFiles.CopyAcross`).
+`/dav/files/<login>/`, `/remote.php/dav/files/<login>/` und `/remote.php/webdav/` zeigen in der Wurzel „Mit mir geteilt“, darin die Ordner.
+`oc:permissions` folgt dem Recht (`SG` nur lesen, `SGDNVW`/`SGDNVCK` bearbeiten, `SGCK` für den geteilten Ordner selbst), `oc:owner-id` ist der Besitzer.
+Die Wurzel ändert ihr ETag, wenn sich in einem geteilten Ordner etwas ändert – so steigt der Client hinab. COPY/MOVE zwischen eigener Ablage
+und geteiltem Ordner schreiben quer über zwei Ablagen (`SharedFiles.CopyAcross`).
 
 ## Office
 
-When a file in a shared folder is opened, the server issues a token for the **owner's** file (`WopiGrant.V` = member). WOPI and
-ONLYOFFICE check the share again on **every** request (`SharedFiles.Allows`); only someone with Edit may write. A revocation thus
-ends running sessions as well. Locks (`WopiLocks`) apply per file of the owner, so also between the owner and a member.
+Beim Öffnen einer Datei in einem geteilten Ordner stellt der Server ein Token für die Datei des **Besitzers** aus (`WopiGrant.V` = Mitglied).
+WOPI und ONLYOFFICE prüfen die Freigabe bei **jeder** Anfrage neu (`SharedFiles.Allows`); schreiben darf nur, wer Bearbeiten hat. Ein Widerruf
+beendet so auch laufende Sitzungen. Sperren (`WopiLocks`) gelten je Datei des Besitzers, also auch zwischen Besitzer und Mitglied.
 
-## Owner: overview
+## Besitzer: Übersicht
 
-Files and folders show a person icon when shared. "Shared by me" contains "Shared with people" (`GET /api/files/shares`) and
-"Shared by link". The details pane shows the members with their permissions.
+Datei/Ordner mit Personensymbol, wenn geteilt. In „Von mir geteilt“ stehen „Mit Personen geteilt“ (`GET /api/files/shares`) und „Per Link geteilt“.
+Der Detailbereich zeigt die Mitglieder mit ihren Rechten.
 
-## Android app
+## Android-App
 
-The app fetches the file list via `GET /api/files?path=`, `download`, `thumb`, `upload`, `move`, `delete`. "Shared with me" shows up
-there unchanged as a folder, and preview and download work via the path. **Still needed** to round this off: the app does not know
-`canWrite` (in `GET /api/files` and `/api/files/shared`) – without edit permission the user only sees the server's error message
-when trying (403, "Read only …"); creating/deleting/renaming should be hidden there. The sorting of the root and the handling of
-403/507 errors have not been checked in the app. Automatic upload targets the user's own folders and is unaffected.
+Die App holt die Dateiliste über `GET /api/files?path=`, `download`, `thumb`, `upload`, `move`, `delete`. „Mit mir geteilt“ erscheint dort ohne
+Änderung als Ordner, Vorschau und Herunterladen funktionieren über den Pfad. **Noch nötig**, damit es rund ist: die App kennt `canWrite`
+(in `GET /api/files` und `/api/files/shared`) nicht – ohne Bearbeitungsrecht sieht der Benutzer erst beim Versuch die Fehlermeldung des Servers (403,
+„Nur lesbar …“); Anlegen/Löschen/Umbenennen sollten dort ausgeblendet werden. Die Sortierung der Wurzel und die Fehlerbehandlung bei 403/507
+sind in der App nicht geprüft. Das automatische Hochladen zielt auf eigene Ordner und bleibt unberührt.
 
-## Checksums and duplicates
+## Prüfsummen und Duplikate
 
-`POST /api/files/hashes` (the app's checksum lookup: "is this content already backed up?") reads only the user's own storage
-(`http.Space().Db`) and does not know "Shared with me" – a shared folder therefore does not count as a backup of one's own. This
-should stay that way (do not resolve through `SharedFiles`).
+`POST /api/files/hashes` (Prüfsummen-Abfrage der App: „Ist dieser Inhalt schon gesichert?“) liest nur die eigene Ablage des Benutzers
+(`http.Space().Db`) und kennt „Mit mir geteilt“ nicht – ein geteilter Ordner zählt also nicht als eigene Sicherung. Das soll so bleiben
+(nicht über `SharedFiles` auflösen).
 
-## Open decisions
+## Offene Entscheidungen
 
-1. **Sharing single files internally:** not for now (use a link). A later extension: allow `FolderShare.Folder` for files as well.
-2. **Restoring deleted items by an editor:** only the owner sees the recycle bin; the web app offers the person who deleted
-   something no "Undo" for it. Recommendation: leave it that way.
-3. **Showing who changed something last:** does not exist (files have no editor field). Recommendation: do not build it.
+1. **Einzelne Dateien intern teilen:** vorerst nicht (Link). Spätere Erweiterung: `FolderShare.Folder` auch für Dateien zulassen.
+2. **Gelöschtes zurückholen durch Bearbeiter:** nur der Besitzer sieht den Papierkorb; die Weboberfläche bietet dem Löschenden dafür kein „Rückgängig“ an. Empfehlung: so lassen.
+3. **Kennzeichnung, wer zuletzt geändert hat:** gibt es nicht (Dateien kennen keinen Bearbeiter). Empfehlung: nicht bauen.

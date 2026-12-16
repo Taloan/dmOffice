@@ -71,7 +71,7 @@ and a second instance would only have talked to the running one), and the Androi
 **Storage:** File contents no longer sit as BLOBs in the database; they are individual encrypted files next to the
 user database (64 KB blocks, AES-GCM, a key of its own per file; `Core/BlobStore.cs`), read and written as a stream.
 What remains is the limit of 512 MB per request (Kestrel). Deduplicating independent uploads is deliberately not
-built in (see `duplikate.md`).
+built in (see `duplicates.md`).
 
 **Chunked upload (not in the trial):** Chunking v2 under `/remote.php/dav/uploads/<login>/<transfer-id>/`: MKCOL for
 the transfer, PUT per chunk (`OC-Total-Length`, `Destination`), finally `MOVE …/.file` onto the target; store chunks
@@ -91,7 +91,7 @@ server then stores only what the client sends encrypted; the web UI and search n
 - Trash and versions: deleting through a client moves the file to dmOffice's trash, from where it can be restored in
   the web UI. The client-side trash (`/remote.php/dav/trashbin/<login>/`, capability `files.undelete`) and the version
   list (`versioning`) are still missing.
-- Checksums: dmOffice stores a SHA-256 per file (see `duplikate.md`). Still open: evaluate `OC-Checksum` on upload,
+- Checksums: dmOffice stores a SHA-256 per file (see `duplicates.md`). Still open: evaluate `OC-Checksum` on upload,
   return it as `oc:checksums` and in the GET header, and report the `checksums` capability. The client would then
   verify every download.
 - Instant notification (`notify_push`); today the client polls the root about every 30 seconds.

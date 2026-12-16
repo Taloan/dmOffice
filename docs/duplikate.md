@@ -1,30 +1,30 @@
-# Checksums and "Find duplicates" (concept)
+# Prüfsummen und „Duplikate finden“ (Konzept)
 
-[Deutsch](duplikate.de.md) · English
+Deutsch · [English](duplicates.md)
 
-Status: the checksums exist. "Find duplicates" is **not built yet**; this document describes how it would build on them.
+Stand: Die Prüfsummen gibt es. „Duplikate finden“ ist noch **nicht gebaut**; hier steht, wie es aufsetzt.
 
-## What exists
+## Was es schon gibt
 
-- Every file has the **SHA-256 of its plaintext** in its row (column `sha256`, 64 hex characters, lowercase). The same
-  goes for previous versions (`file_versions`) and the trash (`file_trash_items`). Schema version 18 (`Core/UserDb.cs`).
-- It is filled in while writing, without a second read: the `BlobWriter` computes it while encrypting, and
-  `FileStore.Commit` records it. This covers web upload, WebDAV PUT, saving in the editor, Office (WOPI/OnlyOffice),
-  the notizi sync and uploads through a share link. Copying, moving, trash, restoring and versions carry it along.
-- Whatever existed before version 18 is computed afterwards by `FileHashJob` in the background (`Dav/FileHashes.cs`):
-  shortly after start, then hourly. It can be interrupted and resumes afterwards. It shows up under Activity as
-  "Computing file checksums". Contents still held in the database get their checksum when they are moved out
-  (`MigrateBlobs`). If a blob is missing or its length does not match, the column stays empty: better unknown than wrong.
+- Jede Datei hat in ihrer Zeile die **SHA-256 des Klartexts** (Spalte `sha256`, 64 Zeichen hex, klein). Dasselbe gilt
+  für frühere Versionen (`file_versions`) und den Papierkorb (`file_trash_items`). Schema-Version 18 (`Core/UserDb.cs`).
+- Gefüllt wird sie beim Schreiben, ohne zweites Lesen: Der `BlobWriter` rechnet beim Verschlüsseln mit, `FileStore.Commit`
+  trägt sie ein. Das gilt für Web-Upload, WebDAV-PUT, Speichern im Editor, Office (WOPI/OnlyOffice), den notizi-Abgleich
+  und Uploads über einen Freigabelink. Kopieren, Verschieben, Papierkorb, Wiederherstellen und Versionen nehmen sie mit.
+- Was vor Version 18 schon da war, rechnet `FileHashJob` im Hintergrund nach (`Dav/FileHashes.cs`): kurz nach dem Start,
+  dann stündlich. Man kann ihn unterbrechen, er macht danach weiter. Er erscheint unter Aktivität als „Prüfsummen der
+  Dateien berechnen“. Inhalte, die noch in der Datenbank liegen, bekommen ihre Prüfsumme beim Auslagern (`MigrateBlobs`).
+  Fehlt ein Blob oder passt seine Länge nicht, bleibt die Spalte leer: lieber unbekannt als falsch.
 - Index `files_sha256 ON files(sha256) WHERE sha256 IS NOT NULL`.
-- `POST /api/files/hashes` with `{ items: [{ sha256, size }] }` (at most 5000) answers with
-  `{ found: [{ sha256, size, path }], pending }`. Only visible files are counted, so not trash, versions or the notizi
-  folder. `pending` is the number of files without a checksum, whose content may therefore still be missing there.
-  The Android app uses this for "already backed up" and for the cross-check before "Free up space".
-- In the web UI's detail pane the checksum is shown in small type below. A click copies it.
+- `POST /api/files/hashes` mit `{ items: [{ sha256, size }] }` (höchstens 5000) antwortet mit
+  `{ found: [{ sha256, size, path }], pending }`. Gezählt werden nur sichtbare Dateien, also nicht Papierkorb, Versionen
+  oder der notizi-Ordner. `pending` ist die Zahl der Dateien ohne Prüfsumme, deren Inhalt dort also noch fehlen kann.
+  Die Android-App nutzt das für „schon gesichert“ und für die Gegenprobe vor „Speicherplatz freigeben“.
+- Im Detailbereich der Weboberfläche steht die Prüfsumme klein darunter. Ein Klick kopiert sie.
 
-## Find duplicates: how it would work
+## Duplikate finden: so ginge es
 
-**Query.** The index supports it without reading any content:
+**Abfrage.** Der Index trägt sie, ohne einen Inhalt zu lesen:
 
 ```sql
 SELECT sha256, size, COUNT(*) AS n, SUM(size) - size AS spare
@@ -35,20 +35,21 @@ HAVING COUNT(*) > 1
 ORDER BY spare DESC;
 ```
 
-Then, per group, the paths follow (`SELECT path, modified FROM files WHERE sha256=$h AND size=$s`). The notizi folder
-is filtered out (`FileStore.InRoot`), as in `FileHashes.Lookup`.
+Danach folgen je Gruppe die Pfade (`SELECT path, modified FROM files WHERE sha256=$h AND size=$s`). Der notizi-Ordner
+wird herausgefiltert (`FileStore.InRoot`), wie in `FileHashes.Lookup`.
 
-**Endpoint.** `GET /api/files/duplicates?under=<folder>` returns groups with `sha256`, `size`, `count`, `spare`
-(what would be freed if one copy stays) and `paths`, page by page. Grouping costs something with many files, so the
-response could be cached for 15 s, like the counters in `ActivityApi.Cached`.
+**Endpunkt.** `GET /api/files/duplicates?under=<ordner>` liefert Gruppen mit `sha256`, `size`, `count`, `spare`
+(was frei würde, wenn eine Kopie bleibt) und `paths`, seitenweise. Die Gruppierung kostet bei vielen Dateien etwas.
+Die Antwort könnte deshalb 15 s zwischengespeichert werden, wie die Zähler in `ActivityApi.Cached`.
 
-**UI.** An entry under Files → "Duplicates", with groups; per group the paths with preview, folder and date, and a
-suggestion which copy to keep (the oldest, or the one with the shortest path). "Delete the others" moves them to the
-trash, so like any deletion it can be undone. The storage is freed only when the trash is emptied.
+**Oberfläche.** Ein Eintrag unter Dateien → „Duplikate“, mit Gruppen, je Gruppe den Pfaden samt Vorschau, Ordner und
+Datum und dem Vorschlag, welche Kopie bleibt (die älteste oder die mit dem kürzesten Pfad). „Die anderen löschen“
+schiebt sie in den Papierkorb, also wie jedes Löschen und rückgängig zu machen. Den Speicher gibt erst das Leeren des
+Papierkorbs frei.
 
-**Important.**
-- Storage is **not deduplicated automatically**. Copies within the server already share the blob (`MoveOrCopy`). Two
-  independent uploads of the same photo are two blobs with different keys, and that is meant to stay that way: each
-  blob has its own key, and shared blobs would reveal that two contents are identical.
-- Files without a checksum (`pending`) appear only once the background job has finished. The UI should say so.
-- Empty files (`size = 0`) all have the same checksum and do not belong in the list.
+**Wichtig.**
+- Der Speicher wird **nicht automatisch dedupliziert**. Kopien innerhalb des Servers teilen sich den Blob schon jetzt
+  (`MoveOrCopy`). Zwei unabhängige Uploads desselben Fotos sind zwei Blobs mit verschiedenen Schlüsseln, und das soll
+  so bleiben: Jeder Blob hat seinen eigenen Schlüssel, und gemeinsame Blobs würden verraten, dass zwei Inhalte gleich sind.
+- Dateien ohne Prüfsumme (`pending`) erscheinen erst, wenn der Hintergrundjob fertig ist. Die Oberfläche sollte das sagen.
+- Leere Dateien (`size = 0`) haben alle dieselbe Prüfsumme und gehören nicht in die Liste.

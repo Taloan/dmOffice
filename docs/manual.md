@@ -243,7 +243,7 @@ When a file is overwritten – in the browser, via WebDAV, from the phone or in 
 
 ### Checksums and duplicates
 
-dmOffice records a SHA-256 checksum of every file’s contents. The Android app uses it to recognise what is already backed up, wherever it is stored. See [duplikate.md](duplikate.md).
+dmOffice records a SHA-256 checksum of every file’s contents. The Android app uses it to recognise what is already backed up, wherever it is stored. See [duplicates.md](duplicates.md).
 
 ---
 
@@ -256,7 +256,7 @@ Calendars, task lists, note folders and file folders can be shared with other us
 - **File folders:** *Share* → *Share with people* (above the link section). Recipients get a virtual folder *Shared with me* at the top of their files – also visible in WebDAV and Nextcloud clients. Only folders can be shared this way; share single files with a link.
 - Recipients can hide a share (*Stop showing*); the owner can share it again.
 
-The shared content **stays with its owner**: nothing is copied and no keys are handed out, the server checks the permission on every request, so withdrawing access takes effect at once. Deleted files and previous versions of a shared folder go to the owner’s recycle bin, and uploads count against the owner’s storage. Details and limits: [geteilte-kalender.md](geteilte-kalender.md), [geteilte-notizen.md](geteilte-notizen.md), [geteilte-ordner.md](geteilte-ordner.md).
+The shared content **stays with its owner**: nothing is copied and no keys are handed out, the server checks the permission on every request, so withdrawing access takes effect at once. Deleted files and previous versions of a shared folder go to the owner’s recycle bin, and uploads count against the owner’s storage. Details and limits: [shared-calendars.md](shared-calendars.md), [shared-notes.md](shared-notes.md), [shared-folders.md](shared-folders.md).
 
 ---
 
@@ -284,7 +284,7 @@ The native Android app (Android 8 and newer) brings dmOffice to your phone. It i
 - **Android calendar and contacts:** optionally mirrored into the phone’s own calendar and contacts so that other apps see them.
 - **Security:** encrypted local database, optional app lock with fingerprint, face or PIN.
 
-Technical details, the build and optional push notifications: [apps/mobile/README.md](../apps/mobile/README.md).
+Step by step: [Setting up the Android app](https://help.dmoffice.de/guide-android-app-setup).
 
 ---
 

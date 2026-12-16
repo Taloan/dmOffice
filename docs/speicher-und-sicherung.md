@@ -1,198 +1,201 @@
-# Storage and backup
-[Deutsch](speicher-und-sicherung.de.md) · English
+# Speicher und Sicherung
+Deutsch · [English](storage-and-backup.md)
 
-dmOffice 2.0 keeps a second copy of the data in two parts:
+dmOffice 2.0 legt eine zweite Kopie der Daten in zwei Teilen ab:
 
-| What | Where | How often |
+| Was | Wohin | Wie oft |
 |---|---|---|
-| File contents | **Storage Extender** | continuously |
+| Dateiinhalte | **Storage Extender** | laufend |
 <!-- [feature:journal] -->
-| Databases (mail, calendars, contacts, tasks, notes, journal, chat, file names and folders, users, settings) | **Core backup** | e.g. daily |
+| Datenbanken (Mails, Kalender, Kontakte, Aufgaben, Notizen, Tagebuch, Chat, Namen und Ordner der Dateien, Benutzer, Einstellungen) | **Core-Backup** | z. B. täglich |
 <!-- [feature:journal:else] -->
-<!-- | Databases (mail, calendars, contacts, tasks, notes, chat, file names and folders, users, settings) | **Core backup** | e.g. daily | -->
+<!-- | Datenbanken (Mails, Kalender, Kontakte, Aufgaben, Notizen, Chat, Namen und Ordner der Dateien, Benutzer, Einstellungen) | **Core-Backup** | z. B. täglich | -->
 <!-- [/feature:journal] -->
-| External folders | – | not backed up, back them up yourself ([External folders](externe-ordner.md)) |
-| Master key | – | not backed up anywhere, keep it yourself |
+| Externe Ordner | – | nicht gesichert, selbst sichern ([Externe Ordner](externe-ordner.md)) |
+| Hauptschlüssel | – | nirgends gesichert, selbst aufbewahren |
 
-**The Storage Extender alone is not a backup.** Without the databases and the master key nothing can be restored. Together
-with the core backup it is a complete backup outside the server.
+**Der Storage Extender allein ist keine Sicherung.** Ohne Datenbanken und Hauptschlüssel lässt sich nichts zurückholen.
+Zusammen mit dem Core-Backup ergibt er eine vollständige Sicherung außerhalb des Servers.
 
-Both are set up in **Admin → Server** (Storage Extender and Backup strategy). No restart is needed.
+Beides wird unter **Verwaltung → Server** eingerichtet (Storage Extender und Backup-Strategie). Ein Neustart ist nicht nötig.
 
-## Prerequisite: master key
+## Voraussetzung: Hauptschlüssel
 
-Set **`DMOFFICE_MASTER_KEY`** in the container template (masked variable) and keep it separately, e.g. in a password
-manager. Without it the master key lies as a file in the data directory, and the core backup cannot be switched on. The
-administration shows a warning bar in that case. Whoever has the key and access to the backup target can read everything;
-without the key, nobody can open the backup – dmOffice included.
+**`DMOFFICE_MASTER_KEY`** in der Container-Vorlage setzen (maskierte Variable) und getrennt aufbewahren, z. B. im
+Passwortmanager. Ohne ihn liegt der Hauptschlüssel als Datei im Datenverzeichnis, und das Core-Backup lässt sich nicht
+einschalten; die Verwaltung zeigt dann eine Warnleiste. Wer den Schlüssel und Zugang zum Sicherungsziel hat, kann alles
+lesen; ohne den Schlüssel öffnet niemand die Sicherung – auch dmOffice nicht.
 
 ## Storage Extender
 
-With the Storage Extender, dmOffice extends the internal file storage with an external location, for example a NAS, a Storage Box or an object storage. Files are stored there encrypted. In total, the local storage pool plus the storage limit of the Storage Extender are available: 1 TB local and 1 TB in the Storage Extender give 2 TB.
+Mit dem Storage Extender erweitert dmOffice die interne Dateiablage um einen externen Speicherort, beispielsweise ein NAS, eine Storage Box oder einen Object Storage. Dateien werden dort verschlüsselt gespeichert. Insgesamt stehen der lokale Speicherpool und die Speicherbegrenzung des Storage Extender zur Verfügung: 1 TB lokal und 1 TB im Storage Extender ergeben 2 TB.
 
-### 1. Where is the second place?
+### 1. Wo ist der zweite Ort?
 
-**Type:**
+**Art:**
 
-- **Folder on the server** – e.g. a USB disk, mounted in the container under `/external/<name>`. The folder must not be
-  inside the data directory and must not overlap a shared external folder. A folder on the same disk as dmOffice does not
-  help if that disk fails.
-- **WebDAV** – e.g. Nextcloud or a Storage Box: address, user name, password (ideally an app password just for this). A
-  missing target folder is created.
-- **S3** – e.g. Garage, MinIO or Hetzner Object Storage: address, region, bucket, folder in bucket, access key, secret key.
-  A stored secret key is never shown again; leave the field empty to keep it.
+- **Ordner auf dem Server** – z. B. ein USB-Speicher, im Container unter `/external/<Name>` eingebunden. Der Ordner darf
+  nicht im Datenverzeichnis liegen und sich nicht mit einem freigegebenen externen Ordner überschneiden. Ein Ordner auf
+  demselben Speicher wie dmOffice hilft nicht, wenn dieser Speicher ausfällt.
+- **WebDAV** – z. B. Nextcloud oder Storage Box: Adresse, Benutzername, Passwort (am besten ein eigenes App-Passwort). Ein
+  fehlender Zielordner wird angelegt.
+- **S3** – z. B. Garage, MinIO oder Hetzner Object Storage: Adresse, Region, Bucket, Ordner im Bucket, Zugangsschlüssel,
+  geheimer Schlüssel. Ein gespeicherter geheimer Schlüssel wird nie wieder angezeigt; Feld leer lassen, um ihn zu behalten.
 
-**Save and test** writes, reads and deletes a sample.
+**Speichern und testen** schreibt, liest und löscht eine Probe.
 
-### 2. Set up the local storage pool
+### 2. Lokalen Speicherpool einstellen
 
-The local storage pool is the part of the local storage volume that is available. If all files fit, all of them are local, and dmOffice fetches missing ones back by itself. Otherwise the most recently used files are local, and a file that is only in the Storage Extender is fetched on opening; large
-files are passed through instead of stored. Thumbnails, mail, calendars, contacts, notes and the databases always stay local.
+Der lokale Speicherpool ist der Teil des lokalen Speichervolumens, der zur Verfügung steht. Passen alle Dateien hinein, liegen alle lokal, und fehlende holt dmOffice von selbst zurück. Sonst liegen lokal die zuletzt verwendeten Dateien, und eine Datei, die nur im Storage Extender liegt, wird beim Öffnen geholt;
+große Dateien werden durchgereicht statt abgelegt. Vorschaubilder, Mails, Kalender, Kontakte, Notizen und die Datenbanken bleiben
+immer lokal.
 
-- **Always keep free on the local storage volume** (default 50 GB, at most a fifth of the volume): applies to the whole volume of the data
-  directory, including other data there. When the limit is reached, dmOffice cleans the local storage pool and only passes opened files through. If nothing can be evicted,
-  dmOffice accepts no new files.
-- **Use at most this much for the local storage pool**: optional upper limit. It counts files only; thumbnails always stay local and take additional space on the volume.
+- **Auf dem lokalen Speichervolumen immer frei lassen** (Vorgabe 50 GB, höchstens ein Fünftel des Volumes): gilt für das ganze Volume des
+  Datenverzeichnisses, also auch für andere Daten dort. Wird die Grenze erreicht, bereinigt dmOffice den lokalen Speicherpool und reicht geöffnete Dateien nur noch durch. Lässt es sich
+  nicht weiter bereinigen, nimmt dmOffice keine neuen Dateien an.
+- **Für den lokalen Speicherpool höchstens nutzen**: optionale Obergrenze. Sie zählt nur Dateien; Vorschaubilder bleiben immer lokal und belegen zusätzlich Platz auf dem Volume.
 
-Both values are entered in GB or TB. Before saving, the graphic shows what will happen: red are files that will be cleaned. Nothing is saved until **Apply**.
+Beide Werte werden in GB oder TB eingegeben. Die Grafik zeigt vor dem Speichern, was geschieht: Rot sind Dateien, die bereinigt werden. Gespeichert wird erst mit **Übernehmen**.
 
-### 3. Set up the Storage Extender
+### 3. Storage Extender einstellen
 
-- **Storage limit**: the maximum space dmOffice uses in the Storage Extender. Without a limit it is unlimited.
-- **Usage**:
-  - **Minimal – Strict: free up immediately**: Files are moved to the Storage Extender only when there is no room locally. Once they are local again, the external copy is removed immediately.
-  - **Economical – Only when needed**: Files are moved to the Storage Extender only when there is no room locally. Once they are local again, the external copy is removed after 7 days.
-  - **Optimal – Keep copies where possible** (default): Files are moved to the Storage Extender only when there is no room locally. External copies are kept, even once the files are local again. Only when space is needed externally are these copies removed.
-  - **Maximal – Use free space**: Free space in the Storage Extender is used to keep as many files as possible additionally stored externally. Further copies are created as long as there is enough space.
+- **Speicherbegrenzung**: wie viel Speicherplatz dmOffice im Storage Extender höchstens belegt. Ohne Begrenzung ist er unbegrenzt.
+- **Belegung**:
+  - **Minimal – Strikt: sofort freigeben**: Dateien werden nur dann in den Storage Extender verschoben, wenn lokal der Platz fehlt. Liegen sie wieder lokal, wird die externe Kopie sofort entfernt.
+  - **Sparsam – Nur bei Bedarf**: Dateien werden nur dann in den Storage Extender verschoben, wenn lokal der Platz fehlt. Liegen sie später wieder lokal, wird die externe Kopie nach 7 Tagen entfernt.
+  - **Optimal – Kopien möglichst behalten** (Vorgabe): Dateien werden nur dann in den Storage Extender verschoben, wenn lokal der Platz fehlt. Externe Kopien bleiben erhalten, auch wenn die Dateien wieder lokal liegen. Erst wenn extern Platz benötigt wird, werden diese Kopien entfernt.
+  - **Maximal – Freien Platz ausnutzen**: Freier Speicherplatz im Storage Extender wird genutzt, um möglichst viele Dateien zusätzlich extern vorzuhalten. So entstehen weitere Kopien, solange ausreichend Platz vorhanden ist.
 
-Under the hood: when the local storage pool is almost full, the least recently used files already have a copy in the Storage Extender, so cleaning never has to transfer under time pressure. When the Storage Extender needs space, the copy of a file that is also local and was used most recently goes first. Copies dropped by Economical are removed only after 7 days, with Minimal immediately.
+Unter der Haube: Ist der lokale Speicherpool fast voll, haben die am längsten nicht verwendeten Dateien schon eine Kopie im Storage Extender, damit beim Bereinigen nichts unter Zeitdruck übertragen werden muss. Braucht der Storage Extender Platz, weicht zuerst die Kopie einer Datei, die auch lokal liegt und zuletzt verwendet wurde. Kopien, die bei Sparsam entfallen, werden erst nach 7 Tagen entfernt, bei Minimal sofort.
 
-**Storage space** shows total, used and free as well as the usage of the Storage Extender. **Files** shows what is only local, in both places or only in the Storage Extender.
+Unter **Speicherplatz** stehen insgesamt, belegt und frei sowie die Belegung des Storage Extender. Unter **Dateien** steht, was nur lokal, an beiden Orten oder nur im Storage Extender liegt.
 
-Backing up the Storage Extender is the administrator's responsibility. For earlier states of the files there is the files backup.
+Das Backup des Storage Extenders liegt in der Verantwortung des Administrators. Für ältere Stände der Dateien gibt es das Files-Backup.
 
-### 4. Switch on
+### 4. Einschalten
 
-**Switch on Storage Extender.** The first sync starts 30 seconds after the server start, then at the latest every
-10 minutes, and right after a change. The state shows "Last synced" and how many files are in the Storage Extender.
+**Storage Extender einschalten.** Der erste Abgleich startet 30 Sekunden nach dem Serverstart, danach spätestens alle
+10 Minuten und sofort nach einer Änderung. Der Zustand zeigt „Zuletzt abgeglichen“ und wie viele Dateien im externen
+Speicher liegen.
 
-### Behaviour
+### Verhalten
 
-- **What is transferred:** the file contents, already encrypted with a key per file, under random names – including
-  previous versions, recycle bin and thumbnails. The provider sees neither contents nor file names, only number, size
-  and time of the objects. Names, folders and keys are in the databases (core backup).
-- **Deleting:** what disappears for good in dmOffice stays in the Storage Extender for another 7 days; with the core
-  backup on, at least (number of backups + 1) × interval. While
-  the core backup fails or is overdue, dmOffice deletes nothing at the target.
-- **Target unreachable:** files on the server can still be opened, the sync catches up later and shows an error. Files only in the
-  Storage Extender cannot be opened until it is reachable again.
-- **Locks:** switching off, changing the type or deleting the credentials is refused while files exist only in the
-  Storage Extender. If they fit within the cache limits, dmOffice fetches them back by itself.
-  A new address is only accepted if everything can be found there.
-- **One folder per server:** if another dmOffice server stores to the same place, dmOffice deletes nothing there.
+- **Was übertragen wird:** die Dateiinhalte, bereits mit einem Schlüssel je Datei verschlüsselt, unter Zufallsnamen –
+  auch frühere Versionen, Papierkorb und Vorschaubilder. Der Anbieter sieht weder Inhalte noch Dateinamen, nur Anzahl,
+  Größe und Zeitpunkte der Objekte. Namen, Ordner und Schlüssel stehen in den Datenbanken (Core-Backup).
+- **Löschen:** Was in dmOffice endgültig verschwindet, bleibt im Storage Extender noch 7 Tage; mit eingeschaltetem
+  Core-Backup mindestens (Anzahl Stände + 1) × Abstand. Scheitert das
+  Core-Backup oder ist es überfällig, löscht dmOffice am Ziel nichts.
+- **Ziel nicht erreichbar:** Dateien auf dem Server lassen sich weiter öffnen, der Abgleich holt später auf und zeigt einen Fehler. Dateien, die
+  nur im Storage Extender liegen, lassen sich erst wieder öffnen, wenn er erreichbar ist.
+- **Sperren:** Ausschalten, Art ändern oder Zugangsdaten löschen geht nicht, solange Dateien nur im Storage Extender
+  liegen. Passen sie in die Grenzen des Caches, holt dmOffice sie von selbst zurück. Eine neue
+  Adresse wird nur angenommen, wenn dort alles zu finden ist.
+- **Ein Ordner je Server:** Speichert ein anderer dmOffice-Server an denselben Ort, löscht dmOffice dort nichts.
 
-## Files backup
+## Files-Backup
 
-Creates a separate copy of the files and runs before every core backup. It transfers only what is missing and requires
-the core backup. Every core backup younger than the retention period can be restored completely, even if it was copied
-elsewhere.
+Legt eine eigene Kopie der Dateien an und läuft vor jedem Core-Backup. Es überträgt nur Fehlendes und setzt das Core-Backup
+voraus. Jeder Core-Stand, der jünger ist als die Haltedauer, lässt sich vollständig wiederherstellen, auch wenn er weggesichert
+wurde.
 
-- **Target:** **Use the target from Storage Extender** (it must be turned on there) or **Other target**. With the target
-  from Storage Extender, the copy is stored there in its own folder `files-backup` next to `backups`. The files then take up
-  storage twice. If this storage is lost, both are affected. Another target protects against that.
-- **Retention:** at least (number of backups + 1) × interval, or unlimited.
-- **Deleting:** content no database refers to any more is deleted from the copy after the retention period, regardless of
-  the period in the Storage Extender.
-- **Deleted users:** their files disappear from the server immediately and right after that from the Storage Extender and the copy,
-  even if a target only becomes reachable later. Older core backups can then no longer restore this account's files.
-  Core backups remain as a whole until newer ones replace them and contain the data in encrypted form until then. A note at the
-  target makes sure a restored older core backup removes the account again. A core backup copied elsewhere and restored without
-  this target does not know the note.
+- **Ziel:** **Ziel aus Storage Extender übernehmen** (dort muss es eingeschaltet sein) oder **Anderes Ziel**. Mit dem Ziel
+  aus dem Storage Extender liegt die Kopie dort im eigenen Ordner `files-backup` neben `backups`. Die Dateien belegen dann
+  zweimal Speicherplatz. Geht dieser Speicher verloren, betrifft das beide. Dagegen hilft ein anderes Ziel.
+- **Haltedauer:** mindestens (Anzahl Stände + 1) × Abstand, oder unbegrenzt.
+- **Löschen:** Ein Inhalt, den keine Datenbank mehr kennt, wird nach der Haltedauer aus der Kopie gelöscht. Das ist unabhängig
+  von der Frist im Storage Extender.
+- **Gelöschte Benutzer:** Ihre Dateien verschwinden sofort vom Server und direkt danach aus dem Storage Extender und der Kopie,
+  auch wenn ein Ziel erst später erreichbar ist. Ältere Core-Backups stellen die Dateien dieses Kontos dann nicht mehr her.
+  Core-Backups bleiben als Ganzes bestehen, bis neuere sie ersetzen, und enthalten die Daten bis dahin verschlüsselt. Ein Vermerk
+  am Ziel sorgt dafür, dass ein eingespieltes älteres Core-Backup das Konto wieder entfernt. Ein woandershin weggesichertes
+  Core-Backup, das ohne dieses Ziel eingespielt wird, kennt den Vermerk nicht.
 
-Restoring and fetching individual files: [Restoring](restore.md).
+Wiederherstellen und einzelne Dateien zurückholen: [Wiederherstellen](restore.de.md).
 
-## Core backup
+## Core-Backup
 
-**Admin → Server → Backup strategy** contains the overview, the core backup and the files backup. The core backup covers
-everything except the file contents; every backup is complete.
+**Verwaltung → Server → Backup-Strategie** enthält die Übersicht, das Core-Backup und das Files-Backup. Das Core-Backup
+sichert alles außer den Dateiinhalten, jeder Stand ist vollständig.
 
-1. **Target** – **Use the target from Storage Extender** or **Other target** (folder, WebDAV or S3 as above, **Save and
-   test**). With a target of its own the core backup also runs without Storage Extender; it then only contains the names
-   of the files, not the files.
-2. **Switch on core backup** – only possible with `DMOFFICE_MASTER_KEY` and a configured target.
-3. **How often:** hourly, every 3, 6 or 12 hours, daily, weekly, monthly, with a time. **Keep backups:** the number dmOffice
-   keeps at the target. **Back up now** runs one immediately.
-4. **Create recovery key** – contains the place and credentials of the backup target, encrypted with the master key. Save
-   it as a file or in the password manager next to `DMOFFICE_MASTER_KEY`. If the credentials change later, the
-   administration asks to create it again.
+1. **Ziel** – **Ziel aus Storage Extender übernehmen** oder **Anderes Ziel** (Ordner, WebDAV oder S3 wie oben,
+   **Speichern und testen**). Mit eigenem Ziel läuft das Core-Backup auch ohne Storage Extender; es enthält dann nur die
+   Namen der Dateien, nicht die Dateien.
+2. **Core-Backup einschalten** – nur mit `DMOFFICE_MASTER_KEY` und eingerichtetem Ziel.
+3. **Wie oft:** stündlich, alle 3, 6 oder 12 Stunden, täglich, wöchentlich, monatlich, mit Uhrzeit. **Stände aufbewahren:**
+   die Anzahl, die dmOffice am Ziel behält. **Jetzt exportieren** startet sofort einen Lauf.
+4. **Wiederherstellungsschlüssel erstellen** – enthält Ort und Zugangsdaten des Sicherungsziels, mit dem Hauptschlüssel
+   verschlüsselt. Als Datei oder im Passwortmanager neben `DMOFFICE_MASTER_KEY` ablegen. Ändern sich die Zugangsdaten
+   später, fordert die Verwaltung zum Neuerstellen auf.
 
-### Content
+### Inhalt
 
-- **Included:** all user databases, chat, user list, server settings, key ring; packed as one file and encrypted again
-  with a key derived from the master key.
-- **Not included:** file contents (in the Storage Extender), the master key, the container template (environment
-  variables, mounted folders), files in external folders (only which folders were shared), the search index of server folders.
-- Before each backup dmOffice waits (at most 30 minutes) for a sync of the Storage Extender, so the backup only refers to
-  contents that are already there.
-- A backup is a snapshot: changes to mail, calendars etc. after it are not included. Files uploaded after the last backup
-  are recovered without their names into the folder "Nach Wiederherstellung gefunden".
+- **Enthalten:** alle Benutzerdatenbanken, Chat, Benutzerliste, Server-Einstellungen, Schlüsselring; als eine Datei
+  gepackt und mit einem aus dem Hauptschlüssel abgeleiteten Schlüssel noch einmal verschlüsselt.
+- **Nicht enthalten:** Dateiinhalte (im Storage Extender), der Hauptschlüssel, die Container-Vorlage (Umgebungsvariablen,
+  eingebundene Ordner), Dateien in externen Ordnern (nur, welche Ordner freigegeben waren), der Suchindex der Serverordner.
+- Vor jedem Lauf wartet dmOffice (höchstens 30 Minuten) auf einen Abgleich des Storage Extenders, damit die Sicherung nur
+  Inhalte kennt, die dort schon liegen.
+- Ein Stand ist eine Momentaufnahme: Änderungen an Mails, Kalendern usw. danach fehlen. Dateien, die nach dem letzten Stand
+  hochgeladen wurden, kommen ohne Namen in den Ordner „Nach Wiederherstellung gefunden“.
 
-### Restore
+### Wiederherstellen
 
-On a new, empty dmOffice with the **same** `DMOFFICE_MASTER_KEY` and the same mounted folders:
+Auf einem neuen, leeren dmOffice mit **demselben** `DMOFFICE_MASTER_KEY` und denselben eingebundenen Ordnern:
 
-1. On the first-start page: **Restore from the core backup instead …**
-2. **Setup code** (from the server log), **Recovery key (optional)** → **Read in**. Without a recovery key, enter the
-   place and credentials by hand (**Without recovery key: enter access data …**).
-3. **Search core backups**, choose a backup, **Restore this backup**.
-4. The server restarts and then fetches the file contents from the Storage Extender. The container needs a restart policy.
+1. Auf der Seite für den ersten Start: **Stattdessen aus dem Core-Backup wiederherstellen …**
+2. **Einrichtungscode** (aus dem Server-Protokoll), **Wiederherstellungsschlüssel (optional)** → **Einlesen**. Ohne
+   Wiederherstellungsschlüssel Ort und Zugangsdaten von Hand eintragen (**Ohne Wiederherstellungsschlüssel: Zugangsdaten eingeben …**).
+3. **Core-Backups suchen**, Stand wählen, **Diesen Stand wiederherstellen**.
+4. Der Server startet neu und holt danach die Dateiinhalte aus dem Storage Extender. Der Container braucht dafür eine
+   Neustart-Richtlinie.
 
-## Data export
+## Datenexport
 
-In addition, each person can place their data **decrypted and in open formats** at a server target of their own, for example via
-WebDAV on pCloud (`https://ewebdav.pcloud.com/…` for EU accounts, otherwise `https://webdav.pcloud.com/…`). In an emergency
-the data can be opened there without dmOffice. A data export cannot be restored. There is no download to the browser; to have everything on your own
-computer, sync the target there.
+Zusätzlich legt jede Person auf Wunsch ihre Daten **entschlüsselt und in offenen Formaten** an ein eigenes Ziel auf einem Server, etwa per
+WebDAV nach pCloud (`https://ewebdav.pcloud.com/…` für Konten in der EU, sonst `https://webdav.pcloud.com/…`). Im Notfall
+lassen sich die Daten dort ohne dmOffice öffnen. Zurückspielen lässt sich ein Datenexport nicht. Ein Herunterladen in den Browser gibt es nicht; wer alles auf dem eigenen
+Rechner haben will, synchronisiert das Ziel dorthin.
 
-- **Set up:** **Settings → Account → Data export** – target (WebDAV address with user name and password, or an own
-  external folder that may be written to, with a subfolder, or OneDrive with a Microsoft sign-in and a folder, default
-  “Datensicherung”), **Test connection**, areas and folders, time. It can only be
-  switched on after confirming that the data will be readable at the target.
-- **Contents:** files byte for byte as originals in their folders, calendars and tasks as `.ics`, contacts as `.vcf`, notes
+- **Einrichten:** **Einstellungen → Konto → Datenexport** – Ziel (WebDAV-Adresse mit Benutzername und Passwort oder
+  ein eigener externer Ordner, in den geschrieben werden darf, mit Unterordner, oder OneDrive mit Anmeldung bei Microsoft
+  und einem Ordner, Vorgabe „Datensicherung“), **Verbindung testen**, Bereiche und Ordner,
+  Uhrzeit. Einschalten erst nach der Bestätigung, dass die Daten im Ziel lesbar liegen.
+- **Inhalt:** Dateien bytegenau als Originale in ihrer Ordnerstruktur, Kalender und Aufgaben als `.ics`, Kontakte als
   <!-- [feature:journal] -->
-  and journal as `.md`, Documents as a list (`.csv`, `.json`), Coach as `.csv`, albums as `.json`. Every area and single
+  `.vcf`, Notizen und Tagebuch als `.md`, Dokumente als Liste (`.csv`, `.json`), Coach als `.csv`, Alben als `.json`. Jeder
   <!-- [feature:journal:else] -->
-  <!-- as `.md`, DMS as a list (`.csv`, `.json`), albums as `.json`. Every area and single -->
+  <!-- `.vcf`, Notizen als `.md`, DMS als Liste (`.csv`, `.json`), Alben als `.json`. Jeder -->
   <!-- [/feature:journal] -->
-  folders can be excluded. Not included: e-mail (stays with the mail provider), external folders, chat. A vault in
-  Cryptomator format in the file storage goes to the target encrypted along with the files.
+  Bereich und einzelne Ordner lassen sich abwählen. Nicht enthalten: E-Mails (liegen beim Mailanbieter), externe Ordner,
+  Chat. Ein Tresor im Cryptomator-Format in der Dateiablage kommt mit den Dateien verschlüsselt ins Ziel.
 <!-- [feature:exportmore] -->
-- **Further areas:** These areas can be selected as well. In a data export that is already set up, new areas are
-  preselected once. A plugin can add areas of its own.
+- **Weitere Bereiche:** Zusätzlich lassen sich diese Bereiche wählen. Bei einem bereits eingerichteten Datenexport sind neue
+  Bereiche einmal vorausgewählt. Auch ein Plugin kann eigene Bereiche mitbringen.
 <!-- [feature:household] -->
-  - **Household:** for each household you are a member of, the visible entries and the inventory as `.csv`, plus receipts,
-    photos and documents.
+  - **Haushalt:** je Haushalt mit eigener Mitgliedschaft die sichtbaren Buchungen und das Inventar als `.csv`, dazu Belege,
+    Fotos und Dokumente.
 <!-- [/feature:household] -->
-  - **Music library:** one `.m3u8` file per playlist, without the music files.
+  - **Audiothek:** eine `.m3u8`-Datei je Wiedergabeliste, ohne die Musikdateien.
 <!-- [feature:headlines] -->
-  - **Headlines:** the subscribed sources as `.opml`.
+  - **Schlagzeilen:** die abonnierten Quellen als `.opml`.
 <!-- [/feature:headlines] -->
 <!-- [/feature:exportmore] -->
-- **Schedule:** daily at the chosen time and with **Export now**; only changes are transferred. For several people the data
-  export runs one after another. Status, last run and last error are shown in the settings; if the data export fails several times in a
-  row, Pukki sends a message.
-- **Write-only:** dmOffice never reads anything back from the target.
+- **Ablauf:** täglich zur gewählten Uhrzeit und mit **Jetzt exportieren**; übertragen wird nur Geändertes. Bei mehreren Personen
+  läuft der Datenexport nacheinander. Zustand, letzter Lauf und letzter Fehler stehen in den Einstellungen; schlägt der
+  Datenexport mehrmals nacheinander fehl, gibt Pukki Bescheid.
+- **Nur schreiben:** dmOffice liest aus dem Ziel nichts zurück.
 <!-- [feature:journal] -->
-- **Folder names:** in the interface language of the first run (German: `Dateien`, `Tagebuch` …, English: `Files`, `Journal` …), fixed after that. Journal media are stored per year under `Media/` next to the entries.
+- **Ordnernamen:** in der Oberflächensprache beim ersten Lauf (deutsch: `Dateien`, `Tagebuch` …, englisch: `Files`, `Journal` …), danach fest. Tagebuch-Medien liegen je Jahr unter `Media/` neben den Einträgen.
 <!-- [feature:journal:else] -->
-<!-- - **Folder names:** in the interface language of the first run (German: `Dateien` …, English: `Files` …), fixed after that. -->
+<!-- - **Ordnernamen:** in der Oberflächensprache beim ersten Lauf (deutsch: `Dateien` …, englisch: `Files` …), danach fest. -->
 <!-- [/feature:journal] -->
-- **`.trash`:** deleted items – and, if chosen, older versions of changed files – go to the hidden folder `.trash` at the
-  target with the same folder structure and are removed after the retention period (7, 30, 90 days or never).
-- A `LIESMICH.txt` at the target explains the structure and which programs to use.
-- **Admin → Allow for users → User data export:** allow or block it and see the status per person – without targets or
-  credentials.
-## See also
+- **`.trash`:** Gelöschtes – und auf Wunsch ältere Versionen geänderter Dateien – kommt in den versteckten Ordner `.trash`
+  im Ziel, mit gleicher Ordnerstruktur, und wird nach der Frist (7, 30, 90 Tage oder nie) entfernt.
+- Im Ziel erklärt eine `LIESMICH.txt` Aufbau und Programme.
+- **Verwaltung → Für Benutzer freigeben → Benutzer-Datenexport:** freischalten oder sperren und den Stand je Person sehen – ohne Ziel und
+  Zugangsdaten.
+## Siehe auch
 
-- [External folders](externe-ordner.md)
-- [Updating](updating.md)
+- [Externe Ordner](externe-ordner.md)
+- [Aktualisieren](updating.de.md)
