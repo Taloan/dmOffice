@@ -2,7 +2,9 @@
 
 **Deutsch** · [English](README.md)
 
-**Webseite: [dmoffice.de](https://dmoffice.de)** (deutsch) – Funktionen, Anleitungen und Neuigkeiten · **Quellcode und Fehlermeldungen:** hier auf GitHub
+## Website: <https://dmoffice.de>
+
+Funktionen, Anleitungen, Downloads und Neuigkeiten · Englisch: <https://dmoffice.de/en/> · **Quellcode und Fehlermeldungen:** hier auf GitHub
 
 > ## 🎉 Neu in 2.3
 > - **Haushalt** mit **Inventar**: Buchungen erfassen, aus Belegen übernehmen und auswerten; Gegenstände mit Exemplaren, Orten und Dokumenten – auch in der Android-App
@@ -13,9 +15,9 @@
 > - **Dokumente** mit Vorschauspalte und *Neu einordnen*; linke Leiste mit Gruppen, anpassbares Menüband
 > - Sicherheitsaudit durchgeführt
 >
-> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.0) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.1) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
-Ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, Notizen und Dateien – mit einem eigenen Server dazu. Alles läuft in einem Container, mit einer verschlüsselten Datenbank je Benutzer.
+dmOffice (<https://dmoffice.de>) ist ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, Notizen und Dateien – mit einem eigenen Server dazu. Alles läuft in einem Container, mit einer verschlüsselten Datenbank je Benutzer.
 
 | Bereich | Was es kann |
 |---|---|
@@ -40,7 +42,7 @@ Ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, No
 | **Sicherheit** | Mehrere Benutzer, je Benutzer eine **verschlüsselte Datenbank** (SQLCipher), jede gespeicherte Datei einzeln verschlüsselt, Zwei-Faktor-Anmeldung (TOTP) mit Wiederherstellungscodes |
 | **Darstellung** | Hell, dunkel oder wie das System; Oberfläche deutsch und englisch; als PWA installierbar |
 
-**Handbuch mit Bildern:** [Deutsch](docs/handbuch.md) · [English](docs/manual.md) · Mehr dazu und Neuigkeiten auf [dmoffice.de](https://dmoffice.de)
+**Handbuch mit Bildern:** [Deutsch](docs/handbuch.md) · [English](docs/manual.md) · Mehr dazu und Neuigkeiten: <https://dmoffice.de>
 
 ![dmOffice](docs/img/de/mail.png)
 

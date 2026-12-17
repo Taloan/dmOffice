@@ -2,7 +2,9 @@
 
 [Deutsch](README.de.md) · **English**
 
-**Website: [dmoffice.de](https://dmoffice.de)** (in German) – features, guides and news · **Source code and issues:** here on GitHub
+## Website: <https://dmoffice.de/en/>
+
+Features, guides, downloads and news · German: <https://dmoffice.de> · **Source code and issues:** here on GitHub
 
 > ## 🎉 New in 2.3
 > - **Household** with **inventory**: record entries, take them over from receipts, evaluate costs; items with units, locations and documents – also in the Android app
@@ -15,7 +17,7 @@
 >
 > **Update the server first, then the app.** New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.1) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
-A self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files – plus a server of its own. Everything lives in one container, with one encrypted database per user.
+dmOffice (<https://dmoffice.de/en/>) is a self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files – plus a server of its own. Everything lives in one container, with one encrypted database per user.
 
 | Area | What it does |
 |---|---|
@@ -40,7 +42,7 @@ A self-hosted office suite in the browser: mail, calendar, contacts, tasks, note
 | **Security** | Multiple users, one **encrypted database** per user (SQLCipher), every stored file encrypted on its own, two-factor sign-in (TOTP) with recovery codes |
 | **Appearance** | Light, dark, or follow the system; German and English interface; installable as a PWA |
 
-**Manual with screenshots:** [English](docs/manual.md) · [Deutsch](docs/handbuch.md) · More guides and news (German) on [dmoffice.de](https://dmoffice.de)
+**Manual with screenshots:** [English](docs/manual.md) · [Deutsch](docs/handbuch.md) · More guides and news: <https://dmoffice.de/en/>
 
 ![dmOffice](docs/img/en/mail.png)
 
