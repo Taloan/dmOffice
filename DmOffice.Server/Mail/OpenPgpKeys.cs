@@ -25,9 +25,9 @@ public static class OpenPgpKeys
 
     public sealed record OwnKey(string Account, string Fingerprint, PgpSecretKeyRing Secret, DateTime Created, bool Generated = false)
     {
-        /// <summary>So geht der Schlüssel nach außen. Von dmOffice erzeugte ohne den Unterschlüssel zum Verschlüsseln:
-        /// dmOffice kann noch nicht entschlüsseln, verschlüsselte Antworten wären hier unlesbar.</summary>
-        public PgpPublicKeyRing Public => Generated ? WithoutSubkeys(PublicOf(Secret)) : PublicOf(Secret);
+        /// <summary>So geht der Schlüssel nach außen, mit dem Unterschlüssel zum Verschlüsseln. Fehlt er, lehnen andere
+        /// Programme das Antworten ab, sobald sie dem Schlüssel vertrauen. Ist das Entschlüsseln deaktiviert: ohne ihn.</summary>
+        public PgpPublicKeyRing Public => Generated && !Features.On(Features.PgpDecrypt) ? WithoutSubkeys(PublicOf(Secret)) : PublicOf(Secret);
     }
 
     public sealed class Settings
@@ -56,6 +56,7 @@ public static class OpenPgpKeys
             confirmed INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL, updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pgp_key_ids (key_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY (key_id, fingerprint));
         CREATE TABLE IF NOT EXISTS pgp_own (account TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, secret BLOB NOT NULL, created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS pgp_former (fingerprint TEXT PRIMARY KEY, account TEXT NOT NULL, secret BLOB NOT NULL, removed INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pgp_wkd (email TEXT PRIMARY KEY, checked INTEGER NOT NULL, found INTEGER NOT NULL);");
         if (db.Scalar("SELECT 1 FROM pragma_table_info('pgp_own') WHERE name='generated'") == null)
             db.Exec("ALTER TABLE pgp_own ADD COLUMN generated INTEGER NOT NULL DEFAULT 0");
@@ -368,6 +369,9 @@ public static class OpenPgpKeys
         var own = db.Query("SELECT fingerprint, secret, created, generated FROM pgp_own WHERE account=$a",
             r => new OwnKey(account, r.GetString(0), new PgpSecretKeyRing((byte[])r[1]), DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(2)).UtcDateTime, r.GetInt64(3) == 1),
             ("$a", account)).FirstOrDefault();
+        // Bei den bekannten Schlüsseln fehlt der Unterschlüssel noch, wenn ihn 2.3.0 gespeichert hat
+        if (own is { Generated: true } && ByFingerprint(db, own.Fingerprint) is { } saved && saved.Ring.GetPublicKeys().Count() < own.Public.GetPublicKeys().Count())
+            Store(db, own.Public, Own);
         if (own is not { Generated: false } || Recertified(own.Secret) is not { } ring) return own;
         // Schlüssel aus einer älteren Version: einmal neu beglaubigen, auch den Eintrag unter den bekannten Schlüsseln
         own = own with { Secret = ring, Generated = true };
@@ -508,12 +512,23 @@ public static class OpenPgpKeys
         return own;
     }
 
-    /// <summary>Eigenen Schlüssel des Kontos entfernen; der öffentliche bleibt als bekannter Schlüssel (alte Mails lassen
+    /// <summary>Alle privaten Schlüssel zum Entschlüsseln: die der Konten und die früheren (nach Ersetzen oder Entfernen) -
+    /// sonst wären damit verschlüsselte Mails nicht mehr lesbar.</summary>
+    internal static List<PgpSecretKeyRing> Secrets(UserDb db)
+    {
+        Ensure(db);
+        return db.Query("SELECT secret FROM pgp_own UNION ALL SELECT secret FROM pgp_former", r => new PgpSecretKeyRing((byte[])r[0]));
+    }
+
+    /// <summary>Eigenen Schlüssel des Kontos entfernen; der private bleibt zum Entschlüsseln alter Mails, der öffentliche bleibt als bekannter Schlüssel (alte Mails lassen
     /// sich weiter prüfen), wenn ihn kein anderes Konto mehr nutzt.</summary>
     public static void RemoveOwn(UserDb db, string account)
     {
         Ensure(db);
         var fp = db.Scalar("SELECT fingerprint FROM pgp_own WHERE account=$a", ("$a", account)) as string;
+        if (Features.On(Features.PgpDecrypt))
+            db.Exec(@"INSERT OR REPLACE INTO pgp_former(fingerprint, account, secret, removed)
+                SELECT fingerprint, account, secret, $n FROM pgp_own WHERE account=$a", ("$a", account), ("$n", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         db.Exec("DELETE FROM pgp_own WHERE account=$a", ("$a", account));
         if (fp != null && db.Scalar("SELECT 1 FROM pgp_own WHERE fingerprint=$f", ("$f", fp)) == null)
             db.Exec("UPDATE pgp_keys SET source=$s WHERE fingerprint=$f AND source=$o", ("$s", Import), ("$f", fp), ("$o", Own));

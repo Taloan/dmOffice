@@ -574,6 +574,7 @@ public static partial class Pukki
         R(@"(?<=[\s(]|^)gestern\b", "yesterday");
         R(@"\(ganztägig\)", "(all day)");
         R(@"\bganztägig\b", "all day");
+        R(@"(\d+) Std\. (\d+) Min\.", "$1 h $2 min");
         R(@"(\d+) Minuten\b", "$1 minutes");
         R(@"\b1 Minute\b", "1 minute");
         R(@"(\d+) Stunden\b", "$1 hours");

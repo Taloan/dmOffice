@@ -85,6 +85,12 @@ const day = (iso: string) => new Date(iso + 'T12:00:00')
 const go = (hash: string) => { location.hash = hash }
 const mailLink = (m: { account: string; messageId: string | null }) => m.messageId ? `#/mail/open/${encodeURIComponent(m.account)}/${encodeURIComponent(m.messageId)}` : '#/mail'
 const isoToday = () => new Date().toLocaleDateString('sv-SE')
+/** Fälligkeit in der eingestellten Sprache: „morgen“, „übermorgen“, sonst Wochentag und Datum. */
+const dueDay = (due: string) => {
+  const day = new Date(due.slice(0, 10) + 'T12:00:00'), n = Math.round((day.getTime() - new Date(isoToday() + 'T12:00:00').getTime()) / 86_400_000)
+  return n === 1 || n === 2 ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(n, 'day')
+    : day.toLocaleDateString(locale, { weekday: 'long', day: '2-digit', month: '2-digit', ...(day.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
+}
 
 function Head({ label, icon, onClick }: { label: string; icon?: React.ReactNode; onClick?: () => void }) {
   const s = useWidgetStyles()
@@ -295,7 +301,7 @@ export function TasksWidget({ w, big }: { w: Widget; big: boolean }) {
           <label key={e.x.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '3px 0' }} onContextMenu={menu.on(() => taskItems(e.x))}>
             <Checkbox checked={false} onChange={() => done(e.x)} aria-label={e.x.title} />
             <span className={s.ell} style={{ flex: 1, cursor: 'pointer' }} onClick={ev => { ev.preventDefault(); go('#/tasks/' + e.x.list) }}>{e.x.title}</span>
-            <span className={s.mut} style={{ fontSize: 11, flexShrink: 0, color: e.x.overdue ? tokens.colorPaletteRedForeground1 : undefined }}>{e.x.overdue ? t('überfällig') : e.x.time ?? (e.x.due === isoToday() ? '' : e.x.when)}</span>
+            <span className={s.mut} style={{ fontSize: 11, flexShrink: 0, color: e.x.overdue ? tokens.colorPaletteRedForeground1 : undefined }}>{e.x.overdue ? t('überfällig') : e.x.time ?? (e.x.due === isoToday() ? '' : dueDay(e.x.due))}</span>
           </label>
         ) : (
           <div key={e.x.account + e.x.uid} className={s.row} style={{ fontSize: 13 }} onClick={() => go(mailLink(e.x))} onContextMenu={menu.on(() => <>

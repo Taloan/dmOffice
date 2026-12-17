@@ -89,12 +89,13 @@ public sealed class ChatPush(ChatStore chat, Spaces spaces, UserStore users, Fcm
         if (!toWeb) return;
         var me = space.User.Id;
         var r = chat.Room(me, room);
+        var en = Pukki.WantsEnglish(space); // feste Texte in der Sprache des Kontos
         var title = r.Kind == ChatStore.Direct ? Name(r.Members.FirstOrDefault(m => m.Id != me)?.Id) : r.Title ?? "Chat";
-        var body = "Neue Nachrichten";
+        var body = en ? "New messages" : "Neue Nachrichten";
         if (message > 0)
         {
             var m = chat.Message(me, message);
-            var text = m.Text ?? string.Join(", ", m.Refs.Select(x => x.Type == ChatRef.TypeLocation ? (x.LiveUntil != null ? "📍 Live-Standort" : "📍 Standort") : x.Mime?.StartsWith("audio/") == true ? "🎤 Sprachnachricht" : "📎 " + x.Name));
+            var text = m.Text ?? string.Join(", ", m.Refs.Select(x => x.Type == ChatRef.TypeLocation ? (x.LiveUntil != null ? (en ? "📍 Live location" : "📍 Live-Standort") : (en ? "📍 Location" : "📍 Standort")) : x.Mime?.StartsWith("audio/") == true ? (en ? "🎤 Voice message" : "🎤 Sprachnachricht") : "📎 " + x.Name));
             if (r.Kind == ChatStore.Group) title = $"{Name(m.Sender)} · {title}";
             body = text;
         }

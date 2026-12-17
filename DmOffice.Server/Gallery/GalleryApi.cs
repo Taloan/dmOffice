@@ -341,6 +341,13 @@ public static class GalleryApi
     {
         {
             var (src, path) = GalleryFolders.Resolve(space, config, id);
+            // Eben bearbeitet, aber noch nicht auf dem Speicher: der neue Stand, sonst zeigte „Original“ das Foto wie vor dem Bearbeiten
+            if (PhotoWork.PendingData(src.Id, path) is { } waiting)
+            {
+                http.Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'";
+                http.Response.Headers.XContentTypeOptions = "nosniff";
+                return inline ? Results.Bytes(waiting, "image/jpeg") : Results.Bytes(waiting, "application/octet-stream", path[(path.LastIndexOf('/') + 1)..]);
+            }
             // Externer Ordner gerade nicht erreichbar: gleich antworten statt an der Freigabe zu hängen
             if (!await ExternalFolders.ReachableAsync(space, config, src.Mount))
                 return Results.Json(new { error = "Der externe Ordner ist gerade nicht erreichbar." }, statusCode: StatusCodes.Status503ServiceUnavailable);

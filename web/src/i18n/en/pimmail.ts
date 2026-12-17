@@ -11,6 +11,8 @@ export const pimmail: Record<string, string> = {
   'Schlüssel bestätigt': 'Key confirmed',
   'Schlüssel bestätigt, diese E-Mail ist nicht signiert': 'Key confirmed, this email is not signed',
   'Schlüssel noch nicht bestätigt': 'Key not confirmed yet',
+  'Signiert mit einem unbekannten Schlüssel': 'Signed with an unknown key',
+  'Problem mit der Signatur': 'Problem with the signature',
   'Bild speichern': 'Save image',
   'Bild kopiert': 'Image copied',
   'Alles markieren': 'Select all',

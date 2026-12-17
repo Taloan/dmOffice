@@ -60,7 +60,7 @@ public class OpenPgpTests
     {
         var db = Db();
         var own = OpenPgpKeys.Generate(db, Account.Id, Account.DisplayName, Account.Email);
-        Assert.Single(own.Public.GetPublicKeys()); // nach außen ohne Unterschlüssel, solange dmOffice nicht entschlüsselt
+        Assert.Equal(2, own.Public.GetPublicKeys().Count()); // nach außen mit Unterschlüssel, sonst lehnen Programme das Antworten ab
         var keys = OpenPgpKeys.PublicOf(own.Secret).GetPublicKeys().ToList();
         Assert.Equal(2, keys.Count);
         Assert.All(keys.SelectMany(k => k.GetSignatures().OfType<PgpSignature>()), s => Assert.Equal(HashAlgorithmTag.Sha512, s.HashAlgorithm));
@@ -102,7 +102,7 @@ public class OpenPgpTests
         Assert.Equal(fp, OpenPgpKeys.Fingerprint(own.Public.GetPublicKey()));
         Assert.Equal(2, own.Secret.GetSecretKeys().Count());
         Assert.All(OpenPgpKeys.PublicOf(own.Secret).GetPublicKeys().SelectMany(k => k.GetSignatures().OfType<PgpSignature>()), s => Assert.Equal(HashAlgorithmTag.Sha512, s.HashAlgorithm));
-        Assert.Single(OpenPgpKeys.ByFingerprint(db, fp)!.Value.Ring.GetPublicKeys());
+        Assert.Equal(2, OpenPgpKeys.ByFingerprint(db, fp)!.Value.Ring.GetPublicKeys().Count());
         Assert.True(OpenPgpKeys.GetOwn(db, Account.Id)!.Generated);
         Assert.Equal("valid", OpenPgpMail.Verify(db, Signed(db))!.State);
     }

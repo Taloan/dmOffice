@@ -27,6 +27,15 @@ public static class MailVirus
         return db.Scalar("SELECT name FROM mail_virus WHERE message_id = $k", ("$k", key)) as string;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Opened = new();
+
+    /// <summary>Entschlüsselte Mail beim ersten Öffnen prüfen, danach bis zum Neustart nicht noch einmal.</summary>
+    public static async Task CheckOpenedAsync(UserSpace space, MailAccount account, string folder, uint uid, MimeMessage message, CancellationToken ct)
+    {
+        if (!VirusScan.Enabled || !Opened.TryAdd($"{space.User.Id}|{KeyOf(message, account.Id, folder, uid)}", 0)) return;
+        await CheckAsync(space, account, folder, uid, message, ct);
+    }
+
     /// <summary>Neue Mail mit Anhang prüfen (nur wenn eingeschaltet); bei einem Fund merken. Fehler des Scanners halten nichts auf.</summary>
     public static async Task CheckAsync(UserSpace space, MailAccount account, string folder, uint uid, MimeMessage message, CancellationToken ct)
     {

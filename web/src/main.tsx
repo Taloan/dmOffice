@@ -8,6 +8,9 @@ import './global.css'
 import { registerServiceWorker } from './pwa'
 import { captureHandle } from './linkhandler'
 import { themesFor, useIsDark } from './theme'
+import { keepMenuScroll } from './shell/menuScroll'
+
+keepMenuScroll()
 
 // Oeffentlicher Link (/s/{token}): eigene Seite ohne Anmeldung
 const PublicShare = lazy(() => import('./files/PublicShare'))

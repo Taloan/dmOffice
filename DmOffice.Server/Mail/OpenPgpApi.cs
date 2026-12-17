@@ -11,6 +11,7 @@ public static class OpenPgpApi
     public record SettingsBody(bool? Wkd, List<AccountBody>? Accounts);
     public record ImportBody(string Key, string? Passphrase);
     public record KeyBody(string Key);
+    public record RecipientsBody(List<string>? Emails);
 
     public static void Map(WebApplication app)
     {
@@ -22,7 +23,7 @@ public static class OpenPgpApi
             var space = http.Space();
             var account = space.Account(acc);
             var row = MailStore.Row(space.Db, acc, folder, uid) ?? throw new KeyNotFoundException("Mail nicht gefunden.");
-            var message = await MailApi.Load(space, account, folder, uid, pool, ct);
+            var message = await MailApi.LoadOpen(space, account, folder, uid, pool, ct);
             var special = MailStore.Folder(space.Db, acc, folder)?.Special;
             var junk = special == "junk" || row.Spam >= space.Settings.Spam.SpamCutoff;
             var added = !junk && OpenPgpMail.Harvest(space.Db, message);
@@ -95,6 +96,24 @@ public static class OpenPgpApi
             var own = OpenPgpKeys.GetOwn(space.Db, account.Id) ?? throw new KeyNotFoundException("Für dieses Konto gibt es keinen Schlüssel.");
             var name = $"{account.Email.Replace('@', '_')}-0x{own.Fingerprint[^16..]}.asc";
             return Results.File(Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(own.Public)), "application/pgp-keys", name);
+        });
+
+        // Verschlüsseln: Für welche Empfänger gibt es einen Schlüssel? Fehlende beim Mailanbieter nachschlagen (wenn eingestellt, einmal am Tag)
+        api.MapPost("/pgp/recipients", async (RecipientsBody body, HttpContext http, CancellationToken ct) =>
+        {
+            if (!OpenPgpEncrypt.On) return Results.NotFound();
+            var db = http.Space().Db;
+            var emails = (body.Emails ?? []).Select(e => e.Trim().ToLowerInvariant()).Where(e => e.Contains('@')).Distinct().Take(100).ToList();
+            if (OpenPgpKeys.GetSettings(db).Wkd)
+            {
+                var due = emails.Where(e => OpenPgpEncrypt.Check(db, e).State == "missing" && OpenPgpKeys.WkdDue(db, e)).Take(20).ToList();
+                foreach (var (email, rings) in await Task.WhenAll(due.Select(async e => (e, await OpenPgpWkd.FetchAsync(e, ct)))))
+                {
+                    foreach (var r in rings) OpenPgpKeys.Store(db, r, OpenPgpKeys.Wkd, email);
+                    OpenPgpKeys.WkdChecked(db, email, rings.Count > 0);
+                }
+            }
+            return Results.Ok(emails.Select(e => OpenPgpEncrypt.Check(db, e)));
         });
 
         // Bekannte Schlüssel anderer

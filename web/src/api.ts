@@ -229,6 +229,8 @@ export interface Message {
   plain?: boolean
   /** OpenPGP: signiert (mime, inline) oder Schlüssel dabei (key) - Prüfung über /signature (mail/Pgp.tsx) */
   pgp?: 'mime' | 'inline' | 'key' | null
+  /** Mail war verschlüsselt (Kennung pgpdecrypt): entschlüsselt, kein passender Schlüssel oder nicht lesbar */
+  encrypted?: 'ok' | 'nokey' | 'error' | null
   /** Tracker-Schutz (Kennung mailtrackers): entfernte Zählpixel, bereinigte Links; fehlt, wenn aus */
   trackers?: { pixels: number; links: number } | null
   /** An diesen Catchall-Alias gegangen; aliasReply: Antworten darf sie als Absender nehmen */

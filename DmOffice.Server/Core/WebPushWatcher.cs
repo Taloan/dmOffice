@@ -74,9 +74,11 @@ public sealed class WebPushWatcher(WebPush web, Spaces spaces, IServiceProvider 
 
     private Task SendMailNotice(UserSpace space, MailAccount account, Addr? sender, string subject, int count, CancellationToken ct)
     {
+        // Feste Texte in der Sprache des Kontos (Einstellung der Oberfläche); Absender und Betreff bleiben, wie sie sind
+        var en = Pukki.WantsEnglish(space);
         var from = sender is { } f ? (string.IsNullOrWhiteSpace(f.Name) ? f.Address : f.Name) : account.Name;
-        var body = (string.IsNullOrWhiteSpace(subject) ? "(ohne Betreff)" : subject) + (count > 1 ? $" (+ {count - 1} weitere)" : "");
-        return web.Send(space.User.Id, from ?? "Neue E-Mail", body, "/#/mail", "mail-" + account.Id, ct: ct);
+        var body = (string.IsNullOrWhiteSpace(subject) ? (en ? "(no subject)" : "(ohne Betreff)") : subject) + (count > 1 ? (en ? $" (+ {count - 1} more)" : $" (+ {count - 1} weitere)") : "");
+        return web.Send(space.User.Id, from ?? (en ? "New email" : "Neue E-Mail"), body, "/#/mail", "mail-" + account.Id, ct: ct);
     }
 
     /// <summary>Erinnerungen, die seit der letzten Runde fällig wurden (eigene und geteilte Kalender).</summary>
@@ -87,6 +89,9 @@ public sealed class WebPushWatcher(WebPush web, Spaces spaces, IServiceProvider 
         if (!_remindedUntil.TryGetValue(user, out var from)) { _remindedUntil[user] = now; return; }
         _remindedUntil[user] = now;
         var today = DateOnly.FromDateTime(Pukki.Now(space));
+        var en = Pukki.WantsEnglish(space);
+        // Datum und Dauer in der Sprache des Kontos; der Titel des Termins bleibt, wie er ist
+        string Local(string de) => en ? Pukki.EnglishText(de, sentences: false) : de;
         // Ab 2.2 (Kennungen calremind ...): mehrere Erinnerungen, Kalender-Standard; ganztägig ohne Uhrzeit
         if (Pim.CalendarReminders.Active)
         {
@@ -94,9 +99,9 @@ public sealed class WebPushWatcher(WebPush web, Spaces spaces, IServiceProvider 
             {
                 var lead = (int)Math.Round((d.StartUtc - d.FireUtc).TotalMinutes);
                 var text = d.AllDay
-                    ? PukkiParse.DayText(DateOnly.ParseExact(d.Start[..10], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), today) + " (ganztägig)"
-                    : PukkiParse.DayText(DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(d.StartUtc, space.Zone)), today) + " "
-                      + TimeZoneInfo.ConvertTimeFromUtc(d.StartUtc, space.Zone).ToString("HH:mm") + (lead > 0 ? $" (in {PukkiService.Span(lead)})" : "");
+                    ? Local(PukkiParse.DayText(DateOnly.ParseExact(d.Start[..10], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), today) + " (ganztägig)")
+                    : Local(PukkiParse.DayText(DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(d.StartUtc, space.Zone)), today) + " "
+                      + TimeZoneInfo.ConvertTimeFromUtc(d.StartUtc, space.Zone).ToString("HH:mm") + (lead > 0 ? $" (in {PukkiService.Span(lead)})" : ""));
                 await web.Send(user, d.Title, text, "/#/calendar", $"reminder-{d.Title}-{d.StartUtc:yyyyMMddHHmm}-{d.Minutes}", urgent: true, ct);
             }
             return;
@@ -104,7 +109,7 @@ public sealed class WebPushWatcher(WebPush web, Spaces spaces, IServiceProvider 
         foreach (var (title, start, minutes) in PukkiService.DueReminders(services, space, from, now))
         {
             var local = TimeZoneInfo.ConvertTimeFromUtc(start, space.Zone);
-            var when = PukkiParse.DayText(DateOnly.FromDateTime(local), today) + " " + local.ToString("HH:mm") + (minutes > 0 ? $" (in {PukkiService.Span(minutes)})" : "");
+            var when = Local(PukkiParse.DayText(DateOnly.FromDateTime(local), today) + " " + local.ToString("HH:mm") + (minutes > 0 ? $" (in {PukkiService.Span(minutes)})" : ""));
             await web.Send(user, title, when, "/#/calendar", $"reminder-{title}-{start:yyyyMMddHHmm}", urgent: true, ct);
         }
     }

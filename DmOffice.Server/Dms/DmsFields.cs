@@ -84,7 +84,10 @@ public static class DmsFields
         {
             case Number:
                 var n = v.Replace(" ", "");
-                if (!decimal.TryParse(n, NumberStyles.Number, CultureInfo.InvariantCulture, out var num) && !decimal.TryParse(n, NumberStyles.Number, CultureInfo.GetCultureInfo("de-DE"), out num))
+                // Das letzte Trennzeichen ist das Dezimalzeichen: „1,5“, „1.5“, „1.234,5“ und „1,234.5“
+                int comma = n.LastIndexOf(','), dot = n.LastIndexOf('.');
+                n = comma > dot ? n.Replace(".", "").Replace(',', '.') : n.Replace(",", "");
+                if (!decimal.TryParse(n, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var num))
                     throw new ArgumentException($"„{f.Name}“: keine Zahl.");
                 return num.ToString(CultureInfo.InvariantCulture);
             case Date:

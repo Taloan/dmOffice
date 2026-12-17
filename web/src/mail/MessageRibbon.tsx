@@ -1,7 +1,7 @@
 import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip, makeStyles, tokens } from '@fluentui/react-components'
 import {
   ArrowRedo20Regular, ArrowUndo20Regular, Attach20Regular, Cloud20Regular, CloudLink20Regular, Desktop20Regular, DocumentSignature20Regular, Highlight20Regular, Image20Regular,
-  ImageMultiple20Regular, Important20Regular, Link20Regular, LockClosed20Regular, LockOpen20Regular, MailCheckmark20Regular, Save20Regular,
+  ImageMultiple20Regular, Important20Regular, Link20Regular, LockClosed20Filled, LockOpen20Regular, MailCheckmark20Regular, Save20Regular, ShieldCheckmark20Filled, ShieldCheckmark20Regular,
   TextAlignCenter20Regular, TextAlignLeft20Regular, TextAlignRight20Regular, TextBold20Regular, TextBulletListLtr20Regular, TextClearFormatting20Regular,
   TextColor20Regular, TextFont20Regular, TextFontSize20Regular, TextIndentDecreaseLtr20Regular, TextIndentIncreaseLtr20Regular, TextItalic20Regular,
   TextNumberListLtr20Regular, TextQuote20Regular, TextStrikethrough20Regular, TextUnderline20Regular,
@@ -46,6 +46,7 @@ export interface MessageRibbonProps {
   important: boolean; onImportant: (v: boolean) => void
   receipt: boolean; onReceipt: (v: boolean) => void
   pgp?: { sign: boolean; onChange: (v: boolean) => void }
+  encrypt?: { on: boolean; onChange: (v: boolean) => void }
   /** Weitere Umschalter der Nachricht hinter „Signieren“ (Nachfassen, Mit Passwort) */
   options?: React.ReactNode
   onSave: () => void
@@ -57,7 +58,7 @@ export interface MessageRibbonProps {
 }
 
 /** Reiter „Nachricht“ im Menüband beim Schreiben: Text formatieren, einfügen, kennzeichnen. */
-export function MessageRibbon({ editor, active, onAttach, onSignature, important, onImportant, receipt, onReceipt, pgp, onSave, onChange, ...more }: MessageRibbonProps) {
+export function MessageRibbon({ editor, active, onAttach, onSignature, important, onImportant, receipt, onReceipt, pgp, encrypt, onSave, onChange, ...more }: MessageRibbonProps) {
   const s = useStyles()
   const ai = useAiReply() // [feature:mailaireply]
   const [on, setOn] = useState<Record<string, boolean>>({})
@@ -150,7 +151,8 @@ export function MessageRibbon({ editor, active, onAttach, onSignature, important
     <RibbonDivider />
     <RibbonButton icon={<Important20Regular />} label={t('Wichtig')} pressed={important} onClick={() => onImportant(!important)} />
     <RibbonButton icon={<MailCheckmark20Regular />} label={t('Lese­bestätigung')} pressed={receipt} onClick={() => onReceipt(!receipt)} />
-    {pgp && <RibbonButton icon={pgp.sign ? <LockClosed20Regular /> : <LockOpen20Regular />} label={t('Signieren')} pressed={pgp.sign} onClick={() => pgp.onChange(!pgp.sign)} />}
+    {encrypt && <RibbonButton icon={encrypt.on ? <LockClosed20Filled color="#1F9E77" /> : <LockOpen20Regular />} label={t('Verschlüsseln')} pressed={encrypt.on} onClick={() => encrypt.onChange(!encrypt.on)} />}
+    {pgp && <RibbonButton icon={pgp.sign ? <ShieldCheckmark20Filled /> : <ShieldCheckmark20Regular />} label={t('Signieren')} pressed={pgp.sign} onClick={() => pgp.onChange(!pgp.sign)} />}
     {more.options}
     <RibbonDivider />
     <RibbonButton icon={<Save20Regular />} label={t('Entwurf speichern')} onClick={onSave} />

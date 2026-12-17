@@ -7,6 +7,7 @@ import { menus } from './menus'
 import { pim } from './pim'
 import { search } from './search'
 import { server } from './server'
+import { shared } from './shared'
 import { update } from './update'
 import { journal } from './journal' // [feature:journal]
 import { dashboard } from './dashboard'
@@ -65,7 +66,7 @@ import { mailfavgroup } from './mailfavgroup' // [feature:mailfavgroup]
 import { adminapps } from './adminapps' // [feature:adminapps]
 import { modgroups } from './modgroups' // [feature:modgroups]
 
-export const en: Record<string, string> = Object.assign({}, chat, common, app, mail, pim, server, menus, search, update, dashboard, pgp, pimcontacts, pimmail, pimplan, pimnotes, audio, tresor, imports, dms, recipescan, plainbackup, plugins, gallerytile,
+export const en: Record<string, string> = Object.assign({}, shared, chat, common, app, mail, pim, server, menus, search, update, dashboard, pgp, pimcontacts, pimmail, pimplan, pimnotes, audio, tresor, imports, dms, recipescan, plainbackup, plugins, gallerytile,
   journal, // [feature:journal]
   mailsnippets, // [feature:mailsnippets]
   savemode, // [feature:savemode]

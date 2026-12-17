@@ -2122,7 +2122,7 @@ function DraftOpener({ item, onOpen }: { item: MailItem; onOpen: (c: ComposeInit
     api.get<Message>(`/api/mail/${item.account}/message?` + q({ folder: item.folder, uid: item.uid, images: true })).then(m => onOpen({
       account: item.account, to: m.to.map(a => a.name ? `"${a.name}" <${a.address}>` : a.address),
       cc: m.cc.map(a => a.address), bcc: m.bcc.map(a => a.address), subject: m.subject, html: m.html,
-      draftUid: item.uid, draftId: item.messageId, inReplyTo: m.inReplyTo, references: m.references,
+      encrypt: m.encrypted === 'ok', draftUid: item.uid, draftId: item.messageId, inReplyTo: m.inReplyTo, references: m.references,
     })).catch(e => { setFailed(true); fail(e) })
   }, [item.id]) // eslint-disable-line react-hooks/exhaustive-deps
   if (failed) return <Text style={{ margin: 'auto', color: tokens.colorNeutralForeground3 }}>{t('Der Entwurf konnte nicht geöffnet werden.')}</Text>

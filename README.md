@@ -13,7 +13,7 @@
 > - **Documents** with preview column and *Reclassify*; left bar with groups, customizable ribbon
 > - Security audit performed
 >
-> **Update the server first, then the app.** New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.0) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Update the server first, then the app.** New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.1) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 A self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files – plus a server of its own. Everything lives in one container, with one encrypted database per user.
 

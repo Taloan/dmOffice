@@ -27,7 +27,9 @@ public static class MailApi
         /** OpenPGP: "mime"/"inline" (signiert), "key" (Schlüssel dabei) - dann holt die Oberfläche /signature */
         string? Pgp = null,
         /** Nur Text, kein HTML-Teil (Kennung mailplain): die Oberfläche zeigt ihn mit eigener Schrift und Zeilenlänge */
-        bool Plain = false)
+        bool Plain = false,
+        /** Mail war verschlüsselt (Kennung pgpdecrypt): "ok" (entschlüsselt), "nokey" (kein passender Schlüssel), "error" */
+        string? Encrypted = null)
     {
         /** Tracker-Schutz (Kennung mailtrackers): entfernte Zählpixel und bereinigte Links; null, wenn aus */
         public TrackerInfo? Trackers { get; init; }
@@ -264,7 +266,7 @@ public static class MailApi
             var space = http.Space();
             var account = space.Account(acc);
             var row = MailStore.Row(space.Db, acc, folder, uid) ?? throw new KeyNotFoundException("Mail nicht gefunden.");
-            var message = await Load(space, account, folder, uid, pool, ct);
+            var message = await LoadOpen(space, account, folder, uid, pool, ct);
             if (account.Slim) MailStore.Opened(space.Db, acc, folder, uid);
             // Sichere Absender: Bilder ohne Nachfrage
             var from = message.From.Mailboxes.FirstOrDefault()?.Address?.ToLowerInvariant() ?? "";
@@ -304,7 +306,7 @@ public static class MailApi
         {
             var space = http.Space();
             if (Junk(space, acc, folder, uid)) return JunkLocked(); // [feature:junklock]
-            var message = await Load(space, space.Account(acc), folder, uid, pool, ct);
+            var message = await LoadOpen(space, space.Account(acc), folder, uid, pool, ct);
             var parts = MailCompose.Parts(message);
             if (index < 0 || index >= parts.Count) return Results.NotFound();
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, folder, uid)) is { } virus)
@@ -329,7 +331,7 @@ public static class MailApi
         {
             var space = http.Space();
             if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
-            var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
+            var message = await LoadOpen(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             var parts = MailCompose.Parts(message);
             if (body.Index < 0 || body.Index >= parts.Count) return Results.NotFound();
             // Wie Ansehen und Speichern: Anhänge einer Mail mit Schadsoftware bleiben gesperrt
@@ -347,7 +349,7 @@ public static class MailApi
             var space = http.Space();
             if (!Features.On(Features.AttachSave)) return Results.NotFound();
             if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
-            var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
+            var message = await LoadOpen(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
                 return Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – ihre Anhänge sind gesperrt." }, statusCode: 403);
             var parts = MailCompose.Parts(message);
@@ -766,7 +768,7 @@ public static class MailApi
         {
             var space = http.Space();
             if (Junk(space, acc, folder, uid)) return Results.NoContent(); // [feature:junklock]
-            var message = await Load(space, space.Account(acc), folder, uid, pool, ct);
+            var message = await LoadOpen(space, space.Account(acc), folder, uid, pool, ct);
             var items = SmartMail.Extract(message, space.Zone, DateTime.UtcNow);
             if (items.Count == 0) return Results.NoContent();
             return Results.Ok(items.Select(i => new { i.Kind, i.Title, i.Start, i.End, i.AllDay, i.Location, i.Details, inCalendar = SmartMail.InCalendar(space.Db, i) }));
@@ -775,7 +777,7 @@ public static class MailApi
         api.MapPost("/{acc}/smart", async (string acc, UidBody body, HttpContext http, ImapPool pool, CancellationToken ct) =>
         {
             var space = http.Space();
-            var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
+            var message = await LoadOpen(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             var link = message.MessageId is { Length: > 0 } mid
                 ? $"{PublicAddress.Base(http)}/#/mail/open/{Uri.EscapeDataString(acc)}/{Uri.EscapeDataString(mid)}" : null;
             long? calendar = null;
@@ -787,7 +789,7 @@ public static class MailApi
         api.MapGet("/{acc}/invite", async (string acc, string folder, uint uid, HttpContext http, ImapPool pool, CancellationToken ct) =>
         {
             var space = http.Space();
-            var message = await Load(space, space.Account(acc), folder, uid, pool, ct);
+            var message = await LoadOpen(space, space.Account(acc), folder, uid, pool, ct);
             return Invites.Read(space, message) is { } dto ? Results.Ok(dto) : Results.NoContent();
         });
 
@@ -798,7 +800,7 @@ public static class MailApi
             var space = http.Space();
             var account = space.Account(acc);
             if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
-            var message = await Load(space, account, body.Folder, body.Uid, pool, ct);
+            var message = await LoadOpen(space, account, body.Folder, body.Uid, pool, ct);
             var sent = await Invites.RespondAsync(space, account, message, body.Response, body.Send, ct);
             return Results.Ok(new { sent, invite = Invites.Read(space, message) });
         });
@@ -849,7 +851,7 @@ public static class MailApi
         {
             var space = http.Space();
             if (Junk(space, acc, body.Folder, body.Uid)) return JunkLocked(); // [feature:junklock]
-            var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
+            var message = await LoadOpen(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             var db = Notes.NotesDb.Of(space);
 
             string E(string s) => System.Net.WebUtility.HtmlEncode(s);
@@ -1063,7 +1065,8 @@ public static class MailApi
             try
             {
                 message = MailCompose.Build(account, draft, await Attachments(space, source, draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>()));
-                OpenPgpMail.Outgoing(space.Db, account, message, draft.Sign ?? OpenPgpKeys.SignsByDefault(space.Db, account.Id));
+                OpenPgpMail.Outgoing(space.Db, account, message, draft.Sign ?? OpenPgpKeys.SignsByDefault(space.Db, account.Id),
+                    await Encrypts(space, source, draft, pool, ct));
             }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             if (!message.To.Mailboxes.Any() && !message.Cc.Mailboxes.Any() && !message.Bcc.Mailboxes.Any())
@@ -1172,7 +1175,11 @@ public static class MailApi
             if (!string.IsNullOrEmpty(draft.From) && !CatchallAliases.CanSendAs(space.Db, account, draft.From)) draft.From = null;
             var source = SourceOf(space, account, draft);
             MimeMessage message;
-            try { message = MailCompose.Build(account, draft, await Attachments(space, source, draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>())); }
+            try
+            {
+                message = MailCompose.Build(account, draft, await Attachments(space, source, draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>()));
+                if (await Encrypts(space, source, draft, pool, ct)) OpenPgpEncrypt.Draft(space.Db, account, message);
+            }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             var result = await pool.UseAsync(account, ImapPool.Ui, async c =>
             {
@@ -1252,7 +1259,7 @@ public static class MailApi
     /// <summary>Anhang als PDF, mit denselben Sperren wie beim Herunterladen (Schadsoftware).</summary>
     private static async Task<(byte[]? Pdf, IResult? Error)> PreviewPdf(UserSpace space, string acc, string folder, uint uid, int index, ImapPool pool, CancellationToken ct)
     {
-        var message = await Load(space, space.Account(acc), folder, uid, pool, ct);
+        var message = await LoadOpen(space, space.Account(acc), folder, uid, pool, ct);
         var parts = MailCompose.Parts(message);
         if (index < 0 || index >= parts.Count) return (null, Results.NotFound());
         if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, folder, uid)) is { } virus)
@@ -1292,6 +1299,15 @@ public static class MailApi
     internal const string JunkLockedText = "Bei Junk-Mails sind Anhänge und diese Aktion gesperrt. Mit „Kein Junk“ wird die Mail freigegeben.";
     internal static IResult JunkLocked() => Results.Json(new { error = JunkLockedText, junk = true }, statusCode: 403);
     // [/feature:junklock]
+
+    /// <summary>Wie Load, verschlüsselte Mails entschlüsselt (Kennung pgpdecrypt) - zum Anzeigen und Weiterverwenden durch den Benutzer.</summary>
+    internal static async Task<MimeMessage> LoadOpen(UserSpace space, MailAccount account, string folder, uint uid, ImapPool pool, CancellationToken ct)
+    {
+        var m = OpenPgpDecrypt.Open(space.Db, await Load(space, account, folder, uid, pool, ct));
+        // Beim Eingang sah der Virenscanner nur Geheimtext
+        if (OpenPgpDecrypt.Of(m) is { State: "ok" }) await MailVirus.CheckOpenedAsync(space, account, folder, uid, m, ct);
+        return m;
+    }
 
     internal static async Task<MimeMessage> Load(UserSpace space, MailAccount account, string folder, uint uid, ImapPool pool, CancellationToken ct)
     {
@@ -1507,6 +1523,26 @@ public static class MailApi
         }
     }
 
+    /// <summary>Verschlüsselt senden? Ohne Angabe (App) wie die beantwortete oder weitergeleitete Mail - das Zitat ginge sonst offen hinaus.</summary>
+    private static async Task<bool> Encrypts(UserSpace space, MailAccount source, MailCompose.Draft d, ImapPool pool, CancellationToken ct)
+    {
+        if (!OpenPgpEncrypt.On) return false;
+        if (d.Encrypt is bool chosen) return chosen;
+        // Ohne eigenen Schlüssel ließ sich nichts entschlüsseln
+        if (OpenPgpKeys.Secrets(space.Db).Count == 0) return false;
+        async Task<bool> Was(string folder, uint uid) => OpenPgpDecrypt.Of(await LoadOpen(space, source, folder, uid, pool, ct)) is { State: "ok" };
+        foreach (var (folder, uid) in new[] { (d.ReplyFolder, d.ReplyUid), (d.ForwardFolder, d.ForwardUid) })
+        {
+            if (folder == null || uid is not uint u) continue;
+            try { if (await Was(folder, u)) return true; }
+            // Aus dem Postausgang der App kommt die Antwort womöglich erst, wenn die Mail schon verschoben ist
+            catch (KeyNotFoundException) when (!string.IsNullOrEmpty(d.InReplyTo) && MailStore.ByMessageId(space.Db, source.Id, d.InReplyTo) is { } row
+                && (row.Folder != folder || row.Uid != u)) { if (await Was(row.Folder, (uint)row.Uid)) return true; }
+            catch (KeyNotFoundException) { /* die Mail gibt es nicht mehr */ }
+        }
+        return false;
+    }
+
     /// <summary>Konto der Original-Mail und des alten Entwurfs - ohne Angabe das Absenderkonto.</summary>
     private static MailAccount SourceOf(UserSpace space, MailAccount sender, MailCompose.Draft d) =>
         string.IsNullOrEmpty(d.SourceAccount) || d.SourceAccount == sender.Id ? sender : space.Account(d.SourceAccount);
@@ -1558,7 +1594,7 @@ public static class MailApi
         }
         if (d.ForwardFolder != null && d.ForwardUid is uint fu && d.ForwardAttachments.Count > 0)
         {
-            var original = await Load(space, account, d.ForwardFolder, fu, pool, ct);
+            var original = await LoadOpen(space, account, d.ForwardFolder, fu, pool, ct);
             var parts = MailCompose.Parts(original);
             foreach (var i in d.ForwardAttachments.Where(i => i >= 0 && i < parts.Count))
                 result.Add((parts[i].FileName ?? $"anhang-{i}", parts[i].ContentType.MimeType, MailCompose.Decode(parts[i])));
@@ -1649,7 +1685,7 @@ public static class MailApi
         return new MessageDto(acc, uid, folder, m.Subject ?? "", Addrs(m.From).FirstOrDefault(), Addrs(m.To), Addrs(m.Cc),
             Addrs(m.Bcc), Addrs(m.ReplyTo), m.Date, sanitized.Html, sanitized.HasRemoteImages, MailStore.BodyText(m),
             attachments, m.MessageId, m.InReplyTo, m.References.ToList(), row.Seen, row.Flagged, row.Spam, row.Cached, images, trusted,
-            Unsubscribe.Offer(m), junk, ListId: m.Headers[HeaderId.ListId], Pgp: Features.On(Features.Pgp) ? OpenPgpMail.Hint(m) : null, Plain: plain && Features.On(Features.MailPlain))
+            Unsubscribe.Offer(m), junk, ListId: m.Headers[HeaderId.ListId], Pgp: Features.On(Features.Pgp) ? OpenPgpMail.Hint(m) : null, Plain: plain && Features.On(Features.MailPlain), Encrypted: OpenPgpDecrypt.Of(m)?.State)
         {
             Trackers = Features.On(Features.MailTrackers) ? new TrackerInfo(sanitized.Trackers, sanitized.CleanedLinks) : null,
         };

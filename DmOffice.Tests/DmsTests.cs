@@ -1050,6 +1050,16 @@ public class DmsTests
         public Task<string?> WriteAsync(string system, string prompt, CancellationToken ct, int maxTokens = 1024) { Prompt = prompt; return Task.FromResult<string?>(answer); }
     }
 
+    [Theory]
+    [InlineData("1,5", "1.5")]
+    [InlineData("1.5", "1.5")]
+    [InlineData("1.234,5", "1234.5")]
+    [InlineData("1,234.5", "1234.5")]
+    [InlineData("-0,75", "-0.75")]
+    [InlineData("12 000", "12000")]
+    public void Zahlenfeld_liest_Komma_und_Punkt(string eingabe, string gespeichert) =>
+        Assert.Equal(gespeichert, DmsFields.Normalize(new DmsFields.Field("x", "Menge", DmsFields.Number, [], 0), eingabe));
+
     [Fact]
     public async Task Eigene_Felder_pruefen_Werte_suchen_und_sortieren()
     {

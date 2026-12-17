@@ -43,7 +43,7 @@ export function OpenPgpSettings() {
     try { apply(await api.post<PgpSettings>(`/api/mail/pgp/${encodeURIComponent(a.id)}/generate`)); loadKeys(); notify(t('Schlüssel erzeugt')) } catch (e) { fail(e) }
   }
   const remove = async (a: PgpAccount) => {
-    if (!await askConfirm(t('Schlüssel entfernen?'), t('Mit diesem Konto lässt sich danach nicht mehr signieren. Wer deinen öffentlichen Schlüssel schon hat, kann alte Mails weiter prüfen. Ohne Backup lässt sich der private Schlüssel nicht wiederherstellen.'), t('Entfernen'))) return
+    if (!await askConfirm(t('Schlüssel entfernen?'), t('Mit diesem Konto lässt sich danach nicht mehr signieren. Wer deinen öffentlichen Schlüssel schon hat, kann alte Mails weiter prüfen. Zum Lesen bereits erhaltener verschlüsselter E-Mails bleibt der private Schlüssel gespeichert.'), t('Entfernen'))) return
     try { apply(await api.del<PgpSettings>(`/api/mail/pgp/${encodeURIComponent(a.id)}/key`)); loadKeys() } catch (e) { fail(e) }
   }
 

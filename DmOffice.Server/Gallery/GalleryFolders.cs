@@ -354,6 +354,16 @@ public static partial class GalleryFolders
     public static string TileTag(Entry e, IReadOnlyDictionary<string, string> edits) =>
         PhotoEdits.Tag(e.Size.ToString("x") + "-" + e.Modified.ToString("x") + (e.Pending ? "-o" : ""), edits.GetValueOrDefault(PhotoEdits.KeyOfExt(e.Source + "/" + e.Path)));
 
+    /// <summary>Größe, Änderungszeit und Etag einer Kachel, wie die Galerie-Liste sie nennt (null: nicht in der Galerie).</summary>
+    public static (long Size, DateTime Modified, string Etag)? StateOf(UserSpace space, string source, string path)
+    {
+        Ensure(space.Db);
+        var row = space.Db.Query("SELECT size, modified, stage FROM gallery_ext WHERE source = $s AND path = $p", r => ((long, long, long)?)(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2)), ("$s", source), ("$p", path)).FirstOrDefault();
+        if (row is not var (size, modified, stage)) return null;
+        var edits = PhotoEdits.Get(space.Db, PhotoEdits.KeyOfExt(source + "/" + path)) is { } e ? new Dictionary<string, string> { [PhotoEdits.KeyOfExt(source + "/" + path)] = PhotoEdits.Fingerprint(e) } : [];
+        return (size, DateTimeOffset.FromUnixTimeMilliseconds(modified).UtcDateTime, TileTag(new Entry(source, path, size, modified, null, null!, null) { Pending = stage < 2 }, edits));
+    }
+
     private static string? S(Microsoft.Data.Sqlite.SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
     private static T? N<T>(Microsoft.Data.Sqlite.SqliteDataReader r, int i) where T : struct =>
         r.IsDBNull(i) ? null : (T)Convert.ChangeType(r.GetValue(i), typeof(T), System.Globalization.CultureInfo.InvariantCulture);

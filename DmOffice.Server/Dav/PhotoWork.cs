@@ -35,6 +35,15 @@ public static class PhotoWork
     /// <summary>Wird diese Datei gerade noch im Hintergrund geschrieben?</summary>
     public static bool IsPending(string source, string path) => Writing.ContainsKey(source + "/" + path);
 
+    // Neuester wartender Schreibvorgang je „Quelle/Pfad“ (seine Datei in „pending“): Wer das Foto inzwischen liest, bekommt diesen Stand
+    // statt des alten vom Speicher - sonst baute eine zweite Drehung auf dem ungedrehten Foto auf
+    private static readonly ConcurrentDictionary<string, string> Newest = new();
+    // Auf dieselbe Datei wird nacheinander geschrieben
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new();
+
+    /// <summary>Inhalt, der gerade noch auf den Speicher geschrieben wird (null: nichts steht aus).</summary>
+    public static byte[]? PendingData(string source, string path) => Newest.TryGetValue(source + "/" + path, out var bin) ? Load(bin, 0) : null;
+
     /// <summary>Für Tests: warten, bis alle Schreibvorgänge durch sind.</summary>
     internal static Task Drain() => Task.WhenAll(Writing.Values);
 
@@ -47,9 +56,12 @@ public static class PhotoWork
         _config = config; _space = space; _log = log;
         Directory.CreateDirectory(Path.Combine(_root, "pending"));
         // Liegengebliebene Schreibvorgänge (Neustart) wieder aufnehmen
+        var open = new List<(Pending P, string Bin)>();
         foreach (var meta in Directory.GetFiles(Path.Combine(_root, "pending"), "*.json"))
-            try { if (JsonSerializer.Deserialize<Pending>(File.ReadAllText(meta)) is { } p) Start(p, Path.ChangeExtension(meta, ".bin")); }
+            try { if (JsonSerializer.Deserialize<Pending>(File.ReadAllText(meta)) is { } p) open.Add((p, Path.ChangeExtension(meta, ".bin"))); }
             catch (Exception e) when (e is IOException or JsonException) { log.LogWarning("Wartendes Foto {File}: {Error}", meta, e.Message); }
+        // Älteste zuerst: je Foto gilt der zuletzt gespeicherte Stand
+        foreach (var (p, bin) in open.OrderBy(x => x.P.Created)) Start(p, bin);
     }
 
     // ---------------- Lesen ----------------
@@ -58,6 +70,8 @@ public static class PhotoWork
     public static Task<byte[]> GetAsync(UserSpace space, ServerConfig config, string id, CancellationToken ct)
     {
         if (_root == null) return ReadAsync(space, config, id, ct);
+        if (id.StartsWith("ext:", StringComparison.Ordinal) && id.IndexOf('/') is > 0 and var slash
+            && DmOffice.Gallery.GalleryFolders.Of(space.Db).Any(s => s.Id == id[4..slash]) && PendingData(id[4..slash], id[(slash + 1)..]) is { } waiting) return Task.FromResult(waiting);
         var key = space.User.Id + "|" + id;
         // Mehrere gleichzeitig (Vorab-Holen und Vorschau): einmal lesen
         var lazy = Loading.GetOrAdd(key, _ => new Lazy<Task<byte[]>>(() => LoadAsync(space, config, id, key)));
@@ -139,6 +153,9 @@ public static class PhotoWork
     private static void Start(Pending p, string bin)
     {
         var key = p.Source + "/" + p.Target;
+        Newest[key] = bin;
+        // Eine eben geladene Arbeitskopie hat noch den Stand davor
+        Loading.TryRemove(p.User + "|ext:" + key, out _);
         var task = Task.Run(() => WriteLoop(p, bin));
         Writing[key] = task;
         _ = task.ContinueWith(_ => Writing.TryRemove(new KeyValuePair<string, Task>(key, task)));
@@ -147,12 +164,18 @@ public static class PhotoWork
     private static async Task WriteLoop(Pending p, string bin)
     {
         var data = Load(bin, 0);
-        if (data == null || _space?.Invoke(p.User) is not { } space || _config == null) { Drop(bin); return; }
+        var key = p.Source + "/" + p.Target;
+        void Done() => Newest.TryRemove(new KeyValuePair<string, string>(key, bin));
+        if (data == null || _space?.Invoke(p.User) is not { } space || _config == null) { Done(); Drop(bin); return; }
+        var gate = Gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
         using var job = Activity.Start(space.User.Id, Activity.PhotoWrite, p.Target);
         for (var attempt = 0; ; attempt++)
         {
+            await gate.WaitAsync();
             try
             {
+                // Inzwischen neuer gespeichert: dieser Stand darf den neueren nicht überschreiben
+                if (Newest.TryGetValue(key, out var newest) && newest != bin) { Drop(bin); return; }
                 var src = DmOffice.Gallery.GalleryFolders.Of(space.Db).FirstOrDefault(s => s.Id == p.Source) ?? throw new KeyNotFoundException("Externer Galerie-Ordner fehlt.");
                 var (driver, ro) = DmOffice.Storage.ExternalFolders.Open(space, _config, src.Mount);
                 using (driver)
@@ -161,9 +184,11 @@ public static class PhotoWork
                     await driver.WriteAsync(p.Target, new MemoryStream(data), CancellationToken.None);
                     // Stand vom Speicher übernehmen - meldet er noch den alten (Zwischenspeicher des Netzlaufwerks), gilt der des Ergebnisses
                     var st = await driver.StatAsync(p.Target, CancellationToken.None);
-                    DmOffice.Gallery.GalleryFolders.Written(space, _config, src, p.Target, data,
-                        st is { IsDir: false } s1 && s1.Size == data.Length ? s1.Modified : DateTime.UtcNow);
+                    if (Newest.TryGetValue(key, out newest) && newest == bin)
+                        DmOffice.Gallery.GalleryFolders.Written(space, _config, src, p.Target, data,
+                            st is { IsDir: false } s1 && s1.Size == data.Length ? s1.Modified : DateTime.UtcNow);
                 }
+                Done();
                 Drop(bin);
                 return;
             }
@@ -173,10 +198,12 @@ public static class PhotoWork
                 {
                     job.Fail($"{p.Target}: {e.Message}");
                     _log?.LogWarning("Bearbeitetes Foto {Target} ließ sich nicht schreiben: {Error}", p.Target, e.Message);
+                    Done();
                     return;   // bleibt in „pending“ - beim nächsten Start neu versucht
                 }
-                await Task.Delay(Retries[attempt]);
             }
+            finally { gate.Release(); }
+            await Task.Delay(Retries[attempt]);
         }
     }
 

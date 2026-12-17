@@ -34,6 +34,7 @@ public static class OpenPgpMail
     public static string? Hint(MimeMessage m)
     {
         if (FindSigned(m.Body) != null) return "mime";
+        if (OpenPgpDecrypt.Of(m) is { State: "ok", Signatures.Count: > 0 } enc) return enc.Inline ? "inline" : "mime";
         if (InlineBlock(m) != null) return "inline";
         if (m.Headers.Contains("Autocrypt") || m.BodyParts.OfType<MimePart>().Any(IsKeyPart)) return "key";
         return null;
@@ -123,6 +124,8 @@ public static class OpenPgpMail
     public static Status? Verify(UserDb db, MimeMessage m)
     {
         var from = m.From.Mailboxes.FirstOrDefault()?.Address?.Trim().ToLowerInvariant() ?? "";
+        // Beim Verschlüsseln mitsigniert: Die Signatur steckt im verschlüsselten Teil und gilt für den ganzen Klartext
+        if (OpenPgpDecrypt.Of(m) is { State: "ok", Signatures.Count: > 0 } enc) return VerifyEncrypted(db, from, enc);
         if (FindSigned(m.Body) is { } signed)
         {
             DigitalSignatureCollection sigs;
@@ -152,6 +155,23 @@ public static class OpenPgpMail
             return outside ? st with { Partial = true } : st;
         }
         return null;
+    }
+
+    private static Status VerifyEncrypted(UserDb db, string from, OpenPgpDecrypt.Result enc)
+    {
+        var kind = enc.Inline ? "inline" : "mime";
+        var sig = enc.Signatures.FirstOrDefault(s => OpenPgpKeys.ByKeyId(db, s.KeyId) != null) ?? enc.Signatures[0];
+        if (OpenPgpKeys.ByKeyId(db, sig.KeyId)?.Ring.GetPublicKey(sig.KeyId) is not { } key)
+            return new Status("unknown", kind, KeyId: OpenPgpKeys.KeyId(sig.KeyId), Signed: sig.CreationTime, Partial: enc.Partial);
+        bool ok;
+        try
+        {
+            sig.InitVerify(key);
+            sig.Update(enc.Data);
+            ok = sig.SignatureType is PgpSignature.BinaryDocument or PgpSignature.CanonicalTextDocument && sig.Verify();
+        }
+        catch (Exception e) when (e is PgpException or IOException or ArgumentException) { ok = false; }
+        return Judge(db, from, key, ok, sig.CreationTime, kind, enc.Partial);
     }
 
     /// <summary>Kennung des signierenden Schlüssels aus dem Signaturteil - MimeKit nennt sie bei unbekanntem Schlüssel nicht.</summary>
@@ -243,17 +263,21 @@ public static class OpenPgpMail
     /// <summary>Mail aus diesem Konto vorbereiten: signieren (wenn sign), dabei auf Wunsch den öffentlichen Schlüssel
     /// anhängen, und - wenn eingeschaltet - die Kopfzeile Autocrypt setzen. Ohne eigenen Schlüssel und mit sign:
     /// ArgumentException.</summary>
-    public static void Outgoing(UserDb db, MailAccount account, MimeMessage m, bool sign)
+    public static void Outgoing(UserDb db, MailAccount account, MimeMessage m, bool sign, bool encrypt = false)
     {
         var own = OpenPgpKeys.GetOwn(db, account.Id);
         if (own == null)
         {
-            if (sign) throw new ArgumentException("Für dieses Konto gibt es keinen OpenPGP-Schlüssel (Einstellungen → E-Mail → OpenPGP).");
+            if (sign || encrypt) throw new ArgumentException(OpenPgpEncrypt.NoKey);
             return;
         }
         var opts = OpenPgpKeys.Of(db, account.Id);
         if (opts.Autocrypt) m.Headers.Add("Autocrypt", AutocryptValue(account.Email, own.Public));
-        if (!sign) return;
+        if (!sign)
+        {
+            if (encrypt) OpenPgpEncrypt.Message(db, own.Secret, m, null);
+            return;
+        }
         var key = OpenPgpKeys.SigningKey(own.Secret) ?? throw new ArgumentException("Der OpenPGP-Schlüssel dieses Kontos kann nicht signieren.");
         var body = m.Body ?? throw new ArgumentException("Die Mail ist leer.");
         if (opts.AttachKey)
@@ -261,6 +285,12 @@ public static class OpenPgpMail
             // Beim Weiterleiten einer eigenen Mail kommt der Schlüssel schon als Anhang mit - nicht ein zweites Mal anhängen
             DropKey(body, OpenPgpKeys.Fingerprint(own.Public.GetPublicKey()));
             body = new Multipart("mixed") { body, KeyAttachment(own.Public, account.Email) };
+        }
+        if (encrypt)
+        {
+            m.Body = body;
+            OpenPgpEncrypt.Message(db, own.Secret, m, key);
+            return;
         }
         m.Body = MultipartSigned.Create(new Context(db, own.Secret), key, DigestAlgorithm.Sha256, body);
     }

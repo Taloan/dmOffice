@@ -97,6 +97,14 @@ public class PukkiEnglishTests : IClassFixture<ChatFixture>
         Assert.Equal("Rückgängig", Assert.Single(r.Actions!).Label);
     }
 
+    /// <summary>Benachrichtigung über einen Termin (WebPushWatcher): Datum, Uhrzeit und Vorlauf auf Englisch.</summary>
+    [Theory]
+    [InlineData("heute 09:00 (in 15 Minuten)", "today 09:00 (in 15 minutes)")]
+    [InlineData("morgen 10:30 (in 1 Std. 30 Min.)", "tomorrow 10:30 (in 1 h 30 min)")]
+    [InlineData("heute (ganztägig)", "today (all day)")]
+    [InlineData("übermorgen 08:00 (in 2 Stunden)", "the day after tomorrow 08:00 (in 2 hours)")]
+    public void Terminhinweis_auf_Englisch(string de, string en) => Assert.Equal(en, Pukki.EnglishText(de, sentences: false));
+
     [Fact]
     public void Uebersetzen_ist_wiederholbar()
     {

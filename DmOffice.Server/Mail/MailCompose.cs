@@ -48,6 +48,8 @@ public static class MailCompose
         public string? From { get; set; }
         /// <summary>OpenPGP-signieren; null: wie fürs Konto eingestellt (OpenPgpKeys.AccountSettings.Sign).</summary>
         public bool? Sign { get; set; }
+        /// <summary>OpenPGP-verschlüsseln; null (App): wenn die beantwortete oder weitergeleitete Mail verschlüsselt war.</summary>
+        public bool? Encrypt { get; set; }
         /// <summary>Antwortadresse (Reply-To), etwa aus den Einstellungen von Finanzen; leer: keine.</summary>
         public string? ReplyTo { get; set; }
     }

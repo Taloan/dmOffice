@@ -26,7 +26,7 @@ public static class MailToDms
             var space = http.Space();
             var account = space.Account(acc);
             if (MailApi.Junk(space, acc, body.Folder, body.Uid)) return MailApi.JunkLocked(); // [feature:junklock]
-            var message = await MailApi.Load(space, account, body.Folder, body.Uid, pool, ct);
+            var message = await MailApi.LoadOpen(space, account, body.Folder, body.Uid, pool, ct);
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
                 return Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – sie lässt sich nicht ablegen." }, statusCode: 403);
             var from = message.From.Mailboxes.FirstOrDefault()?.Address;
@@ -93,7 +93,7 @@ public static class MailToDms
 
         public async Task<byte[]> RawAsync(UserSpace space, string account, string folder, uint uid, CancellationToken ct)
         {
-            var m = await MailApi.Load(space, space.Account(account), folder, uid, pool, ct);
+            var m = await MailApi.LoadOpen(space, space.Account(account), folder, uid, pool, ct);
             using var ms = new MemoryStream();
             await m.WriteToAsync(ms, ct);
             return ms.ToArray();

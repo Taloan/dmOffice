@@ -37,7 +37,7 @@ public static class MailAiReply
     /// <summary>Warum diese Mail nicht an die KI geht, oder null. Verschlüsselt (PGP, S/MIME) oder als vertraulich gekennzeichnet.</summary>
     internal static string? Blocked(MimeMessage m)
     {
-        if (m.Body?.ContentType.IsMimeType("multipart", "encrypted") == true
+        if (OpenPgpDecrypt.Of(m) != null || m.Body?.ContentType.IsMimeType("multipart", "encrypted") == true
             || m.BodyParts.OfType<MimePart>().Any(p => p.ContentType.IsMimeType("application", "pkcs7-mime") || p.ContentType.IsMimeType("application", "x-pkcs7-mime"))
             || (m.TextBody ?? "").Contains("-----BEGIN PGP MESSAGE-----"))
             return "Verschlüsselte Mails bleiben bei dir: Die KI bekommt sie nicht.";

@@ -252,9 +252,11 @@ public static class MailStore
     /// <summary>Die vollstaendige Nachricht ablegen, mit Text fuer die Suche.</summary>
     public static void StoreRaw(UserDb db, string account, string folder, uint uid, byte[] raw, MimeMessage message)
     {
-        var text = BodyText(message);
+        // Verschlüsselte Mails: kein Geheimtext in Vorschau und Suche, die Hülle ist kein Anhang
+        var secret = OpenPgpDecrypt.IsEncrypted(message);
+        var text = secret ? "" : BodyText(message);
         var preview = Preview(text);
-        bool hasAtt = message.Attachments.Any(a => !a.ContentType.IsMimeType("application", "pgp-signature") && !(a is MimePart p && OpenPgpMail.HiddenKey(db, message, p, junk: false)));
+        bool hasAtt = (!secret || message.TextBody != null) && message.Attachments.Any(a => !a.ContentType.IsMimeType("application", "pgp-signature") && !(a is MimePart p && OpenPgpMail.HiddenKey(db, message, p, junk: false)));
         var gz = Compress(raw);
         Ensure(db);
         using var conn = db.Open();

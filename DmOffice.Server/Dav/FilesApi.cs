@@ -770,7 +770,7 @@ public static partial class FilesApi
                     {
                         DmOffice.Gallery.GalleryFolders.Edited(space, config, src, rel, target, result, result.Length, DateTime.UtcNow);
                         PhotoWork.WriteLater(space, src.Id, rel, target, result);
-                        return Results.Ok(new { path = "ext:" + src.Id + "/" + target, pending = true });
+                        return Saved(target, true);
                     }
                     await driver.WriteAsync(target, new MemoryStream(result), ct);
                     // Gleich in die Galerie (Angaben vom Original, Vorschaubild aus dem Ergebnis); ohne Angaben vom Speicher den Ordner neu einlesen
@@ -778,7 +778,14 @@ public static partial class FilesApi
                     if (await driver.StatAsync(target, ct) is { IsDir: false } st)
                         DmOffice.Gallery.GalleryFolders.Edited(space, config, src, rel, target, result, result.Length, st.Size == result.Length ? st.Modified : DateTime.UtcNow);
                     else DmOffice.Gallery.GalleryScanJob.Request(space.User.Id, src.Id);
-                    return Results.Ok(new { path = "ext:" + src.Id + "/" + target });
+                    return Saved(target, null);
+                }
+                // Galerie gleich neu bauen und den neuen Stand mitgeben: Betrachter und Kachel zeigen sonst weiter das alte Vorschaubild
+                IResult Saved(string target, bool? pending)
+                {
+                    EditShown(http, space.Db);
+                    var now = DmOffice.Gallery.GalleryFolders.StateOf(space, src.Id, target);
+                    return Results.Ok(new { path = "ext:" + src.Id + "/" + target, pending, size = now?.Size, modified = now?.Modified, etag = now?.Etag });
                 }
             }
             var loc = Loc(http, body.Path).Creatable();
@@ -790,7 +797,12 @@ public static partial class FilesApi
             var to = body.Overwrite && !raw ? loc.Path : await FreeNameAsync(raw ? Path.ChangeExtension(loc.Path, ".jpg") : loc.Path, p => Task.FromResult(FileStore.Get(db, p) != null));
             try { FileStore.Put(db, to, edited, "image/jpeg"); }
             catch (QuotaExceededException ex) { return Results.Json(new { error = ex.Message }, statusCode: 507); }
-            return Results.Ok(new { path = loc.Show(to) });
+            // Maße gleich nachlesen (Mosaik der Galerie), Galerie neu bauen und den neuen Stand mitgeben
+            FileMeta.Refresh(loc.Space, to);
+            EditShown(http, db);
+            var saved = FileStore.Get(db, to)!;
+            var kept = PhotoEdits.Get(db, PhotoEdits.KeyOf(saved));
+            return Results.Ok(new { path = loc.Show(to), size = saved.Size, modified = saved.Modified, etag = PhotoEdits.Tag(saved.Etag, kept == null ? null : PhotoEdits.Fingerprint(kept)) });
         });
 
         // Regler: Vorschau (verkleinert, aufrecht, ungedreht und ungeschnitten - Drehen und Ausschnitt zeigt der Editor selbst)

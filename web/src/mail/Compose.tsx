@@ -22,7 +22,7 @@ import { useSnippetShortcut } from './SnippetControls' // [feature:mailsnippets]
 import { AddressInput } from './AddressInput'
 import { t } from '../i18n'
 import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
-import { PgpSignButton, usePgpSign } from './Pgp'
+import { PgpEncryptButton, PgpEncryptStatus, PgpSignButton, usePgpEncrypt, usePgpSign } from './Pgp'
 import { SignaturePicker, putSignature, resolveSignature, useSignatures, type SignatureChoice } from './Signatures' // [feature:mailsignatures]
 import { SenderPicker, SenderRejectedDialog, senderRejectedOf, type SenderRejected } from './SenderPicker' // [feature:catchalldomains]
 
@@ -54,6 +54,8 @@ export interface ComposeInit {
   receipt?: boolean
   /** OpenPGP-signieren; leer: Vorgabe des Kontos */
   sign?: boolean
+  /** OpenPGP-verschlüsseln: aktiviert beim Antworten auf eine verschlüsselte Mail */
+  encrypt?: boolean
   draftAccount?: string
   dirty?: boolean
   /** Antwort auf eine Mail an diesen Catchall-Alias (Mail/CatchallAliases.cs): darf sie als Absender nehmen; fromAlias: tut es gerade */
@@ -148,7 +150,7 @@ export function replyOf(m: Message, account: Account, all: boolean): ComposeInit
     account: account.id, to, cc, bcc: [],
     subject: prefixed(m.subject, false, account),
     html: '<div><br></div>' + sig(account) + quote(m, account),
-    inReplyTo: m.messageId, references: [...m.references, ...(m.messageId ? [m.messageId] : [])],
+    encrypt: m.encrypted === 'ok', inReplyTo: m.messageId, references: [...m.references, ...(m.messageId ? [m.messageId] : [])],
     replyFolder: m.folder, replyUid: m.uid,
     ...(m.replyAccount && m.replyAccount !== account.id ? { account: m.replyAccount } : {}), // [feature:catchalldomains]
   }
@@ -161,7 +163,7 @@ export function forwardAsAttachmentOf(m: Message, account: Account): ComposeInit
     account: account.id, to: [], cc: [], bcc: [],
     subject: prefixed(m.subject, true, account),
     html: '<div><br></div>' + sig(account),
-    forwardFolder: m.folder, forwardUid: m.uid, forwardAsAttachment: (m.subject || 'Nachricht') + '.eml',
+    encrypt: m.encrypted === 'ok', forwardFolder: m.folder, forwardUid: m.uid, forwardAsAttachment: (m.subject || 'Nachricht') + '.eml',
   }
 }
 
@@ -170,7 +172,7 @@ export function forwardOf(m: Message, account: Account): ComposeInit {
     account: account.id, to: [], cc: [], bcc: [],
     subject: prefixed(m.subject, true, account),
     html: '<div><br></div>' + sig(account) + quote(m, account),
-    forwardFolder: m.folder, forwardUid: m.uid, forwardAttachments: m.attachments,
+    encrypt: m.encrypted === 'ok', forwardFolder: m.folder, forwardUid: m.uid, forwardAttachments: m.attachments,
   }
 }
 
@@ -233,6 +235,7 @@ export const Compose = forwardRef<ComposeHandle, {
   const [important, setImportant] = useState(init.important ?? false)
   const [receipt, setReceipt] = useState(init.receipt ?? false)
   const pgp = usePgpSign(account, init.sign)
+  const enc = usePgpEncrypt(pgp.available, [...to, ...cc], bcc.length > 0, init.encrypt)
   const [fromAlias, setFromAlias] = useState(init.fromAlias ?? false)
   // [feature:catchalldomains]
   // Absender als Alias (Catchall-Alias oder Alias eines verwalteten Postfachs), gewählt unter „Von“ mit Eintippen und Filtern
@@ -342,7 +345,7 @@ export const Compose = forwardRef<ComposeHandle, {
       forwardFolder: moved ? undefined : init.forwardFolder, forwardUid: moved ? undefined : init.forwardUid,
       forwardAttachments: moved ? [] : fwd.map(a => a.index),
       forwardAsAttachment: !moved && !!asAttachment,
-      draftUid, draftId: draftId.current, highPriority: important, readReceipt: receipt, from: fromAddr, sign: pgp.available ? pgp.sign : undefined,
+      draftUid, draftId: draftId.current, highPriority: important, readReceipt: receipt, from: fromAddr, sign: pgp.available ? pgp.sign : undefined, encrypt: enc.value,
       sendAt: when?.sendAt, delaySeconds: when?.delaySeconds,
       filePaths: stored.filter(x => !x.link).map(x => x.path), linkPaths: stored.filter(x => x.link).map(x => x.path),
       linkUploads: names.filter((_, i) => linked.includes(files[i])),
@@ -369,6 +372,7 @@ export const Compose = forwardRef<ComposeHandle, {
     // Sperre gegen mehrfaches Senden (Strg+Enter, Doppelklick)
     if (sending.current) return
     if (!to.length && !cc.length && !bcc.length) { notify(t('Kein Empfänger'), undefined, 'warning'); return }
+    if (enc.problem) { notify(t('Nicht gesendet'), enc.problem, 'warning'); return }
     if (!subject.trim() && !await askConfirm('', t('Ohne Betreff senden?'))) return
     const text = editor.current?.text() ?? ''
     if (/anhang|angehängt|anbei|attach|enclosed/i.test(text.split(/Von:|From:/)[0]) && files.length + fwd.length + stored.length === 0 && !(asAttachment && init.forwardUid)
@@ -380,7 +384,7 @@ export const Compose = forwardRef<ComposeHandle, {
       if (inFlight.current) await inFlight.current.catch(() => undefined)
       const snapshot: ComposeInit = {
         ...init, account, to, cc, bcc, subject, html: editor.current?.html() ?? '',
-        forwardAttachments: fwd, forwardAsAttachment: asAttachment, files, important, receipt, sign: pgp.choice, draftUid: draftRef.current.uid, draftAccount: draftRef.current.account, draftId: draftId.current, dirty: true,
+        forwardAttachments: fwd, forwardAsAttachment: asAttachment, files, important, receipt, sign: pgp.choice, encrypt: enc.value, draftUid: draftRef.current.uid, draftAccount: draftRef.current.account, draftId: draftId.current, dirty: true,
         ...(featureOn('catchalldomains') ? { alias: catchFrom, fromAlias: !!catchFrom } : {}), // [feature:catchalldomains]
       }
       const delay = at ? undefined : Math.max(0, Math.min(30, prefs.sendDelay ?? 10))
@@ -461,7 +465,7 @@ export const Compose = forwardRef<ComposeHandle, {
     },
     snapshot: () => ({
       ...init, account, to, cc, bcc, subject, html: editor.current?.html() ?? '',
-      forwardAttachments: fwd, forwardAsAttachment: asAttachment, files, important, receipt, sign: pgp.choice, draftUid, draftAccount, draftId: draftId.current, dirty, fromAlias,
+      forwardAttachments: fwd, forwardAsAttachment: asAttachment, files, important, receipt, sign: pgp.choice, encrypt: enc.value, draftUid, draftAccount, draftId: draftId.current, dirty, fromAlias,
       ...(featureOn('catchalldomains') ? { alias: catchFrom, fromAlias: !!catchFrom } : {}), // [feature:catchalldomains]
     }),
     // [feature:attpreview]
@@ -578,6 +582,7 @@ export const Compose = forwardRef<ComposeHandle, {
           <Button appearance={important ? 'primary' : 'subtle'} icon={<Important20Regular />} onClick={() => setImportant(v => !v)} />
         </Tooltip>
         <Checkbox label={t('Lesebestätigung')} checked={receipt} onChange={(_, d) => setReceipt(!!d.checked)} />
+        {enc.shown && <PgpEncryptButton state={enc} onChange={v => { enc.set(v); setDirty(true) }} />}
         {pgp.available && <PgpSignButton sign={pgp.sign} onChange={pgp.setSign} />}</>}
         <div className={s.spacer} />
         <Text size={200} className={s.desktopOnly} style={{ color: tokens.colorNeutralForeground3 }}>{t('Strg+Enter sendet')}</Text>
@@ -696,6 +701,7 @@ export const Compose = forwardRef<ComposeHandle, {
         setDirty(true)
       }} areaStyle={font} toolbar={!inRibbon}
         lang={accounts.find(x => x.id === account)?.language === 'en' ? 'en' : 'de'} />
+      <PgpEncryptStatus state={enc} />
       {snippetPopup} {/* [feature:mailsnippets] */}
       {ribbonSlot && createPortal(<MessageRibbon editor={editor} active={inText} onChange={() => setDirty(true)}
         {...{ snippetContext }} // [feature:mailsnippets]
@@ -710,6 +716,7 @@ export const Compose = forwardRef<ComposeHandle, {
         important={important} onImportant={v => { setImportant(v); setDirty(true) }}
         receipt={receipt} onReceipt={v => { setReceipt(v); setDirty(true) }}
         pgp={pgp.available ? { sign: pgp.sign, onChange: pgp.setSign } : undefined}
+        encrypt={enc.shown ? { on: enc.on, onChange: v => { enc.set(v); setDirty(true) } } : undefined}
         options={<>
         </>}
         onSave={() => save()} />, ribbonSlot)}

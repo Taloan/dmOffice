@@ -1,7 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DmOffice.Core;
 using DmOffice.Dav;
+using DmOffice.Gallery;
+using DmOffice.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using SkiaSharp;
 
 namespace DmOffice.Tests;
@@ -54,6 +59,110 @@ public class PhotoEditTests : IClassFixture<ChatFixture>
         int Sos(byte[] b) { for (var i = 2; i < b.Length - 1; i++) if (b[i] == 0xFF && b[i + 1] == 0xDA) return i; return -1; }
         Assert.Equal(src[Sos(src)..], turned[Sos(turned)..]);
         Assert.Equal(1, PhotoEdit.Compose(8, 90));
+    }
+
+    /// <summary>Ohne Drehangabe im Foto (Messenger, Bildschirmfotos): sie wird ergänzt, Aufnahmezeit und Bilddaten bleiben.</summary>
+    [Fact]
+    public void Nur_drehen_ohne_Drehangabe_im_Foto()
+    {
+        var full = Jpeg(1);
+        var exif = PhotoEdit.Segments(full).First(s => s.IsExif);
+        byte[] plain = [0xFF, 0xD8, .. full[(2 + exif.Bytes.Length)..]];
+        // EXIF mit Aufnahmezeit, aber ohne Drehangabe: deren Eintrag bekommt eine fremde Kennung (0x0110, hier ohne Bedeutung)
+        var without = (byte[])full.Clone();
+        without[2 + 10 + 10] = 0x10;
+        foreach (var (src, taken) in new[] { (plain, (string?)null), (without, "2026:10:27 13:48:20") })
+        {
+            var b = src;
+            foreach (var expected in new[] { 6, 3, 8, 1, 6 })
+            {
+                b = PhotoEdit.Apply(b, 90, null);
+                Assert.Equal(expected, PhotoEdit.Orientation(PhotoEdit.Segments(b)));
+                Assert.Single(PhotoEdit.Segments(b), s => s.IsExif);
+                Assert.Equal(taken, Tag(b, "Exif SubIFD", 0x9003));
+                using var codec = SKCodec.Create(new MemoryStream(b));
+                Assert.Equal(expected, (int)codec.EncodedOrigin);
+            }
+        }
+    }
+
+    private static async Task<Dictionary<string, (string Etag, int? W, int? H)>> Timeline(HttpClient c) =>
+        (await c.GetFromJsonAsync<JsonElement>("/api/gallery/timeline/all")).GetProperty("items").EnumerateArray()
+            .ToDictionary(x => x.GetProperty("i").GetString()!, x => (x.GetProperty("e").GetString()!, x.TryGetProperty("w", out var w) ? w.GetInt32() : (int?)null, x.TryGetProperty("h", out var h) ? h.GetInt32() : (int?)null));
+
+    /// <summary>Überschrieben: Die Galerie liefert den neuen Stand sofort (trotz Schonfrist), die Antwort nennt ihn, das Vorschaubild ist gedreht.</summary>
+    [Fact]
+    public async Task Ueberschreiben_und_Kopie_stehen_sofort_in_der_Galerie()
+    {
+        var space = _fx.Space("ben");
+        var c = _fx.As("ben");
+        var path = "dreh-" + Guid.NewGuid().ToString("N")[..6] + ".jpg";
+        FileStore.Put(space.Db, path, Jpeg(1), "image/jpeg");
+        var grace = GalleryTimeline.Grace;
+        try
+        {
+            GalleryTimeline.Forget(space.User.Id);
+            GalleryTimeline.Grace = TimeSpan.FromMinutes(5);
+            var etag = (await Timeline(c))[path].Etag;
+            foreach (var tall in new[] { true, false, true })
+            {
+                var r = await (await c.PostAsJsonAsync("/api/files/photo-edit", new { path, rotate = 90, overwrite = true })).Content.ReadFromJsonAsync<JsonElement>();
+                var shown = (await Timeline(c))[path];
+                Assert.NotEqual(etag, shown.Etag);
+                Assert.Equal(shown.Etag, r.GetProperty("etag").GetString());
+                Assert.Equal(tall, shown.H > shown.W);
+                Assert.Equal(FileStore.Get(space.Db, path)!.Size, r.GetProperty("size").GetInt64());
+                foreach (var size in new[] { 256, 1600 })
+                    using (var b = SKBitmap.Decode(await c.GetByteArrayAsync($"/api/files/thumb?path={path}&size={size}&v={shown.Etag}"))) Assert.Equal(tall, b.Height > b.Width);
+                etag = shown.Etag;
+            }
+            var copy = await (await c.PostAsJsonAsync("/api/files/photo-edit", new { path, rotate = 90, overwrite = false })).Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(copy.GetProperty("etag").GetString(), (await Timeline(c))[copy.GetProperty("path").GetString()!.TrimStart('/')].Etag);
+        }
+        finally { GalleryTimeline.Grace = grace; }
+    }
+
+    /// <summary>Galerie-Ordner: zweimal kurz hintereinander gedreht, während das erste Ergebnis noch geschrieben wird - beide Drehungen zählen.</summary>
+    [Fact]
+    public async Task Galerie_Ordner_zweimal_drehen_ohne_auf_das_Schreiben_zu_warten()
+    {
+        var services = _fx.Factory.Services;
+        var config = services.GetRequiredService<ServerConfig>();
+        var root = Directory.CreateTempSubdirectory("dmdreh").FullName;
+        var (before, grace) = (config.Current.ExternalFolders, GalleryTimeline.Grace);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(root, "quer.jpg"), Jpeg(1));
+            File.SetLastWriteTimeUtc(Path.Combine(root, "quer.jpg"), DateTime.UtcNow.AddHours(-2));
+            var c = _fx.As("ben");
+            config.Update(s => s.ExternalFolders = [new ExternalFolderDef { Id = "dreh01", Name = "Dreh", Path = root }]);
+            Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/gallery/sources", new { mount = "dreh01", path = "", watch = true })).StatusCode);
+            await new GalleryScanJob(services.GetRequiredService<Spaces>(), config, NullLogger<GalleryScanJob>.Instance).RunOnceAsync(CancellationToken.None);
+            GalleryTimeline.Forget(_fx.Space("ben").User.Id);
+            GalleryTimeline.Grace = TimeSpan.FromMinutes(5);
+            var id = (await Timeline(c)).Keys.Single(i => i.StartsWith("ext:", StringComparison.Ordinal) && i.EndsWith("/quer.jpg", StringComparison.Ordinal));
+            foreach (var (turns, orientation) in new[] { (1, 6), (2, 3), (3, 8) })
+            {
+                var r = await (await c.PostAsJsonAsync("/api/files/photo-edit", new { path = id, rotate = 90, overwrite = true })).Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal(id, r.GetProperty("path").GetString());
+                Assert.False(string.IsNullOrEmpty(r.GetProperty("etag").GetString()));
+                // Das Original (HQ in der App) ist der neue Stand, auch solange noch geschrieben wird
+                Assert.Equal(orientation, PhotoEdit.Orientation(PhotoEdit.Segments(await c.GetByteArrayAsync("/api/gallery/external/file?id=" + Uri.EscapeDataString(id[4..])))));
+                foreach (var size in new[] { 256, 1600 })
+                    using (var b = SKBitmap.Decode(await c.GetByteArrayAsync($"/api/gallery/external/thumb?id={Uri.EscapeDataString(id[4..])}&size={size}"))) Assert.Equal(turns % 2 == 1, b.Height > b.Width);
+                var shown = (await Timeline(c))[id];
+                Assert.Equal(turns % 2 == 1, shown.H > shown.W);
+            }
+            await PhotoWork.Drain();
+            Assert.Equal(8, PhotoEdit.Orientation(PhotoEdit.Segments(File.ReadAllBytes(Path.Combine(root, "quer.jpg")))));
+            Assert.Single(Directory.GetFiles(root));
+        }
+        finally
+        {
+            GalleryTimeline.Grace = grace;
+            config.Update(s => s.ExternalFolders = before);
+            Directory.Delete(root, true);
+        }
     }
 
     [Fact]

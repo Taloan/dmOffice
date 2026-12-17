@@ -163,6 +163,9 @@ public static class PhotoEdit
         var source = meta ?? imageSegments;
         using var ms = new MemoryStream();
         ms.Write([0xFF, 0xD8]);
+        // Gedreht, aber keine Drehangabe zum Ändern (Fotos aus Messengern, Bildschirmfotos): eine ergänzen - sonst bliebe das Foto, wie es war
+        if (orientation != 1 && !HasOrientation(source))
+            source = [.. source.Where(s => s.IsExif).Take(1).Select(AddOrientation).DefaultIfEmpty(OrientationOnly()), .. source.Where(s => !s.IsExif)];
         foreach (var s in source.Where(s => s.Marker is >= 0xE1 and <= 0xEF))
         {
             var bytes = s.IsExif ? PatchExif(s.Bytes, orientation, size, dropThumb: size != null) : s.IsXmp ? PatchXmp(s.Bytes, orientation) : s.Bytes;
@@ -191,6 +194,47 @@ public static class PhotoEdit
         int found = 1;
         Walk(exif.Bytes, (tag, valueAt, type, le, b) => { if (tag == 0x0112) found = Read16(b, valueAt, le); });
         return found is >= 1 and <= 8 ? found : 1;
+    }
+
+    private static bool HasOrientation(List<Segment> segments)
+    {
+        var found = false;
+        if (segments.FirstOrDefault(s => s.IsExif) is { } exif) Walk(exif.Bytes, (tag, _, _, _, _) => found |= tag == 0x0112);
+        return found;
+    }
+
+    /// <summary>EXIF, das nur die Drehangabe enthält (Wert 1, gesetzt wird sie beim Zusammensetzen).</summary>
+    private static Segment OrientationOnly() => new(0xE1, [0xFF, 0xE1, 0, 34, .. "Exif\0\0"u8, .. "II"u8, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+
+    /// <summary>
+    /// Drehangabe in ein EXIF ohne ergänzen: Das Verzeichnis IFD0 kommt mit dem neuen Eintrag ans Ende, alles andere bleibt an seiner
+    /// Stelle (Verweise im EXIF zählen ab seinem Anfang). Passt das nicht in den Abschnitt (64 KB) oder ist das EXIF nicht lesbar, steht
+    /// die Drehangabe allein da.
+    /// </summary>
+    private static Segment AddOrientation(Segment exif)
+    {
+        var b = exif.Bytes;
+        var le = b.Length > TiffStart && b[TiffStart] == 'I';
+        if (b.Length < TiffStart + 8 || !le && b[TiffStart] != 'M') return OrientationOnly();
+        var at = TiffStart + (long)Read32(b, TiffStart + 4, le);
+        if (at < TiffStart + 8 || at + 2 > b.Length) return OrientationOnly();
+        var n = Read16(b, (int)at, le);
+        var end = at + 2 + n * 12L + 4;
+        var start = (b.Length + 1) & ~1;
+        var len = start + 2 + (n + 1) * 12 + 4;
+        if (end > b.Length || len - 2 > ushort.MaxValue) return OrientationOnly();
+        var r = new byte[len];
+        b.CopyTo(r, 0);
+        Write16(r, start, (ushort)(n + 1), le);
+        // Einträge stehen nach Kennung sortiert
+        var before = Enumerable.Range(0, n).Count(i => Read16(b, (int)at + 2 + i * 12, le) < 0x0112);
+        Array.Copy(b, at + 2, r, start + 2, before * 12);
+        var e = start + 2 + before * 12;
+        Write16(r, e, 0x0112, le); Write16(r, e + 2, 3, le); Write32(r, e + 4, 1, le); Write16(r, e + 8, 1, le);
+        Array.Copy(b, at + 2 + before * 12, r, e + 12, (n - before) * 12 + 4);
+        Write32(r, TiffStart + 4, (uint)(start - TiffStart), le);
+        Write16(r, 2, (ushort)(len - 2), false);
+        return new Segment(0xE1, r);
     }
 
     /// <summary>Drehangabe und (neu kodiert) Bildmaße an Ort und Stelle setzen, das Vorschaubild (IFD1) abhängen.</summary>

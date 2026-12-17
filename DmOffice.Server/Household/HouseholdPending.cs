@@ -114,7 +114,7 @@ public static class HouseholdPending
             var h = store.Require(id, space.User.Id);
             var account = space.Account(body.Account);
             if (MailApi.Junk(space, body.Account, body.Folder, body.Uid)) return MailApi.JunkLocked(); // [feature:junklock]
-            var message = await MailApi.Load(space, account, body.Folder, body.Uid, pool, ct);
+            var message = await MailApi.LoadOpen(space, account, body.Folder, body.Uid, pool, ct);
             var (added, known) = await FromMail(store, h.Id, space, body.Account, body.Folder, body.Uid, message, body.Parts, body.Text, "mail", ct);
             if (added > 0) Kick(store, spaces, logs);
             return Results.Ok(new { added, known, skipped = 0 });

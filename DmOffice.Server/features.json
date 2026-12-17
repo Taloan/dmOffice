@@ -187,6 +187,8 @@
   "headviews": "2.3",
   "pimmenus": "2.3",
   "contactkeys": "2.3",
+  "pgpdecrypt": "2.3",
+  "pgpencrypt": "2.3",
   "pukkien": "2.3",
   "dmsreclass": "2.3",
   "journalfilters": "2.3",

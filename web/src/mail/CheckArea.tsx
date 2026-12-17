@@ -1,5 +1,5 @@
 import { Button, CounterBadge, Link, Popover, PopoverSurface, PopoverTrigger, Text, Tooltip, makeStyles, tokens } from '@fluentui/react-components'
-import { DocumentBulletList20Regular, EyeOff20Regular, ShieldCheckmark20Regular, ShieldError20Regular } from '@fluentui/react-icons'
+import { DocumentBulletList20Regular, EyeOff20Regular, LockClosed20Regular, ShieldCheckmark20Regular, ShieldError20Regular } from '@fluentui/react-icons'
 import { ReactNode } from 'react'
 import { Message } from '../api'
 import { useDmsFiled } from '../dms/MailToDms'
@@ -44,14 +44,20 @@ function Check({ label, icon, color, count, children }: { label: string; icon: R
  * Prüfbereich oben rechts im Kopf einer Mail (Kennung mailtrackers): kleine Symbole statt Leisten über dem Text -
  * Signatur, Tracker-Schutz, im DMS abgelegt. Einzelheiten per Klick. Warnungen (Phishing, Junk, Spam) bleiben Leisten.
  */
-export function CheckArea({ message, pgp }: { message: Message; pgp: PgpState }) {
+export function CheckArea({ message, pgp }: { message: Message; /** fehlt, wenn die Signatur am Absender steht */ pgp?: PgpState }) {
   const s = useStyles()
-  const intent = message.pgp ? pgpIntent(pgp, message.from?.address) : null
+  const intent = pgp && message.pgp ? pgpIntent(pgp, message.from?.address) : null
   const filed = useDmsFiled(message.account, message.messageId)
   const tr = message.trackers
   return (
     <div className={s.area}>
-      {intent && (
+      {message.encrypted === 'ok' && (
+        <Check label={t('Verschlüsselte E-Mail')} icon={<LockClosed20Regular />} color={COLORS.success}>
+          <Text weight="semibold">{t('Verschlüsselte E-Mail')}</Text>
+          <Text>{t('Diese E-Mail wurde mit OpenPGP verschlüsselt. dmOffice hat sie mit deinem Schlüssel entschlüsselt.')}</Text>
+        </Check>
+      )}
+      {pgp && intent && (
         <Check label={intent === 'success' ? t('Signatur geprüft') : t('Signatur')} color={COLORS[intent]}
           icon={intent === 'error' || intent === 'warning' ? <ShieldError20Regular /> : <ShieldCheckmark20Regular />}>
           <PgpBarView message={message} state={pgp} />

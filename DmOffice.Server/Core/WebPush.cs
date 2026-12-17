@@ -312,6 +312,6 @@ public sealed class WebPush
             return Results.Ok();
         });
         api.MapPost("/test", async (HttpContext http, WebPush push, CancellationToken ct) =>
-            new { sent = await push.Send(http.Space().User.Id, "dmOffice", "So sieht eine Benachrichtigung aus.", "/#/settings/notifications", "test", ct: ct) });
+            new { sent = await push.Send(http.Space().User.Id, "dmOffice", DmOffice.Chat.Pukki.WantsEnglish(http.Space()) ? "This is what a notification looks like." : "So sieht eine Benachrichtigung aus.", "/#/settings/notifications", "test", ct: ct) });
     }
 }

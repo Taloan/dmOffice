@@ -34,7 +34,7 @@ import { attItem, pdfNoticeSeen, rememberPdfNotice, shownAtts, useAttActions } f
 import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
 import { AttChips } from './AttChips' // [feature:attpreview]
 import { darkTextOnly, darkTextStyle, withoutImportantColor } from './darkText' // [feature:maildarktext]
-import { SenderKey } from './SenderKey'
+import { SenderKey, senderKeyOn } from './SenderKey'
 import { inPopup, pimMenus, useSenderMenu } from './SenderMenu'
 import { useBodyMenu } from './BodyMenu'
 import type { At } from '../shell/context'
@@ -363,7 +363,7 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
         {/* Prüfbereich rechts neben dem Betreff (mailtrackers): Signatur, Tracker-Schutz, DMS als Symbole statt Leisten */}
         {checks && !column ? <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
           <div className={s.subject} style={{ flex: 1, minWidth: 0 }}>{message.subject || t('(ohne Betreff)')}</div>
-          <CheckArea message={message} pgp={pgp} />
+          <CheckArea message={message} pgp={senderKeyOn() ? undefined : pgp} />
         </div> : <div className={s.subject}>{message.subject || t('(ohne Betreff)')}</div>}
         {item.keywords?.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><CategoryChips keywords={item.keywords} onRemove={onRemoveCategory} /></div>}
         <div className={s.sender}>
@@ -393,7 +393,14 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
         </MessageBar>
       )}
       {/* Phishing-Verdacht: Absenderpruefung, Linktext gegen Linkziel, aehnliche Domains, erstmaliger Absender */}
-      {message.pgp && !checks && <PgpBarView message={message} state={pgp} className={s.bar} />}
+      {(message.encrypted === 'nokey' || message.encrypted === 'error') && (
+        <MessageBar intent="warning" className={s.bar} layout="multiline">
+          <MessageBarBody>{message.encrypted === 'nokey'
+            ? t('Diese E-Mail ist verschlüsselt. In dmOffice ist kein passender privater Schlüssel hinterlegt.')
+            : t('Diese E-Mail ist verschlüsselt und lässt sich nicht entschlüsseln. Sie ist beschädigt oder nicht gegen Veränderung geschützt.')}</MessageBarBody>
+        </MessageBar>
+      )}
+      {message.pgp && !checks && !senderKeyOn() && <PgpBarView message={message} state={pgp} className={s.bar} />}
       {message.phish && !safeDone && <PhishBar found={message.phish} className={s.bar} onJunk={message.junk ? undefined : () => onAct('junk')}
         onSafe={message.junk || !featureOn('phishtrust') || !onTrustOffer ? undefined : async () => {
           const k = itemKey

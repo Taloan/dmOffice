@@ -1,5 +1,5 @@
 import { Button, Link, MessageBar, MessageBarActions, MessageBarBody, Tooltip } from '@fluentui/react-components'
-import { LockClosed20Regular, LockOpen20Regular } from '@fluentui/react-icons'
+import { LockClosed20Filled, LockOpen20Regular, ShieldCheckmark20Filled, ShieldCheckmark20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn, Message } from '../api'
 import { useApp } from '../App'
@@ -43,8 +43,65 @@ export function usePgpSign(account: string, initial?: boolean) {
 export function PgpSignButton({ sign, onChange }: { sign: boolean; onChange: (v: boolean) => void }) {
   return (
     <Tooltip content={sign ? t('Wird mit OpenPGP signiert – klicken, um nicht zu signieren') : t('Mit OpenPGP signieren')} relationship="label">
-      <Button appearance={sign ? 'primary' : 'subtle'} icon={sign ? <LockClosed20Regular /> : <LockOpen20Regular />} onClick={() => onChange(!sign)} />
+      <Button appearance={sign ? 'primary' : 'subtle'} icon={sign ? <ShieldCheckmark20Filled /> : <ShieldCheckmark20Regular />} onClick={() => onChange(!sign)} />
     </Tooltip>
+  )
+}
+
+export interface PgpRecipient { email: string; state: 'confirmed' | 'unconfirmed' | 'missing'; fingerprint?: string | null }
+
+/** Adresse aus „Name <a@b.de>“ */
+const addressOf = (v: string) => (/<([^<>]+)>\s*$/.exec(v)?.[1] ?? v).trim().toLowerCase()
+
+/** Verschlüsseln im Editor (Kennung pgpencrypt): aktiviert, wenn die beantwortete Mail verschlüsselt war, bis man selbst umschaltet.
+ * Prüft die Schlüssel der Empfänger nur, solange es aktiviert ist. */
+export function usePgpEncrypt(available: boolean, recipients: string[], bcc: boolean, initial?: boolean) {
+  const on = featureOn('pgp') && featureOn('pgpdecrypt') && featureOn('pgpencrypt')
+  const [encrypt, setEncrypt] = useState(!!initial)
+  const [found, setFound] = useState<{ key: string; list: PgpRecipient[] } | null>(null)
+  const active = on && encrypt
+  const key = [...new Set(recipients.map(addressOf))].filter(x => x.includes('@')).sort().join('\n')
+  useEffect(() => {
+    if (!active || !key) return
+    let gone = false
+    const timer = setTimeout(() => {
+      api.post<PgpRecipient[]>('/api/mail/pgp/recipients', { emails: key.split('\n') }).then(list => { if (!gone) setFound({ key, list }) }).catch(() => { /* der Server prüft beim Senden noch einmal */ })
+    }, 300)
+    return () => { gone = true; clearTimeout(timer) }
+  }, [active, key])
+  const list = active && found?.key === key ? found.list : []
+  const missing = list.filter(r => r.state === 'missing').map(r => r.email)
+  const unconfirmed = list.filter(r => r.state === 'unconfirmed').map(r => r.email)
+  /** Grund, aus dem sich die Mail so nicht senden lässt */
+  const problem = !active ? null
+    : !available ? t('Für dieses Konto gibt es keinen OpenPGP-Schlüssel (Einstellungen → E-Mail → OpenPGP).')
+      : bcc ? t('Eine verschlüsselte E-Mail kann keine Bcc-Empfänger haben, weil die anderen Empfänger sie erkennen könnten.')
+        : missing.length ? t('Zum Verschlüsseln fehlt ein gültiger Schlüssel für: {who}', { who: missing.join(', ') }) : null
+  return {
+    /** Knopf zeigen: auch ohne eigenen Schlüssel, wenn es durch die beantwortete Mail aktiviert ist - sonst ließe es sich nicht abschalten */
+    shown: on && (available || !!initial), on: active, value: on ? encrypt : undefined, problem, unconfirmed, set: setEncrypt,
+  }
+}
+export type PgpEncryptState = ReturnType<typeof usePgpEncrypt>
+
+export function PgpEncryptButton({ state, onChange }: { state: PgpEncryptState; onChange: (v: boolean) => void }) {
+  return (
+    <Tooltip content={state.on ? t('Wird mit OpenPGP verschlüsselt – klicken, um unverschlüsselt zu senden') : t('Mit OpenPGP verschlüsseln')} relationship="label">
+      <Button appearance={state.on ? 'primary' : 'subtle'} icon={state.on ? <LockClosed20Filled /> : <LockOpen20Regular />} onClick={() => onChange(!state.on)} />
+    </Tooltip>
+  )
+}
+
+/** Zeile unter dem Text: Stand der Verschlüsselung. Unten, damit sie beim Schreiben nichts verschiebt. */
+export function PgpEncryptStatus({ state }: { state: PgpEncryptState }) {
+  if (!state.on) return null
+  return (
+    <MessageBar intent={state.problem ? 'warning' : 'info'} icon={state.problem ? undefined : <LockClosed20Filled color="#1F9E77" />} layout="multiline" style={{ flexShrink: 0 }}>
+      <MessageBarBody>
+        {state.problem ?? t('Text und Anhänge werden verschlüsselt. Der Betreff bleibt lesbar.')}
+        {!state.problem && state.unconfirmed.length > 0 && <> {t('Noch nicht bestätigter Schlüssel: {who}', { who: state.unconfirmed.join(', ') })}</>}
+      </MessageBarBody>
+    </MessageBar>
   )
 }
 
