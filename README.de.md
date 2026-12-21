@@ -15,7 +15,7 @@ Funktionen, Anleitungen, Downloads und Neuigkeiten · Englisch: <https://dmoffic
 > - **Dokumente** mit Vorschauspalte und *Neu einordnen*; linke Leiste mit Gruppen, anpassbares Menüband
 > - Sicherheitsaudit durchgeführt
 >
-> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.1) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Erst den Server aktualisieren, dann die App.** Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.2) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 dmOffice (<https://dmoffice.de>) ist ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, Notizen und Dateien – mit einem eigenen Server dazu. Alles läuft in einem Container, mit einer verschlüsselten Datenbank je Benutzer.
 

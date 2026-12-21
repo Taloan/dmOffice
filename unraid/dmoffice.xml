@@ -26,6 +26,12 @@ Set DMOFFICE_MASTER_KEY to a long random value (e.g. openssl rand -hex 32) and k
   <Changes>[b]Updating[/b]
 Before a data change dmOffice checks the free space, makes its own encrypted backup of the databases (appdata/pre-update, removed after 14 days) and asks before big conversions (Administration, Updates). If there is not enough space nothing is changed and the page says how much is missing. A copy of the appdata folder before the update is still the best insurance. To go back: pin the previous image version (e.g. taloan/dmoffice:2.1.1; versions before 2.1.0 only as ghcr.io/taloan/dmoffice:2.0.2) and copy the databases from pre-update back into users. Details: https://github.com/Taloan/dmOffice/blob/master/docs/updating.md
 
+[b]2.3.2[/b]
+New: the mail warning box reports a reply address of another domain, a spam score of 10 or more from your own mail server marks a mail at least as uncertain. Bug fixes: Pukki recognizes periods across the new year, notes show their folder, photos from gallery folders can be favorites, faster large preview in gallery folders. Release notes: https://github.com/Taloan/dmOffice/releases/tag/v2.3.2
+
+[b]2.3.1[/b]
+New: encrypted mails (OpenPGP) can be read and sent. Bug fixes: recipients can reply encrypted again, number fields in Documents read a decimal comma correctly (please check values entered with a comma), edited photos appear immediately, headlines open in the Android app again, long menus scroll to the end, remaining German texts in the English interface translated. Release notes: https://github.com/Taloan/dmOffice/releases/tag/v2.3.1
+
 [b]2.3.0[/b]
 New: household with inventory, headlines (RSS/Atom), journal book view, emergency access granted right away, attachment preview and extended scam check in mail, preview column in Documents, left bar groups and customizable ribbon. Update the server first, then the Android app. Release notes: https://github.com/Taloan/dmOffice/releases/tag/v2.3.0
 

@@ -64,6 +64,18 @@ public static class Features
     /// <summary>Betrugsprüfung 2.3: Behörde oder Marke im Absendernamen, Kurzlinks, Lockangebot mit Frist, versteckter Fülltext (Mail/PhishCheck.cs).</summary>
     public const string Phish23 = "phish23";
     // [/feature:phish23]
+    // [feature:phishreplyto]
+    /// <summary>Kennung phishreplyto (2.3.2): Warnhinweis, wenn Antworten an eine andere Domain als die des Absenders gehen (Mail/PhishCheck.cs).</summary>
+    public const string PhishReplyTo = "phishreplyto";
+    // [/feature:phishreplyto]
+    // [feature:spamsrvscore]
+    /// <summary>Kennung spamsrvscore (2.3.2): Ab 10 Punkten des eigenen Mailservers gilt eine Mail mindestens als unsicher, auch wenn der Server sie durchgelassen hat (Mail/SpamSignals.cs).</summary>
+    public const string SpamServerScore = "spamsrvscore";
+    // [/feature:spamsrvscore]
+    // [feature:notefolderlabel]
+    /// <summary>Kennung notefolderlabel (2.3.2): Ordner der Notiz auf der Karte in ordnerübergreifenden Ansichten und im Editorkopf; ein Klick öffnet ihn (web/src/notes/NotesView.tsx).</summary>
+    public const string NoteFolderLabel = "notefolderlabel";
+    // [/feature:notefolderlabel]
     public const string PukkiEnglish = "pukkien"; // [feature:pukkien]
     public const string DmsReclass = "dmsreclass"; // [feature:dmsreclass]
     public const string TresorReset = "tresorreset"; // [feature:tresorreset]
@@ -113,6 +125,15 @@ public static class Features
         PublicLinks = "publiclinks", ServerMounts = "servermounts", Chat = "chat", MobileApp = "mobileapp",
         FileArea = "filearea", ServerUpdates = "serverupdates";
     public const string GalleryNav = "gallerynav"; // [feature:gallerynav]
+    // [feature:extbigpreview]
+    /// <summary>Kennung extbigpreview (2.3.2): Große Vorschau für Bilder in eingebundenen Ordnern; liegt das Bild in einem Galerie-Ordner,
+    /// dieselbe wie in der Galerie (Storage/ExternalFolders.cs).</summary>
+    public const string ExtBigPreview = "extbigpreview";
+    // [/feature:extbigpreview]
+    // [feature:galextfav]
+    /// <summary>Kennung galextfav (2.3.2): Favoriten auch für Fotos und Videos aus Galerie-Ordnern (Gallery/ExtFavorites.cs).</summary>
+    public const string GalExtFav = "galextfav";
+    // [/feature:galextfav]
 
 
     // [feature:modgroups]

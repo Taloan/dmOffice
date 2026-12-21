@@ -138,18 +138,22 @@ public static partial class PukkiParse
         // Datum (mit Zeitraum „vom 1.8. bis 14.8.“)
         if (date == null)
         {
-            var hits = new List<(int Index, int Length, DateOnly Day)>();
+            var hits = new List<(int Index, int Length, DateOnly Day, bool Year)>();
             foreach (Match m in DateRx().Matches(s))
-                if (MakeDate(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : null, today) is { } d) hits.Add((m.Index, m.Length, d));
+                if (MakeDate(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : null, today) is { } d) hits.Add((m.Index, m.Length, d, m.Groups[3].Success));
             foreach (Match m in MonthDateRx().Matches(s))
-                if (Months.TryGetValue(m.Groups[2].Value, out var mo) && MakeDate(m.Groups[1].Value, mo.ToString(), m.Groups[3].Success ? m.Groups[3].Value : null, today) is { } d) hits.Add((m.Index, m.Length, d));
+                if (Months.TryGetValue(m.Groups[2].Value, out var mo) && MakeDate(m.Groups[1].Value, mo.ToString(), m.Groups[3].Success ? m.Groups[3].Value : null, today) is { } d) hits.Add((m.Index, m.Length, d, m.Groups[3].Success));
             foreach (Match m in ShortDateRx().Matches(s))
-                if (!hits.Any(h => h.Index <= m.Index && m.Index < h.Index + h.Length) && MakeDate(m.Groups[1].Value, m.Groups[2].Value, null, today) is { } d) hits.Add((m.Index, m.Length, d));
+                if (!hits.Any(h => h.Index <= m.Index && m.Index < h.Index + h.Length) && MakeDate(m.Groups[1].Value, m.Groups[2].Value, null, today) is { } d) hits.Add((m.Index, m.Length, d, false));
             hits = hits.OrderBy(h => h.Index).ToList();
             if (hits.Count > 0)
             {
+                var span = hits.Count > 1 && hits[1].Index >= hits[0].Index + hits[0].Length && Regex.IsMatch(s[(hits[0].Index + hits[0].Length)..hits[1].Index], @"^\s*(bis|-|–|to)?\s*$", RegexOptions.IgnoreCase);
+                // „vom 20.12. bis 2.1.“ am 21.12.: der Beginn liegt knapp zurück und ist ins nächste Jahr gerutscht - der Zeitraum läuft schon
+                if (span && !hits[0].Year && hits[1].Day < hits[0].Day && hits[0].Day.AddYears(-1) is var back && back < today && back < hits[1].Day)
+                    hits[0] = hits[0] with { Day = back };
                 date = hits[0].Day;
-                if (hits.Count > 1 && hits[1].Day > hits[0].Day && Regex.IsMatch(s[(hits[0].Index + hits[0].Length)..hits[1].Index], @"^\s*(bis|-|–|to)?\s*$", RegexOptions.IgnoreCase))
+                if (span && hits[1].Day > hits[0].Day)
                 {
                     until = hits[1].Day;
                     // „bis 14.8.“ ohne Jahr, aber schon im nächsten Jahr gelandet: Zeitraum über Silvester

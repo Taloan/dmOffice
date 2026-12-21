@@ -31,6 +31,7 @@ public static partial class PhishCheck
     /// Kind "brandlogo": Domain = Absenderdomain, Like = Marke, Target = Domain, von der das Logo geladen wird.
     /// Kind "redirect": Target = Weiterleitungs- oder Kurzlinkdienst, Shown = Linktext (kann fehlen).
     /// Kind "lure": Geld oder Gewinn mit Frist gegen Bank- oder persönliche Daten. Kind "filler": viele Leerzeilen, dahinter weiterer Inhalt.
+    /// Ab 2.3.2 (phishreplyto): Kind "replyto": Domain = Absenderdomain, Target = abweichende Domain der Antwortadresse.
     /// Strong: allein schon Grund zur Warnung; sonst erst zusammen mit einem zweiten Merkmal.</summary>
     public sealed record Finding(string Kind, bool Strong, string? Domain = null, string? Shown = null, string? Target = null,
         string? Like = null, string? Detail = null);
@@ -52,6 +53,10 @@ public static partial class PhishCheck
         /// <summary>Prüfungen ab 2.3 (Behörde/Marke im Namen, Kurzlinks, Lockangebot, Fülltext). Vom Server aus <see cref="Features.Phish23"/>.</summary>
         public bool Extended { get; init; }
         // [/feature:phish23]
+        // [feature:phishreplyto]
+        /// <summary>Antwortadresse mit anderer Domain als der Absender. Vom Server aus <see cref="Features.PhishReplyTo"/>.</summary>
+        public bool ReplyTo { get; init; }
+        // [/feature:phishreplyto]
     }
 
     private const int MaxPerKind = 3;
@@ -100,6 +105,9 @@ public static partial class PhishCheck
             // [feature:phish23]
             Extended = Features.On(Features.Phish23),
             // [/feature:phish23]
+            // [feature:phishreplyto]
+            ReplyTo = Features.On(Features.PhishReplyTo),
+            // [/feature:phishreplyto]
         };
         return Analyze(m, ctx);
     }
@@ -176,6 +184,17 @@ public static partial class PhishCheck
             var notToMe = SpamSignals.NotToMe(m, ctx.OwnAddresses);
             found.Add(new("freemail-org", notToMe, Domain: from.ToLowerInvariant(), Like: name, Detail: notToMe ? "not-to-me" : null));
         }
+
+        // [feature:phishreplyto]
+        // 4a. Antworten gehen an eine andere Domain als die des Absenders (Absender absender.example, Antwort an andere-domain.example): so
+        // landen Rückfragen beim Betrüger, auch wenn der Absender selbst ein gekapertes Postfach ist. Newsletter mit
+        // bestätigter Domain und Alias-Dienste setzen eigene Antwortadressen - dort kein Hinweis
+        if (ctx.ReplyTo && !ctx.KnownSender && fromReg != null && decoded == null && !(auth.Dmarc == "pass" && m.Headers.Contains(HeaderId.ListUnsubscribe))
+            && m.ReplyTo.Mailboxes.Select(r => r.Address?.ToLowerInvariant() ?? "")
+                .FirstOrDefault(r => r.Length > 0 && !ctx.OwnAddresses.Contains(r) && Ascii(DomainOf(r)) is { } rh
+                    && Registrable(rh) != fromReg && Forwarders.ServiceOf(Registrable(rh)) == null) is { } reply)
+            found.Add(new("replyto", false, Domain: Unicode(fromHost!), Target: Unicode(Ascii(DomainOf(reply))!)));
+        // [/feature:phishreplyto]
 
         // 5. Erstmaliger Absender mit einem Link zum Anmelden, Passwort, Konto bestaetigen ... - außer der Link führt auf die
         // bekannte Seite genau dieses Absenders (amazon.de von amazon.de, auch über SimpleLogin): dort kann er nichts abgreifen

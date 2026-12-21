@@ -204,5 +204,10 @@
   "panes3": "2.3",
   "gallerynav": "2.3",
   "journalnav": "2.3",
-  "dmspreview": "2.3"
+  "dmspreview": "2.3",
+  "galextfav": "2.3.2",
+  "extbigpreview": "2.3.2",
+  "phishreplyto": "2.3.2",
+  "notefolderlabel": "2.3.2",
+  "spamsrvscore": "2.3.2"
 }

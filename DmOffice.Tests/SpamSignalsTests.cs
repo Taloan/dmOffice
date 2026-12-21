@@ -181,6 +181,31 @@ public class SpamSignalsTests
         Assert.Equal("server-spam", SpamSignals.Adjust(0.1, r, false, false, Settings).Rule);
     }
 
+    // [feature:spamsrvscore]
+    [Fact]
+    public void Hohe_Punktzahl_des_Mailservers_macht_unsicher_auch_bei_ham()
+    {
+        // Stalwart hat die gefälschte Behördenmail mit 10,70 Punkten durchgelassen (eigene Schwelle höher)
+        static MimeMessage WithScore(string score) => MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(
+            $"X-Spam-Score: ham, score={score}\r\nReceived: from mx-ha.gmx.net by mail.example; Thu, 17 Dec 2026 15:06:55 +0100\r\n" +
+            "Received: from relay.example by mx-ha.gmx.net; Thu, 17 Dec 2026 15:06:54 +0100\r\n" +
+            "From: Behörde <info@absender.example>\r\nReply-To: antwort@andere-domain.example\r\nTo: ich@gmx.example\r\nSubject: Ladung\r\n" +
+            "Message-ID: <a1@absender.example>\r\nContent-Type: text/plain\r\n\r\nHallo\r\n")));
+        var high = WithScore("10.70");
+        Assert.Equal(10.7, SpamHeaders.Score(high));
+        Assert.Contains("srv-score:vhigh", SpamHeaders.Tokens(high));
+        var r = SpamSignals.Of(high);
+        Assert.Equal(10.7, r.ServerScore);
+        var (score, rule) = SpamSignals.Adjust(0.2, r, false, false, Settings);
+        Assert.Equal("server-score", rule);
+        Assert.True(score >= Settings.HamCutoff);
+        // Bekannter Absender und eigene Adresse bleiben unberührt, ebenso eine mittlere Punktzahl
+        Assert.Null(SpamSignals.Adjust(0.1, r, true, false, Settings).Rule);
+        Assert.Null(SpamSignals.Adjust(0.1, r, false, true, Settings).Rule);
+        Assert.Null(SpamSignals.Adjust(0.1, SpamSignals.Of(WithScore("6.20")), false, false, Settings).Rule);
+    }
+    // [/feature:spamsrvscore]
+
     [Fact]
     public void Gewinnspiel_von_Freemail_wird_erkannt()
     {

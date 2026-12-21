@@ -14,7 +14,8 @@ namespace DmOffice.Mail;
 /// </summary>
 public static partial class SpamHeaders
 {
-    public static IEnumerable<string> Tokens(MimeMessage m)
+    /// <summary>Kopfzeilen bis vor die zweite Received-Zeile: was der eigene Mailserver eingetragen hat.</summary>
+    private static List<Header> Top(MimeMessage m)
     {
         var top = new List<Header>();
         int received = 0;
@@ -23,6 +24,12 @@ public static partial class SpamHeaders
             if (h.Id == HeaderId.Received && ++received >= 2) break;
             top.Add(h);
         }
+        return top;
+    }
+
+    public static IEnumerable<string> Tokens(MimeMessage m)
+    {
+        var top = Top(m);
         string? Get(string name) => top.FirstOrDefault(h => h.Field.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value?.Trim();
 
         var verdict = Get("X-Spam-Flag") ?? Get("X-Spam");
@@ -37,6 +44,20 @@ public static partial class SpamHeaders
             else if (v.StartsWith("no") || v == "false") yield return "srv-spam:no";
         }
 
+        if (ScoreOf(top) is double s) yield return "srv-score:" + (s < 0 ? "neg" : s < 2 ? "low" : s < 5 ? "mid" : s < 10 ? "high" : "vhigh");
+
+        // Microsoft: Spam Confidence Level -1 (vertraut) … 9 (sicher Spam)
+        var scl = Num(Get("X-MS-Exchange-Organization-SCL"));
+        if (scl == null && (Get("X-Forefront-Antispam-Report") ?? Get("X-Microsoft-Antispam")) is { } fr && SclRx().Match(fr) is { Success: true } x) scl = Num(x.Groups[1].Value);
+        if (scl is double c) yield return "srv-scl:" + (c <= 1 ? "low" : c <= 4 ? "mid" : "high");
+    }
+
+    /// <summary>Punktzahl des eigenen Mailservers (SpamAssassin, rspamd, Stalwart), falls angegeben.</summary>
+    public static double? Score(MimeMessage m) => ScoreOf(Top(m));
+
+    private static double? ScoreOf(List<Header> top)
+    {
+        string? Get(string name) => top.FirstOrDefault(h => h.Field.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value?.Trim();
         double? score = null;
         if (Get("X-Spam-Status") is { } st && ScoreRx().Match(st) is { Success: true } sm) score = Num(sm.Groups[1].Value);
         score ??= Num(Get("X-Spam-Score")) ?? Num(Get("X-Rspamd-Score"));
@@ -46,12 +67,7 @@ public static partial class SpamHeaders
         // [/feature:spamstalwart]
         if (score == null && Get("X-Spamd-Result") is { } sr && RspamdRx().Match(sr) is { Success: true } rm) score = Num(rm.Groups[1].Value);
         if (score == null && Get("X-Spam-Level") is { } level && level.Length > 0 && level.All(c => c == '*')) score = level.Length;
-        if (score is double s) yield return "srv-score:" + (s < 0 ? "neg" : s < 2 ? "low" : s < 5 ? "mid" : s < 10 ? "high" : "vhigh");
-
-        // Microsoft: Spam Confidence Level -1 (vertraut) … 9 (sicher Spam)
-        var scl = Num(Get("X-MS-Exchange-Organization-SCL"));
-        if (scl == null && (Get("X-Forefront-Antispam-Report") ?? Get("X-Microsoft-Antispam")) is { } fr && SclRx().Match(fr) is { Success: true } x) scl = Num(x.Groups[1].Value);
-        if (scl is double c) yield return "srv-scl:" + (c <= 1 ? "low" : c <= 4 ? "mid" : "high");
+        return score;
     }
 
     /// <summary>Hat ein Mailserver die Mail als Spam gekennzeichnet (X-Spam-Flag: YES, irgendwo im Kopf)?</summary>

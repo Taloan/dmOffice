@@ -25,6 +25,11 @@ public static partial class SpamSignals
         public bool NotToMe { get; init; }
         /// <summary>Der eigene Mailserver hat die Mail als Spam gekennzeichnet (X-Spam-Flag: YES).</summary>
         public bool ServerSpam { get; init; }
+        // [feature:spamsrvscore]
+        /// <summary>Punktzahl des eigenen Mailservers. Ab <see cref="ServerSure"/> gilt die Mail mindestens als unsicher, auch wenn der
+        /// Server selbst sie durchgelassen hat (Stalwart: „X-Spam-Score: ham, score=10.70“ bei einer gefälschten Behördenmail).</summary>
+        public double? ServerScore { get; init; }
+        // [/feature:spamsrvscore]
         /// <summary>So viele andere haben diese Mail als Junk gemeldet (gemeinsames Junk-Wissen, JunkPrints).</summary>
         public int SharedReports { get; init; }
         /// <summary>Zutreffende zusätzliche Erkennungsregeln (SpamRules, vom Admin gepflegt).</summary>
@@ -61,6 +66,9 @@ public static partial class SpamSignals
             Obfuscated(name), RandomIdRx().IsMatch(m.Subject ?? ""), m.Headers.Contains(HeaderId.ListUnsubscribe))
         {
             Rules = SpamRules.Hits(m, rules), Forwarded = fwd, FreemailOrg = fwd == null && FreemailOrgName(name, fromReg), ServerSpam = SpamHeaders.SaysSpam(m),
+            // [feature:spamsrvscore]
+            ServerScore = Features.On(Features.SpamServerScore) ? SpamHeaders.Score(m) : null,
+            // [/feature:spamsrvscore]
             // [feature:phish23]
             HiddenFiller = (phish23 ?? Features.On(Features.Phish23)) && PhishCheck.HasFiller(m),
             // [/feature:phish23]
@@ -108,6 +116,10 @@ public static partial class SpamSignals
                 : (Math.Max(score, Math.Max(0.85, settings.HamCutoff)), "custom-uncertain");
         // Der eigene Mailserver hält sie für Spam: mindestens unsicher
         if (r.ServerSpam && !own) return (Math.Max(score, Math.Max(0.85, settings.HamCutoff)), "server-spam");
+        // [feature:spamsrvscore]
+        // Hohe Punktzahl des eigenen Mailservers, obwohl er sie durchgelassen hat: mindestens unsicher
+        if (r.ServerScore >= ServerSure && !own) return (Math.Max(score, Math.Max(0.85, settings.HamCutoff)), "server-score");
+        // [/feature:spamsrvscore]
         // Kostenloses Postfach unter Firmennamen und gar nicht an einen selbst adressiert: mindestens unsicher
         if (r.FreemailOrg && r.NotToMe && !own) return (Math.Max(score, Math.Max(0.85, settings.HamCutoff)), "freemail-org");
         // Nachweislich von Google, Microsoft, PayPal …: nicht „unsicher“ - was der Filter klar als Junk erkannt hat, bleibt Junk
@@ -121,6 +133,12 @@ public static partial class SpamSignals
             return score > sure ? (sure, "verified-sender") : (score, null);
         return (score, null);
     }
+
+    // [feature:spamsrvscore]
+    /// <summary>Ab dieser Punktzahl des eigenen Mailservers gilt eine Mail mindestens als unsicher. SpamAssassin wertet standardmäßig
+    /// ab 5 als Spam, rspamd verschiebt ab 6 - 10 liegt deutlich darüber, auch wenn der Server selbst großzügiger eingestellt ist.</summary>
+    public const double ServerSure = 10;
+    // [/feature:spamsrvscore]
 
     /// <summary>So viele Junk- und gute Mails braucht der lernende Filter, bevor er allein „unsicher“ meldet.</summary>
     public const int Confident = 50;
@@ -154,7 +172,9 @@ public static partial class SpamSignals
             return (score, rule, r);
         }
         // Ohne genug Gelerntes nur die eindeutigen Regeln (Markenimitation, Meldungen anderer, Erkennungsregeln mit fester Wirkung)
-        if ((!own && (r.Obfuscated || r.ServerSpam || r.FreemailOrg && r.NotToMe) || r.SharedReports > 0 || r.StrongestRule != null) && !trusted)
+        if ((!own && (r.Obfuscated || r.ServerSpam || r.FreemailOrg && r.NotToMe
+            || r.ServerScore >= ServerSure // [feature:spamsrvscore]
+            ) || r.SharedReports > 0 || r.StrongestRule != null) && !trusted)
         {
             var (score, rule) = Adjust(0, r, false, own, spam);
             return (score, rule, r);

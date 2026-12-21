@@ -192,6 +192,9 @@ export const pim: Record<string, string> = {
   'Notizen liegen nur in dmOffice. Abgleich mit notizi:': 'Notes are stored only in dmOffice. Sync with notizi:',
   'einrichten': 'set up',
   'Notizen durchsuchen': 'Search notes',
+  // [feature:notefolderlabel]
+  'Ordner „{name}“ öffnen': 'Open folder “{name}”',
+  // [/feature:notefolderlabel]
   'Keine Notizen.': 'No notes.',
   'Wähle eine Notiz aus oder lege eine neue an.': 'Select a note or create a new one.',
   'Als Kopie gespeichert': 'Saved as a copy',

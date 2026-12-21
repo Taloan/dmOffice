@@ -39,6 +39,7 @@ import { NoteAdd20Regular, Database20Regular, PanelLeft20Regular, TextDescriptio
 import { ColorMenu, ContextMenu, TargetMenu, askConfirm, askText, isTyping, useContextMenu, useMultiSelect } from '../shell/context'
 import { pressable, useNavStyles } from '../shell/nav'
 import { NoteTags, tagLabel } from './NoteTags'
+import { FolderChip } from './FolderChip' // [feature:notefolderlabel]
 import { Camera20Regular, Cloud20Regular, Desktop20Regular, ImageMultiple20Regular, Link20Regular, Search20Regular, Tag20Regular } from '@fluentui/react-icons'
 import { Item, Source, ownSource } from '../files/common'
 import { gallerySource } from '../files/GalleryFolders'
@@ -342,6 +343,15 @@ export default function NotesView() {
     try { setStatus(await api.post(NB + '/sync')); loadNotes(); loadFolders() } catch (e) { fail(e) }
   }
 
+  // [feature:notefolderlabel]
+  // Ordner der Notiz in Ansichten über mehrere Ordner (Alle Notizen, Wichtig, Tag, Suche); ein Klick öffnet ihn
+  const openFolder = (id: string) => { setSearch(''); setSelected(null); mx.clear(); setView({ kind: 'folder', id }) }
+  const folderChip = (id: string | null | undefined) => {
+    if (!featureOn('notefolderlabel') || !id || view.kind === 'folder' && !query) return null
+    const f = folders.find(x => x.syncId === id) ?? shared.flatMap(x => x.folders).find(x => x.syncId === id)
+    return f ? <FolderChip name={f.name} onOpen={() => openFolder(f.syncId)} /> : null
+  }
+  // [/feature:notefolderlabel]
   const curShare = view.kind === 'folder' ? shareOf(view.id) : undefined
   const canCreate = !curShare || curShare.canWrite
   const creating = useRef(false)
@@ -968,7 +978,9 @@ export default function NotesView() {
                 <div className={s.cardTitle} title={n.title}>{n.important && '★ '}{n.title}</div>
                 {n.match ? <div className={s.cardText}>📎 {t('im Anhang {name}', { name: n.match.name })}: <Snippet text={n.match.snippet} /></div>
                   : preview && n.snippet && <div className={s.cardText}>{n.snippet}</div>}
-                <div className={s.cardDate}>{fmtDate(n.modified)}{n.attachments > 0 && ` · 📎 ${n.attachments}`}{n.owner && ` · ${t('von {name}', { name: n.owner })}`}{n.tags?.length ? ' · ' + n.tags.map(x => '#' + tagLabel(x)).join(' ') : ''}</div>
+                <div className={s.cardDate}>{fmtDate(n.modified)}{n.attachments > 0 && ` · 📎 ${n.attachments}`}{n.owner && ` · ${t('von {name}', { name: n.owner })}`}{n.tags?.length ? ' · ' + n.tags.map(x => '#' + tagLabel(x)).join(' ') : ''}
+                  {folderChip(n.folder) && <> · {folderChip(n.folder)}</>} {/* [feature:notefolderlabel] */}
+                </div>
               </div>
             ))}
         </div>
@@ -996,6 +1008,7 @@ export default function NotesView() {
           <NoteEditor key={`${selected}-${editorRev}`} id={selected} folders={folders} shared={shared} sharedTargets={sharedTargets} focusTitle={renameId === selected} onTitleFocused={() => setRenameId(null)} focusText={typeInId === selected} onTextFocused={() => setTypeInId(null)}
             onHeadMenu={e => { if (items.some(n => n.id === selected)) cm.open(e, { kind: 'note', ids: [selected] }) }}
             showVersions={versionsId === selected} onVersionsShown={() => setVersionsId(null)}
+            onFolder={featureOn('notefolderlabel') ? openFolder : undefined} /* [feature:notefolderlabel] */
             onChanged={onChanged} onGone={onGone} onOpen={onOpen} notify={notify} fail={fail} onBack={() => setSelected(null)} knownTags={allTags.map(x => x.tag)} />
         </RibbonSlot.Provider>
         </div>
@@ -1027,7 +1040,13 @@ export default function NotesView() {
   )
 }
 
-function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onOpen, notify, fail, onBack, focusTitle, onTitleFocused, focusText, onTextFocused, knownTags, showVersions, onVersionsShown, onHeadMenu }: {
+function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onOpen, notify, fail, onBack, focusTitle, onTitleFocused, focusText, onTextFocused, knownTags, showVersions, onVersionsShown, onHeadMenu,
+  onFolder, // [feature:notefolderlabel]
+}: {
+  // [feature:notefolderlabel]
+  /** Ordner der Notiz öffnen (Klick auf den Ordnernamen im Kopf) */
+  onFolder?: (id: string) => void
+  // [/feature:notefolderlabel]
   /** Rechtsklick auf den Kopf der Notiz: dasselbe Menü wie in der Liste */
   onHeadMenu: (e: React.MouseEvent) => void
   knownTags: string[]; focusText?: boolean; onTextFocused?: () => void; showVersions?: boolean; onVersionsShown?: () => void
@@ -1794,7 +1813,9 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         {/* [/feature:noteimg] */}
         <input ref={fileInput} type="file" multiple hidden onChange={e => { pickedOnDevice(e.target.files); e.target.value = '' }} />
       </div>
-      <NoteTags tags={note.tags ?? []} known={knownTags} readOnly={locked || inTrash} onChange={tags => meta({ tags })} />
+      <NoteTags tags={note.tags ?? []} known={knownTags} readOnly={locked || inTrash} onChange={tags => meta({ tags })}
+        lead={onFolder && note.folder ? (f => f && <FolderChip size="medium" name={f.name} onOpen={() => onFolder(f.syncId)} />)(folders.find(x => x.syncId === note.folder) ?? shared.flatMap(x => x.folders).find(x => x.syncId === note.folder)) : undefined} /* [feature:notefolderlabel] */
+      />
       <Toolbar size="small" className={s.bar}>
         {tb(t('Fett'), <TextBold20Regular />, 'bold')}
         {tb(t('Kursiv'), <TextItalic20Regular />, 'italic')}

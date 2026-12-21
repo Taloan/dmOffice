@@ -125,6 +125,7 @@ public static class GalleryTimeline
         sb.Append('|').AppendJoin(',', FileStore.FavoriteIds(space.Db).Order()).Append('|').AppendJoin(',', FileStore.SharedIds(space.Db).Order()).Append('|')
             .AppendJoin(',', People(http, space).Order());
         sb.Append(LensProfiles.ListTag);   // [feature:lenscorr]
+        if (Features.On(Features.GalExtFav)) sb.Append("|xf").Append(ExtFavorites.Tag(space.Db)); // [feature:galextfav]
         // dmOffice Desktop: ob die Ablage mitzählt, ändert sich ohne Änderung an einer Datei (etwa nach dem Trennen von dmOffice Cloud)
         return "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..20].ToLowerInvariant() + "\"";
     }
@@ -173,10 +174,12 @@ public static class GalleryTimeline
             }
         }
         var extEdits = DmOffice.Dav.PhotoEdits.Fingerprints(space.Db);
+        var extFav = Features.On(Features.GalExtFav) ? ExtFavorites.All(space.Db) : null; // [feature:galextfav]
         var added = Features.On(Features.GalleryNav) ? GalleryFolders.AddedTimes(space.Db) : null; // [feature:gallerynav]
         foreach (var e in GalleryFolders.List(space, config))
             list.Add(new Entry("ext:" + e.Source + "/" + e.Path, e.Path[(e.Path.LastIndexOf('/') + 1)..], e.Size, e.Mime, e.Modified,
                 GalleryFolders.TileTag(e, extEdits), 0, e.Meta, e.Description,
+                Favorite: extFav?.Contains("ext:" + e.Source + "/" + e.Path) == true, // [feature:galextfav]
                 // Noch nicht ausgelesen (nur aufgelistet, Aufnahmedatum unbekannt): eigener Abschnitt statt unter dem Dateidatum (galunread)
                 Unread: e.Pending && e.Meta?.Taken == null && Features.On(Features.GalleryUnread)
                 // [feature:gallerynav]

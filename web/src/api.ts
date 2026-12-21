@@ -245,7 +245,9 @@ export interface Message {
 export interface PhishFinding {
   // [feature:phish23]
   kind: 'auth' | 'link' | 'lookalike' | 'newsender' | 'virus' | 'freemail-org' | 'hosted' | 'myaddress' | 'pressure'
-    | 'impersonate' | 'brandlogo' | 'redirect' | 'lure' | 'filler'; strong: boolean
+    | 'impersonate' | 'brandlogo' | 'redirect' | 'lure' | 'filler'
+    | 'replyto' // [feature:phishreplyto]
+  strong: boolean
   // [feature:phish23:else]
   // kind: 'auth' | 'link' | 'lookalike' | 'newsender' | 'virus' | 'freemail-org' | 'hosted' | 'myaddress' | 'pressure'; strong: boolean
   // [/feature:phish23]

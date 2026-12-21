@@ -894,10 +894,13 @@ public static class ExternalFolders
         });
 
         // Vorschaubild (256 px) für die Kachelansicht: einmal aus der Datei gemacht, dann verschlüsselt zwischengespeichert
-        api.MapGet("/thumb", async (string mount, string path, HttpContext http, ServerConfig config, CancellationToken ct) =>
+        api.MapGet("/thumb", async (string mount, string path, int? size, HttpContext http, ServerConfig config, CancellationToken ct) =>
         {
             var space = http.Space();
             var rel = StoragePath.Clean(path);
+            // [feature:extbigpreview]
+            if (size > Dav.Thumbs.Small && Features.On(Features.ExtBigPreview)) return await BigPreviewAsync(http, config, mount, rel, ct);
+            // [/feature:extbigpreview]
             var (d, _) = Open(space, config, mount);
             using (d)
             {
@@ -930,6 +933,49 @@ public static class ExternalFolders
                 return Results.File(data, "image/webp");
             }
         });
+
+        // [feature:extbigpreview]
+        // Große Vorschau (2048 px): Liegt das Bild in einem Galerie-Ordner, nimmt dmOffice die Vorschau der Galerie (schon vorbereitet,
+        // gleicher Zwischenspeicher); sonst wird sie aus der Datei gerechnet. RAW-Fotos lassen sich so auch hier ansehen.
+        static async Task<IResult> BigPreviewAsync(HttpContext http, ServerConfig config, string mount, string rel, CancellationToken ct)
+        {
+            var space = http.Space();
+            if (DmOffice.Gallery.GalleryFolders.KindOf(rel) != "image") return Results.NotFound();
+            var src = DmOffice.Gallery.GalleryFolders.Of(space.Db).Where(s => s.Mount == mount && (s.Path.Length == 0 || rel == s.Path || rel.StartsWith(s.Path + "/", StringComparison.Ordinal)))
+                .OrderByDescending(s => s.Path.Length).FirstOrDefault();
+            http.Response.Headers.CacheControl = "private, max-age=86400";
+            if (src != null && rel != src.Path)
+            {
+                // Die Galerie führt den Pfad ab dem eingebundenen Ordner, nicht ab dem Galerie-Ordner
+                var id = src.Id + "/" + rel;
+                try
+                {
+                    if (DmOffice.Gallery.GalleryFolders.ReadyLarge(space, config, id) is { } r) return Results.File(r.Image, "image/webp");
+                    if (await DmOffice.Gallery.GalleryFolders.ThumbAsync(space, config, id, Dav.Thumbs.Large, ct) is { } g)
+                        return Results.File(g, DmOffice.Dav.PhotoEdit.IsJpeg(g) ? "image/jpeg" : "image/webp");
+                }
+                catch (KeyNotFoundException) { }
+            }
+            var (d, _) = Open(space, config, mount);
+            using (d)
+            {
+                var stat = await d.StatAsync(rel, ct);
+                if (stat == null || stat.IsDir || stat.Size > MaxThumbSource) return Results.NotFound();
+                byte[]? data;
+                await ThumbGate.WaitAsync(ct);
+                try
+                {
+                    await using var s = await d.OpenReadAsync(rel, ct);
+                    byte[] bytes;
+                    try { bytes = await DmOffice.Core.ReadLimit.ReadAllAsync(s, MaxThumbSource, ct, stat.Size); }
+                    catch (DmOffice.Core.ReadLimit.TooLargeException) { return Results.NotFound(); }
+                    data = Dav.Thumbs.IsRaw(rel) ? Dav.Thumbs.FromRaw(bytes, Dav.Thumbs.Large) : Dav.Thumbs.FromBytes(bytes, Dav.Thumbs.Large);
+                }
+                finally { ThumbGate.Release(); }
+                return data == null ? Results.NotFound() : Results.File(data, "image/webp");
+            }
+        }
+        // [/feature:extbigpreview]
 
         // Herunterladen: als Datei (fremder Inhalt - nie als Seite in dmOffice anzeigen); Bilder, PDF, Ton, Video auf Wunsch inline
         api.MapGet("/download", async (string mount, string path, bool? show, HttpContext http, ServerConfig config, CancellationToken ct) =>

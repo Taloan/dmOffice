@@ -836,5 +836,10 @@
       "VereinExport",
       "SiteExport"
     ]
-  }
+  },
+  "galextfav": { "files": ["DmOffice.Server/Gallery/ExtFavorites.cs", "DmOffice.Tests/ExtFavoritesTests.cs"], "names": ["galextfav", "GalExtFav", "ExtFavorites"] },
+  "extbigpreview": { "files": ["DmOffice.Tests/ExtBigPreviewTests.cs"], "names": ["extbigpreview", "ExtBigPreview", "BigPreviewAsync"] },
+  "phishreplyto": { "files": ["DmOffice.Tests/PhishReplyToTests.cs"], "names": ["PhishReplyTo", "phishreplyto"] },
+  "notefolderlabel": { "files": ["web/src/notes/FolderChip.tsx"], "names": ["notefolderlabel", "NoteFolderLabel", "FolderChip"] },
+  "spamsrvscore": { "names": ["SpamServerScore", "spamsrvscore", "ServerSure", "ServerScore"] }
 }

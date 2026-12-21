@@ -1179,8 +1179,16 @@ public static partial class FilesApi
             return new { items = FileStore.Favorites(db).Where(f => !Protected(http, f.Path)).Select(f => Item(f, marks)) };
         });
 
-        api.MapPost("/favorite", (FavoriteBody body, HttpContext http) =>
+        api.MapPost("/favorite", (FavoriteBody body, HttpContext http, ServerConfig config) =>
         {
+            // [feature:galextfav]
+            // Fotos aus Galerie-Ordnern liegen nicht in der Ablage: Favorit in der eigenen Datenbank
+            if (Features.On(Features.GalExtFav) && DmOffice.Gallery.ExtFavorites.IsExt(body.Path ?? ""))
+            {
+                DmOffice.Gallery.ExtFavorites.Set(http.Space(), config, body.Path!, body.On);
+                return Results.Ok();
+            }
+            // [/feature:galextfav]
             var loc = Loc(http, body.Path);
             if (loc.Shared || loc.Virtual) throw new ArgumentException("Favoriten gibt es nur in der eigenen Ablage.");
             if (loc.Path.Length == 0) throw new ArgumentException("„Meine Dateien“ ist immer da.");

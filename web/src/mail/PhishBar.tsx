@@ -41,8 +41,8 @@ export function phishText(f: PhishFinding): string {
     // [feature:phish23]
     case 'impersonate':
       return f.detail === 'footer'
-        ? t('Die Mail ist mit „{name}“ unterschrieben, kommt aber von {sender}. Diese Adresse gehört nicht zu {name}.', { name: f.like ?? '', sender: f.domain ?? '' })
-        : t('Der Absender nennt sich „{name}“, schreibt aber von {sender}. Diese Adresse gehört nicht zu {name}.', { name: f.like ?? '', sender: f.domain ?? '' })
+        ? t('Die Mail ist mit „{name}“ unterschrieben, kommt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.', { name: f.like ?? '', sender: f.domain ?? '' })
+        : t('Der Absender nennt sich „{name}“, schreibt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.', { name: f.like ?? '', sender: f.domain ?? '' })
     case 'brandlogo':
       return t('Die Mail zeigt ein Bild von {target} und gibt sich als {name} aus, kommt aber von {sender}. Echte Logos lassen sich leicht in fremde Mails einbinden.', { target: f.target ?? '', name: f.like ?? '', sender: f.domain ?? '' })
     case 'redirect':
@@ -54,6 +54,10 @@ export function phishText(f: PhishFinding): string {
     case 'filler':
       return t('Unter dem sichtbaren Text folgen viele leere Zeilen und danach weiterer, fremder Inhalt. Damit sollen Spamfilter getäuscht werden.')
     // [/feature:phish23]
+    // [feature:phishreplyto]
+    case 'replyto':
+      return t('Antworten auf diese Mail gehen an {target}, nicht an den Absender {sender}. Sicherer ist es, nicht auf diese Mail zu antworten.', { target: f.target ?? '', sender: f.domain ?? '' })
+    // [/feature:phishreplyto]
   }
 }
 

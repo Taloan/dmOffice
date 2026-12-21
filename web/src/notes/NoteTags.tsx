@@ -10,8 +10,11 @@ export const tagLabel = (tag: string) => (tag.toLowerCase() === 'recipe' ? t('Re
  * Schlagwoerter einer Notiz (Version 2): als Chips mit x zum Entfernen, darunter ein Feld zum Hinzufuegen mit Vorschlaegen
  * aus den Schlagwoertern der anderen Notizen. Enter oder Komma fuegt hinzu. Die Tags gehen beim Abgleich auch an notizi.
  */
-export function NoteTags({ tags, known, readOnly, onChange }: {
+export function NoteTags({ tags, known, readOnly, onChange,
+  lead, // [feature:notefolderlabel]
+}: {
   tags: string[]; known: string[]; readOnly?: boolean; onChange: (tags: string[]) => void
+  lead?: React.ReactNode // [feature:notefolderlabel]
 }) {
   const [text, setText] = useState('')
   const has = (x: string) => tags.some(y => y.toLowerCase() === x.toLowerCase())
@@ -21,9 +24,12 @@ export function NoteTags({ tags, known, readOnly, onChange }: {
     if (v && !has(v)) onChange([...tags, v])
   }
   const suggestions = known.filter(k => !has(k) && k.toLowerCase().includes(text.trim().toLowerCase())).slice(0, 12)
-  if (readOnly && tags.length === 0) return null
+  if (readOnly && tags.length === 0
+    && !lead // [feature:notefolderlabel]
+  ) return null
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '2px 8px 6px', color: tokens.colorNeutralForeground3 }}>
+      {lead && <>{lead}<span aria-hidden style={{ opacity: 0.5 }}>·</span></>} {/* [feature:notefolderlabel] */}
       <Tag16Regular aria-label={t('Tags')} />
       {tags.length > 0 && (
         <TagGroup size="small" onDismiss={readOnly ? undefined : (_, d) => onChange(tags.filter(x => x !== d.value))} aria-label={t('Tags')}>

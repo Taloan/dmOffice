@@ -333,6 +333,10 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
   // ---------------- Öffnen (exttable: Vorschau statt Herunterladen) ----------------
   const source: Source = useMemo(() => {
     const dl = (i: Item, inline?: boolean) => '/api/files/external/download?' + q({ mount: mount.id, path: i.path, show: inline || undefined })
+    // [feature:extbigpreview]
+    // Größer als 256 px: die große Vorschau vom Server (aus einem Galerie-Ordner die der Galerie)
+    if (featureOn('extbigpreview')) return { download: dl, thumb: (i: Item, size = 256) => '/api/files/external/thumb?' + q({ mount: mount.id, path: i.path, size: size > 256 ? 2048 : undefined, v: i.etag ?? '' }) }
+    // [/feature:extbigpreview]
     // Der Server macht nur kleine Vorschaubilder (256 px); größer: das Bild selbst
     return { download: dl, thumb: (i: Item, size = 256) => size > 256 ? dl(i, true) : '/api/files/external/thumb?' + q({ mount: mount.id, path: i.path, v: i.etag ?? '' }) }
   }, [mount.id])

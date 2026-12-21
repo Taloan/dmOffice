@@ -132,18 +132,18 @@ public class PukkiCorpusTests : IClassFixture<ChatFixture>
         var text = reply.Text;
         var made = reply.Actions?.Any(a => a.Key == "undo") == true;
         var errors = new List<string>();
-        // Erwartetes Datum (etwa „3.11.“) liegt heute, morgen oder übermorgen: Pukki sagt dann zu Recht „heute“, „morgen“, „übermorgen“
+        // Erwartetes Datum (etwa „3.11.“) liegt gestern (laufender Zeitraum), heute, morgen oder übermorgen: Pukki sagt dann zu Recht „gestern“, „heute“, „morgen“, „übermorgen“
         static bool NearDate(string want, string text)
         {
             var m = Regex.Match(want.Trim(), @"^(\d{1,2})\.(\d{1,2})\.$");
             if (!m.Success) return false;
             var today = DateTime.Today;
-            for (var days = 0; days <= 2; days++)
+            for (var days = -1; days <= 2; days++)
             {
                 var d = today.AddDays(days);
                 if (d.Day != int.Parse(m.Groups[1].Value) || d.Month != int.Parse(m.Groups[2].Value)) continue;
                 // „morgen“ steckt auch in „übermorgen“ - Umlaut-Schreibweisen spielen so keine Rolle
-                if (days == 0 ? text.Contains("heute", StringComparison.OrdinalIgnoreCase) : text.Contains("morgen", StringComparison.OrdinalIgnoreCase)) return true;
+                if (text.Contains(days switch { -1 => "gestern", 0 => "heute", _ => "morgen" }, StringComparison.OrdinalIgnoreCase)) return true;
             }
             return false;
         }

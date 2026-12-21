@@ -64,6 +64,8 @@ public class PukkiEnglishTests : IClassFixture<ChatFixture>
     {
         var r = En("ben", text);
         English(r);
+        // Montags ist „next Tuesday“ morgen: Pukki sagt dann zu Recht „tomorrow“
+        if (expected == "Tuesday" && DateTime.Today.DayOfWeek == DayOfWeek.Monday) expected = "tomorrow";
         Assert.Contains(expected, r.Text);
     }
 

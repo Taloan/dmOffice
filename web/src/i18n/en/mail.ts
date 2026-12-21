@@ -562,6 +562,9 @@ export const mail: Record<string, string> = {
   'Der Absendername ist verschleiert (Buchstaben mit Abständen, unsichtbare Zeichen) – darum mindestens unsicher ({p} %).': 'The sender name is disguised (spaced letters, invisible characters) – so it is at least uncertain ({p} %).',
   'Der Absendername ist verschleiert, und der Betreff trägt eine Zufallskennung – darum Junk ({p} %).': 'The sender name is disguised and the subject carries a random ID – so it is junk ({p} %).',
   'Dein Mailserver hat die Mail als Spam gekennzeichnet – darum mindestens unsicher ({p} %).': 'Your mail server marked the mail as spam – so it is at least uncertain ({p} %).',
+  // [feature:spamsrvscore]
+  'Dein Mailserver hat der Mail eine hohe Spam-Punktzahl gegeben – darum mindestens unsicher ({p} %).': 'Your mail server gave the mail a high spam score – so it is at least uncertain ({p} %).',
+  // [/feature:spamsrvscore]
   'Ein kostenloses Postfach schreibt unter einem Firmennamen, und die Mail ist nicht an dich adressiert – darum mindestens unsicher ({p} %).': 'A free mailbox writes under a company name, and the mail is not addressed to you – so it is at least uncertain ({p} %).',
   'Kostenloses Postfach mit Firmennamen': 'Free mailbox with company name',
   'Nicht an dich adressiert': 'Not addressed to you',
@@ -597,14 +600,17 @@ export const mail: Record<string, string> = {
   'Zufallskennung im Betreff': 'Random ID in the subject',
   // [feature:phish23]
   'Versteckter Text unter vielen leeren Zeilen': 'Hidden text below many blank lines',
-  'Die Mail ist mit „{name}“ unterschrieben, kommt aber von {sender}. Diese Adresse gehört nicht zu {name}.': 'The email is signed “{name}” but comes from {sender}. This address does not belong to {name}.',
-  'Der Absender nennt sich „{name}“, schreibt aber von {sender}. Diese Adresse gehört nicht zu {name}.': 'The sender calls itself “{name}” but writes from {sender}. This address does not belong to {name}.',
+  'Die Mail ist mit „{name}“ unterschrieben, kommt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.': 'The email is signed “{name}” but comes from {sender}. This address does not match the name “{name}”.',
+  'Der Absender nennt sich „{name}“, schreibt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.': 'The sender calls itself “{name}” but writes from {sender}. This address does not match the name “{name}”.',
   'Die Mail zeigt ein Bild von {target} und gibt sich als {name} aus, kommt aber von {sender}. Echte Logos lassen sich leicht in fremde Mails einbinden.': 'The email shows an image from {target} and claims to be {name}, but comes from {sender}. Genuine logos are easy to embed in other people’s emails.',
   'Der Link „{shown}“ führt über einen Weiterleitungsdienst ({target}). Wohin er am Ende führt, ist erst nach dem Klicken zu sehen.': 'The link “{shown}” goes through a redirect service ({target}). Where it finally leads only becomes visible after clicking.',
   'Ein Link führt über einen Weiterleitungsdienst ({target}). Wohin er am Ende führt, ist erst nach dem Klicken zu sehen.': 'A link goes through a redirect service ({target}). Where it finally leads only becomes visible after clicking.',
   'Die Mail verspricht Geld oder einen Gewinn, setzt eine Frist und bittet um Bankverbindung oder persönliche Daten. Auf diese Weise versuchen Betrüger, an Daten zu kommen.': 'The email promises money or a prize, sets a deadline and asks for bank details or personal data. Scammers use this to obtain data.',
   'Unter dem sichtbaren Text folgen viele leere Zeilen und danach weiterer, fremder Inhalt. Damit sollen Spamfilter getäuscht werden.': 'The visible text is followed by many blank lines and then further, unrelated content. This is meant to fool spam filters.',
   // [/feature:phish23]
+  // [feature:phishreplyto]
+  'Antworten auf diese Mail gehen an {target}, nicht an den Absender {sender}. Sicherer ist es, nicht auf diese Mail zu antworten.': 'Replies to this email go to {target}, not to the sender {sender}. It is safer not to reply to this email.',
+  // [/feature:phishreplyto]
   'Verteiler mit Abmeldelink': 'Mailing list with unsubscribe link',
   // Sichere Absender, Lernen aus dem Junk-Ordner, gemeinsames Junk-Wissen
   '„{entry}“ ist jetzt ein sicherer Absender.': "\"{entry}\" is now a safe sender.",

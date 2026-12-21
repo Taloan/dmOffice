@@ -329,8 +329,8 @@ public static partial class Pukki
         // Langer oder mehrzeiliger Text (Brief, Kopiertes): eher eine Notiz - erst fragen
         if (w.Start == null && (t.Contains('\n') || t.Length > 100)) return Ask(mem, t, "note", L("Soll ich das als Notiz anlegen?", "Should I save that as a note?"), "note", "task", "event");
 
-        // „Gestern war ich im Kino“ erzählt etwas - Vergangenes trägt Pukki nicht von sich aus ein
-        if (w.Date is { } past && past < today)
+        // „Gestern war ich im Kino“ erzählt etwas - Vergangenes trägt Pukki nicht von sich aus ein; ein Zeitraum, der noch läuft, zählt nicht dazu
+        if (w.Date is { } past && past < today && !(w.Until is { } last && last >= today))
             return "Das liegt in der Vergangenheit – das trage ich nicht von mir aus ein. Soll es trotzdem in den Kalender, schreib „termin“ davor.";
 
         // „Ben soll den Müll rausbringen“ (Version 2): eine Aufgabe für jemanden

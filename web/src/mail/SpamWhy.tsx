@@ -63,6 +63,9 @@ function ruleText(why: Why): string | null {
     case 'obfuscated': return t('Der Absendername ist verschleiert (Buchstaben mit Abständen, unsichtbare Zeichen) – darum mindestens unsicher ({p} %).', { p })
     case 'obfuscated-random': return t('Der Absendername ist verschleiert, und der Betreff trägt eine Zufallskennung – darum Junk ({p} %).', { p })
     case 'server-spam': return t('Dein Mailserver hat die Mail als Spam gekennzeichnet – darum mindestens unsicher ({p} %).', { p })
+    // [feature:spamsrvscore]
+    case 'server-score': return t('Dein Mailserver hat der Mail eine hohe Spam-Punktzahl gegeben – darum mindestens unsicher ({p} %).', { p })
+    // [/feature:spamsrvscore]
     case 'freemail-org': return t('Ein kostenloses Postfach schreibt unter einem Firmennamen, und die Mail ist nicht an dich adressiert – darum mindestens unsicher ({p} %).', { p })
     case 'safe-list': return t('Du hast den Absender als sicher eingetragen, und dein Mailserver hat bestätigt, dass die Mail wirklich von {domain} kommt – darum gilt sie als gut ({p} %).', { domain: why.verified ?? '', p })
     case 'shared-junk': return (why.shared ?? 0) >= 2
