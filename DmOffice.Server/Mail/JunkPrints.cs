@@ -180,8 +180,8 @@ CREATE TRIGGER IF NOT EXISTS prints_ad AFTER DELETE ON prints BEGIN DELETE FROM 
     [GeneratedRegex(@"\p{L}+")]
     private static partial Regex LetterWords();
 
-    [GeneratedRegex(@"https?://\S+|www\.\S+|[\w.+-]+@[\w-]+(\.[\w-]+)+")]
-    private static partial Regex UrlOrMail();
+    [GeneratedRegex(@"https?://\S+|www\.\S+|(?:(?<![\w.+-])|\G)[\w.+-]+@[\w-]+(\.[\w-]+)+")]
+    internal static partial Regex UrlOrMail();
 
     [GeneratedRegex(@"https?://([a-z0-9.-]+\.[a-z]{2,})", RegexOptions.IgnoreCase)]
     private static partial Regex LinkHost();

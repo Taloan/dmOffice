@@ -80,6 +80,8 @@ export const chat: Record<string, string> = {
   '{by} hat die Gruppe „{title}“ erstellt': '{by} created the group “{title}”',
   '{by} hat {who} entfernt': '{by} removed {who}',
   '{by} hat {who} hinzugefügt': '{by} added {who}',
+  '{by} hat dich hinzugefügt': '{by} added you',
+  '{by} hat dich entfernt': '{by} removed you',
   '{name} aus der Gruppe entfernen?': 'Remove {name} from the group?',
   '{name} – nicht mehr verfügbar': '{name} – no longer available',
   '{n} Dateien senden': 'Send {n} files',
@@ -231,6 +233,16 @@ export const chat: Record<string, string> = {
     'Set up {kind} "{name}" for the group? It is stored with you (your storage) and shared with all members – whoever joins gets access, whoever leaves loses it.',
   '{kind} „{name}“ aus der Gruppe nehmen? Die anderen sehen ihn dann nicht mehr; bei dir bleibt er.':
     'Remove {kind} "{name}" from the group? The others will no longer see it; it stays with you.',
+  'Verlassen': 'Leave',
+  'Du bist das letzte Mitglied: Der Verlauf wird endgültig gelöscht.': 'You are the last member: the history will be deleted permanently.',
+  'Von dir für die Gruppe eingerichtet: {rooms}. Die anderen verlieren den Zugriff darauf, auch auf das, was sie selbst hineingelegt haben. Bei dir bleibt alles; trittst du wieder bei, kommt die Freigabe nicht von selbst zurück.':
+    'Set up by you for the group: {rooms}. The others lose access to it, including what they added themselves. Everything stays with you; if you rejoin, the sharing does not come back by itself.',
+  'Hast du für die Gruppe einen Kalender, eine Liste, einen Ordner oder einen Notizordner eingerichtet, verlieren die anderen den Zugriff darauf; bei dir bleibt er.':
+    'If you set up a calendar, a list, a folder or a notes folder for the group, the others lose access to it; it stays with you.',
+  'Von {name} für die Gruppe eingerichtet: {rooms}. Alle anderen verlieren den Zugriff darauf, auch auf das, was sie selbst hineingelegt haben; bei {name} bleibt alles.':
+    'Set up by {name} for the group: {rooms}. Everyone else loses access to it, including what they added themselves; everything stays with {name}.',
+  'Hat {name} für die Gruppe einen Kalender, eine Liste, einen Ordner oder einen Notizordner eingerichtet, verlieren alle anderen den Zugriff darauf.':
+    'If {name} set up a calendar, a list, a folder or a notes folder for the group, everyone else loses access to it.',
   '{by} hat für die Gruppe einen Raum eingerichtet: {kind} „{title}“': '{by} set up a space for the group: {kind} "{title}"',
   // Pukki (Stufe 5)
   'Pukki': 'Pukki',
@@ -381,4 +393,5 @@ export const chat: Record<string, string> = {
   'Dieses Gerät steht auf der Zeitzone {device}, dein Konto auf {account}. Kalender und Pukki rechnen hier nach dem Gerät, Tagesüberblick und Erinnerungen von Pukki nach dem Konto.': 'This device is set to the time zone {device}, your account to {account}. The calendar and Pukki use the device time here, Pukki\'s daily overview and reminders use the account time.',
   'Konto so lassen': 'Keep account as it is',
   'Konto auf {device} umstellen': 'Change account to {device}',
+  'Nachricht „{text}“ nicht gesendet: {error}': 'Message "{text}" not sent: {error}',
 }

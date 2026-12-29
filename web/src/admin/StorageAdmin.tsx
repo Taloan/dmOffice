@@ -1,12 +1,12 @@
 import { Button, Input, Link, MessageBar, MessageBarBody, ProgressBar, Switch, Text, tokens } from '@fluentui/react-components'
 import { useEffect, useState } from 'react'
-import { api, featureOn, fmtSize } from '../api'
+import { api, ApiError, featureOn, fmtSize } from '../api'
 import { fmtStamp } from '../shell/hooks'
 import { isSftp } from '../files/SftpFields' // [feature:sftptrust]
 import { ensureSftpTrust } from '../files/SftpTrust' // [feature:sftptrust]
 import { FormerTargets } from './FormerTargets'
 import { useApp } from '../App'
-import { locale, t } from '../i18n'
+import { locale, t, tError } from '../i18n'
 import { AdminHeading } from './AdminHeading'
 import { BOX_COLORS } from './StorageDiagrams'
 import { Target, TargetFields, TargetValues, valuesOf } from './TargetFields'
@@ -26,12 +26,37 @@ interface Restore { running: boolean; finished: string | null; missing: number; 
 interface Cache { usage?: Usage; cap?: number; usedRemote?: number; toRemove?: number; full?: boolean; bytes: number; fetched: number; streamed: number; both: number; bothBytes: number; remote: number; remoteBytes: number; fixedBytes: number; pendingCount: number; pendingBytes: number; waiting?: number; thumbBytes?: number; busy?: BusyPart[] | null }
 interface BusyPart { reason: string; ext: string | null; count: number; bytes: number }
 interface Status { lowSpace?: boolean; otherServer?: string | null; cache?: Cache | null; restore?: Restore | null; running: boolean; lastRun: string | null; lastError: string | null; local: number; mirrored: number; uploaded: number; pending: number }
+interface Stuck { id: string; name: string; count: number; damaged: boolean }
 interface StorageState {
   target: Target; webDavUrl: string | null; webDavUser: string | null; hasWebDavPassword: boolean; folder: string | null
   limited: boolean; cacheTargetGb: number; minFreeGb: number; atTargetBytes: number; usage?: Usage; sizeGb?: number | null
   volume?: { total: number; free: number } | null; targetSpace?: { total: number; free: number; ours: number } | null; rescued?: { finished: string; rescued: number } | null
   mirror: boolean; endpoint: string | null; region: string | null; bucket: string | null; prefix: string | null; accessKey: string | null
   hasSecret: boolean; configured: boolean; status: Status; notHome?: { count: number; bytes: number } | null
+  /** Konten, deren Dateien am damaligen Ort bleiben, bis sich ihre Datenbank wieder öffnen lässt - waiting: dort fehlen die Zugangsdaten,
+   *  open: die Datenbank ist wieder offen, stuck: was sich trotzdem nicht holen ließ */
+  held?: { names: string[]; waiting: string[]; open: string[]; stuck: Stuck[] } | null
+}
+
+/**
+ * Speichern: Lässt sich die Datenbank von Konten nicht öffnen, hält der Server an und nennt sie. Erst die Bestätigung für genau diese
+ * Konten speichert; kommt inzwischen eins dazu, fragt er wieder. null: nicht bestätigt, nichts geändert.
+ */
+async function putStorage(body: { secretKey?: string | null; webDavPassword?: string | null } & Record<string, unknown>): Promise<StorageState | null> {
+  let confirmClosed: string[] | undefined
+  for (;;) {
+    try { return await api.put<StorageState>('/api/admin/storage', { ...body, confirmClosed }) }
+    catch (e) {
+      if (!(e instanceof ApiError) || e.data?.code !== 'closed-accounts') throw e
+      const accounts = e.data.accounts as { id: string; name: string }[]
+      const text = t('Die Datenbank dieser Konten lässt sich nicht öffnen: {names}. Ihre Dateien liegen möglicherweise nur im Storage Extender.', { names: accounts.map(a => a.name).join(', ') })
+        + ' ' + (body.secretKey === '' || body.webDavPassword === ''
+          ? t('Fährst du fort, löscht dmOffice die Zugangsdaten. Die Dateien dieser Konten bleiben dort liegen. Damit dmOffice sie später holen kann, musst du die Zugangsdaten wieder eintragen.')
+          : t('Fährst du fort, bleiben die Dateien dieser Konten dort liegen, und dmOffice behält die Zugangsdaten. Lässt sich die Datenbank wieder öffnen, holt dmOffice die Dateien automatisch.'))
+      if (!await askConfirm(t('Dateien nicht prüfbar'), text, t('Trotzdem fortfahren'))) return null
+      confirmClosed = accounts.map(a => a.id)
+    }
+  }
 }
 
 const GB = 1024 * 1024 * 1024
@@ -158,7 +183,7 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
   // Stand nachladen, solange der Extender läuft - Eingaben dabei nicht überschreiben
   useEffect(() => {
     if (!st?.mirror && !st?.status.restore?.running) return
-    const h = setInterval(() => api.get<StorageState>('/api/admin/storage').then(s => setSt(o => (o ? { ...o, status: s.status, volume: s.volume, targetSpace: s.targetSpace, atTargetBytes: s.atTargetBytes, notHome: s.notHome } : s))).catch(() => {}), 5000)
+    const h = setInterval(() => api.get<StorageState>('/api/admin/storage').then(s => setSt(o => (o ? { ...o, status: s.status, volume: s.volume, targetSpace: s.targetSpace, atTargetBytes: s.atTargetBytes, notHome: s.notHome, held: s.held } : s))).catch(() => {}), 5000)
     return () => clearInterval(h)
   }, [st?.mirror, st?.status.restore?.running])
   // [feature:savemode]
@@ -181,7 +206,9 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
       // [feature:sftptrust]
       if (target === 'webdav' && isSftp(f.webDavUrl) && !await ensureSftpTrust({ url: f.webDavUrl }, { admin: true })) return false
       // [/feature:sftptrust]
-      take(await api.put<StorageState>('/api/admin/storage', { mirror, ...f, target, secretKey: secretKey !== undefined ? secretKey : f.secretKey || null, webDavPassword: f.webDavPassword || null }))
+      const saved = await putStorage({ mirror, ...f, target, secretKey: secretKey !== undefined ? secretKey : f.secretKey || null, webDavPassword: f.webDavPassword || null })
+      if (!saved) return false
+      take(saved)
       notify(t('Gespeichert'))
       return true // [feature:savemode]
     } catch (e) { fail(e) }
@@ -194,7 +221,15 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
       // [feature:sftptrust]
       if (target === 'webdav' && isSftp(f.webDavUrl) && !await ensureSftpTrust({ url: f.webDavUrl }, { admin: true })) return
       // [/feature:sftptrust]
-      take(await api.put<StorageState>('/api/admin/storage', { mirror: st.mirror, ...f, target, secretKey: f.secretKey || null, webDavPassword: f.webDavPassword || null })); await api.post('/api/admin/storage/test'); setTested(true) } catch (e) { setTested(false); fail(e) } finally { setBusy(false) }
+      const saved = await putStorage({ mirror: st.mirror, ...f, target, secretKey: f.secretKey || null, webDavPassword: f.webDavPassword || null })
+      if (!saved) return
+      take(saved); await api.post('/api/admin/storage/test'); setTested(true) } catch (e) { setTested(false); fail(e) } finally { setBusy(false) }
+  }
+  // Auf das verzichten, was sich von einem früheren Ort nicht holen lässt - gilt nur für die angezeigte Zahl
+  const giveUp = async (x: Stuck) => {
+    const text = t('dmOffice versucht dann nicht mehr, die fehlenden Dateien von {name} zu holen ({count}). Sie lassen sich in dmOffice nicht mehr öffnen. Am früheren Ort wird dadurch nichts gelöscht, du kannst ihn danach aber leeren oder vergessen.', { name: x.name, count: x.count.toLocaleString(locale) })
+    if (!await askConfirm(t('Auf Dateien verzichten'), text, t('Verzichten'))) return
+    try { take(await api.post<StorageState>(`/api/admin/storage/held/${x.id}/give-up`, { count: x.count })) } catch (e) { fail(e) }
   }
   const apply = async () => {
     try { take(await api.put<StorageState>('/api/admin/storage/mode', { limited, targetGb: limitGb, minFreeGb: freeGb, ...(ext ? { usage, sizeLimited, sizeGb } : {}) })); notify(t('Gespeichert')) } catch (e) { fail(e) }
@@ -211,6 +246,8 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
   const s = st.status
   // Dateien, die nur im Storage Extender liegen: solange darf nichts den Weg dorthin abschneiden (der Server prüft es auch)
   const away = st.notHome?.count ?? 0
+  const heldClosed = st.held?.names.filter(n => !st.held!.open.includes(n)) ?? []
+  const heldOpen = st.held?.open.filter(n => !st.held!.stuck.some(x => x.name === n)) ?? []
   const restoring = s.restore?.running ? s.restore : null
   const restoreDone = restoring ? restoring.restored + restoring.notThere + restoring.failed : 0
   // Der „andere Server“ war dieser vor einem Umzug (neue Kennung): Vermerk am Ziel entfernen
@@ -290,6 +327,17 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: tabbed ? undefined : 640 }}>
       {shows('target') && <FormerTargets purposes={['storage']} />}
       {tabbed && shows('overview') && mainBox}
+      {shows('overview') && st.held && <MessageBar intent="warning" layout="multiline"><MessageBarBody>
+        {heldClosed.length > 0 && <div>{t('An einem früheren Ort des Storage Extenders bleiben Dateien dieser Konten liegen: {names}. dmOffice holt sie, sobald sich die Datenbank wieder öffnen lässt.', { names: heldClosed.join(', ') })}</div>}
+        {heldOpen.length > 0 && <div>{t('An einem früheren Ort des Storage Extenders liegen noch Dateien dieser Konten: {names}. dmOffice holt sie von dort. Fehlen einer Datenbank nach dem Reparieren oder Ersetzen Einträge, bleiben sie dort bis zu 30 Tage liegen.', { names: heldOpen.join(', ') })}</div>}
+        {st.held.stuck.map(x => <div key={x.id}>
+          {x.damaged
+            ? t('Bei {name} ließen sich Dateien nicht holen (Anzahl: {count}). Sie sind beschädigt oder passen nicht ins Speicherkontingent.', { name: x.name, count: x.count.toLocaleString(locale) })
+            : t('Bei {name} ließen sich Dateien nicht holen (Anzahl: {count}). Der frühere Ort ist nicht erreichbar. dmOffice versucht es weiter.', { name: x.name, count: x.count.toLocaleString(locale) })}
+          {' '}<Link inline onClick={() => giveUp(x)}>{t('Darauf verzichten …')}</Link>
+        </div>)}
+        {st.held.waiting.length > 0 && <div>{t('Dafür fehlen die Zugangsdaten: {names}. Trage den früheren Ort wieder als Ziel ein.', { names: st.held.waiting.join(', ') })}</div>}
+      </MessageBarBody></MessageBar>}
       {shows('overview') && <>
       <div className="dm-card dm-card-section">
         <Text weight="semibold" className="dm-card-title">{t('Storage Extender – Mehr Platz für Dateien')}</Text>
@@ -439,8 +487,8 @@ export function StorageAdmin({ onOpen }: { onOpen: (page: string) => void }) {
           <Text size={200}>{t('Zurückgeholt: {restored} von {missing}', { restored: s.restore.restored, missing: s.restore.missing })}
             {s.restore.notThere + s.restore.failed > 0 ? ' · ' + t('{n} waren auch dort nicht zu finden oder kaputt', { n: s.restore.notThere + s.restore.failed }) : ''}</Text>
         )}
-        {s.lastError && <MessageBar intent="warning"><MessageBarBody>{s.lastError}</MessageBarBody></MessageBar>}
-        {s.restore?.error && <MessageBar intent="warning"><MessageBarBody>{s.restore.error}</MessageBarBody></MessageBar>}
+        {s.lastError && <MessageBar intent="warning"><MessageBarBody>{tError(s.lastError)}</MessageBarBody></MessageBar>}
+        {s.restore?.error && <MessageBar intent="warning"><MessageBarBody>{tError(s.restore.error)}</MessageBarBody></MessageBar>}
       </>}
 
       {s.otherServer && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Am selben Ort speichert noch ein anderer dmOffice-Server (zuletzt {when}). Solange löscht dmOffice dort nichts. Jeder Server braucht einen eigenen Ordner.', { when: fmtStamp(s.otherServer) })}{!tabbed && <div style={{ marginTop: 6 }}><Button size="small" onClick={forgetOther}>{t('Das war dieser Server vor einem Umzug')}</Button></div>}</MessageBarBody></MessageBar>}

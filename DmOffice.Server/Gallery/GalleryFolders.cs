@@ -189,6 +189,9 @@ public static partial class GalleryFolders
     public static void Ensure(UserDb db)
     {
         if (Ready.ContainsKey(db)) return;
+        // Einer nach dem anderen: Zwei gleichzeitige Zugriffe ergänzten sonst dieselbe Spalte („duplicate column name“)
+        using var hold = db.HoldWrites();
+        if (Ready.ContainsKey(db)) return;
         db.Exec(@"CREATE TABLE IF NOT EXISTS gallery_ext(
         source TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, mime TEXT,
         taken INTEGER, camera TEXT, lens TEXT, focal REAL, aperture REAL, exposure REAL, iso INTEGER, width INTEGER, height INTEGER,
@@ -308,10 +311,27 @@ public static partial class GalleryFolders
         var ok = string.Join(",", Of(space.Db).Where(s => mounts.Contains(s.Mount)).Select(s => s.Id).OrderBy(x => x, StringComparer.Ordinal));
         var sums = "f2-" + Convert.ToInt64(space.Db.Scalar("SELECT v FROM gallery_ext_ver WHERE id = 1") ?? 0L);
         sums += LensProfiles.ListTag;   // [feature:lenscorr]
+        // [feature:galexclctx]
+        // Ausgeschlossene Unterordner gehören zum Stand: ändern sie sich, gleich neu bauen statt nach der Schonfrist
+        if (ExtExcludes(space) is { Count: > 0 } ex) ok += "|x:" + string.Join("\n", ex);
+        // [/feature:galexclctx]
         var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sums + "|" + ok)))[..20].ToLowerInvariant();
         return ("\"" + hash + "\"", ok);
     }
 
+    // [feature:galexclctx]
+    /// <summary>Ausgeschlossene Ordner in Galerie-Ordnern: Einträge „ext:Quelle/Pfad“ der Foto-Ausnahmen, ohne „ext:“.</summary>
+    public static List<string> ExtExcludes(UserSpace space) => !Features.On(Features.GalleryExcludeContext) ? []
+        : space.Settings.PhotoExcludes.Where(x => x.StartsWith("ext:", StringComparison.Ordinal) && x.Length > 4).Select(x => x[4..]).ToList();
+
+    /// <summary>Wie <see cref="List"/>, ohne die Fotos aus ausgeschlossenen Unterordnern - so, wie Galerie und App sie zeigen.</summary>
+    public static List<Entry> Shown(UserSpace space, ServerConfig config)
+    {
+        var list = List(space, config);
+        var ex = ExtExcludes(space);
+        return ex.Count == 0 ? list : list.Where(e => !FileKinds.UnderAny(ex, e.Source + "/" + e.Path)).ToList();
+    }
+    // [/feature:galexclctx]
 
     /// <summary>Alle eingelesenen Fotos und Videos der Galerie-Ordner, die der Benutzer noch sehen darf.</summary>
     public static List<Entry> List(UserSpace space, ServerConfig config)
@@ -394,8 +414,9 @@ public static partial class GalleryFolders
                 var entries = await driver.ListAsync(dir, ct);
                 var sidecars = SidecarsIn(src, entries);
                 var sidecarNames = sidecars.ToDictionary(x => x.Key, x => x.Value.Name);
-                foreach (var e in entries)
+                foreach (var listed in entries)
                 {
+                    var e = listed;
                     // Versteckte Ordner und Systemordner (Synology @eaDir, Papierkörbe) überspringen
                     if (e.Name.StartsWith('.') || e.Name.StartsWith('@') || e.Name.Equals("#recycle", StringComparison.OrdinalIgnoreCase)) continue;
                     // Konfliktkopien von Syncthing sind keine eigenen Fotos
@@ -407,7 +428,21 @@ public static partial class GalleryFolders
                     if (seen.Count % 50 == 0) { StillThere(db, src); JobControl.Check(space.User.Id, Activity.GalleryScan); }
                     seen.Add(rel);
                     if (seen.Count % 200 == 0) job?.Progress(seen.Count);
-                    if (!await SyncAsync(db, driver, src.Id, dir, rel, e, sidecars, sidecarNames, known.TryGetValue(rel, out var k) ? k : null, src.Relink != null, SharedOf(config, src), ProxyScope(space, config, src), ct)) continue;
+                    (long Size, long Modified, long Sidecar)? before = known.TryGetValue(rel, out var k) ? k : null;
+                    if (before is not { } b || b.Size != e.Size || !FolderRelink.SameTime(b.Modified, MsOf(e.Modified), src.Relink != null))
+                    {
+                        // Der Foto-Editor schreibt die Datei gerade: Eintrag und Vorschaubild stehen schon, Größe und Zeit übernimmt Written
+                        if (DmOffice.Dav.PhotoWork.IsPending(src.Id, rel)) continue;
+                        // Seit Beginn des Durchgangs fertig geschrieben: mit dem jetzigen Eintrag und dem jetzigen Stand der Datei vergleichen
+                        var now = db.Query("SELECT size, modified, sidecar FROM gallery_ext WHERE source = $s AND path = $p", r => ((long, long, long)?)(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2)), ("$s", src.Id), ("$p", rel)).FirstOrDefault();
+                        if (now != before)
+                        {
+                            before = now;
+                            if (await driver.StatAsync(rel, ct) is not { IsDir: false } st) continue;
+                            e = e with { Size = st.Size, Modified = st.Modified };
+                        }
+                    }
+                    if (!await SyncAsync(db, driver, src.Id, dir, rel, e, sidecars, sidecarNames, before, src.Relink != null, SharedOf(config, src), ProxyScope(space, config, src), ct)) continue;
                     job?.Progress(seen.Count, null, $"{dir}: {DmOffice.Core.Num.N(++fresh)} neu gefunden");
                 }
             }
@@ -430,6 +465,8 @@ public static partial class GalleryFolders
             return seen.Count;
         }
     }
+
+    private static long MsOf(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
 
     /// <summary>Sidecar-Dateien eines Ordners: Schlüssel = Name ohne „.xmp“, klein.</summary>
     private static Dictionary<string, DriverEntry> SidecarsIn(GallerySource src, IEnumerable<DriverEntry> entries) => src.Sidecars
@@ -772,6 +809,18 @@ public static partial class GalleryFolders
             ("$sr", rating != null), ("$r", rating is > 0 ? rating : null), ("$sk", f.HasKeywords), ("$k", keywords),
             ("$sp", f.Pick != null), ("$pk", f.Pick is int pv && pv != 0 ? Math.Sign(pv) : null),
             ("$sl", f.Label != null), ("$lb", string.IsNullOrEmpty(f.Label) ? null : f.Label), ("$s", source), ("$p", rel));
+    }
+
+    /// <summary>Stufe des Einlesens (ab 1: Bildangaben gelesen) eines Eintrags „Quelle/Pfad“; ohne Eintrag 0.</summary>
+    internal static int ReadStage(UserDb db, string id) => Number(db, "stage", id);
+
+    /// <summary>Kommen die Angaben dieses Eintrags „Quelle/Pfad“ aus einer Sidecar-Datei?</summary>
+    internal static bool HasSidecar(UserDb db, string id) => Number(db, "sidecar <> 0", id) != 0;
+
+    private static int Number(UserDb db, string what, string id)
+    {
+        Ensure(db);
+        return Convert.ToInt32(db.Scalar($"SELECT {what} FROM gallery_ext WHERE source = $s AND path = $p", ("$s", id[..id.IndexOf('/')]), ("$p", id[(id.IndexOf('/') + 1)..])) ?? 0);
     }
 
     /// <summary>Ort eines Fotos im Galerie-Ordner merken (lat/lon null: gelesen, ohne Ort).</summary>
@@ -1771,7 +1820,7 @@ public sealed class GalleryScanJob(Spaces spaces, ServerConfig config, ILogger<G
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         // Nach „Fortsetzen“ (jobcontrol) gleich weitermachen statt bis zu einer Minute zu warten
-        JobControl.Resumed += (_, kind) => { if (kind == Activity.GalleryScan) Kick.Release(); };
+        JobControl.OnResumed((_, kind) => { if (kind == Activity.GalleryScan) Kick.Release(); }, ct);
         try { await Task.Delay(TimeSpan.FromSeconds(40), ct); } catch (OperationCanceledException) { return; }
         while (!ct.IsCancellationRequested)
         {

@@ -13,17 +13,24 @@ namespace DmOffice.Core.Cryptomator;
 public sealed class Masterkey : IDisposable
 {
     public const int KeyLength = 32;
-    public byte[] EncKey { get; }
-    public byte[] MacKey { get; }
+    private readonly byte[] _enc, _mac;
+    private volatile bool _gone;
+    /// <summary>Nach dem Verwerfen ein Fehler: Mit überschriebenen Schlüsseln entstünden Dateien und Namen, die niemand mehr lesen kann.</summary>
+    public byte[] EncKey { get { EnsureAlive(); return _enc; } }
+    /// <inheritdoc cref="EncKey"/>
+    public byte[] MacKey { get { EnsureAlive(); return _mac; } }
     /// <summary>Tresor mit SIV_CTRMAC (ältere Cryptomator-Versionen): Dateiinhalte mit AES-CTR und HMAC statt AES-GCM.</summary>
     public bool CtrMac { get; set; }
 
     public Masterkey(byte[] encKey, byte[] macKey)
     {
         if (encKey.Length != KeyLength || macKey.Length != KeyLength) throw new ArgumentException("Ein Masterkey hat zweimal 32 Byte.");
-        EncKey = encKey;
-        MacKey = macKey;
+        _enc = encKey;
+        _mac = macKey;
     }
+
+    /// <summary>Nach dem Rechnen aufgerufen: Wurde der Schlüssel währenddessen verworfen, ist das Ergebnis nicht zu gebrauchen.</summary>
+    internal void EnsureAlive() => ObjectDisposedException.ThrowIf(_gone, this);
 
     public static Masterkey Generate() => new(RandomNumberGenerator.GetBytes(KeyLength), RandomNumberGenerator.GetBytes(KeyLength));
 
@@ -35,8 +42,9 @@ public sealed class Masterkey : IDisposable
 
     public void Dispose()
     {
-        CryptographicOperations.ZeroMemory(EncKey);
-        CryptographicOperations.ZeroMemory(MacKey);
+        _gone = true;
+        CryptographicOperations.ZeroMemory(_enc);
+        CryptographicOperations.ZeroMemory(_mac);
     }
 }
 

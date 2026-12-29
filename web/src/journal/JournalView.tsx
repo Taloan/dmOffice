@@ -25,7 +25,7 @@ import { undoAllOn } from '../shell/undo'
 import { PickFileDialog } from '../files/PickFileDialog'
 import { parentOf } from '../files/common'
 import { ContextMenu, askConfirm, askText, useContextMenu } from '../shell/context'
-import { sendToChat } from '../chat/SendToChat'
+import { canSendToChat, sendToChat } from '../chat/SendToChat'
 import { OPEN_COLOR, requestTresorOpen, TRESOR_EVENT, useTresor } from '../tresor/tresor'
 import { printHtml } from '../print'
 import { fmtDay, fmtTime, fmtIsoDay } from '../shell/hooks'
@@ -38,6 +38,7 @@ import { PanelLeft20Regular, SearchSquare20Regular } from '@fluentui/react-icons
 import { useSidePane } from '../shell/Ribbon'
 import { JournalNav, moodName, NavFilter, useSavedSearches } from './JournalNav'
 import type { Facets, SavedSearch } from './api'
+import { FieldGroup } from '../shell/FieldGroup'
 // [/feature:journalnav]
 
 const JournalAtlas = lazy(() => import('./JournalAtlas'))
@@ -156,6 +157,13 @@ export default function JournalView() {
   const { fail, notify, undoable } = useApp()
   const [journals, setJournals] = useState<Journal[] | null>(null)
   const [journal, setJournal] = useState<number | null>(null)
+  /** Tagebuch wählen; ein Tagebuch im Tresor geht über das Öffnen des Tresors. false: nicht geöffnet, die Auswahl bleibt */
+  const pickJournal = async (id: number | null) => {
+    const inside = (x: number | null) => !!journals?.some(j => j.id === x && j.tresor)
+    if (inside(id) && !inside(journal) && !await requestTresorOpen({ enter: true })) return false
+    setJournal(id)
+    return true
+  }
   const [settings, setSettings] = useState<Settings | null>(null)
   const [view, setView] = useState<View>('timeline')
   // Zeitleiste und „Heute vor …“ als Kacheln (nur in diesem Browser gemerkt)
@@ -331,10 +339,11 @@ export default function JournalView() {
     } catch (e) { fail(e) }
   }
   const current = journals?.find(j => j.id === journal)
+  const shutOld = false, frozen = false
   // Eigene im offenen Bereich (das letzte davon lässt sich nicht löschen)
   const ownJournals = (journals ?? []).filter(j => !j.owner && !j.tresor)
   // Eigenes Tagebuch zum Teilen, Umbenennen, Löschen, Verschieben: das gewählte - oder das einzige, wenn es nur eins gibt
-  const mine = current && !current.owner ? current : !current && ownJournals.length === 1 ? ownJournals[0] : null
+  const mine = frozen ? null : current && !current.owner ? current : !current && ownJournals.length === 1 ? ownJournals[0] : null
   const moveArea = async (mine: Journal | null) => {
     if (!mine) return
     const shared = !mine.tresor && (mine.sharedWith?.length ?? 0) > 0
@@ -441,14 +450,16 @@ export default function JournalView() {
   // Kontextmenü an einem Tagebuch links: dieselben Aktionen wie im Menüband (wählt das Tagebuch dabei aus)
   const journalMenu = (j: Journal) => {
     const own = !j.owner
-    const pick = () => setJournal(j.id)
+    const pick = () => { void pickJournal(j.id) }
+    // Die Dialoge gelten dem gewählten Tagebuch: erst nach dem Wechsel öffnen
+    const pickFor = (d: 'share' | 'rename') => { void pickJournal(j.id).then(ok => { if (ok) setDialog(d) }) }
     return <>
       {j.canWrite && featureOn('pimmenus') && <><MenuItem icon={<Add20Regular />} onClick={() => { setNewIn(j.id); setNewDay(null); setEditing('new') }}>{t('Neuer Eintrag')}</MenuItem><MenuDivider /></>}
-      {own && featureOn('sharing') && !j.tresor && <MenuItem icon={<Share20Regular />} onClick={() => { pick(); setDialog('share') }}>{t('Teilen …')}</MenuItem>}
-      {own && <MenuItem icon={<Rename20Regular />} onClick={() => { pick(); setDialog('rename') }}>{t('Umbenennen …')}</MenuItem>}
-      {own && tresor?.exists && <MenuItem icon={j.tresor ? <LockOpen20Regular /> : <LockClosed20Regular />} onClick={() => { pick(); moveArea(j) }}>
+      {own && featureOn('sharing') && !j.tresor && <MenuItem icon={<Share20Regular />} onClick={() => pickFor('share')}>{t('Teilen …')}</MenuItem>}
+      {own && !(j.tresor && shutOld) && <MenuItem icon={<Rename20Regular />} onClick={() => pickFor('rename')}>{t('Umbenennen …')}</MenuItem>}
+      {own && tresor?.exists && !shutOld && <MenuItem icon={j.tresor ? <LockOpen20Regular /> : <LockClosed20Regular />} onClick={() => { pick(); moveArea(j) }}>
         {j.tresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')}</MenuItem>}
-      {own ? <><MenuDivider />
+      {j.tresor && shutOld ? <MenuItem icon={<Open20Regular />} onClick={pick}>{t('Öffnen')}</MenuItem> : own ? <><MenuDivider />
         <MenuItem icon={<Delete20Regular />} disabled={!j.tresor && ownJournals.length < 2} onClick={() => { pick(); deleteJournal(j) }}>{t('Löschen …')}</MenuItem></>
         : <MenuItem icon={<EyeOff20Regular />} onClick={() => leaveJournal(j)}>{t('Nicht mehr anzeigen')}</MenuItem>}
     </>
@@ -461,9 +472,9 @@ export default function JournalView() {
         viewBelow={filtersInRibbon && FILTER_VIEWS.includes(view) && showChips ? <div className={s.filters}>{filterButtons}</div> : undefined} // [feature:journalfilters]
         onMenu={nav ? toggleSide : undefined} // [feature:journalnav]
         start={<>
-          <RibbonButton primary icon={<Add20Regular />} label={t('Neuer Eintrag')} disabled={!journals} onClick={() => { setNewDay(null); setEditing('new') }} />
+          <RibbonButton primary icon={<Add20Regular />} label={t('Neuer Eintrag')} disabled={!journals || frozen} onClick={() => { setNewDay(null); setEditing('new') }} />
           <RibbonDivider />
-          <RibbonButton icon={<CheckboxChecked20Regular />} label={t('Auswählen')} pressed={selecting} disabled={view !== 'timeline'}
+          <RibbonButton icon={<CheckboxChecked20Regular />} label={t('Auswählen')} pressed={selecting} disabled={view !== 'timeline' || frozen}
             title={t('Einträge auswählen, um sie in ein anderes Tagebuch zu verschieben')} onClick={() => selecting ? stopSelecting() : setSelecting(true)} />
           {selecting && <RibbonButton icon={<ArrowMove20Regular />} label={t('Verschieben …')} disabled={selected.size === 0}
             onClick={() => setMoving({ ids: [...selected], from: [...new Set((list ?? []).filter(e => selected.has(e.id)).map(e => e.journal))] })} />}
@@ -477,7 +488,7 @@ export default function JournalView() {
           {featureOn('sharing') && <RibbonButton icon={<Share20Regular />} label={t('Teilen')} disabled={!mine || mine.tresor}
             title={mine?.tresor ? t('Tagebücher im Tresor können nicht geteilt werden.') : mine ? t('„{name}“ teilen', { name: mine.name }) : chooseOwn} onClick={() => setDialog('share')} />}
           <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!mine} onClick={() => setDialog('rename')} />
-          {tresor?.exists && <RibbonButton icon={mine?.tresor ? <LockOpen20Regular /> : <LockClosed20Regular />}
+          {tresor?.exists && !shutOld && <RibbonButton icon={mine?.tresor ? <LockOpen20Regular /> : <LockClosed20Regular />}
             label={mine?.tresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')} disabled={!mine}
             title={mine ? undefined : chooseOwn} onClick={() => moveArea(mine)} />}
           {current?.owner
@@ -508,8 +519,8 @@ export default function JournalView() {
       {/* [feature:journalnav] */}
       <div className={s.split}>
       {nav && <JournalNav open={sideOpen} onClose={closeSide} className={s.side} journals={journals} tresor={tresor ? { exists: !!tresor.exists, open: !!tresor.open } : null}
-        filter={navFilter} facets={facets} onJournal={setJournal} onOpenTresor={requestTresorOpen}
-        onNewInTresor={() => { setNewIn(TRESOR_ANY); setNewDay(null); setEditing('new') }} journalMenu={journalMenu}
+        filter={navFilter} facets={facets} onJournal={pickJournal} onOpenTresor={() => { void requestTresorOpen() }}
+        onNewInTresor={shutOld ? undefined : () => { setNewIn(TRESOR_ANY); setNewDay(null); setEditing('new') }} journalMenu={journalMenu}
         onTag={x => { setTag(tag?.toLowerCase() === x.toLowerCase() ? null : x); toFilterView() }}
         onMood={x => { setMood(mood === x ? null : x); toFilterView() }}
         onPlace={x => { setPlace(place?.toLowerCase() === x.toLowerCase() ? null : x); toFilterView() }}
@@ -527,7 +538,7 @@ export default function JournalView() {
             onOptionSelect={(_, d) => {
               if (d.optionValue === 'open-tresor') { requestTresorOpen(); return }
               if (d.optionValue === 'new-tresor') { setNewIn(TRESOR_ANY); setNewDay(null); setEditing('new'); return }
-              setJournal(d.optionValue ? Number(d.optionValue) : null)
+              void pickJournal(d.optionValue ? Number(d.optionValue) : null)
             }} style={{ minWidth: 160 }} aria-label={t('Tagebuch')}>
             <Option value="">{t('Alle Tagebücher')}</Option>
             {journals.filter(j => !j.tresor).map(j => <Option key={j.id} value={String(j.id)} text={j.name}>{j.name}{j.owner ? ` (${j.owner})` : ''}</Option>)}
@@ -536,7 +547,7 @@ export default function JournalView() {
                 {tresor.open
                   ? journals.filter(j => j.tresor).map(j => <Option key={j.id} value={String(j.id)} text={j.name}>{j.name}</Option>)
                   : [<Option key="open" value="open-tresor" text={t('Tresor entsperren …')}>{t('Tresor entsperren …')}</Option>,
-                    <Option key="new" value="new-tresor" text={t('Neuer Eintrag im Tresor …')}>{t('Neuer Eintrag im Tresor …')}</Option>]}
+                    shutOld ? null : <Option key="new" value="new-tresor" text={t('Neuer Eintrag im Tresor …')}>{t('Neuer Eintrag im Tresor …')}</Option>]}
               </OptionGroup>
             )}
           </Dropdown>
@@ -582,7 +593,7 @@ export default function JournalView() {
       {/* [feature:journalbook] */}
       {view === 'book' && <div className={s.scrollBook}>
         <JournalBook journal={journal} query={query} tag={tag} mood={mood} version={version} day={bookDay} onDay={setBookDay}
-          active={!viewing && !editing && !mediaBig && !dialog && !moving} canNew={!!journals?.some(j => j.canWrite)}
+          active={!viewing && !editing && !mediaBig && !dialog && !moving} canNew={!frozen && !!journals?.some(j => j.canWrite)}
           onOpen={open} onNew={d => { setNewDay(d); setEditing('new') }} onMenu={onMenu}
           place={place} // [feature:journalnav]
         />
@@ -595,13 +606,13 @@ export default function JournalView() {
       {/* [/feature:journalbook] */}
         {view === 'timeline' && <Timeline list={list} complete={complete} onMore={more}
           onOpen={selecting ? p => { if (!p.owner) setSelected(x => { const n = new Set(x); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n }) } : open}
-          selected={selecting ? selected : undefined} onNew={() => { setNewDay(null); setEditing('new') }} filtered={isFiltered} onReset={resetFilters} highlight={highlight} tiles={tiles} onMenu={onMenu} />}
+          selected={selecting ? selected : undefined} onNew={frozen ? undefined : () => { setNewDay(null); setEditing('new') }} filtered={isFiltered} onReset={resetFilters} highlight={highlight} tiles={tiles} onMenu={onMenu} />}
         {/* Bleibt geladen (nur versteckt): zurück aus einem Tag steht der Kalender wieder an derselben Stelle */}
         {calendarSeen && <div style={view === 'calendar' ? undefined : { display: 'none' }}>
           <MonthView journal={journal} version={version}
             onDay={(d, here) => { if (here.length === 1) open(here[0]); else openDay(d) }}
             onDayMenu={featureOn('pimmenus') ? (e, d, here) => dayMenu.open(e, { d, here }) : undefined}
-            onNew={d => { setNewDay(d); setEditing('new') }} />
+            onNew={d => { if (frozen) return; setNewDay(d); setEditing('new') }} />
         </div>}
         {view === 'media' && <MediaView journal={journal} tag={tag} mood={mood} day={day} onShow={(list, index) => setMediaBig({ list, index })}
           onMenu={featureOn('pimmenus') ? (e, x, show) => mediaMenu.open(e, { x, show }) : undefined}
@@ -619,7 +630,7 @@ export default function JournalView() {
       <ContextMenu at={dayMenu.ctx?.at} onClose={dayMenu.close}>{dayMenu.ctx && (({ d, here }) => <>
         {here.length === 1 && <MenuItem icon={<Open20Regular />} onClick={() => open(here[0])}>{t('Öffnen')}</MenuItem>}
         {here.length > 1 && <MenuItem icon={<Open20Regular />} onClick={() => openDay(d)}>{t('Einträge anzeigen')}</MenuItem>}
-        {!!journals?.some(j => j.canWrite) && <MenuItem icon={<Add20Regular />} onClick={() => { setNewDay(d); setEditing('new') }}>{t('Neuer Eintrag')}</MenuItem>}
+        {!frozen && !!journals?.some(j => j.canWrite) && <MenuItem icon={<Add20Regular />} onClick={() => { setNewDay(d); setEditing('new') }}>{t('Neuer Eintrag')}</MenuItem>}
         <MenuItem icon={<CalendarLtr20Regular />} onClick={() => { location.hash = '#/calendar/' + d.toLocaleDateString('sv-SE') }}>{t('Tag im Kalender anzeigen')}</MenuItem>
       </>)(dayMenu.ctx.data)}</ContextMenu>
       <ContextMenu at={mediaMenu.ctx?.at} onClose={mediaMenu.close}>{mediaMenu.ctx && (({ x, show }) => <>
@@ -633,9 +644,9 @@ export default function JournalView() {
         return <ContextMenu at={menu.ctx.at} onClose={menu.close}>
           {!many && <MenuItem icon={<Open20Regular />} onClick={() => open(p)}>{t('Öffnen')}</MenuItem>}
           {!many && p.canWrite && <MenuItem icon={<Edit20Regular />} onClick={() => editEntry(p)}>{t('Bearbeiten')}</MenuItem>}
-          {!many && !p.owner && !inTresor(p.journal) && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => entryToChat(p)}>{t('Im Chat zeigen …')}</MenuItem>}
+          {!many && !p.owner && !inTresor(p.journal) && canSendToChat() && <MenuItem icon={<Chat20Regular />} onClick={() => entryToChat(p)}>{t('Im Chat zeigen …')}</MenuItem>}
           {!many && featureOn('pimmenus') && <MenuItem icon={<CalendarLtr20Regular />} onClick={() => { location.hash = '#/calendar/' + p.date.slice(0, 10) }}>{t('Tag im Kalender anzeigen')}</MenuItem>}
-          {!p.owner && <MenuItem icon={<ArrowMove20Regular />}
+          {!p.owner && !(inTresor(p.journal) && shutOld) && <MenuItem icon={<ArrowMove20Regular />}
             onClick={() => setMoving({ ids, from: [...new Set((list ?? []).filter(e => ids.includes(e.id)).map(e => e.journal).concat(p.journal))] })}>{t('Verschieben …')}</MenuItem>}
           {!many && p.canWrite && <><MenuDivider />
             <MenuItem icon={<Delete20Regular />} onClick={() => removeEntry(p)}>{t('Löschen')}</MenuItem></>}
@@ -652,7 +663,7 @@ export default function JournalView() {
       )}
       {viewing && (
         <EntryView entry={viewing} own={!viewing.owner}
-          onMove={!viewing.owner ? () => setMoving({ ids: [viewing.id], from: [viewing.journal] }) : undefined}
+          onMove={!viewing.owner && !(inTresor(viewing.journal) && shutOld) ? () => setMoving({ ids: [viewing.id], from: [viewing.journal] }) : undefined}
           onEdit={viewing.canWrite ? () => { setEditing(viewing); setViewing(null) } : undefined}
           onClose={() => setViewing(null)} />
       )}
@@ -672,7 +683,7 @@ export default function JournalView() {
       )}
       {(dialog === 'journal' || dialog === 'rename') && (
         <NameDialog title={dialog === 'journal' ? t('Neues Tagebuch') : t('Tagebuch umbenennen')} initial={dialog === 'rename' ? mine?.name ?? '' : ''} onClose={() => setDialog(null)}
-          canTresor={dialog === 'journal' && !!tresor?.exists}
+          canTresor={dialog === 'journal' && !!tresor?.exists && !shutOld}
           onSave={async (name, inVault) => {
             try {
               if (dialog === 'journal') { const r = await journalApi.createJournal(name, null, inVault); await loadJournals(); setJournal(r.id) } else if (mine) await journalApi.renameJournal(mine.id, name, mine.color)
@@ -684,7 +695,7 @@ export default function JournalView() {
         <ShareDialog list={{ id: mine.id, name: mine.name, components: mine.components, sharedWith: mine.sharedWith ?? undefined }}
           onClose={changed => { setDialog(null); if (changed) loadJournals() }} />
       )}
-      {moving && journals && <MoveDialog count={moving.ids.length} journals={journals} from={moving.from} tresorExists={!!tresor?.exists} tresorOpen={!!tresor?.open}
+      {moving && journals && <MoveDialog count={moving.ids.length} journals={journals} from={moving.from} tresorExists={!!tresor?.exists && !shutOld} tresorOpen={!!tresor?.open}
         onClose={() => setMoving(null)}
         onMove={async to => {
           try {
@@ -703,7 +714,7 @@ export default function JournalView() {
 }
 
 function Timeline({ list, complete, onMore, onOpen, onNew, filtered, onReset, highlight, tiles, selected, onMenu }: {
-  list: Preview[] | null; complete: boolean; onMore: () => void; onOpen: (p: Preview) => void; onNew: () => void; filtered: boolean; onReset: () => void
+  list: Preview[] | null; complete: boolean; onMore: () => void; onOpen: (p: Preview) => void; onNew?: () => void; filtered: boolean; onReset: () => void
   /** Auswählen: die gewählten Einträge (Klick wählt statt zu öffnen; Einträge anderer lassen sich nicht wählen) */
   selected?: Set<string>
   /** Eintrag, der aus der Übersicht kam: hervorgehoben und ins Bild gerollt */
@@ -719,10 +730,11 @@ function Timeline({ list, complete, onMore, onOpen, onNew, filtered, onReset, hi
     <div className={s.empty}>
       <Text block>{t('Dazu gibt es keinen Eintrag.')}</Text><Button style={{ marginTop: 12 }} onClick={onReset}>{t('Filter zurücksetzen')}</Button>
     </div>
-  ) : (
+  ) :
+  (
     <EmptyState icon={<Book24Regular />} title={t('Dein Tagebuch ist noch leer')}
       text={t('Schreib auf, was dich heute bewegt hat – mit Fotos, Ort und Stimmung.')}
-      action={{ label: t('Ersten Eintrag schreiben'), icon: <Add20Regular />, onClick: onNew }} />
+      action={{ label: t('Ersten Eintrag schreiben'), icon: <Add20Regular />, onClick: onNew! }} />
   )
   let lastMonth = ''
   return (
@@ -1172,7 +1184,7 @@ async function printEntries(params: Parameters<typeof journalApi.entries>[0], fa
 function MoveDialog({ count, journals, from, tresorExists, tresorOpen, onClose, onMove }: {
   count: number; journals: Journal[]; from: number[]; tresorExists: boolean; tresorOpen: boolean; onClose: () => void; onMove: (to: number) => Promise<void>
 }) {
-  const targets = journals.filter(j => !j.owner && !(from.length === 1 && from[0] === j.id))
+  const targets = journals.filter(j => !j.owner && j.canWrite && !(from.length === 1 && from[0] === j.id))
   const [to, setTo] = useState<number | null>(targets[0]?.id ?? null)
   const [busy, setBusy] = useState(false)
   const chosen = targets.find(j => j.id === to)
@@ -1261,8 +1273,10 @@ function SettingsDialog({ onClose }: { onClose: (s: Settings | null) => void }) 
                 <Switch label={t('Wetter und Ortsnamen aus dem Internet holen')} checked={st.lookup} onChange={(_, d) => setSt({ ...st, lookup: d.checked })} />
               </Field>
               <Field hint={t('Pukki fragt dann im Chat „Wie war dein Tag?“ – deine Antwort wird ein Eintrag. Nicht, wenn es heute schon einen gibt.')}>
-                <Switch label={t('Pukki fragt abends nach dem Tag')} checked={!!ask} onChange={(_, d) => setAsk(d.checked ? '21:00' : '')} />
-                {ask && <Input type="time" value={ask} onChange={(_, d) => setAsk(d.value)} style={{ maxWidth: 140, marginTop: 6 }} aria-label={t('Uhrzeit')} />}
+                <FieldGroup style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+                  <Switch label={t('Pukki fragt abends nach dem Tag')} checked={!!ask} onChange={(_, d) => setAsk(d.checked ? '21:00' : '')} />
+                  {ask && <Input type="time" value={ask} onChange={(_, d) => setAsk(d.value)} style={{ maxWidth: 140, marginTop: 6 }} aria-label={t('Uhrzeit')} />}
+                </FieldGroup>
               </Field>
             </>}
           </DialogContent>

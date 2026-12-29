@@ -356,9 +356,9 @@ export function ListsView({ kind, entries, onChanged, onShow }: {
         <RibbonButton primary icon={<Add20Regular />} label={t('Neuer Eintrag …')} onClick={() => act.newEntry(kind)} />
         {kind === 'doctype' && !entries.some(e => e.kind === 'doctype') && <RibbonButton icon={<Lightbulb20Regular />} label={t('Vorschlag übernehmen')} onClick={suggestion} />}
         <RibbonDivider />
-        <RibbonButton icon={<SelectAllOn20Regular />} label={t('Leere auswählen ({n})', { n: empty.length })} disabled={!empty.length} onClick={() => setPicked(new Set(empty.map(e => e.id)))} />
+        <RibbonButton key="Leere auswählen ({n})" icon={<SelectAllOn20Regular />} label={t('Leere auswählen ({n})', { n: empty.length })} disabled={!empty.length} onClick={() => setPicked(new Set(empty.map(e => e.id)))} />
         {mergeOn && <RibbonButton icon={<Merge20Regular />} label={t('Zusammenführen …')} disabled={pickedList.length < 2} onClick={() => setMerging(pickedList)} />}
-        <RibbonButton icon={<Delete20Regular />} label={pickedList.length ? t('{n} Einträge löschen', { n: pickedList.length }) : t('Löschen')} disabled={!pickedList.length}
+        <RibbonButton key="Löschen" icon={<Delete20Regular />} label={pickedList.length ? t('{n} Einträge löschen', { n: pickedList.length }) : t('Löschen')} disabled={!pickedList.length}
           onClick={async () => { if (await act.removeMany(pickedList)) setPicked(new Set()) }} />
         <RibbonButton icon={<Dismiss20Regular />} label={t('Auswahl aufheben')} disabled={!pickedList.length} onClick={() => setPicked(new Set())} />
       </RibbonActions>

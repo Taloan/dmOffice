@@ -41,6 +41,43 @@ public class MailQueueTests
     }
 
     [Fact]
+    public async Task Gleichzeitig_abgelegt_bekommt_jede_Mail_ihre_eigene_Kennung()
+    {
+        var (db, _) = Setup();
+        MimeMessage Of(string subject)
+        {
+            var m = new MimeMessage { Subject = subject, Body = new TextPart("plain") { Text = subject } };
+            m.From.Add(new MailboxAddress("Ich", "ich@beispiel.de")); m.To.Add(new MailboxAddress("Anna", "anna@example.org"));
+            return m;
+        }
+        MailQueue.Add(db, "a", "a", new MailCompose.Draft(), Of("erste"), DateTime.UtcNow.AddDays(1));
+        var made = new System.Collections.Concurrent.ConcurrentBag<(long Id, string Subject)>();
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(w => Task.Run(() =>
+        {
+            for (var i = 0; i < 25; i++) made.Add((MailQueue.Add(db, "a", "a", new MailCompose.Draft(), Of($"{w}/{i}"), DateTime.UtcNow.AddDays(1)), $"{w}/{i}"));
+        })));
+        var rows = db.Query("SELECT id, subject FROM mail_queue", r => (r.GetInt64(0), r.GetString(1))).ToDictionary(x => x.Item1, x => x.Item2);
+        Assert.Equal(200, made.Select(x => x.Id).Distinct().Count());
+        Assert.All(made, x => Assert.Equal(x.Subject, rows[x.Id]));
+    }
+
+    /// <summary>UserDb.Exec und UserDb.Scalar öffnen je eine eigene Verbindung: last_insert_rowid() und MAX(id) im nächsten Aufruf nennen dann einen
+    /// fremden Eintrag oder 0. Die Kennung kommt aus „INSERT … RETURNING id“ oder aus derselben Verbindung (UserDb.Query(conn, …)).</summary>
+    [Fact]
+    public void Kennung_eines_neuen_Eintrags_nie_ueber_eine_zweite_Verbindung()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !Directory.Exists(Path.Combine(root.FullName, "DmOffice.Server"))) root = root.Parent;
+        Assert.NotNull(root);
+        var hits = Directory.EnumerateFiles(Path.Combine(root.FullName, "DmOffice.Server"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(p => p is "obj" or "bin"))
+            .SelectMany(f => File.ReadLines(f).Select((l, i) => (Line: l, At: Path.GetFileName(f) + ":" + (i + 1))))
+            // t.Scalar: Transaktion eines Moduls, dieselbe Verbindung
+            .Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.Line, @"(?<!\bt)\.Scalar\(""SELECT (last_insert_rowid\(\)|MAX\(id\) FROM \w+"")")).Select(x => x.At).ToList();
+        Assert.Empty(hits);
+    }
+
+    [Fact]
     public void Zurueckrufen_und_neu_planen()
     {
         var (db, m) = Setup();

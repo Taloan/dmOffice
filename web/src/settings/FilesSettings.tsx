@@ -77,12 +77,13 @@ function useFileSettings() {
     if (p.versionsMode === 'off' && data.versions > 0
       && !await askConfirm('', t('Keine früheren Versionen mehr? Die vorhandenen ({size}) werden gelöscht.', { size: fmtSize(data.versions) }))) return
     const next = { ...data.settings, ...p }
-    // Kürzere Haltedauer, weniger Versionen, kleinere Grenze: was darüber liegt, löscht der Server sofort
+    // Andere Art der Aufbewahrung, kürzere Haltedauer, weniger Versionen, kleinere Grenze: was darüber liegt, löscht der Server sofort
+    const otherMode = next.versionsMode !== data.settings.versionsMode
     const cut = (k: keyof FileSettings) => typeof next[k] === 'number' && (next[k] as number) > 0 && (data.settings[k] === 0 || (next[k] as number) < (data.settings[k] as number))
     const versionsCut = next.versionsMode !== 'off' && data.versions > 0
-      && (cut('versionsDays') || cut('versionsMb') || (next.versionsMode === 'fixed' && cut('versionsMax')))
+      && (otherMode || cut('versionsDays') || cut('versionsMb') || (next.versionsMode === 'fixed' && cut('versionsMax')))
     const trashCut = data.trash > 0 && (cut('trashDays') || cut('trashMb'))
-    if ((versionsCut || trashCut) && !await askConfirm(t('Grenze verkleinern'), versionsCut
+    if ((versionsCut || trashCut) && !await askConfirm(otherMode ? '' : t('Grenze verkleinern'), versionsCut
       ? t('Frühere Versionen, die über die neue Grenze hinausgehen, werden sofort endgültig gelöscht.')
       : t('Einträge im Papierkorb, die über die neue Grenze hinausgehen, werden sofort endgültig gelöscht.'), t('Endgültig löschen'))) return
     setData({ ...data, settings: next })

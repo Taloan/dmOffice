@@ -242,15 +242,39 @@ public sealed class EmergencyStore
     /// <summary>Offene Anfragen, bei denen <paramref name="user"/> widersprechen darf - fuer das rote Abzeichen.</summary>
     public List<EmergencyRequest> ToDecide(string user) => OpenRequests().Where(r => MayDecide(r, user)).ToList();
 
+    /// <summary>Notfallzugang deaktiviert: Die Frist offener Anfragen steht still. Sonst wäre sie beim Aktivieren abgelaufen und der Zugriff
+    /// gewährt, ohne dass jemand widersprechen konnte.</summary>
+    public void Postpone(TimeSpan by)
+    {
+        lock (_lock)
+        {
+            var open = _data.Requests.Where(r => r.State == EmergencyRequest.Open).ToList();
+            if (open.Count == 0) return;
+            foreach (var r in open) r.Due += by;
+            Save();
+        }
+    }
+
     /// <summary>Notfallsitzung im Konto des Besitzers: nur solange die Anfrage gewaehrt ist und das Paket das Konto umfasst.</summary>
     public bool MayEnter(string requestId, string ownerId) =>
         Request(requestId) is { State: EmergencyRequest.Granted } r && Package(r.Package) is { Account: true } p && p.Owner == ownerId;
 
     // ---------------- Pakete ----------------
 
+    private const string NoRequester = "Bitte mindestens einen Benutzer angeben, der das Paket anfordern darf.";
+
     /// <summary>Anlegen (ohne Id) oder aendern - nur der Besitzer. Danach: Widersprueche Herausgenommener zaehlen nicht mehr.</summary>
-    public EmergencyPackage Save(string owner, EmergencyPackage input)
+    public EmergencyPackage Save(string owner, EmergencyPackage input) => Save(owner, input, out _);
+
+    /// <summary>
+    /// Wie <see cref="Save(string, EmergencyPackage)"/>. Wer nicht mehr im Paket steht, verliert auch einen schon gewährten Zugang
+    /// (wie mit „Zugriff beenden“): Notfallsitzung, hinzugefügte Ordnerfreigaben, verliehene Verwaltungsrechte.
+    /// </summary>
+    /// <param name="revoked">Die dabei zurückgenommenen Anfragen - zum Benachrichtigen.</param>
+    public EmergencyPackage Save(string owner, EmergencyPackage input, out List<EmergencyRequest> revoked)
     {
+        revoked = new();
+        List<string> granted;
         var name = (input.Name ?? "").Trim();
         if (name.Length == 0 || name.Length > 100) throw new ArgumentException("Bitte einen Namen angeben.");
         if (input.WaitDays is < 1 or > 90) throw new ArgumentException("Die Frist muss zwischen 1 und 90 Tagen liegen.");
@@ -269,7 +293,7 @@ public sealed class EmergencyStore
         // Neue Personen ohne Konto nur mit Freigabe; bereits eingetragene bleiben beim Bearbeiten stehen
         if (contacts.Any(c => c.Id.Length == 0 || !Known(owner, input.Id, c.Id)) && !AccountsAllowed(owner)) throw new ArgumentException(AccountsRefused);
         if (contacts.Count > MaxContacts) throw new ArgumentException($"Ein Paket kann höchstens {MaxContacts} Benutzer ohne Konto enthalten.");
-        if (requesters.Count == 0 && contacts.Count == 0) throw new ArgumentException("Bitte mindestens einen Benutzer angeben, der das Paket anfordern darf.");
+        if (requesters.Count == 0 && contacts.Count == 0) throw new ArgumentException(NoRequester);
         if (input.Folders.Count == 0 && !input.Account && !input.Admin && !input.HasText && input.Files.Count == 0)
             throw new ArgumentException("Bitte festlegen, was im Notfall freigegeben wird.");
         string id;
@@ -277,6 +301,15 @@ public sealed class EmergencyStore
         {
             var p = input.Id.Length > 0 ? _data.Packages.FirstOrDefault(x => x.Id == input.Id) : null;
             if (input.Id.Length > 0 && (p == null || p.Owner != owner)) throw new KeyNotFoundException("Notfallpaket nicht gefunden.");
+            // Wird eine Person ohne Konto herausgenommen, geht das für sie angelegte Konto mit, auch wenn es noch unter den Berechtigten
+            // mitgeschickt wird. Andere Konten bleiben, ebenso eines, das der Besitzer danach ausdrücklich wieder einträgt
+            if (p != null)
+            {
+                var stays = p.Contacts.Where(x => contacts.Any(c => c.Id == x.Id)).Select(x => x.UserId).ToHashSet();
+                var made = p.Contacts.Where(x => x.UserId != null && !stays.Contains(x.UserId)).Select(x => x.UserId!).ToHashSet();
+                requesters.RemoveAll(made.Contains);
+                if (requesters.Count == 0 && contacts.Count == 0) throw new ArgumentException(NoRequester);
+            }
             if (p == null)
             {
                 p = new EmergencyPackage { Id = Guid.NewGuid().ToString("N")[..16], Owner = owner, Created = DateTime.UtcNow };
@@ -287,7 +320,11 @@ public sealed class EmergencyStore
             p.Account = input.Account;
             p.Admin = input.Admin;
             // Wer nicht mehr anfragen darf, dessen offene Anfrage endet (sonst würde sie zum Fälligkeitsdatum gewährt)
-            foreach (var gone in p.Requesters.Where(x => !requesters.Contains(x))) EndOpen(p.Id, gone, owner);
+            var left = p.Requesters.Where(x => !requesters.Contains(x)).ToList();
+            foreach (var gone in left) EndOpen(p.Id, gone, owner);
+            // ... und ein schon gewährter Zugang wird unten zurückgenommen. Ein Konto, das für eine Person ohne Konto angelegt wurde,
+            // steht ebenfalls unter den Berechtigten
+            granted = _data.Requests.Where(r => r.Package == p.Id && r.State == EmergencyRequest.Granted && left.Contains(r.Requester)).Select(r => r.Id).ToList();
             p.Requesters = requesters;
             // Personen ohne Konto: Bekannte behalten Link und Konto, neue bekommen einen Link; Entfernte verlieren ihre offene Anfrage
             var kept = new List<EmergencyContact>();
@@ -317,6 +354,10 @@ public sealed class EmergencyStore
             Save();
             id = p.Id;
         }
+        // Außerhalb der Sperre: Zurücknehmen ändert Freigaben und Konten
+        foreach (var g in granted)
+            try { revoked.Add(Revoke(g, owner)); }
+            catch (InvalidOperationException) { /* gleichzeitig schon beendet */ }
         var saved = Package(id)!;
         ReopenStaleDenials(saved);
         return saved;
@@ -602,8 +643,12 @@ public sealed class EmergencyStore
         {
             if (_data.Packages.FirstOrDefault(x => x.Id == r.Package) is { } p)
             {
-                if (p.Contacts.FirstOrDefault(x => ContactPrefix + x.Id == who) is { } pc) pc.UserId = user.Id;
-                if (!p.Requesters.Contains(user.Id)) p.Requesters.Add(user.Id);
+                // Inzwischen aus dem Paket genommen: dann kommt auch das Konto nicht unter die Berechtigten
+                if (p.Contacts.FirstOrDefault(x => ContactPrefix + x.Id == who) is { } pc)
+                {
+                    pc.UserId = user.Id;
+                    if (!p.Requesters.Contains(user.Id)) p.Requesters.Add(user.Id);
+                }
             }
             foreach (var x in _data.Requests.Where(x => x.Requester == who)) x.Requester = user.Id;
             if (created && _data.Requests.FirstOrDefault(x => x.Id == r.Id) is { } mine) mine.CreatedAccount = true;

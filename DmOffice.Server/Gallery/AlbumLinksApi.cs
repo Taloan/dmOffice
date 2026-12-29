@@ -39,9 +39,10 @@ public static class AlbumLinksApi
         }
         var album = store.Get(h.Link.Album);
         if (album == null) return (null, Gone("Diesen Link gibt es nicht (mehr)."));
-        // Besitzer gelöscht: wie ein Link, den es nicht gibt
+        // Besitzer gelöscht oder sein Konto gesperrt (dann ruht der Link bis zum Entsperren): wie ein Link, den es nicht gibt
         try { http.RequestServices.GetRequiredService<Spaces>().Get(album.Owner); }
         catch (KeyNotFoundException) { return (null, Gone("Diesen Link gibt es nicht (mehr).")); }
+        if (http.RequestServices.GetRequiredService<UserStore>().ById(album.Owner) is { LockedOut: true }) return (null, Gone("Diesen Link gibt es nicht (mehr)."));
         if (h.Link.Expired(DateTime.UtcNow)) return (null, Gone("Dieser Link ist abgelaufen.", 410));
         // Vor dem Passwort nichts über das Album (Name, Besitzer, Fotos): nur, dass ein Passwort nötig ist
         if (needPassword && h.Password != null && !Unlocked(http, h.Link, h.Password))
@@ -57,7 +58,7 @@ public static class AlbumLinksApi
     /// <summary>Passwort einmal richtig eingegeben: Cookie für diesen Link (einen Tag), ungültig, wenn sich das Passwort ändert.</summary>
     private static bool Unlocked(HttpContext http, AlbumLink link, string password)
     {
-        if (!http.Request.Cookies.TryGetValue(CookieName(link), out var value)) return false;
+        if (HttpCookies.Token(http.Request, CookieName(link)) is not { } value) return false;
         try
         {
             var parts = Protector(http).Unprotect(value).Split('|');
@@ -158,7 +159,7 @@ public static class AlbumLinksApi
             if (ok == false) { Auth.LinkFailed(key, Ip(http)); return Gone("Falsches Passwort.", 403); }
             Auth.LinkSucceeded(key, Ip(http));
             var until = DateTime.UtcNow.AddDays(1);
-            http.Response.Cookies.Append(CookieName(a.Link), Protector(http).Protect($"{a.Link.Id}|{until.Ticks}|{Stamp(a.Password)}"), new CookieOptions
+            HttpCookies.Append(http, CookieName(a.Link), Protector(http).Protect($"{a.Link.Id}|{until.Ticks}|{Stamp(a.Password)}"), new CookieOptions
             {
                 HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/api/public-album/" + token, Expires = until,
             });

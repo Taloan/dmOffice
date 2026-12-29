@@ -45,7 +45,11 @@ public class DmsReworkTests : IClassFixture<ChatFixture>
         }))).GetProperty("id").GetString()!;
         await Json(await c.PostAsJsonAsync("/api/dms/docs/refile", new { ids = new[] { id }, profile = other }));
         var placed = await Json(await c.GetAsync($"/api/dms/docs/{id}"));
-        Assert.Equal("Neu/2026/2026-03-02 Probebrief.txt", placed.GetProperty("path").GetString());
+        // [feature:dmsinternal]
+        Assert.Equal($"{DmOffice.Dav.DmsAreas.DirOf(other)}/2026/2026-03-02 Probebrief.txt", placed.GetProperty("path").GetString());
+        // [feature:dmsinternal:else]
+        // Assert.Equal("Neu/2026/2026-03-02 Probebrief.txt", placed.GetProperty("path").GetString());
+        // [/feature:dmsinternal]
         Assert.Equal(other, placed.GetProperty("profile").GetString());
     }
 }

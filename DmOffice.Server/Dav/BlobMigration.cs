@@ -28,7 +28,7 @@ public sealed class BlobMigration(Spaces spaces, UpdateCenter update, ILogger<Bl
     public void Pass(CancellationToken ct)
     {
         bool open = false;
-        foreach (var space in spaces.All())
+        foreach (var space in spaces.Owners())
         {
             if (ct.IsCancellationRequested) return;
             try { open |= Run(space, ct); }

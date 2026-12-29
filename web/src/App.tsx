@@ -5,11 +5,13 @@ import {
   Toaster, useId, useToastController, Toast, ToastTitle, ToastBody, Link as FluentLink,
   Select,
 } from '@fluentui/react-components'
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Key16Regular } from '@fluentui/react-icons'
 import { chooseLanguage, lang, t, tError } from './i18n'
-import { api, ApiError, demoMode, setReauthHandler, featureOn, features, fmtSize, Me, OfflineError, server } from './api'
+import { api, ApiError, demoMode, setReauthHandler, requestReauth, featureOn, features, fmtSize, Me, OfflineError, server } from './api'
+import { resetBacking } from './shell/scrollBacking'
 import { applyBrand, brandLogo, setActiveThemes, storeTheme, themesFor, ThemeChoice, useIsDark } from './theme'
+import { AppProvider } from './appContext'
 import { currentPrefs, PrefsContext, usePrefsState, usePrefsVersion } from './prefs'
 import { Shell } from './shell/Shell'
 import { MailWindow, isMailWindow } from './mail/MailWindow'
@@ -18,23 +20,15 @@ import { applyUpdate, usePwa } from './pwa'
 import { useIsMobile } from './shell/mobile'
 import { UpdateGate, UpdateState } from './admin/UpdatePanel'
 import { e2eForget } from './e2e'
+import { rememberUser } from './localData'
+import { dropWebPush } from './webPush'
 import { UndoHost, pushUndo, undoAllOn } from './shell/undo'
 import { PageMenu } from './shell/PageMenu'
 import { processHandle } from './linkhandler'
 import { isSftp } from './files/SftpFields' // [feature:sftptrust]
 import { ensureSftpTrust } from './files/SftpTrust' // [feature:sftptrust]
 
-interface AppCtx {
-  me: Me
-  notify: (title: string, body?: string, intent?: 'success' | 'error' | 'info' | 'warning') => void
-  fail: (e: unknown) => void
-  refreshMe: () => void
-  /** Meldung mit „Rückgängig“ direkt nach einer Aktion */
-  undoable: (title: string, undo: () => Promise<void>) => void
-}
-
-const Ctx = createContext<AppCtx>(null as any)
-export const useApp = () => useContext(Ctx)
+export { useApp, AppProvider } from './appContext'
 
 const useStyles = makeStyles({
   center: { height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: tokens.colorNeutralBackground2 },
@@ -62,6 +56,7 @@ export function App() {
   const th = featureOn('darkswap') ? themesFor(currentPrefs.accent, !!currentPrefs.darkSwap, currentPrefs.darkLight) : themesFor(currentPrefs.accent)
   setActiveThemes(th)
   useEffect(() => applyBrand(currentPrefs.accent), [currentPrefs.accent])
+  useEffect(resetBacking, [th, dark])
   useEffect(() => { document.documentElement.classList.toggle('dm-dark', dark) }, [dark]) // [feature:realtabs]
   return (
     <FluentProvider theme={dark ? th.dark : th.light} style={{ height: '100%' }}>
@@ -71,7 +66,8 @@ export function App() {
 }
 
 function Root() {
-  const [state, setState] = useState<{ setupNeeded: boolean; setupCode?: boolean; loggedIn: boolean; user: Me | null; demo?: { login: string; password: string } | null; ended?: boolean; oidc?: string | null; oidcOnly?: boolean } | null>(null)
+  const [state, setState] = useState<{ setupNeeded: boolean; setupCode?: boolean; loggedIn: boolean; user: Me | null; demo?: { login: string; password: string } | null; ended?: boolean; oidc?: string | null; oidcOnly?: boolean
+  } | null>(null)
   const [upd, setUpd] = useState<UpdateState | null>(null)
   // Remount der Programme, sobald die Datenaenderung des Benutzers durch ist
   const [round, setRound] = useState(0)
@@ -80,7 +76,12 @@ function Root() {
 
   const load = useCallback(() => {
     api.get<{ setupNeeded: boolean; loggedIn: boolean; user: Me | null; demo?: { login: string; password: string } | null; featuresOff?: string[]; oidc?: string | null; oidcOnly?: boolean; publicUrl?: string | null }>('/api/auth/state')
-      .then(s => {
+      .then(async s => {
+        // Anderes Konto als zuletzt: ohne dessen Daten neu laden. Das Abo für Benachrichtigungen gilt für den ganzen Browser
+        // und fällt nur weg, wenn dort der Benutzer gewechselt hat
+        const other = s.loggedIn && s.user && rememberUser(s.user.id)
+        if (other === 'browser') await dropWebPush().catch(() => {})
+        if (other) { location.reload(); return }
         demoMode.on = !!s.demo; features.off = new Set(s.featuresOff ?? []); server.publicUrl = s.publicUrl ?? null
         document.documentElement.classList.toggle('dm-realtabs', featureOn('realtabs')) // [feature:realtabs]
         document.documentElement.classList.toggle('dm-dialogdepth', featureOn('dialogdepth')) // [feature:dialogdepth]
@@ -97,7 +98,7 @@ function Root() {
   useEffect(() => {
     if (!userId) return
     setReauthHandler(() => new Promise<boolean>(res => { waiters.current.push(res); setRelogin(true) }))
-    const onUnauth = () => setRelogin(true)
+    const onUnauth = () => { void requestReauth() }
     window.addEventListener('dmoffice:unauthorized', onUnauth)
     return () => { setReauthHandler(null); window.removeEventListener('dmoffice:unauthorized', onUnauth) }
   }, [userId])
@@ -137,9 +138,9 @@ function Root() {
     dispatchToast(<Toast><ToastTitle>{title}</ToastTitle>{body && <ToastBody style={{ whiteSpace: 'pre-line' }}>{body}</ToastBody>}</Toast>,
       { intent, timeout: intent === 'error' ? 8000 : 3000, toastId: `${intent}|${title}|${body ?? ''}` }),
     [dispatchToast])
-  const undoable = useCallback((title: string, undo: () => Promise<void>) => {
+  const undoable = useCallback((title: string, undo: () => Promise<void>, area?: string) => {
     // Einheitliches Rückgängig (Kennung undoall): Leiste an festem Platz, Strg+Z, Liste der letzten Schritte
-    if (undoAllOn()) { pushUndo(title, undo); return }
+    if (undoAllOn()) { pushUndo(title, undo, area); return }
     const id = String(Date.now()) + Math.random()
     dispatchToast(<Toast><ToastTitle action={<FluentLink onClick={() => { dismissToast(id); undo().catch(e => notify(t('Fehler'), tError(e instanceof Error ? e.message : String(e)), 'error')) }}>{t('Rückgängig')}</FluentLink>}>{title}</ToastTitle></Toast>,
       { toastId: id, intent: 'success', timeout: 8000 })
@@ -171,14 +172,14 @@ function Root() {
       {state.setupNeeded ? <Setup onDone={load} needCode={state.setupCode} />
         : !state.loggedIn || !state.user ? <Login onDone={load} demo={state.demo} ended={state.ended} oidc={state.oidc} oidcOnly={state.oidcOnly} />
         : (
-          <Ctx.Provider value={{ me: state.user, notify, fail, refreshMe: load, undoable }}>
+          <AppProvider value={{ me: state.user, notify, fail, refreshMe: load, undoable }}>
             {!upd ? <Center><Spinner /></Center> : waiting ? <UpdateGate state={upd} /> : <WithPrefs key={round}>{isMailWindow() ? <MailWindow />
               : <Shell />}</WithPrefs>}
             {undoAllOn() && <UndoHost notify={notify} fail={fail} />}
             {relogin && <Login onDone={reloginDone} again={state.user.login} oidc={state.oidc} oidcOnly={state.oidcOnly} />}
             {!waiting && upd?.attention && !isMailWindow()
               && <UpdateAttention />}
-          </Ctx.Provider>
+          </AppProvider>
         )}
     </>
   )
@@ -232,6 +233,7 @@ function Login({ onDone, demo, ended, again, oidc, oidcOnly }: { onDone: () => v
   oidc?: string | null; oidcOnly?: boolean }) {
   const s = useStyles()
   const [pwForm, setPwForm] = useState(false)
+  const oidcStart = '/api/auth/oidc/start'
   // Demo-Server: Zugangsdaten schon eingetragen
   const [login, setLogin] = useState(again ?? demo?.login ?? '')
   const [password, setPassword] = useState(demo?.password ?? '')
@@ -241,6 +243,9 @@ function Login({ onDone, demo, ended, again, oidc, oidcOnly }: { onDone: () => v
   const [needCode, setNeedCode] = useState(oidcCode)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // autoFocus allein genügt nicht: Nach einem Klick auf „Anmelden“ geht der Fokus mit der gesperrten Schaltfläche verloren
+  const codeInput = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (needCode && !busy) codeInput.current?.focus() }, [needCode, busy])
   const leaveOidcCode = () => { history.replaceState(null, '', location.pathname + location.hash) }
 
   const submit = async (e: React.FormEvent) => {
@@ -253,9 +258,16 @@ function Login({ onDone, demo, ended, again, oidc, oidcOnly }: { onDone: () => v
         leaveOidcCode(); e2eForget(); onDone()
         return
       }
-      const r = await api.post('/api/auth/login', { login, password, code: needCode ? code : undefined })
+      const r = await api.post('/api/auth/login', { login, password, code: needCode ? code : undefined
+      })
       if (r?.twoFactor) setNeedCode(true)
-      else { e2eForget(); onDone() }   // Geraeteschluessel gehoert zum vorigen Benutzer dieses Browsers
+      else {
+        e2eForget()   // Geraeteschluessel gehoert zum vorigen Benutzer dieses Browsers
+        // Nimmt der Browser das Cookie nicht an, bliebe die Anmeldeseite sonst ohne Grund stehen
+        const now = await api.get<{ loggedIn: boolean }>('/api/auth/state').catch(() => null)
+        if (now && !now.loggedIn) setError(t('Die Anmeldung wurde angenommen, aber der Browser hat sie nicht gespeichert. Cookies für diese Adresse müssen erlaubt sein.'))
+        else onDone()
+      }
     } catch (err: any) {
       setError(err.message)
       if (err.data?.twoFactor) setCode('')
@@ -274,7 +286,7 @@ function Login({ onDone, demo, ended, again, oidc, oidcOnly }: { onDone: () => v
         {demo && <MessageBar intent="info"><MessageBarBody>{t('Demo-Zugang: Anmeldename „{login}“, Passwort „{password}“. Alles ist erfunden und wird jede Nacht zurückgesetzt.', { login: demo.login, password: demo.password })}</MessageBarBody></MessageBar>}
         {/* Anmeldung nur über den Anbieter: zuerst der Knopf, Anmeldename und Passwort nur für Administratoren */}
         {oidcOnly && oidc && !pwForm && !oidcCode && <>
-          <Button appearance="primary" onClick={() => { e2eForget(); window.location.href = '/api/auth/oidc/start' }}>{t('Anmelden mit {name}', { name: oidc })}</Button>
+          <Button appearance="primary" onClick={() => { e2eForget(); window.location.href = oidcStart }}>{t('Anmelden mit {name}', { name: oidc })}</Button>
           {/* Notzugang der Administratoren: unauffällig unten rechts */}
           <Button appearance="transparent" size="small" icon={<Key16Regular />} onClick={() => setPwForm(true)}
             aria-label={t('Anmeldung für Administratoren')} title={t('Anmeldung für Administratoren')}
@@ -290,7 +302,7 @@ function Login({ onDone, demo, ended, again, oidc, oidcOnly }: { onDone: () => v
           <>
             <Text>{t('Code aus der Authenticator-App – oder ein Wiederherstellungscode.')}</Text>
             <Field label={t('Code')}>
-              <Input value={code} onChange={(_, d) => setCode(d.value)} autoFocus inputMode="numeric" autoComplete="one-time-code" />
+              <Input input={{ ref: codeInput }} value={code} onChange={(_, d) => setCode(d.value)} autoFocus inputMode="numeric" autoComplete="one-time-code" />
             </Field>
           </>
         )}
@@ -298,7 +310,7 @@ function Login({ onDone, demo, ended, again, oidc, oidcOnly }: { onDone: () => v
         <Button appearance="primary" type="submit" disabled={busy}>{busy ? <Spinner size="tiny" /> : needCode ? t('Bestätigen') : t('Anmelden')}</Button>
         {needCode && <Button appearance="subtle" onClick={() => { if (oidcCode) { leaveOidcCode(); location.reload() } else { setNeedCode(false); setCode('') } }}>{t('Zurück')}</Button>}
         {/* Anmeldung über den Identitätsanbieter: ganze Seite zum Anbieter, zurück über /api/auth/oidc/callback */}
-        {oidc && !needCode && <Button onClick={() => { e2eForget(); window.location.href = '/api/auth/oidc/start' }}>{t('Anmelden mit {name}', { name: oidc })}</Button>}
+        {oidc && !needCode && <Button onClick={() => { e2eForget(); window.location.href = oidcStart }}>{t('Anmelden mit {name}', { name: oidc })}</Button>}
         </>}
         {again ? <Text size={200}>{t('Mit einem anderen Konto lädt dmOffice neu.')}</Text> : <CardFooter />}
       </form>
@@ -370,7 +382,7 @@ function RestoreFromS3({ needCode, presetCode, onBack }: { needCode?: boolean; p
   const [stands, setStands] = useState<{ name: string; created: string; bytes: number }[] | null>(null)
   const [pick, setPick] = useState('')
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState<{ users: string[] } | null>(null)
+  const [done, setDone] = useState<{ users: string[]; missing?: string[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const set = (k: keyof typeof f) => (_: unknown, d: { value: string }) => setF(x => ({ ...x, [k]: d.value }))
   // Zugangsdaten für den Notfall (Verwaltung → Storage): eingefügt oder als Datei - der Server öffnet sie mit seinem Hauptschlüssel
@@ -403,9 +415,11 @@ function RestoreFromS3({ needCode, presetCode, onBack }: { needCode?: boolean; p
     setBusy(true); setError(null)
     try {
       // Vorab nennen, wie viele Dateien des Stands am Ziel fehlen - entscheiden muss der Admin
-      const c = await api.post<{ checkedFiles: boolean; total: number; missing: number }>('/api/auth/restore/check', { ...f, name: pick }).catch(() => null)
+      const c = await api.post<{ checkedFiles: boolean; total: number; missing: number; damaged?: string[] }>('/api/auth/restore/check', { ...f, name: pick }).catch(() => null)
+      // Datenbanken, die beim Sichern beschädigt waren, fehlen im Stand: Wer hier wiederherstellt, bekommt sie leer
+      if (c?.damaged?.length && !await askConfirm('', t('In diesem Stand fehlen Datenbanken, die beim Sichern beschädigt waren: {list}. Sie wären danach leer. Ein älterer Stand kann sie noch enthalten. Trotzdem wiederherstellen?', { list: c.damaged.join(', ') }))) { setBusy(false); return }
       if (c?.checkedFiles && c.missing > 0 && !await askConfirm('', t('{missing} von {total} Dateien dieses Stands liegen nicht am Ziel. Trotzdem wiederherstellen?', { missing: c.missing, total: c.total }))) { setBusy(false); return }
-      setDone(await api.post<{ users: string[] }>('/api/auth/restore/run', { ...f, name: pick }))
+      setDone(await api.post<{ users: string[]; missing?: string[] }>('/api/auth/restore/run', { ...f, name: pick }))
       // Der Server startet neu - warten, bis er wieder antwortet
       for (let i = 0; i < 90; i++) {
         await new Promise(r => setTimeout(r, 2000))
@@ -417,6 +431,7 @@ function RestoreFromS3({ needCode, presetCode, onBack }: { needCode?: boolean; p
     <Center><div className={s.card}><Logo />
       <Text weight="semibold">{t('Wiederhergestellt')}</Text>
       <Text>{t('Benutzer: {list}. Der Server startet jetzt neu und holt danach die Dateiinhalte vom Ziel – das kann je nach Menge eine Weile dauern. Anmelden kannst du dich gleich mit deinem bisherigen Passwort.', { list: done.users.join(', ') })}</Text>
+      {!!done.missing?.length && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Nicht im Stand, weil die Datenbank beim Sichern beschädigt war: {list}', { list: done.missing.join(', ') })}</MessageBarBody></MessageBar>}
       <Spinner size="small" label={t('Warte auf den Neustart …')} />
     </div></Center>
   )

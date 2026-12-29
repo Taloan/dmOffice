@@ -18,6 +18,7 @@ public static class PimApi
     public record CollectionBody(string Name, string? Color, string? Description, string? Components, string? CalendarKind = null);
     public record AddressesBody(List<string> Addresses, long? Book);
     public record RestoreBody(string Data);
+    public record PartBody(bool Done);
     public record ListBody(string? Type, List<string>? Sections, string? Done);
     public record ForgetBody(string Item);
     public record ImportBody(string Text, bool Apply);
@@ -89,7 +90,7 @@ public static class PimApi
                 remind = x.Coll.Components.Contains("VEVENT") && Features.On(Features.CalRemDefault) ? CalendarReminders.DefaultOf(x.Owner.Db, x.Coll.Id) : null,
                 sharedWith = Members(x.Share, space.User.Id),
                 owner = (string?)x.Owner.User.DisplayName,
-                canWrite = !x.Share.ReadOnly.Contains(space.User.Id) && !Subscriptions.IsSubscribed(x.Owner.Db, x.Coll.Id),
+                canWrite = SharedLists.MayWrite(http.RequestServices.GetRequiredService<Spaces>(), x.Share, space.User.Id) && !Subscriptions.IsSubscribed(x.Owner.Db, x.Coll.Id),
                 // Nur gezeigt (Version 2): ansehen in dmOffice, kein Export, nicht auf Geraete
                 showOnly = x.Share.IsShowOnly(space.User.Id),
             });
@@ -216,15 +217,37 @@ public static class PimApi
             var before = Mail.Invites.Attendees(space, old);
             // Ziehen im Kalender schickt keine Teilnehmer mit - die bleiben dann, und eine neue Zeit geht trotzdem an sie
             var notify = body.Notify && own && (body.Attendees != null || before.Count > 0);
+            var moving = body.MoveTo is long target && target != body.Calendar;
+            // Nur ein Vorkommen in einen anderen Kalender: Es wird ein eigener Termin, die Serie bleibt ohne ihn stehen
+            var single = moving && old != null && CalendarModel.OneOfSeries(old, body);
             var result = Saved(() => SaveEventFor(body, http));
+            // Aus einer fremden Einladung: Für die übrigen Teilnehmer ändert sich nichts
+            if (single && !Mail.Invites.Mine(space, old!)) return result;
             if (!notify || result is not Microsoft.AspNetCore.Http.HttpResults.Ok<SavedId> ok) return result;
             var id = ok.Value!.Id;
             var parts = id.Split('/', 2);
             var obj = parts.Length == 2 && long.TryParse(parts[0], out var cal) ? PimStore.Object(space.Db, cal, parts[1]) : null;
-            var now = Mail.Invites.Attendees(space, obj?.Data);
+            // Im Kalender eines anderen Benutzers ist dieses Konto nicht mehr Organisator: Von dort geht nichts an die Teilnehmer. Das soll man wissen
+            if (obj == null && moving)
+                return Results.Ok(new { id, invited = 0, cancelled = 0,
+                    error = (before.Count > 0 || body.Attendees is { Count: > 0 }) && (old == null || Mail.Invites.Mine(space, old)) ? "Termin gespeichert. Die Teilnehmer wurden nicht benachrichtigt, weil er jetzt im Kalender eines anderen Benutzers steht." : null });
             int invited = 0, cancelled = 0;
             try
             {
+                // In einen anderen Kalender: Nur der gemeinte Termin geht seine Teilnehmer etwas an, nicht was sonst im alten oder neuen Objekt steht
+                if (single && obj != null)
+                {
+                    // Bei den Teilnehmern ebenso: das Vorkommen aus der Serie heraus, dann die Einladung zum eigenen Termin
+                    cancelled = Cancel(http, space, old!, body.Instance);
+                    (old, before) = (null, []);
+                }
+                else if (moving && old != null && obj != null)
+                {
+                    old = CalendarModel.PartFor(old, body, space.Zone).Data;
+                    before = Mail.Invites.Attendees(space, old);
+                    obj = obj with { Data = CalendarModel.PartFor(obj.Data, body, space.Zone).Data };
+                }
+                var now = Mail.Invites.Attendees(space, obj?.Data);
                 // Benutzer dieses dmOffice bekommen die Einladung von Pukki (Version 2), alle anderen per Mail
                 var services = http.RequestServices;
                 var outBefore = InternalInvites.Split(services, space.User.Id, before).Outside;
@@ -233,7 +256,7 @@ public static class PimApi
                 if (obj != null && outNow.Count > 0 && (outNow.Except(outBefore).Any() || Mail.Invites.Changed(old, obj.Data)))
                     invited = Mail.Invites.Send(space, obj.Data, "REQUEST", outNow);
                 var removed = outBefore.Except(outNow).ToList();
-                if (obj != null && removed.Count > 0) cancelled = Mail.Invites.Send(space, obj.Data, "CANCEL", removed);
+                if (obj != null && removed.Count > 0) cancelled += Mail.Invites.Send(space, obj.Data, "CANCEL", removed);
                 if (obj != null) invited += InternalInvites.Saved(services, space, old, obj.Data, obj.Collection, obj.Uri);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -245,11 +268,22 @@ public static class PimApi
 
         string SaveEventFor(EventInput body, HttpContext http)
         {
-            var from = SharedLists.Resolve(http, body.Calendar).Writable();
-            var to = body.MoveTo is long m && m != body.Calendar ? SharedLists.Resolve(http, m).Writable() : null;
+            var from = SharedLists.Resolve(http, body.Calendar);
+            from = string.IsNullOrEmpty(body.Uri) ? from.ForCreate() : from.ForChange();
+            var to = body.MoveTo is long m && m != body.Calendar ? SharedLists.Resolve(http, m).ForCreate() : null;
+            // Notfallsitzung: kein vorhandener Eintrag in etwas, das mit anderen geteilt ist
+            if (to != null && !string.IsNullOrEmpty(body.Uri)) DmOffice.Emergency.EmergencyApi.NoMoveIntoSharedList(http, to.Space, to.Collection);
+            if (to != null) from.ForDelete();
             body.Calendar = from.Collection;
             body.MoveTo = null;
             if (to != null && to.Space == from.Space) body.MoveTo = to.Collection;
+            // „Nur diesen“ in einen Kalender einer anderen Datenbank: Die Serie bleibt in dieser
+            if (to != null && to.Space != from.Space && !string.IsNullOrEmpty(body.Uri)
+                && PimStore.Object(from.Space.Db, from.Collection, body.Uri) is { } series && CalendarModel.OneOfSeries(series.Data, body))
+            {
+                var one = CalendarModel.MoveOccurrence(from.Space, body, to.Space, to.Collection);
+                return to.PublicId + one[one.IndexOf('/')..];
+            }
             var id = CalendarModel.SaveEvent(from.Space, body);
             var uri = id[(id.IndexOf('/') + 1)..];
             // calremind: Aufgaben-Regeln stehen nicht im Termin, sondern in der Liste des Besitzers („ausdrücklich keine“: X-DM-NOREMIND)
@@ -260,11 +294,13 @@ public static class PimApi
             {
                 var src = PimStore.Find(from.Space.Db, from.Collection)!;
                 var obj = PimStore.Object(from.Space.Db, src.Id, uri) ?? throw new KeyNotFoundException();
-                PimStore.Put(to.Space.Db, PimStore.Find(to.Space.Db, to.Collection) ?? throw new KeyNotFoundException(), uri, obj.Data, zone: to.Space.Zone);
-                PimStore.Delete(from.Space.Db, src, uri);
+                // Weitere Termine ohne Wiederholung im selben Objekt bleiben im bisherigen Kalender
+                var (moved, rest) = CalendarModel.PartFor(obj.Data, body, from.Space.Zone);
+                var there = CalendarModel.PutMoved(to.Space.Db, PimStore.Find(to.Space.Db, to.Collection) ?? throw new KeyNotFoundException(), uri, moved, to.Space.Zone);
+                CalendarModel.Remove(from.Space.Db, src, uri, rest, from.Space.Zone);
                 DmOffice.Plugins.PimEvents.Changed(from.Space, from.Collection, uri); // [feature:pimext]
-                DmOffice.Plugins.PimEvents.Changed(to.Space, to.Collection, uri); // [feature:pimext]
-                return to.PublicId + "/" + uri;
+                DmOffice.Plugins.PimEvents.Changed(to.Space, to.Collection, there); // [feature:pimext]
+                return to.PublicId + "/" + there;
             }
             return (to ?? from).PublicId + "/" + uri;
         }
@@ -341,7 +377,7 @@ public static class PimApi
                         changed++;
                         continue;
                     }
-                    if (!r.CanWrite) { skipped++; continue; }
+                    if (!r.CanChange) { skipped++; continue; }
                     var vcal = Ics.Parse(obj.Data).First(c => c.Name == "VCALENDAR");
                     var events = vcal.Of("VEVENT").ToList();
                     if (events.Count == 0) { skipped++; continue; }
@@ -411,7 +447,7 @@ public static class PimApi
 
         api.MapDelete("/events/{calendar:long}/{uri}", (long calendar, string uri, string? instance, bool? notify, HttpContext http) =>
         {
-            var r = SharedLists.Resolve(http, calendar).Writable();
+            var r = SharedLists.Resolve(http, calendar).ForDelete();
             // Eigenen Termin mit Teilnehmern loeschen: Absage an alle (SEQUENCE hoeher als die letzte Einladung) - bei einem
             // Termin der Serie nur fuer diesen (RECURRENCE-ID), die Serie bleibt bei ihnen stehen
             int cancelled = 0;
@@ -420,19 +456,7 @@ public static class PimApi
             {
                 try
                 {
-                    var vcal = Ics.Parse(obj.Data).First(c => c.Name == "VCALENDAR");
-                    foreach (var e in vcal.Of("VEVENT"))
-                        e.Set("SEQUENCE", ((int.TryParse(e.Text("SEQUENCE"), out var s) ? s : 0) + 1).ToString());
-                    if (instance != null)
-                    {
-                        var one = CalendarModel.Occurrence(vcal, CalendarModel.ParseIso(instance, out _), r.Space.Zone);
-                        one.Set("SEQUENCE", vcal.Of("VEVENT").First(e => e.Get("RECURRENCE-ID") == null).Text("SEQUENCE") ?? "1");
-                        vcal.Children.RemoveAll(c => c.Name == "VEVENT" && c != one);
-                    }
-                    // Benutzer dieses dmOffice: Pukki sagt es ihnen und nimmt den Termin heraus (Version 2); alle anderen per Mail
-                    var outside = InternalInvites.Split(http.RequestServices, r.Space.User.Id, Mail.Invites.Attendees(r.Space, obj.Data)).Outside;
-                    if (outside.Count > 0) cancelled = Mail.Invites.Send(r.Space, vcal.ToString(), "CANCEL", outside);
-                    cancelled += InternalInvites.Deleted(http.RequestServices, r.Space, obj.Data, instance);
+                    cancelled = Cancel(http, r.Space, obj.Data, instance);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { /* Loeschen geht trotzdem */ }
             }
@@ -444,7 +468,8 @@ public static class PimApi
 
         api.MapPost("/events/{calendar:long}/{uri}/restore", (long calendar, string uri, RestoreBody body, HttpContext http) =>
         {
-            var r = SharedLists.Resolve(http, calendar).Writable();
+            var r = SharedLists.Resolve(http, calendar);
+            r = PimStore.Object(r.Space.Db, r.Collection, uri) == null ? r.ForCreate() : r.ForChange();
             PimStore.Put(r.Space.Db, PimStore.Find(r.Space.Db, r.Collection) ?? throw new KeyNotFoundException(), uri, body.Data, zone: r.Space.Zone);
             DmOffice.Plugins.PimEvents.Changed(r.Space, r.Collection, uri); // [feature:pimext]
             return Results.Ok();
@@ -487,14 +512,17 @@ public static class PimApi
 
         api.MapPost("/tasks", (TaskInput body, HttpContext http) => Saved(() =>
         {
-            var from = SharedLists.Resolve(http, body.List).Writable();
-            var to = body.MoveTo is long m && m != body.List ? SharedLists.Resolve(http, m).Writable() : null;
+            var from = SharedLists.Resolve(http, body.List);
+            from = string.IsNullOrEmpty(body.Uri) ? from.ForCreate() : from.ForChange();
+            var to = body.MoveTo is long m && m != body.List ? SharedLists.Resolve(http, m).ForCreate() : null;
+            // Notfallsitzung: kein vorhandener Eintrag in etwas, das mit anderen geteilt ist
+            if (to != null && !string.IsNullOrEmpty(body.Uri)) DmOffice.Emergency.EmergencyApi.NoMoveIntoSharedList(http, to.Space, to.Collection);
+            if (to != null) from.ForDelete();
             body.List = from.Collection;
             body.MoveTo = null;
             if (to != null && to.Space == from.Space) body.MoveTo = to.Collection;
             // Zuweisen (Version 2): nur an jemanden, der die Liste sieht; wer neu zugewiesen wird, erfaehrt es von Pukki
             string? before = null;
-            // [feature:pimext]
             // Beanspruchte Listen (Projekte): Zuständig darf auch ein Platzhalter ohne Person sein („fn:Elektrik“)
             if (body.Assignee is { Length: > 0 } fnWho && DmOffice.Sdk.PimAssignee.IsPlaceholder(fnWho)
                 && http.RequestServices.GetRequiredService<DmOffice.Plugins.ListClaims>().Of((to ?? from).Space.User.Id, (to ?? from).Collection) != null)
@@ -502,7 +530,6 @@ public static class PimApi
                 if (body.Uri != null) before = CalendarModel.Tasks(from.Space, [from.Collection]).FirstOrDefault(t => t.Uri == body.Uri)?.Assignee;
             }
             else
-            // [/feature:pimext]
             if (body.Assignee is { Length: > 0 } who)
             {
                 if (SharedLists.People(http.RequestServices, to ?? from).All(u => u.Id != who)) throw new ArgumentException("Dieser Benutzer hat keinen Zugriff auf die Liste.");
@@ -510,11 +537,7 @@ public static class PimApi
             }
             var id = CalendarModel.SaveTask(from.Space, body);
             var uri = id[(id.IndexOf('/') + 1)..];
-            // [feature:pimext]
             if (body.Assignee is { Length: > 0 } assignee && assignee != before && assignee != http.Space().User.Id && !DmOffice.Sdk.PimAssignee.IsPlaceholder(assignee))
-            // [feature:pimext:else]
-            // if (body.Assignee is { Length: > 0 } assignee && assignee != before && assignee != http.Space().User.Id)
-            // [/feature:pimext]
             {
                 var listOwner = to ?? from;
                 DmOffice.Chat.Pukki.TaskAssigned(http.RequestServices, http.Space().User.Id, assignee, listOwner.Space.User.Id, listOwner.Collection, uri, body.Title,
@@ -535,11 +558,14 @@ public static class PimApi
             return target.PublicId + "/" + uri;
         }));
 
+
         api.MapDelete("/tasks/{list:long}/{uri}", (long list, string uri, HttpContext http) =>
         {
-            var r = SharedLists.Resolve(http, list).Writable();
+            var r = SharedLists.Resolve(http, list).ForDelete();
             // Für „Rückgängig“ direkt nach dem Löschen (Kennung taskclip): der Stand von vorher
-            var before = Features.On(Features.TaskClip) ? PimStore.Object(r.Space.Db, r.Collection, uri)?.Data : null;
+            var gone = Features.On(Features.TaskClip) ? PimStore.Object(r.Space.Db, r.Collection, uri) : null;
+            var before = gone?.Data;
+            // Verknüpfungen und Verlauf beiseitelegen, damit „Rückgängig“ sie zurückholen kann (der Server, nicht der Client, liefert sie)
             PimStore.Delete(r.Space.Db, PimStore.Find(r.Space.Db, r.Collection) ?? throw new KeyNotFoundException(), uri);
             DmOffice.Plugins.PimEvents.Changed(r.Space, r.Collection, uri); // [feature:pimext]
             return Features.On(Features.TaskClip) ? Results.Ok(new { undo = before }) : Results.Ok();
@@ -547,8 +573,17 @@ public static class PimApi
 
         api.MapPost("/tasks/{list:long}/{uri}/restore", (long list, string uri, RestoreBody body, HttpContext http) =>
         {
-            var r = SharedLists.Resolve(http, list).Writable();
-            PimStore.Put(r.Space.Db, PimStore.Find(r.Space.Db, r.Collection) ?? throw new KeyNotFoundException(), uri, body.Data, zone: r.Space.Zone);
+            var r = SharedLists.Resolve(http, list);
+            r = PimStore.Object(r.Space.Db, r.Collection, uri) == null ? r.ForCreate() : r.ForChange();
+            var coll = PimStore.Find(r.Space.Db, r.Collection) ?? throw new KeyNotFoundException();
+            // „Rückgängig“: Verknüpfungen und Verlauf kommen aus dem, was der Server beim Löschen beiseitegelegt hat - nie aus der Anfrage
+            var back = PimStore.Object(r.Space.Db, r.Collection, uri) == null;
+            var uid = back ? CalendarModel.UidOf(body.Data) : null;
+            try { PimStore.Put(r.Space.Db, coll, uri, body.Data, zone: r.Space.Zone); }
+            catch
+            {
+                throw;
+            }
             DmOffice.Plugins.PimEvents.Changed(r.Space, r.Collection, uri); // [feature:pimext]
             return Results.Ok();
         });
@@ -565,11 +600,12 @@ public static class PimApi
 
         api.MapPut("/lists/{id:long}", (long id, ListBody body, HttpContext http) =>
         {
-            var r = SharedLists.Resolve(http, id).Writable();
+            var r = SharedLists.Resolve(http, id).ForChange();
             if (PimStore.Find(r.Space.Db, r.Collection) == null) throw new KeyNotFoundException();
             var m = Lists.Update(r.Space.Db, r.Collection, body.Type, body.Sections, body.Done);
             return Results.Ok(new { m.Type, m.Sections, m.Done });
         });
+
 
         api.MapPost("/lists/{id:long}/forget", (long id, ForgetBody body, HttpContext http) =>
         {
@@ -627,7 +663,7 @@ public static class PimApi
         // Checkliste: alle Haken weg, fuer das naechste Mal
         api.MapPost("/lists/{id:long}/reset", (long id, HttpContext http) =>
         {
-            var r = SharedLists.Resolve(http, id).Writable();
+            var r = SharedLists.Resolve(http, id).ForChange();
             var space = r.Space;
             int n = 0;
             foreach (var task in CalendarModel.Tasks(space, new[] { r.Collection }).Where(x => x.Completed))
@@ -641,7 +677,7 @@ public static class PimApi
         // Einkaufsliste: Erledigtes weg
         api.MapPost("/lists/{id:long}/clear", (long id, HttpContext http) =>
         {
-            var r = SharedLists.Resolve(http, id).Writable();
+            var r = SharedLists.Resolve(http, id).ForDelete();
             var space = r.Space;
             var coll = PimStore.Find(space.Db, r.Collection) ?? throw new KeyNotFoundException();
             int n = 0;
@@ -689,7 +725,11 @@ public static class PimApi
         api.MapGet("/vips", (HttpContext http) => ContactModel.VipAddresses(http.Space()));
 
         api.MapPost("/contacts", (ContactDto body, HttpContext http) =>
-            Saved(() => ContactModel.Save(http.Space(), body)));
+        {
+            // Notfallsitzung: kein vorhandener Kontakt in ein Adressbuch, das mit anderen geteilt ist
+            if (body.MoveTo is long move && move != body.Book && !string.IsNullOrEmpty(body.Uri)) DmOffice.Emergency.EmergencyApi.NoMoveIntoSharedList(http, http.Space(), move);
+            return Saved(() => ContactModel.Save(http.Space(), body));
+        });
 
         api.MapDelete("/contacts/{book:long}/{uri}", (long book, string uri, HttpContext http) =>
         {
@@ -807,10 +847,35 @@ public static class PimApi
 
     /// <summary>Ein Termin mit den Ids, wie der angemeldete Benutzer den Kalender kennt (bei geteilten negativ).</summary>
     private static EventDto Public(EventDto e, ListRef r) =>
-        r.Share == null ? e : e with { Calendar = r.PublicId, Id = r.PublicId + e.Id[e.Id.IndexOf('/')..], CanWrite = r.CanWrite };
+        r.Share == null ? e : e with { Calendar = r.PublicId, Id = r.PublicId + e.Id[e.Id.IndexOf('/')..], CanWrite = r.CanChange };
+
 
     /// <summary>Speichern aus der Oberflaeche; passt der ETag des geladenen Stands nicht mehr: 409.</summary>
     public sealed record SavedId(string Id);
+
+    /// <summary>
+    /// Den Teilnehmern absagen: den ganzen Termin oder ein Vorkommen der Serie (instance), mit einer SEQUENCE über der der letzten
+    /// Einladung. data: der Termin von vorher. Ergebnis: wie viele eine Absage bekommen.
+    /// </summary>
+    private static int Cancel(HttpContext http, UserSpace space, string data, string? instance)
+    {
+        var vcal = Ics.Parse(data).First(c => c.Name == "VCALENDAR");
+        foreach (var e in vcal.Of("VEVENT"))
+            e.Set("SEQUENCE", ((int.TryParse(e.Text("SEQUENCE"), out var s) ? s : 0) + 1).ToString());
+        // Weitere Termine ohne Wiederholung im selben Objekt bleiben: Abgesagt wird nur der gelöschte
+        if (instance == null && CalendarModel.MasterBeside(vcal) is { } alone)
+            vcal.Children.RemoveAll(c => c.Name == "VEVENT" && c != alone);
+        if (instance != null)
+        {
+            var one = CalendarModel.Occurrence(vcal, CalendarModel.ParseIso(instance, out _), space.Zone);
+            one.Set("SEQUENCE", vcal.Of("VEVENT").First(e => e.Get("RECURRENCE-ID") == null).Text("SEQUENCE") ?? "1");
+            vcal.Children.RemoveAll(c => c.Name == "VEVENT" && c != one);
+        }
+        // Benutzer dieses dmOffice: Pukki sagt es ihnen und nimmt den Termin heraus (Version 2); alle anderen per Mail
+        var outside = InternalInvites.Split(http.RequestServices, space.User.Id, Mail.Invites.Attendees(space, instance == null ? vcal.ToString() : data)).Outside;
+        var cancelled = outside.Count == 0 ? 0 : Mail.Invites.Send(space, vcal.ToString(), "CANCEL", outside);
+        return cancelled + InternalInvites.Deleted(http.RequestServices, space, instance == null ? vcal.ToString() : data, instance);
+    }
 
     private static IResult Saved(Func<string> save)
     {

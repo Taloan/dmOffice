@@ -16,7 +16,12 @@ public class GalleryFoldersTests : IClassFixture<ChatFixture>
 {
     private readonly ChatFixture _fx;
     // Die Tests pruefen das sofortige Nachfuehren: ohne die Schonfrist, in der GalleryList den vorigen Stand weiter ausliefert
-    public GalleryFoldersTests(ChatFixture fx) { _fx = fx; DmOffice.Gallery.GalleryList.Grace = TimeSpan.Zero; }
+    public GalleryFoldersTests(ChatFixture fx)
+    {
+        _fx = fx; DmOffice.Gallery.GalleryList.Grace = TimeSpan.Zero;
+        // Die Tests lesen selbst ein: Der Dienst beginnt 40 Sekunden nach dem Start und käme ihnen auf langsamen Rechnern zwischen den Stufen zuvor
+        fx.Factory.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<GalleryScanJob>().Single().StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+    }
 
     private static byte[] Jpeg(int w, int h)
     {
@@ -632,7 +637,10 @@ public class GalleryFoldersTests : IClassFixture<ChatFixture>
             // Geschrieben wird im Hintergrund; währenddessen trägt das Einlesen sie nicht aus
             await GalleryFolders.ScanAsync(space, config, src, CancellationToken.None);
             Assert.Contains(src.Id + "/foto_bearbeitet.jpg", (await c.GetFromJsonAsync<JsonElement>("/api/gallery/external")).GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").GetString()!));
-            await DmOffice.Dav.PhotoWork.Drain();
+            // Auch ein Durchgang, der mit dem Schreiben zusammenfällt, setzt den Eintrag nicht zurück
+            var written = DmOffice.Dav.PhotoWork.Drain();
+            while (!written.IsCompleted) await GalleryFolders.ScanAsync(space, config, src, CancellationToken.None);
+            await written;
             Assert.True(File.Exists(Path.Combine(root, "foto_bearbeitet.jpg")));
             // RAW nur mit der Photo-Engine (hier nicht eingerichtet)
             File.WriteAllBytes(Path.Combine(root, "roh.arw"), new byte[64]);

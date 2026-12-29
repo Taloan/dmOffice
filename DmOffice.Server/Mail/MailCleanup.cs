@@ -71,26 +71,38 @@ public sealed class MailCleanup(Spaces spaces, ImapPool pool, MailSync sync, ILo
         try { await Task.Delay(TimeSpan.FromMinutes(2), stop); } catch (OperationCanceledException) { return; }
         while (!stop.IsCancellationRequested)
         {
-            foreach (var space in spaces.Working())
-            {
-                if (!space.Settings.MailAccounts.Any(a => a.Slim)) continue;
-                using var activity = Activity.Start(space.User.Id, Activity.MailSlim);
-                try { if (Slim(space, log).Count > 0) sync.Touch(space.User.Id); }
-                catch (Exception e) { activity.Fail(e.Message); log.LogWarning("Schlank aufraeumen {User}: {Error}", space.User.Id, e.Message); }
-            }
-            foreach (var space in spaces.Working())
-                foreach (var account in space.Settings.ActiveMailAccounts().Where(a => a.TrashDays > 0 || a.JunkDays > 0).ToList())
-                {
-                    using var activity = Activity.Start(space.User.Id, Activity.MailTrash, account.Email);
-                    try
-                    {
-                        var n = await RunAsync(space, account, pool, sync, stop);
-                        if (n > 0) log.LogInformation("Aufgeraeumt {Account}: {Count} alte Mails aus Papierkorb/Junk", LogNames.Of(space, account), n);
-                    }
-                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-                    catch (Exception e) { activity.Fail(e.Message); log.LogWarning("Aufraeumen {Account}: {Error}", LogNames.Of(space, account), e.Message); }
-                }
+            await RoundAsync(stop);
             try { await Task.Delay(TimeSpan.FromHours(1), stop); } catch (OperationCanceledException) { break; }
         }
+    }
+
+    internal async Task RoundAsync(CancellationToken stop)
+    {
+        foreach (var space in spaces.Working())
+        {
+            if (Settings(space) is not { } settings || !settings.MailAccounts.Any(a => a.Slim)) continue;
+            using var activity = Activity.Start(space.User.Id, Activity.MailSlim);
+            try { if (Slim(space, log).Count > 0) sync.Touch(space.User.Id); }
+            catch (Exception e) { activity.Fail(e.Message); log.LogWarning("Schlank aufraeumen {User}: {Error}", space.User.Id, e.Message); }
+        }
+        foreach (var space in spaces.Working())
+            foreach (var account in Settings(space)?.ActiveMailAccounts().Where(a => a.TrashDays > 0 || a.JunkDays > 0).ToList() ?? [])
+            {
+                using var activity = Activity.Start(space.User.Id, Activity.MailTrash, account.Email);
+                try
+                {
+                    var n = await RunAsync(space, account, pool, sync, stop);
+                    if (n > 0) log.LogInformation("Aufgeraeumt {Account}: {Count} alte Mails aus Papierkorb/Junk", LogNames.Of(space, account), n);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+                catch (Exception e) { activity.Fail(e.Message); log.LogWarning("Aufraeumen {Account}: {Error}", LogNames.Of(space, account), e.Message); }
+            }
+    }
+
+    /// <summary>null, wenn die Datenbank gerade zu (Reparatur) oder nicht lesbar ist: dann beim nächsten Durchgang, der Dienst läuft weiter.</summary>
+    private UserSettings? Settings(UserSpace space)
+    {
+        try { return space.Settings; }
+        catch (Exception e) when (e is not OutOfMemoryException) { log.LogWarning("Mails aufräumen für {User}: {Error}", space.User.Login, e.Message); return null; }
     }
 }

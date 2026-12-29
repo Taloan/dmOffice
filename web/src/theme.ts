@@ -157,5 +157,9 @@ export function useIsDark(): boolean {
       media?.removeEventListener('change', onMedia)
     }
   }, [])
-  return choice === 'dark' || (choice === 'system' && systemDark)
+  return forcedDark || choice === 'dark' || (choice === 'system' && systemDark)
 }
+
+// Seiten mit fester dunkler Darstellung (Notizen in dmOffice Drive) - unabhängig von der Einstellung im Browser
+let forcedDark = false
+export const forceDark = () => { forcedDark = true }

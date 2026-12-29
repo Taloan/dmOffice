@@ -163,7 +163,7 @@ namespace Notizi.Sync
                 }
             }
 
-            await DownloadAsync(downloads, uploads, states, report, ct);
+            await DownloadAsync(downloads, uploads, conflicts, entries, states, report, ct);
             var copies = await ResolveAsync(conflicts, uploads, states, report, ct);
             foreach (var copy in copies) uploads.Add((copy, SyncItem.NoteKind, ""));
             await ClientConflictsAsync(clientConflicts, uploads, report, ct);
@@ -176,6 +176,12 @@ namespace Notizi.Sync
             // Ausgangsstand, einmal und ohne etwas zu uebertragen.
             foreach (var state in unchangedWithoutBase)
             {
+                // Waehrend des Durchgangs hier gespeichert: Dann ist die
+                // hiesige Version nicht mehr die abgeglichene - als
+                // Ausgangsstand wuerde sie die Aenderung beim naechsten
+                // Zusammenfuehren verdecken.
+                if (_local.RevOf(state.Id, state.Kind) != state.BaseRev) continue;
+
                 SyncItem item = state.Kind == SyncItem.FolderKind
                     ? _local.ExportFolder(state.Id)
                     : _local.ExportNote(state.Id, new BlobCollector(_store.Crypto));
@@ -326,12 +332,33 @@ namespace Notizi.Sync
         //  Herunter
         // ==================================================================
 
+        /// <summary>
+        /// Uebernimmt, was sich nur dort geaendert hat. Ob das noch stimmt,
+        /// wird unmittelbar vor jedem Uebernehmen noch einmal geprueft: Der
+        /// Durchgang wartet zwischendurch auf das Netz, und in der Zeit kann
+        /// hier gespeichert worden sein. Ein solches Element wandert nach
+        /// <paramref name="conflicts"/> und wird wie jedes beidseits
+        /// geaenderte zusammengefuehrt.
+        /// </summary>
         private async Task DownloadAsync(List<(string Id, string Tag)> downloads,
-            List<(string Id, string Kind, string Expected)> uploads, IReadOnlyDictionary<string, SyncState> states,
+            List<(string Id, string Kind, string Expected)> uploads, List<(string Id, string Kind, string Tag)> conflicts,
+            Dictionary<string, LocalEntry> entries, IReadOnlyDictionary<string, SyncState> states,
             SyncReport report, CancellationToken ct)
         {
             var folders = new List<(FolderItem Item, string Tag)>();
             var notes = new List<(NoteItem Item, string Tag)>();
+
+            // True, wenn das Element hier seit Beginn des Durchgangs
+            // gespeichert wurde - dann nicht ersetzen, sondern als Konflikt
+            // behandeln. Gibt es das Element inzwischen nicht mehr, bleibt es
+            // fuer den naechsten Durchgang.
+            bool SavedMeanwhile(string id, string tag)
+            {
+                if (!entries.TryGetValue(id, out var start)) return false;
+                if (_local.RevOf(id, start.Kind) == start.Rev) return false;
+                if (_local.Entries().Any(e => e.Id == id)) conflicts.Add((id, start.Kind, tag));
+                return true;
+            }
 
             foreach (var (id, tag) in downloads)
             {
@@ -351,6 +378,7 @@ namespace Notizi.Sync
                     case FolderItem folder: folders.Add((folder, tag)); break;
                     case NoteItem note: notes.Add((note, tag)); break;
                     case GoneItem g:
+                        if (SavedMeanwhile(id, tag)) break;
                         if (_local.Entries().Any(e => e.Id == id))
                         {
                             _local.DeleteLocal(id, g.Was);
@@ -372,6 +400,11 @@ namespace Notizi.Sync
                 if (ready.Count == 0) ready = pending.ToList();   // Kreis - dann eben oberste Ebene
                 foreach (var (item, tag) in ready)
                 {
+                    if (SavedMeanwhile(item.Id, tag))
+                    {
+                        pending.Remove((item, tag));
+                        continue;
+                    }
                     _local.ApplyFolder(item);
                     _local.SaveState(new SyncState(item.Id, SyncItem.FolderKind, _local.RevOf(item.Id, SyncItem.FolderKind), tag, item.ToBytes()));
                     report.Downloaded++;
@@ -412,12 +445,55 @@ namespace Notizi.Sync
                     }
                 }
 
-                if (await ApplyNoteAsync(item, report, ct))
+                // Erst alles von dort holen, dann nachsehen, ob die Notiz hier
+                // noch die vom Beginn ist - zwischen Nachsehen und Uebernehmen
+                // wird nicht mehr gewartet.
+                var blobs = await FetchBlobsAsync(item, report, ct);
+                if (blobs == null) continue;
+                if (SavedMeanwhile(item.Id, tag)) continue;
+
+                // Dort liegt eine aeltere Version als die zuletzt abgeglichene
+                // (der Abgleichordner kam aus einer Sicherung zurueck): Die
+                // hiesige ist dann womoeglich die einzige neuere. Sie bleibt
+                // als eigene Notiz daneben und geht mit hoch; die Notiz selbst
+                // folgt dem Abgleichordner, wie auf jedem anderen Geraet.
+                bool keptOwn = false;
+                if (entries.ContainsKey(item.Id) && OlderThanSynced(item, states))
+                {
+                    var mineBlobs = new BlobCollector(_store.Crypto);
+                    var mine = _local.ExportNote(item.Id, mineBlobs);
+                    if (!mine.SameContent(item))
+                    {
+                        // Die hiesige Version ist die zuletzt abgeglichene, und
+                        // die hat jedes Geraet, das auf dem Stand war. Ihre
+                        // Kopie bekommt deshalb auf allen dieselbe Kennung und
+                        // denselben Titel: Hat ein anderes Geraet sie schon
+                        // angelegt (sie liegt dort, ist hier bekannt oder wurde
+                        // geloescht), entsteht keine zweite gleichlautende.
+                        var synced = (NoteItem)SyncItem.FromBytes(states[item.Id].Base!);
+                        var copy = ConflictCopy(mine, string.IsNullOrEmpty(synced.Device) ? _device : synced.Device);
+                        copy.Id = KeptVersionId(synced);
+                        bool known = downloads.Any(d => d.Id == copy.Id) || states.ContainsKey(copy.Id)
+                                     || _local.Entries().Any(e => e.Id == copy.Id) || _local.Tombstones().Any(t => t.Id == copy.Id);
+                        if (!known)
+                        {
+                            if (!_local.ApplyNote(copy, mineBlobs)) { report.Problems.Add($"{item.Id}: Konfliktkopie nicht moeglich"); continue; }
+                            uploads.Add((copy.Id, SyncItem.NoteKind, ""));
+                            report.ChangedHere.Add(copy.Id);
+                            report.Conflicts++;
+                        }
+                        keptOwn = true;
+                    }
+                }
+
+                if (_local.ApplyNote(item, blobs))
                 {
                     _local.SaveState(new SyncState(item.Id, SyncItem.NoteKind, _local.RevOf(item.Id, SyncItem.NoteKind), tag, item.ToBytes()));
                     report.Downloaded++;
                     report.ChangedHere.Add(item.Id);
-                    report.Events[item.Id] = "übernommen von " + item.Device;
+                    report.Events[item.Id] = keptOwn
+                        ? "ältere Version von " + item.Device + " übernommen, die neuere von hier liegt als Kopie daneben"
+                        : "übernommen von " + item.Device;
                 }
             }
         }
@@ -530,6 +606,15 @@ namespace Notizi.Sync
                         var theirBlobs = await FetchBlobsAsync(note, report, ct);
                         if (theirBlobs == null) break;
 
+                        // Waehrend des Holens hier gespeichert: Zusammengefuehrt
+                        // wird mit dem, was jetzt in der Notiz steht.
+                        if (_local.RevOf(id, SyncItem.NoteKind) != mine.Rev)
+                        {
+                            if (!_local.Entries().Any(e => e.Id == id)) break;   // inzwischen geloescht - naechster Durchgang
+                            mineBlobs = new BlobCollector(_store.Crypto);
+                            mine = _local.ExportNote(id, mineBlobs);
+                        }
+
                         // Dreiseitig: Was nur eine Seite geaendert hat, gilt;
                         // verschiedene Absaetze kommen beide hinein, derselbe
                         // Absatz Wort fuer Wort. Ueberschneidet es sich, stehen
@@ -540,7 +625,14 @@ namespace Notizi.Sync
                         var noteOrigin = states.TryGetValue(id, out var ns) && ns.Base != null
                                          && SyncItem.FromBytes(ns.Base) is NoteItem known
                             ? known : EmptyOrigin(mine, note);
-                        if (NoteMerge.Merge(noteOrigin, mine, note, out bool marked) is NoteItem merged)
+                        //
+                        // Nicht, wenn dort eine aeltere Version liegt als die
+                        // zuletzt abgeglichene: Gegen den Ausgangsstand saehe
+                        // alles, was ihr fehlt, wie dort geloescht aus und
+                        // fiele beim Zusammenfuehren weg. Dann bleiben beide
+                        // Versionen als Notizen nebeneinander.
+                        if (!OlderThanSynced(note, states)
+                            && NoteMerge.Merge(noteOrigin, mine, note, out bool marked) is NoteItem merged)
                         {
                             var both = new BlobCollector(_store.Crypto);
                             foreach (var (name, data) in mineBlobs.Blobs) both.Blobs[name] = data;
@@ -664,6 +756,46 @@ namespace Notizi.Sync
             origin.Attachments = new();
             origin.Sources = new();
             return origin;
+        }
+
+        /// <summary>
+        /// Ob die Version von dort aelter ist als die, die dieses Geraet
+        /// zuletzt abgeglichen hat - so sieht es aus, wenn der Abgleichordner
+        /// aus einer Sicherung zurueckgespielt wurde. Ohne Ausgangsstand
+        /// laesst es sich nicht sagen.
+        ///
+        /// Verglichen werden die Revision und das Aenderungsdatum, die mit der
+        /// Notiz reisen; beide muessen dafuer sprechen. Das Datum allein genuegt
+        /// nicht, denn die Uhr eines Geraets kann nachgehen: Was dort auf dem
+        /// abgeglichenen Stand weitergeschrieben wurde, hat eine hoehere
+        /// Revision. Die Revision allein auch nicht, weil ein Geraet nach einem
+        /// Konflikt seine eigene Version mit einer kleineren hochladen kann.
+        /// Zwei Sekunden Abstand muessen es sein: Die Geraete merken sich das
+        /// Datum verschieden genau, und dieselbe Version darf nicht als aelter
+        /// gelten.
+        /// </summary>
+        private static bool OlderThanSynced(NoteItem theirs, IReadOnlyDictionary<string, SyncState> states) =>
+            states.TryGetValue(theirs.Id, out var state) && state.Base != null
+            && SyncItem.FromBytes(state.Base) is NoteItem synced
+            && theirs.Rev <= synced.Rev
+            && synced.Modified.ToUniversalTime() - theirs.Modified.ToUniversalTime() >= TimeSpan.FromSeconds(2);
+
+        /// <summary>
+        /// Kennung fuer die Kopie einer abgeglichenen Version, die neben der
+        /// Notiz erhalten bleibt. Sie folgt aus der Version selbst (Notiz,
+        /// schreibendes Geraet, dessen Revision, Aenderungsdatum) - jedes
+        /// Geraet, das dieselbe Version zuletzt abgeglichen hat, kommt auf
+        /// dieselbe. Form wie eine GUID ohne Trennzeichen.
+        /// </summary>
+        private static string KeptVersionId(NoteItem synced)
+        {
+            // Ohne Zeitzone gespeichert ist das Datum ueberall dasselbe;
+            // sonst zaehlt der Zeitpunkt, nicht die Ortszeit des Geraets.
+            var modified = synced.Modified.Kind == DateTimeKind.Unspecified ? synced.Modified : synced.Modified.ToUniversalTime();
+            var key = string.Join("|", "kept", synced.Id, synced.Device, synced.Rev.ToString(CultureInfo.InvariantCulture),
+                                  modified.Ticks.ToString(CultureInfo.InvariantCulture));
+            var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key));
+            return Convert.ToHexString(hash, 0, 16).ToLowerInvariant();
         }
 
         private static NoteItem ConflictCopy(NoteItem source, string device)

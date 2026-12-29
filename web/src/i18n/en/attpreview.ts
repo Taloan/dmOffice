@@ -17,6 +17,6 @@ export const attpreview: Record<string, string> = {
   'Auf Seiten ohne markierbaren Text kannst du einen Rahmen um eine Stelle ziehen. Die Texterkennung liest ihn dann aus.':
     'On pages without selectable text you can drag a frame around a passage. Text recognition then reads it.',
   'Ziehe einen Rahmen um den Text.': 'Drag a frame around the text.',
-  'Text wird erkannt …': 'Recognising text …',
-  'Kein Text erkannt': 'No text recognised',
+  'Text wird erkannt …': 'Recognizing text …',
+  'Kein Text erkannt': 'No text recognized',
 }

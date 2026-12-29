@@ -6,22 +6,22 @@
 
 Features, guides, downloads and news · German: <https://dmoffice.de> · **Source code and issues:** here on GitHub
 
-> ## 🎉 New in 2.3
-> - **Household** with **inventory**: record entries, take them over from receipts, evaluate costs; items with units, locations and documents – also in the Android app
-> - **Headlines**: news sources (RSS/Atom) with reader view, ratings and views as list, tiles or by topic
-> - **Journal:** **book view**, left column with saved searches, tags and mood
-> - **Emergency access:** grant access right away
-> - **Mail:** extended scam check, attachment preview next to the mail
-> - **Documents** with preview column and *Reclassify*; left bar with groups, customizable ribbon
-> - Security audit performed
+> ## 🎉 New in 2.4
+> - **Ribbon**: commands in named groups with large and small icons; groups, order and icon size can be set for each area
+> - **Fraud & Junk Prevention**: participating installations can warn each other about fraud and junk; voluntary and disabled at first
+> - **Mail:** buttons for each mail in a conversation, reply with attachments
+> - **Notes:** card view, tables, find and replace
+> - **Gallery:** JPG and RAW as a stack, portrait tools, exclude folders
+> - **Contacts** with tags and a tree view
 >
-> **Update the server first, then the app.** New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.3.2) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Update the server first, then the app.** Make a copy of the appdata folder before updating. New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.4.0) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 dmOffice (<https://dmoffice.de/en/>) is a self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files – plus a server of its own. Everything lives in one container, with one encrypted database per user.
 
 | Area | What it does |
 |---|---|
 | **Mail** | IMAP/SMTP, any number of accounts. With local storage, each account keeps *everything* or the last *N months*, complete with attachments, in the database. Full-text search (`from:`, `to:`, `subject:`) across all folders and accounts, rules (move, copy, forward, flag, delete), categories, snooze, and a learning junk filter (SpamBayes). Drag and drop onto folders, familiar keyboard shortcuts, remote images blocked, drafts |
+| **Fraud & Junk Prevention** | Participating dmOffice installations warn each other about junk and phishing. Checksums are shared, and the check runs on your own server. Voluntary and disabled at first | <!-- [feature:fraudshare] -->
 | **Calendar** | Day, work week, week, month and list views; recurring events (this one / whole series), reminders, several coloured calendars, invitations by email with replies, calendar subscriptions (`webcal://`), `.ics` import/export. Calendars can be shared with other users, and a calendar of type *Meal plan* gets a weekly planner |
 | **Contacts** | Address books, photos, address suggestions while writing, `.vcf` import/export |
 | **Tasks** | My Day, Important, Planned and lists – stored as VTODO, so they also show up in any tasks app on your phone. Lists can be shared with other users |
@@ -30,7 +30,6 @@ dmOffice (<https://dmoffice.de/en/>) is a self-hosted office suite in the browse
 | **Chat** | Conversations and groups, voice messages, location, links to files, notes and events, push notifications. **Pukki**, the assistant, turns plain sentences into events, tasks, shopping items and meal plans, sends a morning overview, reminders and timers; an AI service is optional |
 | **Gallery** | Timeline of your photos and of server folders, filters, RAW files, map, albums and share links, ratings, flags and colour labels; non-destructive photo editing |
 | **Music** | Your own music folders: play, covers, search, playlists – in the browser and in the app |
-| **Vault** | A separately encrypted area per person, opened with its own password or a passkey, for files and notes databases |
 | **Documents (DMS)** | Scan inboxes, text recognition, document types, correspondents, roles and versions |
 | **Journal** | Entries with photos, videos, voice recordings, mood, tags, place and weather; timeline, calendar, book view and *On this day*; import from Diarium, export as ZIP |
 | **Household** | Household budget with categories, recurring bookings and receipts; inventory with photos, locations and receipts |
@@ -39,8 +38,9 @@ dmOffice (<https://dmoffice.de/en/>) is a self-hosted office suite in the browse
 | **GateKeeper** | Ad and tracker filter for phone apps: the Android app routes the apps you choose through your server |
 | **Android app** | Calendar (with meal plan and drag to move), tasks and shopping lists, mail, contacts, notes and files on your phone, with home screen widgets, offline files, checklists you can tick off without a connection, automatic photo upload and “free up space” |
 | **Server** | Its own **CalDAV**, **CardDAV** and **WebDAV** service with **app passwords** – no extra cloud server needed. Compatible with DAVx⁵, Thunderbird, Apple Calendar/Contacts, the Windows Explorer and Nextcloud desktop/mobile clients |
-| **Security** | Multiple users, one **encrypted database** per user (SQLCipher), every stored file encrypted on its own, two-factor sign-in (TOTP) with recovery codes |
+| **Security** | Multiple users, one **encrypted database** per user (SQLCipher), every stored file encrypted on its own, two-factor sign-in (TOTP) with recovery codes. Security audit performed |
 | **Appearance** | Light, dark, or follow the system; German and English interface; installable as a PWA |
+| **Vault** | A separately encrypted area per person, opened with its own password or a passkey, for files and notes databases |
 
 **Manual with screenshots:** [English](docs/manual.md) · [Deutsch](docs/handbuch.md) · More guides and news: <https://dmoffice.de/en/>
 
@@ -76,7 +76,7 @@ dmOffice is configured with environment variables. Only the master key is really
 | `DMOFFICE_DATA` | Data directory. Default `/data` in the image (`data` next to the program on Windows) |
 | `DMOFFICE_BLOBS` | Optional: store the contents of the file storage here instead of in `<data>/blobs` (e.g. a separate volume on the array). Back it up together with the data directory |
 | `DMOFFICE_MS_CLIENT_ID` | Optional: client ID of your own Microsoft app registration for Outlook.com/Hotmail/Live accounts; empty uses the built-in registration, `off` disables Microsoft sign-in. See [Microsoft accounts](#outlookcom-hotmail-and-live) |
-| `DMOFFICE_TRUSTED_PROXIES` | Optional: comma-separated networks (CIDR) whose `X-Forwarded-*` headers are trusted, e.g. `203.0.113.0/24,2001:db8::/32`. Default: loopback and private networks |
+| `DMOFFICE_TRUSTED_PROXIES` | Optional: comma-separated networks (CIDR) whose `X-Forwarded-*` headers are trusted, e.g. `203.0.113.0/24,2001:db8::/32`. Proxies confirmed by an administrator in the administration and the local machine are always trusted, even without the variable |
 | `DMOFFICE_PUBLIC_URL` | Optional: public address of the server, e.g. `https://office.example.org`, for links that others open (newsletter unsubscribe links, share links, confirmation mails, invitations). Takes precedence over the setting under Admin → System → Public address. Default: the address dmOffice is opened at | <!-- [feature:publicurl] -->
 | `DMOFFICE_ANON_LIMIT` | Optional: rising limit for requests **without** login, per address (IPv6 per /64). Default: 300 at once, then 240 per minute; whoever exceeds it is blocked for 30 s, and every further violation doubles the block (up to 1 hour). Logged-in requests are never limited. A number sets the requests per minute, `off` turns the limit off |
 | `DMOFFICE_INDEX_THREADS` | Optional: parallelism of the full-text indexer and text recognition (1–8). Default 1, or 2 with four or more cores |
@@ -116,9 +116,13 @@ GitHub Actions builds the image on every push to `master` as `ghcr.io/taloan/dmo
 
 1. **Template** – search for `dmOffice` under *Apps* (Community Applications). Without Community Applications, copy [`dmoffice.xml`](https://github.com/Taloan/unraid-templates/blob/main/dmoffice.xml) from [Taloan/unraid-templates](https://github.com/Taloan/unraid-templates) to the USB flash drive as `config/plugins/dockerMan/templates-user/my-dmoffice.xml`, then *Docker* → *Add Container* → *Template* `dmOffice`.
 2. **Install** – set `DMOFFICE_MASTER_KEY` (`openssl rand -hex 32`), choose a port (default 8080), *Apply*.
-3. **Set up** – open `http://<unraid>:8080/`: the first visit creates the admin account.
+3. **Set up** – open `http://<unraid>:8080/`: the first visit creates the admin account. It asks for the setup code from the container log (line “Ersteinrichtung”).
 
 With plain Docker, `compose.yaml` does the same: put `DMOFFICE_MASTER_KEY` in a `.env` file and run `docker compose up -d`.
+
+### Synology and QNAP
+
+On a NAS from Synology or QNAP, dmOffice runs in Container Manager or Container Station: [step by step](docs/nas.md). We could not test this on a device yet, feedback is welcome in our [support area](https://help.dmoffice.de/support).
 
 ### Image from your own Gitea
 
@@ -175,6 +179,7 @@ The Nextcloud desktop and mobile clients work against `/remote.php/dav/` and `/r
 | Topic | English | Deutsch |
 |---|---|---|
 | Manual | [docs/manual.md](docs/manual.md) | [docs/handbuch.md](docs/handbuch.md) |
+| Installing on Synology and QNAP | [docs/nas.md](docs/nas.md) | [docs/nas.de.md](docs/nas.de.md) |
 | Editing Office files in the browser (Collabora, ONLYOFFICE) | [docs/office.md](docs/office.md) | [docs/office.de.md](docs/office.de.md) |
 | Sharing calendars and task lists | [docs/shared-calendars.md](docs/shared-calendars.md) | [docs/geteilte-kalender.md](docs/geteilte-kalender.md) |
 | Sharing note folders | [docs/shared-notes.md](docs/shared-notes.md) | [docs/geteilte-notizen.md](docs/geteilte-notizen.md) |

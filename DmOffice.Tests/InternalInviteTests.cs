@@ -119,6 +119,51 @@ public class InternalInviteTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public async Task Jeder_bekommt_Einladung_und_Antwort_in_seiner_Sprache()
+    {
+        var db = _fx.Space("cleo").Db;
+        var before = db.Get("ui.prefs");
+        db.Set("ui.prefs", "{\"language\":\"en\"}");
+        try
+        {
+            await Invite("anna", "Lesekreis", "2030-05-06T16:00:00Z", "2030-05-06T17:00:00Z", ["ben@dmoffice.intern", "cleo@dmoffice.intern"]);
+            var toCleo = LastFromPukki("cleo");
+            Assert.Equal("Anna invites you: “Lesekreis” – Monday, 6 May 2030, 18:00–19:00, Küche.", toCleo.Text);
+            Assert.Equal(["Accept", "Tentative", "Decline"], toCleo.Actions!.Select(a => a.Label));
+            Assert.StartsWith("Anna lädt dich ein: ", LastFromPukki("ben").Text);
+            await Press("cleo", toCleo, InternalInvites.Accept);
+            Assert.Equal("Accepted – “Lesekreis” is in your calendar “Personal”. Anna has been told.", LastFromPukki("cleo").Text);
+            Assert.Equal("Cleo hat zugesagt: „Lesekreis“.", LastFromPukki("anna").Text);
+        }
+        finally { db.Set("ui.prefs", before); }
+    }
+
+    [Fact]
+    public async Task In_anderen_Kalender_verschoben_bleiben_Teilnehmer_weiterer_Termine_im_selben_Objekt_eingeladen()
+    {
+        // Zwei Termine ohne Wiederholung in einem Objekt: zum ersten kommt Ben, zum zweiten Cleo
+        static string One(string title, int day, string who, string more) => $"BEGIN:VEVENT\r\nUID:doppelt-1\r\nSUMMARY:{title}\r\nDTSTART:203009{day}T160000Z\r\nDTEND:203009{day}T170000Z\r\n"
+            + $"ORGANIZER:mailto:anna@dmoffice.intern\r\nATTENDEE:mailto:{who}@dmoffice.intern\r\n{more}END:VEVENT\r\n";
+        var db = _fx.Space("anna").Db;
+        var cal = Calendar("anna");
+        PimStore.Put(db, PimStore.Find(db, cal)!, "doppelt.ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + One("Doppelt A", 11, "ben", "")
+            + One("Doppelt B", 12, "cleo", "RECURRENCE-ID:20300912T160000Z\r\n") + "END:VCALENDAR\r\n");
+        var target = PimStore.CreateCollection(db, PimStore.Calendar, "doppelt-ziel", "Ziel", null, "VEVENT").Id;
+        int About(string login) => Chat.Messages(_fx.Id(login), Chat.DirectRoom(_fx.Id(login), Pukki.Id) ?? Chat.OpenDirect(_fx.Id(login), Pukki.Id), limit: 500).Count(m => m.Text.Contains("Doppelt"));
+        async Task Move(string title, int day, string? instance) => await Json(await _fx.As("anna").PostAsJsonAsync("/api/pim/events", new
+        {
+            calendar = cal, uri = "doppelt.ics", title, start = $"2030-09-{day}T16:00:00Z", end = $"2030-09-{day}T17:00:00Z", instance, moveTo = target,
+        }));
+
+        await Move("Doppelt A", 11, null);
+        Assert.Equal(0, About("cleo"));
+        var ben = About("ben");
+        await Move("Doppelt B", 12, "2030-09-12T16:00:00Z");
+        Assert.Equal(ben, About("ben"));
+        Assert.Equal(2, (await Events("anna", "Doppelt A")).Count + (await Events("anna", "Doppelt B")).Count);
+    }
+
+    [Fact]
     public async Task Eingetragene_Mailadresse_zieht_keine_Einladung_an_sich()
     {
         var room = Chat.DirectRoom(_fx.Id("ben"), Pukki.Id) ?? Chat.OpenDirect(_fx.Id("ben"), Pukki.Id);
@@ -195,6 +240,51 @@ public class InternalInviteTests : IClassFixture<ChatFixture>
         await Json(await _fx.As("anna").DeleteAsync($"/api/pim/events/{cal}/{uri}?instance=2030-10-08T17:00:00Z"));
         Assert.Equal(["2030-10-01T17:00:00Z", "2030-10-15T17:00:00Z"], (await Events("ben", "Chorprobe")).Select(e => e.GetProperty("start").GetString()));
         Assert.Contains("am Dienstag, 8. Oktober abgesagt", LastFromPukki("ben").Text);
+    }
+
+    [Fact]
+    public async Task Vorkommen_in_anderen_Kalender_steht_bei_Teilnehmern_nicht_doppelt()
+    {
+        var (uri, cal) = await Invite("anna", "Lesekreis", "2030-10-02T17:00:00Z", "2030-10-02T18:00:00Z", ["ben@dmoffice.intern", "xaver@extern.example"], "FREQ=WEEKLY;COUNT=3");
+        await Press("ben", LastFromPukki("ben"), InternalInvites.Accept);
+        var target = PimStore.CreateCollection(_fx.Space("anna").Db, PimStore.Calendar, "lesekreis-ziel", "Ziel", null, "VEVENT").Id;
+        int Mails(string subject) => MailQueue.List(_fx.Space("anna").Db).Count(m => m.Recipients.Contains("xaver@extern.example") && m.Subject == subject);
+        var (cancelled, invited) = (Mails("Abgesagt: Lesekreis"), Mails("Einladung: Lesekreis"));
+
+        await Json(await _fx.As("anna").PostAsJsonAsync("/api/pim/events", new
+        {
+            calendar = cal, uri, title = "Lesekreis", start = "2030-10-09T17:00:00Z", end = "2030-10-09T18:00:00Z", scope = "instance", instance = "2030-10-09T17:00:00Z", moveTo = target,
+        }));
+        // Bei Ben ist das Vorkommen aus der Serie heraus, bis er den eigenen Termin annimmt
+        Assert.Equal(["2030-10-02T17:00:00Z", "2030-10-16T17:00:00Z"], (await Events("ben", "Lesekreis")).Select(e => e.GetProperty("start").GetString()));
+        Assert.StartsWith("Anna lädt dich ein: „Lesekreis“ – Mittwoch, 9. Oktober 2030", LastFromPukki("ben").Text);
+        await Press("ben", LastFromPukki("ben"), InternalInvites.Accept);
+        Assert.Equal(3, (await Events("ben", "Lesekreis")).Count);
+        Assert.Equal(3, (await Events("anna", "Lesekreis")).Count);
+        // Nach außen ebenso: Absage des Vorkommens und Einladung zum eigenen Termin
+        Assert.Equal((cancelled + 1, invited + 1), (Mails("Abgesagt: Lesekreis"), Mails("Einladung: Lesekreis")));
+    }
+
+    /// <summary>Im Kalender eines anderen Benutzers verschickt dmOffice nichts an die Teilnehmer: Die Antwort sagt das.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task In_den_Kalender_eines_anderen_Benutzers_nennt_die_Antwort_dass_die_Teilnehmer_nichts_erfahren(bool single)
+    {
+        var name = "Probe " + single;
+        var (uri, cal) = await Invite("anna", name, "2030-11-06T17:00:00Z", "2030-11-06T18:00:00Z", ["xaver@extern.example"], "FREQ=WEEKLY;COUNT=3");
+        var bens = PimStore.CreateCollection(_fx.Space("ben").Db, PimStore.Calendar, "gemeinsam-" + single, name, null, "VEVENT").Id;
+        (await _fx.As("ben").PutAsJsonAsync($"/api/pim/shares/{bens}", new { members = new[] { _fx.Id("anna") } })).EnsureSuccessStatusCode();
+        var target = (await Json(await _fx.As("anna").GetAsync("/api/pim/collections/calendars"))).EnumerateArray().First(c => c.GetProperty("name").GetString() == name).GetProperty("id").GetInt64();
+        int Mails() => MailQueue.List(_fx.Space("anna").Db).Count(m => m.Recipients.Contains("xaver@extern.example"));
+        var before = Mails();
+        Task<HttpResponseMessage> Move(bool notify) => _fx.As("anna").PostAsJsonAsync("/api/pim/events", new
+        {
+            calendar = cal, uri, title = name, start = "2030-11-06T17:00:00Z", end = "2030-11-06T18:00:00Z", scope = single ? "instance" : "all", instance = "2030-11-06T17:00:00Z", moveTo = target, notify,
+        });
+        var r = await Json(await Move(true));
+        Assert.StartsWith("Termin gespeichert. Die Teilnehmer wurden nicht benachrichtigt", r.GetProperty("error").GetString());
+        Assert.Equal((0, 0, before), (r.GetProperty("invited").GetInt32(), r.GetProperty("cancelled").GetInt32(), Mails()));
     }
 
     [Fact]

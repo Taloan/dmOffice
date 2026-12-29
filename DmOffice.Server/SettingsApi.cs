@@ -397,8 +397,17 @@ public static class SettingsApi
         // Sicherheitsprotokoll des Kontos (Tresor Stufe 1): Änderungen durch die Verwaltung und eigene
         api.MapGet("/security-log", (HttpContext http) => SecurityNotice.Of(http.Space().Db));
 
-        api.MapGet("/ui", (HttpContext http) =>
-            Results.Content(http.Space().Db.Get("ui.prefs") ?? "{}", "application/json"));
+        // lang: Sprache der Oberfläche beim Laden, für Texte vom Server, solange im Konto keine gewählt ist
+        api.MapGet("/ui", (string? lang, HttpContext http) =>
+        {
+            var space = http.Space();
+            // In einer Notfallsitzung sitzt jemand anderes davor
+            if (!http.User.HasClaim(c => c.Type == DmOffice.Emergency.EmergencyApi.SessionClaim)
+                && DmOffice.Chat.Pukki.SeenIn(space.Db, lang, app: http.User.HasClaim(c => c.Type == Auth.DeviceClaim)))
+            {
+            }
+            return Results.Content(space.Db.Get("ui.prefs") ?? "{}", "application/json");
+        });
 
         api.MapPut("/ui", async (HttpRequest request, HttpContext http) =>
         {
@@ -625,7 +634,11 @@ public static class SettingsApi
                     catch (ArgumentException) { return Results.BadRequest(new { error = $"Ungültiger regulärer Ausdruck in Regel: „{r.Name}“" }); }
             // Kennung ruleforward: neue Ziele warten auf Bestätigung durch den Empfänger, weggefallene vergessen
             List<string> pending = [], dropped = [];
-            http.Space().UpdateSettings(s => { (pending, dropped) = DmOffice.Mail.ForwardTargets.Update(s, rules); s.Rules = rules; });
+            http.Space().UpdateSettings(s =>
+            {
+                (pending, dropped) = DmOffice.Mail.ForwardTargets.Update(s, rules);
+                s.Rules = rules;
+            });
             var confirmIndex = http.RequestServices.GetRequiredService<DmOffice.Mail.ForwardConfirmIndex>();
             foreach (var h in dropped) confirmIndex.Remove(h);
             if (pending.Count > 0)
@@ -692,6 +705,7 @@ public static class SettingsApi
             };
         });
 
+
         // Jetzt ausfuehren: gespeicherte Regel auf die Mails im Posteingang anwenden (ohne Weiterleiten)
         api.MapPost("/rules/{id}/run", async (string id, HttpContext http, MailSync sync, ImapPool pool, CancellationToken ct) =>
         {
@@ -725,9 +739,37 @@ public static class SettingsApi
             body.HamCutoff = Math.Clamp(body.HamCutoff, 0.01, body.SpamCutoff);
             body.Lists = (body.Lists ?? []).Where(id => Blocklists.All.Any(l => l.Id == id)).Distinct().ToList();
             body.ListsJunk = (body.ListsJunk ?? []).Where(body.Lists.Contains).Distinct().ToList();
-            http.Space().UpdateSettings(s => s.Spam = body);
+            http.Space().UpdateSettings(s =>
+            {
+                // [feature:fraudshare]
+                // Die Teilnahme ändert nur /fraud - wer das Feld nicht kennt (ältere App), schaltete sie sonst aus
+                body.FraudShare = s.Spam.FraudShare;
+                // [/feature:fraudshare]
+                s.Spam = body;
+            });
             return Results.Ok();
         });
+        // [feature:fraudshare]
+        // „dmOffice Fraud & Junk Prevention“ (Mail/FraudShare.cs): Teilnahme und Status
+        api.MapGet("/fraud", (HttpContext http, FraudShare fraud) =>
+            Features.On(Features.FraudShare) ? Results.Ok(FraudShareApi.State(http.Space(), fraud)) : Results.NotFound());
+        api.MapPut("/fraud", (FraudShareApi.JoinBody body, HttpContext http, FraudShare fraud) =>
+        {
+            if (!Features.On(Features.FraudShare)) return Results.NotFound();
+            var space = http.Space();
+            if (body.On && !fraud.Available) return Results.BadRequest(new { error = "Der Dienst ist auf diesem Server abgeschaltet." });
+            FraudShareApi.Set(space, fraud, body.On);
+            return Results.Ok(FraudShareApi.State(space, fraud));
+        });
+        // „Jetzt aktualisieren“: Bestand gleich laden und den Stand danach melden
+        api.MapPost("/fraud/refresh", async (HttpContext http, FraudShare fraud) =>
+        {
+            var space = http.Space();
+            if (!Features.On(Features.FraudShare) || !fraud.On(space)) return Results.NotFound();
+            await fraud.RefreshNow(http.RequestAborted);
+            return Results.Ok(FraudShareApi.State(space, fraud));
+        });
+        // [/feature:fraudshare]
         // Selbst eingetragene sichere Absender (eintragen nach „Kein Junk“ in der Mailansicht, /api/mail/{acc}/trust)
         api.MapDelete("/spam/safe", (string entry, HttpContext http) =>
         {
@@ -770,6 +812,7 @@ public static class SettingsApi
             foreach (var link in DmOffice.Dav.Links.DeleteForDevice(http.Space().Db, id)) http.RequestServices.GetRequiredService<DmOffice.Dav.LinkIndex>().Remove(http.Space().User.Id, link);
             return Results.Ok();
         });
+
 
         api.MapGet("/dav", (HttpContext http, E2e.ServerKey e2e) =>
         {

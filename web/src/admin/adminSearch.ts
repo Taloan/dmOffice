@@ -23,7 +23,11 @@ export const SETTINGS_WORDS: Record<string, string[]> = {
   'compose': ['Nachrichtenformat', 'Antworten oder Allen antworten'],
   'smart': ['Nachfassen'],
   'openpgp': ['Eigene Schlüssel', 'Kontaktschlüssel'],
-  'junk': ['Grenzwerte', 'Spamlisten', 'Sichere Absender für Bilder'],
+  // [feature:fraudshare]
+  'junk': ['Grenzwerte', 'Spamlisten', 'Sichere Absender für Bilder', 'Fraud & Junk Prevention', 'Phishing melden', 'Betrug'],
+  // [feature:fraudshare:else]
+  // 'junk': ['Grenzwerte', 'Spamlisten', 'Sichere Absender für Bilder'],
+  // [/feature:fraudshare]
   'calview': ['Kalenderdarstellung', 'Arbeitszeit'],
   'events': ['Standarderinnerung', 'Einladungen', 'Importieren und exportieren'],
   'chat': ['Profilbild'],
@@ -85,7 +89,11 @@ export const ADMIN_INDEX: AdminIndexEntry[] = [
   { page: 'backup', sub: 'export', title: () => t('Backup'), tab: () => t('Benutzer-Datenexport'), words: ['Benutzer-Datenexport', 'Datenexport'], on: () => featureOn('backup') },
   { page: 'mounts', sub: 'server', title: () => t('Mounts'), tab: () => t('Server-Mounts'), words: ['Server-Mounts', 'Mounts', 'Externe Ordner'], on: () => featureOn('servermounts') },
   { page: 'mounts', sub: 'users', title: () => t('Mounts'), tab: () => t('Benutzer-Mounts'), words: ['Benutzer-Mounts', 'Mounts', 'Externe Ordner'], on: () => featureOn('servermounts') },
-  { page: 'mail', sub: 'spam', title: () => t('E-Mail'), tab: () => t('Spamlisten'), words: ['Spamlisten', 'Spamhaus', 'Gemeinsames Junk-Wissen', 'Junk'] },
+  // [feature:fraudshare]
+  { page: 'mail', sub: 'spam', title: () => t('E-Mail'), tab: () => t('Spamlisten'), words: ['Spamlisten', 'Spamhaus', 'Gemeinsames Junk-Wissen', 'Junk', 'Fraud & Junk Prevention', 'Phishing'] },
+  // [feature:fraudshare:else]
+  // { page: 'mail', sub: 'spam', title: () => t('E-Mail'), tab: () => t('Spamlisten'), words: ['Spamlisten', 'Spamhaus', 'Gemeinsames Junk-Wissen', 'Junk'] },
+  // [/feature:fraudshare]
   { page: 'mail', sub: 'rules', title: () => t('E-Mail'), tab: () => t('Erkennungsregeln'), words: ['Zusätzliche Erkennungsregeln', 'Reguläre Ausdrücke', 'SpamAssassin', 'Junk'] },
   // [feature:modgroups]
   // [feature:modgroups:else]

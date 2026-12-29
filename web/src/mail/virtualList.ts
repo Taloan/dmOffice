@@ -30,6 +30,12 @@ export function rangeOf(offsets: number[], top: number, height: number, overscan
   return [first, last]
 }
 
+/** Ob der Ausschnitt mit margin Pixeln Rand noch ganz in den gezeichneten Zeilen [first, last) liegt: dann muss beim Scrollen nichts neu entstehen. */
+export function covers(offsets: number[], first: number, last: number, top: number, height: number, margin: number): boolean {
+  const n = offsets.length - 1
+  return (first === 0 || offsets[first] <= top - margin) && (last >= n || offsets[last] >= top + height + margin)
+}
+
 /** Scrollposition, damit Zeile i ganz sichtbar ist (wie scrollIntoView „nearest“); null: ist schon sichtbar. */
 export function scrollToShow(offsets: number[], i: number, top: number, height: number): number | null {
   const a = offsets[i], b = offsets[i + 1]

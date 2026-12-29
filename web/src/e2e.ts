@@ -102,7 +102,7 @@ async function ensure(): Promise<boolean> {
 function aad(counter: number, response: boolean) { return utf8(`${VERSION}|${state!.deviceId}|${counter}${response ? '|resp' : ''}`) }
 
 /** Nicht im Umschlag: Anmelden, Abmelden, 2FA, Status - setzen Cookies (geht aus dem Umschlag nicht) und laufen vor dem Login. */
-const outside = (url: string) => !url.startsWith('/api/') || url.startsWith('/api/e2e/') || url.startsWith('/api/auth/') || url === '/api/tresor/setup' || url === '/api/tresor/open'
+const outside = (url: string) => !url.startsWith('/api/') || url.startsWith('/api/e2e/') || url.startsWith('/api/auth/') || url === '/api/tresor/setup' || url === '/api/tresor/open' || url === '/api/files/vault/device'
 
 /** Rumpf einer Anfrage für den Innenteil: Base64; Dateien und Formulare über den Browser (b64Blob), nie Byte für Byte. */
 async function innerBody(body: BodyInit | null | undefined, headers: Record<string, string>): Promise<string | null> {

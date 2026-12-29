@@ -105,6 +105,10 @@ function CleanupDrop({ days, onChange }: { days: number; onChange: (d: number) =
   )
 }
 
+// [feature:mailsigdefault]
+/** Signatur neuer Mailkonten, im Formular änderbar. Gleicher Text in DmOffice.Server/Mail/MailSignatures.cs (DefaultHtml). */
+const defaultSignature = '<div>---</div><div>created with/erstellt mit <a href="https://dmoffice.de">dmoffice.de</a></div>'
+// [/feature:mailsigdefault]
 
 const blank: AccountForm = {
   name: '', email: '', displayName: '', imapHost: '', imapPort: 993, imapSecurity: 'Ssl', imapUser: '', smtpHost: '', smtpPort: 465,
@@ -448,6 +452,7 @@ function AccountWizard({ onManual, onDone }: { onManual: (f: AccountForm) => voi
 
   const form = (d: Discovered | null, flow?: string): AccountForm => ({
     ...blank, email: email.trim(), name: email.trim(), displayName, imapUser: d?.userName ?? email.trim(),
+    ...(featureOn('mailsigdefault') ? { signature: defaultSignature } : {}), // [feature:mailsigdefault]
     ...(microsoft ? { auth: 'Microsoft' as const, oauthFlow: flow } : { imapPassword: password }),
     ...(d ? {
       imapHost: d.imapHost, imapPort: d.imapPort, imapSecurity: d.imapSecurity,

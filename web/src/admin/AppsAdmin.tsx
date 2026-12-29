@@ -33,6 +33,7 @@ export interface AdminApp {
   // [/feature:modgroups]
 }
 
+
 interface EngineState { builtIn: boolean; external: boolean; on: boolean; running: boolean }
 
 // [feature:modgroups]
@@ -72,7 +73,8 @@ export function useAdminApps(active: boolean) {
       { id: 'office', label: t('Office'), on: featureOn('office') },
     ]
     const all: AdminApp[] = [
-      ...modules.filter(m => m.released).map(m => ({ key: 'app-' + m.id, id: m.id, label: moduleName(m.id), kind: 'module' as const, module: m, on: m.on })),
+      ...modules.filter(m => m.released).map(m => ({ key: 'app-' + m.id, id: m.id, label: moduleName(m.id), kind: 'module' as const, module: m, on: m.on,
+      })),
       ...fixed.filter(c => c.on).map(c => ({ key: 'app-' + c.id, id: c.id, label: c.label, kind: 'core' as const, on: true, fixed: true })),
       ...plugins.filter(p => p.loaded).map(p => ({ key: 'app-' + p.key, id: p.key, label: pluginName(p), kind: 'plugin' as const, plugin: p, on: p.on })),
     ].sort((a, b) => a.label.localeCompare(b.label, lang))
@@ -158,7 +160,8 @@ export function ModuleSwitch({ app, onChanged, stateLabel }: { app: AdminApp; on
     catch (e) { fail(e); return false } finally { setBusy(false) }
   }
   // [feature:modgroups]
-  const ask = (from: boolean, to: boolean) => !from || to ? Promise.resolve(true) : askOff(app.label)
+  const ask = (from: boolean, to: boolean) => !from || to ? Promise.resolve(true) : askOff([app.label,
+  ].join(', '))
   // [feature:modgroups:else]
   // const ask = (from: boolean, to: boolean) => !from || to ? Promise.resolve(true) : askConfirm(t('Ausschalten?'), offText(app.label), t('Ausschalten'))
   // [/feature:modgroups]

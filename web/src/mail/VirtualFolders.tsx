@@ -12,6 +12,7 @@ import { CategoryDot, useCategories } from './Categories'
 import { folderLabel } from './FolderPane'
 import { fetchVirtualCounts, shownVirtual, usePreloadVersion, virtualCounts, warm } from './preload'
 import type { Selection } from './MailView'
+import { FieldGroup } from '../shell/FieldGroup'
 
 export interface MailCriteria {
   text?: string | null; accounts?: string[] | null; folders?: string[] | null; categories?: string[] | null
@@ -314,7 +315,7 @@ function SearchFolderDialog({ folder, accounts, folders, onClose }: {
               </Field>
               <div className={s.row}>
                 <Field label={t('Ordner')} style={{ flex: 1, minWidth: 220 }}>
-                  <FolderMultiPicker accounts={accounts} folders={folders} value={chosenFolders} onChange={v => set({ folders: v })} />
+                  <FieldGroup style={{ display: 'flex', flexDirection: 'column' }}><FolderMultiPicker accounts={accounts} folders={folders} value={chosenFolders} onChange={v => set({ folders: v })} /></FieldGroup>
                 </Field>
                 <Field label={t('Kategorien')} style={{ flex: 1, minWidth: 180 }}>
                   <Dropdown multiselect placeholder={t('Beliebig')} selectedOptions={chosenCats}

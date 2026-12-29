@@ -14,6 +14,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { featureOn, fmtSize } from '../api'
 import { locale, t } from '../i18n'
 import { Item, KindIcon, ShownName, Source, plainName, extOf, fmtWhen, viewKind } from './common'
+import { stackRaw, stackShown } from './common' // [feature:rawstack]
+import { stackJpg } from './common'
 import { Markdown } from './Markdown'
 import { askConfirm } from '../shell/context'
 
@@ -132,6 +134,14 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
     return () => clearTimeout(h)
   }, [items[index]?.path]) // eslint-disable-line react-hooks/exhaustive-deps
   const [cropping, setCropping] = useState(false)
+  // [feature:rawstack]
+  // Stapel mit RAW: Bearbeiten öffnet das RAW, wenn die Photo-Engine es entwickeln kann; der Umschalter im Editor wechselt zum JPG
+  const [editJpg, setEditJpg] = useState(false)
+  // [feature:rawstack]
+  // RAW des Stapels, das die Photo-Engine nicht lesen kann: kein Umschalter, bearbeitet wird das JPG
+  const [rawUnreadable, setRawUnreadable] = useState<string | null>(null)
+  // [/feature:rawstack]
+  // [/feature:rawstack]
   const [original, setOriginal] = useState(false)
   // Gedrückt halten: das unbearbeitete Original zeigen
   const [peek, setPeek] = useState(false)
@@ -401,7 +411,25 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
   const dark = kind === 'image' || kind === 'video' || kind === 'audio' || kind === null
   const canEdit = !!onSave && (kind === 'text' || kind === 'markdown') && text !== null && !text.cut
   // Bearbeitet (Einstellungen gemerkt): der Etag trägt den Fingerabdruck
-  const edited = kind === 'image' && !!item.etag?.includes('~e')
+  // [feature:rawstack]
+  const edited = kind === 'image' && !!stackShown(item).etag?.includes('~e')
+  // [feature:rawstack:else]
+  // const edited = kind === 'image' && !!item.etag?.includes('~e')
+  // [/feature:rawstack]
+  // [feature:rawstack]
+  const stackedRawAll = featureOn('rawstack') && rawEdit ? stackRaw(item) : undefined
+  const stackedRaw = stackedRawAll && stackedRawAll.path !== rawUnreadable ? stackedRawAll : undefined
+  /** Was der Editor bearbeitet: im Stapel das RAW oder das JPG (ohne Stapel, damit das Vorschaubild das JPG selbst ist) */
+  const editTarget: Item = stackedRaw && !editJpg ? { ...stackedRaw, stack: undefined } : item.stack ? { ...stackJpg(item), stack: undefined } : item
+  const head = cropping && onPhotoEdit ? editTarget : item
+  // [feature:editpreview]
+  /** Das angezeigte Bild für den Editor, wenn es genau die unbearbeitete Datei zeigt, die er öffnet. */
+  const readyImage = () => {
+    const i = imgRef.current
+    return featureOn('editpreview') && !edited && !stackedRaw && editTarget.path === item.path && loadedPath === item.path && i?.complete && i.naturalWidth > 0 ? i : null
+  }
+  // [/feature:editpreview]
+  // [/feature:rawstack]
   /** Bearbeitet, vergrößert: die bearbeitete Fassung in voller Auflösung (Größe 0; ohne Engine liefert der Server die große). */
   // [feature:editfull]
   const editedBig = (it: Item) => source.thumb(it, featureOn('editfull') ? 0 : 2048)
@@ -413,6 +441,10 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
 
   /** Klick bzw. Lupe: auf 100 % des Originals, der Punkt at bleibt an seiner Stelle (null: Mitte). Erst das Original laden, dann in
    *  einem Schritt vergrößern - nicht erst auf die Größe der Vorschau und danach noch einmal. */
+  /** Unbearbeitet in voller Größe: im Stapel das JPG, vom RAW gibt es nur die Vorschau */
+  /** Zeile unter dem Namen. Fotos aus dem Atlas kommen ohne Größe und Datum (loadGeo), dann entfallen beide */
+  const subText = (i: Item, changed: boolean) => [items.length > 1 && `${index + 1} / ${items.length}`, (i.size > 0 || Date.parse(i.modified) > 0) && fmtSize(i.size), Date.parse(i.modified) > 0 && fmtWhen(i.modified, locale), changed && t('bearbeitet')].filter(Boolean).join(' · ')
+  const fullOf = (it: Item) => { const f = stackJpg(it); return previewOnly(f.name) ? source.thumb(f, 2048) : source.download(f, true) }
   // [feature:galmedium]
   /** Original im Hintergrund holen (einmal je Foto); bei Ankunft ersetzt es die Vorschau an Ort und Stelle. */
   function loadFull() {
@@ -423,8 +455,12 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
     bgReq.current = { path, ctl }
     setBgLoading(true)
     const done = () => { if (bgReq.current?.ctl === ctl) bgReq.current = null; if (pathRef.current === path) setBgLoading(false) }
-    const isEdited = !!it.etag?.includes('~e')
-    fetch(isEdited ? editedBig(it) : previewOnly(it.name) ? source.thumb(it, 2048) : source.download(it, true),{ credentials: 'same-origin', signal: ctl.signal })
+    // [feature:rawstack]
+    const isEdited = !!stackShown(it).etag?.includes('~e')
+    // [feature:rawstack:else]
+    // const isEdited = !!it.etag?.includes('~e')
+    // [/feature:rawstack]
+    fetch(isEdited ? editedBig(it) : fullOf(it), { credentials: 'same-origin', signal: ctl.signal })
       .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.blob() })
       .then(b => {
         if (pathRef.current !== path) return done()
@@ -478,7 +514,7 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
     im.onload = () => show(im.naturalWidth, im.naturalHeight)
     im.onerror = () => { const img = imgRef.current; if (img?.naturalWidth) show(img.naturalWidth, img.naturalHeight); else setLoadingFull(false) }
     setLoadingFull(true)
-    im.src = edited ? editedBig(item) : previewOnly(item.name) ? source.thumb(item, 2048) : source.download(item, true)
+    im.src = edited ? editedBig(item) : fullOf(item)
     if (im.complete && im.naturalWidth) show(im.naturalWidth, im.naturalHeight)
   }
 
@@ -489,8 +525,8 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
         const src = peek && edited ? source.thumb(item, 1600) + '&orig=1'
           : bgOn && bgFull?.path === item.path ? bgFull.url // [feature:galmedium]
           // TIFF (Kennung tiffpreview): der Browser zeigt die Datei nicht - auch „Originalgröße“ aus der großen Vorschau
-          : original ? (edited ? editedBig(item) : previewOnly(item.name) ? source.thumb(item, 2048) : source.download(item, true))
-          : imgFailed > 0 ? source.download(item, true) : source.thumb(item, 1600)
+          : original ? (edited ? editedBig(item) : fullOf(item))
+          : imgFailed > 0 ? source.download(stackJpg(item), true) : source.thumb(item, 1600)
         if (imgFailed > 1) return <NoPreview item={item} onDownload={onDownload} />
         const fit = fitBox(src)
         // Original lädt nach: eingepasst die unscharfe Vorschau darüber; vergrößert bleibt das bisherige Bild stehen (dasselbe
@@ -556,9 +592,18 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
       }}>
       <div className={s.bar}>
         <div className={s.title}>
-          <span className={s.name} title={plainName(item.name)}><ShownName name={item.name} /></span>
+          {/* [feature:rawstack] */}
+          {/* Beim Bearbeiten im Stapel: Name und Größe der bearbeiteten Datei (RAW oder JPG) */}
+          <span className={s.name} title={plainName(head.name)}><ShownName name={head.name} /></span>
+          {/* [feature:rawstack:else] */}
+          {/* <span className={s.name} title={plainName(item.name)}><ShownName name={item.name} /></span> */}
+          {/* [/feature:rawstack] */}
           <span className={s.sub}>
-            {items.length > 1 && `${index + 1} / ${items.length} · `}{fmtSize(item.size)}{item.modified && ` · ${fmtWhen(item.modified, locale)}`}{edited && ` · ${t('bearbeitet')}`}
+            {/* [feature:rawstack] */}
+            {subText(head, cropping ? !!head.etag?.includes('~e') : edited)}
+            {/* [feature:rawstack:else] */}
+            {/* {subText(item, edited)} */}
+            {/* [/feature:rawstack] */}
           </span>
         </div>
         {/* Markieren (Galerie) */}
@@ -614,13 +659,14 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
           <Button appearance="transparent" className={s.btn} icon={<Filmstrip20Regular />} aria-pressed={strip} onClick={toggleStrip} />
         </Tooltip>}
         <span className={s.sep} />
-        {kind === 'image' && onPhotoEdit && (/\.jpe?g$/i.test(item.name) || rawEdit && RAW.test(item.name)) && !cropping && <Tooltip content={t('Foto bearbeiten')} relationship="label">
+        {kind === 'image' && onPhotoEdit && (/\.jpe?g$/i.test(stackJpg(item).name) || rawEdit && RAW.test(item.name)) && !cropping && <Tooltip content={t('Foto bearbeiten')} relationship="label">
           <Button appearance="transparent" className={s.btn} icon={<ImageEdit20Regular />} onClick={() => {
             setZoom(false); setScale(1)
+            setEditJpg(false) // [feature:rawstack]
             setCropping(true)
           }}>{featureOn('enhancebtn') && !mobile ? t('Bearbeiten') : undefined}</Button>
         </Tooltip>}
-        {featureOn('enhancebtn') && kind === 'image' && onEnhance && !cropping && <Button appearance="transparent" className={s.btn} icon={<Wand20Regular />} disabled={!(/\.jpe?g$/i.test(item.name) || rawEdit && RAW.test(item.name))} onClick={() => onEnhance(item)}>{mobile ? undefined : t('Verbessern')}</Button>}
+        {featureOn('enhancebtn') && kind === 'image' && onEnhance && !cropping && <Button appearance="transparent" className={s.btn} icon={<Wand20Regular />} disabled={!(/\.jpe?g$/i.test(stackJpg(item).name) || rawEdit && RAW.test(item.name))} onClick={() => onEnhance(item)}>{mobile ? undefined : t('Verbessern')}</Button>}
         {canEdit && edit === null && <Button appearance="transparent" className={s.btn} icon={<Edit20Regular />} onClick={() => setEdit(text!.body)}>{mobile ? undefined : t('Bearbeiten')}</Button>}
         {edit !== null && <>
           <Button appearance="primary" icon={saving ? <Spinner size="tiny" /> : <Save20Regular />} disabled={saving} onClick={() => save()}>{t('Speichern')}</Button>
@@ -638,7 +684,7 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
         </Tooltip>}
         {(onShare || onChat && item.fileId) && !cropping && <span className={s.sep} />}
         {(kind === 'pdf' || kind === 'image') && !mobile && <Tooltip content={t('In neuem Tab öffnen')} relationship="label">
-          <Button appearance="transparent" className={s.btn} icon={<Open20Regular />} as="a" href={source.download(item, true)} target="_blank" />
+          <Button appearance="transparent" className={s.btn} icon={<Open20Regular />} as="a" href={source.download(stackJpg(item), true)} target="_blank" />
         </Tooltip>}
         <Tooltip content={t('Herunterladen')} relationship="label">
           {onDownload && <Button appearance="transparent" className={s.btn} icon={<ArrowDownload20Regular />} onClick={() => onDownload(item)} />}
@@ -665,10 +711,22 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
       )}
       {/* Nach dem Speichern die Vorschau mit neuem Stand zeigen (die Originaldatei-Adresse trägt keinen Stand) */}
       {/* Der Editor arbeitet auf dem Original (orig=1) und lädt gemerkte Einstellungen selbst */}
-        {cropping && onPhotoEdit ? <PhotoEditor src={source.thumb(item, 1600) + '&orig=1'} path={item.path} onCancel={() => setCropping(false)}
-          onApply={async st => { if (onPhotoSettings) await onPhotoSettings(item, st); setCropping(false); setOriginal(false) }}
+      {/* [feature:rawstack] */}
+      {/* Im Stapel das gewählte Element (RAW oder JPG); key: beim Umschalten frisch mit dessen Einstellungen */}
+      {cropping && onPhotoEdit ? <PhotoEditor key={editTarget.path} src={source.thumb(editTarget, 1600) + '&orig=1'} path={editTarget.path} onCancel={() => setCropping(false)}
+        variant={stackedRaw ? { raw: !editJpg, onSwitch: r => setEditJpg(!r), onUnreadable: () => { setRawUnreadable(stackedRaw.path); setEditJpg(true) } } : undefined}
+        preview={readyImage()} // [feature:editpreview]
+        onApply={async st => { if (onPhotoSettings) await onPhotoSettings(editTarget, st); setCropping(false); setOriginal(false) }}
+        // [feature:rawstack:else]
+        // {cropping && onPhotoEdit ? <PhotoEditor src={source.thumb(item, 1600) + '&orig=1'} path={item.path} onCancel={() => setCropping(false)}
+        //   onApply={async st => { if (onPhotoSettings) await onPhotoSettings(item, st); setCropping(false); setOriginal(false) }}
+        // [/feature:rawstack]
         // [feature:lenscorr]
-        onExport={async st => { await onPhotoEdit(item, st.rotate, st.crop, false, st.adjust, st.lens); setCropping(false); setOriginal(false) }}
+        // [feature:rawstack]
+        onExport={async st => { await onPhotoEdit(editTarget, st.rotate, st.crop, false, st.adjust, st.lens); setCropping(false); setOriginal(false) }}
+        // [feature:rawstack:else]
+        // onExport={async st => { await onPhotoEdit(item, st.rotate, st.crop, false, st.adjust, st.lens); setCropping(false); setOriginal(false) }}
+        // [/feature:rawstack]
         // [feature:lenscorr:else]
         // onExport={async st => { await onPhotoEdit(item, st.rotate, st.crop, false, st.adjust); setCropping(false); setOriginal(false) }}
         // [/feature:lenscorr]

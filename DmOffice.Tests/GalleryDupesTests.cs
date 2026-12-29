@@ -98,4 +98,32 @@ public class GalleryDupesTests
         Assert.Null(GalleryDupes.CandidateKey(Photo("Bilder/a.heic")));
         Assert.NotNull(GalleryDupes.CandidateKey(Photo("Bilder/a.jpg")));
     }
+
+    // [feature:rawfront]
+    [Fact]
+    public void Das_RAW_kommt_nach_vorn_und_zeigt_was_nur_am_JPG_steht()
+    {
+        var raw = Photo("Fotos/a.nef") with { Meta = new FileMeta.Row("Fotos/a.nef", null, null, null, null, null, null, null, 48.2, null, 8256, 5504, null, null, null, null, null) };
+        var copy = Photo("ext:s1/a.jpg") with { Dupe = true };
+        var copyRaw = Photo("ext:s1/a.nef") with { Dupe = true };
+        var jpg = Photo("Fotos/a.jpg", stack: [copyRaw, raw, copy]) with { Favorite = true, Link = true };
+        jpg = jpg with { Meta = jpg.Meta! with { Rating = 4, Lat = 47.1, Lon = 9.5 } };
+        var alone = Photo("Fotos/b.jpg", stack: [copy]);
+
+        var list = GalleryTimeline.RawToFront([jpg, alone]);
+
+        var lead = list[0];
+        Assert.Equal(raw.Id, lead.Id);
+        Assert.Equal([jpg.Id, copyRaw.Id, copy.Id], lead.Stack!.Select(x => x.Id));
+        Assert.Null(lead.Stack![0].Stack);
+        Assert.True(lead.Favorite && lead.Link);
+        Assert.Equal(4, lead.Meta!.Rating);
+        Assert.Equal(jpg.Meta!.Taken, lead.Meta.Taken);
+        Assert.Equal((8256, 5504), (lead.Meta.Width!.Value, lead.Meta.Height!.Value));
+        // Ort nur als Paar: der halbe des RAW zählt nicht
+        Assert.Equal((47.1, 9.5), (lead.Meta.Lat!.Value, lead.Meta.Lon!.Value));
+        // Nur eine Kopie an anderer Stelle: nichts tauschen
+        Assert.Same(alone, list[1]);
+    }
+    // [/feature:rawfront]
 }

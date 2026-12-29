@@ -84,6 +84,7 @@ public static class PimStore
         UserDb.Exec(conn, "DELETE FROM collections WHERE id=$c", ("$c", id));
     }
 
+
     /// <summary>Ein Pfadteil, der sich gefahrlos in einer Adresse und als Dateiname zeigen laesst.</summary>
     public static bool ValidSegment(string s) =>
         s.Length is > 0 and <= 200 && s != "." && s != ".." && !s.Contains('/') && !s.Contains('\\') && !s.Any(char.IsControl);
@@ -161,8 +162,11 @@ public static class PimStore
         return etag;
     }
 
+
     private static string PutIn(SqliteConnection conn, Collection coll, string uri, string data, Info info, string? ifMatch, string? ifNoneMatch)
     {
+        // Die Sammlung wurde gerade gelöscht (etwa beim Übergeben ans Team): „gibt es nicht“ statt eines Fremdschlüsselfehlers
+        if (UserDb.Query(conn, "SELECT 1 FROM collections WHERE id=$c", _ => true, ("$c", coll.Id)).Count == 0) throw new KeyNotFoundException("Nicht gefunden.");
         var etag = "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(data)))[..32].ToLowerInvariant() + "\"";
         var existing = UserDb.Query(conn, "SELECT id, etag FROM objects WHERE collection=$c AND uri=$u",
             r => (r.GetInt64(0), r.GetString(1)), ("$c", coll.Id), ("$u", uri)).FirstOrDefault();
@@ -170,6 +174,7 @@ public static class PimStore
         if (ifNoneMatch == "*" && existing.Item1 != 0) throw new PreconditionFailedException();
         if (ifMatch != null && ifMatch != "*" && existing.Item2 != ifMatch) throw new PreconditionFailedException();
         if (ifMatch == "*" && existing.Item1 == 0) throw new PreconditionFailedException();
+
 
         // Dieselbe UID unter anderem Namen gibt es nicht doppelt (RFC 4791 5.3.2.1)
         if (info.Uid != null)

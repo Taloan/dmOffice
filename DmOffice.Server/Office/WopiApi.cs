@@ -15,7 +15,12 @@ namespace DmOffice.Office;
 public static class WopiApi
 {
     /// <param name="Tresor">Id einer Datei im Tresor (dann gilt Path nicht)</param>
-    public record OpenBody(string Path, bool? View, long? Tresor = null);
+    // [feature:dmsinternal]
+    /// <param name="Dms">Aufruf aus dem DMS („In Office bearbeiten“): Path ist der Ort in der Ablage des DMS, Bearbeiten erlaubt.</param>
+    public record OpenBody(string Path, bool? View, long? Tresor = null, bool? Dms = null);
+    // [feature:dmsinternal:else]
+    // public record OpenBody(string Path, bool? View, long? Tresor = null);
+    // [/feature:dmsinternal]
     public record NewBody(string? Dir, string Kind, string Name);
     /// <param name="JwtSecret">null: bleibt wie es ist; leer: loeschen</param>
     public record AdminBody(string? Url, string? WopiBase, bool Force = false, string? JwtSecret = null, string? JwtHeader = null);
@@ -256,6 +261,7 @@ public static class WopiApi
                 return Status(403, NotAttested);
             http.Response.Headers["X-WOPI-ItemVersion"] = f.Etag.Trim('"');
             http.Response.Headers.CacheControl = "no-store";
+            if (t.Grant.T) DmOffice.Dav.PdfPages.MarkSealed(http);
             return Results.Stream(t.Grant.T ? TresorOffice.OpenRead(t.Grant.U, t.Grant.F) : FileStore.OpenRead(t.Db, f.Path), "application/octet-stream");
         });
 
@@ -358,8 +364,17 @@ public static class WopiApi
             if (TresorPaths.Is(body.Path))
                 return TresorPaths.IdOf(Tresor.Db(http).Files, TresorPaths.Rel(http, body.Path)) is { } pid and > 0
                     ? await OpenTresor(http, discovery, body, pid) : Status(404, "Diese Datei gibt es im Tresor nicht.");
-            var loc = SharedFiles.Resolve(http, FileStore.Normalize(body.Path));
-            if (loc.Virtual || loc.Protected(loc.Path)) return Status(404, "Datei nicht gefunden.");
+            // [feature:dmsinternal]
+            // Aus dem DMS: ein Dokument der geschützten Ablage unter seinem internen Pfad. Im Systemordner der Ablagebereiche öffnet
+            // nur, was dort ein Dokument des DMS ist; alle anderen Sperren gelten wie sonst. Fixierte Dokumente nur zum Ansehen.
+            var dms = body.Dms == true && DmsAreas.Raw(FileStore.Normalize(body.Path));
+            var loc = dms ? new FileLoc(space, FileStore.Normalize(body.Path), null) : SharedFiles.Resolve(http, FileStore.Normalize(body.Path));
+            if (loc.Virtual || (dms ? !Features.On(Features.Dms) || loc.ProtectedForDms(loc.Path) || !DmOffice.Dms.Dms.IsDocPath(loc.Db, loc.Path) : loc.Protected(loc.Path)))
+                return Status(404, "Datei nicht gefunden.");
+            // [feature:dmsinternal:else]
+            // var loc = SharedFiles.Resolve(http, FileStore.Normalize(body.Path));
+            // if (loc.Virtual || loc.Protected(loc.Path)) return Status(404, "Datei nicht gefunden.");
+            // [/feature:dmsinternal]
             var f = FileStore.Get(loc.Db, loc.Path);
             if (f == null || f.IsDir) return Status(404, "Datei nicht gefunden.");
             var d = await discovery.Get(http.RequestAborted);
@@ -368,6 +383,7 @@ public static class WopiApi
             if (!Viewable(ext, d)) return Status(400, "Diese Dateiart kann der Office-Server nicht öffnen.");
             if (loc.ShowOnly && !Attested(d, http.RequestServices.GetRequiredService<ServerConfig>())) return Status(403, NotAttested);
             var write = body.View != true && Editable(ext, d) && loc.CanWrite;
+            write = write && !(dms && DmOffice.Dms.Dms.HasFixed(loc.Db, loc.Path, null)); // [feature:dmsinternal]
             // In einem geteilten Ordner arbeitet der Office-Server in der Datei des Besitzers; V ist das Mitglied
             var grant = new WopiGrant(loc.Space.User.Id, f.FileId, write, BaseOf(http), OriginOf(http), space.User.Stamp, null, space.User.DisplayName,
                 V: loc.Shared ? space.User.Id : null, X: loc.ShowOnly);
@@ -459,11 +475,14 @@ public static class WopiApi
         var space = http.Space();
         var db = Tresor.Db(http);
         if (db.Files.Find(id) is not { IsDir: false } e) return Status(404, "Diese Datei gibt es im Tresor nicht.");
+        // PDF bleibt im eigenen Betrachter: Der Office-Server bekäme den Inhalt sonst nur zum Ansehen
+        if (Ext(e.Name) == "pdf") return Status(400, "PDF-Dateien aus dem Tresor werden nicht an den Office-Server übergeben.");
         var d = await discovery.Get(http.RequestAborted);
         if (d == null) return Status(503, discovery.Configured ? "Der Office-Server ist gerade nicht erreichbar." : "Kein Office-Server eingestellt.");
         var ext = Ext(e.Name);
         if (!Viewable(ext, d)) return Status(400, "Diese Dateiart kann der Office-Server nicht öffnen.");
-        var write = body.View != true && Editable(ext, d);
+        var write = body.View != true && Editable(ext, d)
+        ;
         var grant = new WopiGrant(space.User.Id, id, write, BaseOf(http), OriginOf(http), space.User.Stamp, null, space.User.DisplayName, T: true);
         return Results.Ok(Session(http, d, grant, TresorOffice.Entry(e), write));
     }
@@ -500,6 +519,8 @@ public static class WopiApi
     /// mit Bearbeitungsrecht ihn enthält - eine einzeln geteilte Datei gibt ihren Ordner nicht frei.</summary>
     private static bool MayWriteBeside(IServiceProvider services, Target t)
     {
+        // Geschützte Ablage des DMS: Neues kommt dort nur über das DMS hinein, sonst läge die Datei ohne Dokument im Systemordner // [feature:dmsinternal]
+        if (t.File != null && DmsAreas.Raw(t.File.Path)) return false; // [feature:dmsinternal]
         if (t.Grant.V == null) return t.Grant.L == null;
         if (t.File == null || FileStore.Parent(t.File.Path) is not { } dir || FileStore.Get(t.Db, dir) is not { IsDir: true } folder) return false;
         return SharedFiles.Allows(services, t.Grant.V, t.Grant.U, folder).Write;

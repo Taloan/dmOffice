@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DmOffice.Chat;
 using DmOffice.Core;
+using DmOffice.Mail;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DmOffice.Tests;
@@ -59,5 +60,48 @@ public class SecurityNoticeTests : IClassFixture<ChatFixture>
         // Nichts geändert (Name): kein Eintrag
         (await admin.PutAsJsonAsync($"/api/admin/users/{_fx.Id("dora")}", new { displayName = "Dora" })).EnsureSuccessStatusCode();
         Assert.Equal(2, (await Log("dora")).Count);
+    }
+
+    private string Last(string login)
+    {
+        var chat = _fx.Factory.Services.GetRequiredService<ChatStore>();
+        return chat.Messages(_fx.Id(login), Pukki.RoomOf(chat, _fx.Id(login))!.Value, limit: 5).OrderByDescending(m => m.Id).First().Text!;
+    }
+
+    [Fact]
+    public async Task Hinweise_in_der_Sprache_der_Person_Mail_in_der_des_Mailkontos()
+    {
+        var sp = _fx.Factory.Services;
+        var space = _fx.Space("ben");
+        var account = new MailAccount { Name = "Ben", Email = "ben@beispiel.de", ImapHost = "", SmtpHost = "smtp.beispiel.invalid", Language = "de" };
+        space.UpdateSettings(s => s.MailAccounts.Add(account));
+        string Mail()
+        {
+            using var raw = new MemoryStream((byte[])space.Db.Scalar("SELECT raw FROM mail_queue ORDER BY id DESC LIMIT 1")!);
+            return MimeKit.MimeMessage.Load(raw).TextBody;
+        }
+
+        SecurityNotice.Important(sp, _fx.Id("ben"), "Tresor eingerichtet");
+        Assert.StartsWith("🔐 An deinem Konto wurde gerade geändert: Tresor eingerichtet. Falls", Last("ben"));
+        Assert.StartsWith("An deinem dmOffice-Konto wurde gerade geändert: Tresor eingerichtet", Mail());
+
+        // Keine Sprache gewählt, Oberfläche englisch: Pukki englisch, die Mail weiter nach dem Mailkonto
+        var ben = await Login("ben");
+        (await ben.GetAsync("/api/settings/ui?lang=en")).EnsureSuccessStatusCode();
+        SecurityNotice.Important(sp, _fx.Id("ben"), "Tresor eingerichtet");
+        Assert.StartsWith("🔐 Your account was just changed: vault set up. If", Last("ben"));
+        Assert.StartsWith("An deinem dmOffice-Konto wurde gerade geändert: Tresor eingerichtet", Mail());
+
+        space.UpdateSettings(s => s.MailAccounts.Single(a => a.Id == account.Id).Language = "en");
+        SecurityNotice.Important(sp, _fx.Id("ben"), "neuer Browser (Edge unter Windows, Adresse 10.0.0.1)", login: true);
+        Assert.StartsWith("🔐 New sign-in to your account: new browser (Edge on Windows, address 10.0.0.1). If", Last("ben"));
+        Assert.StartsWith("New sign-in to your dmOffice account: new browser (Edge on Windows, address 10.0.0.1)", Mail());
+
+        SecurityNotice.ByAdmin(sp, _fx.Id("ben"), _fx.Id("anna"), "Zwei-Faktor-Anmeldung abgeschaltet");
+        Assert.StartsWith("🔐 Anna changed something about your account in the administration: two-step verification turned off. If", Last("ben"));
+        Assert.Contains("in the administration: two-step verification turned off", Mail());
+
+        // Im Protokoll steht weiter der deutsche Text, die Oberfläche übersetzt ihn
+        Assert.Equal("Zwei-Faktor-Anmeldung abgeschaltet", (await Log("ben"))[0].GetProperty("what").GetString());
     }
 }

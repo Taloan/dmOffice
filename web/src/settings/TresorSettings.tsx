@@ -10,7 +10,7 @@ import { api, fmtSize } from '../api'
 import { fmtStamp, fmtDay } from '../shell/hooks'
 import { featureOn } from '../api' // [feature:tresorreset]
 import { useApp } from '../App'
-import { t } from '../i18n'
+import { t, tError } from '../i18n'
 import { askConfirm } from '../shell/context'
 import { askPassword } from '../shell/context' // [feature:tresorreset]
 import { copyText, saveText } from '../shell/browser'
@@ -72,7 +72,10 @@ function RecoverySheet({ codes, recoveryKey }: { codes: string[] | null; recover
   )
 }
 
-export function TresorSettings() {
+export function TresorSettings({
+}: {
+  /** Teil der Seite des umgestellten Tresors: nur, was nicht schon dort steht */
+}) {
   const s = useStyles()
   const { fail, notify, me } = useApp()
   const [st, setSt] = useState<TresorState | null>(null)
@@ -107,14 +110,19 @@ export function TresorSettings() {
 
   return (
     <>
-      {intro}
+      {
+        intro}
+      {
       <div className={s.row}>
         {open
           ? <><LockOpen20Regular style={{ color: OPEN_COLOR }} /><Text>{t('Der Tresor ist auf diesem Gerät entsperrt.')}</Text>
-            <Button onClick={() => closeTresor().catch(fail)}>{t('Tresor sperren')}</Button></>
+            <Button onClick={() => closeTresor().catch(fail)}>{
+              t('Tresor sperren')}</Button></>
           : <><LockClosed20Regular /><Text>{t('Der Tresor ist auf diesem Gerät gesperrt.')}</Text>
-            <Button appearance="primary" onClick={() => requestTresorOpen()}>{t('Tresor entsperren')}</Button></>}
+            <Button appearance="primary" onClick={() => requestTresorOpen()}>{
+              t('Tresor entsperren')}</Button></>}
       </div>
+      }
 
       <Section title={t('Entsperren')} hint={t('Mit einem Passkey kannst du den Tresor auch ohne Tresor-Passwort entsperren, über Windows Hello, deinen Fingerabdruck oder die PIN des Geräts.')}>
         <div className={s.form}>
@@ -212,14 +220,20 @@ export function TresorSettings() {
         </div>
       </Section>
 
+      {
       <Section title={t('Belegung')}>
         <Text>{t('Der Tresor belegt {size}.', { size: fmtSize(st.size ?? 0) })}</Text>
       </Section>
+      }
 
       {/* [feature:tresorreset] */}
       {featureOn('tresorreset')
-        ? <Section title={t('Tresor neu einrichten')} hint={t('Der gesamte Inhalt des Tresors wird dabei endgültig gelöscht. Danach kannst du den Tresor mit einem neuen Passwort einrichten. Das geht auch, wenn du das Tresor-Passwort vergessen hast.')} last>
-          <ResetTresor confirm={st.confirm} onDone={() => { forgetThisDevice(st.user); notify(t('Tresor gelöscht. Du kannst ihn jetzt neu einrichten.')); load(); tresorChanged() }} />
+        ? <Section title={
+            t('Tresor neu einrichten')} hint={
+            t('Der gesamte Inhalt des Tresors wird dabei endgültig gelöscht. Danach kannst du den Tresor mit einem neuen Passwort einrichten. Das geht auch, wenn du das Tresor-Passwort vergessen hast.')} last>
+          <ResetTresor confirm={st.confirm}
+            onDone={() => { forgetThisDevice(st.user); notify(
+              t('Tresor gelöscht. Du kannst ihn jetzt neu einrichten.')); load(); tresorChanged() }} />
         </Section>
         : <Section title={t('Tresor löschen')} hint={t('Löscht den gesamten Inhalt des Tresors endgültig.')} last>
           <DeleteTresor onDone={() => { notify(t('Tresor gelöscht')); load(); tresorChanged() }} />
@@ -246,7 +260,7 @@ function Setup({ onDone }: { onDone: (codes: string[], key: string) => void }) {
       // Direkt, nicht im Umschlag: das Cookie des Tresors muss ankommen
       const r = await fetch('/api/tresor/setup', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw, name: deviceName() }) })
       const data = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(data.error ?? t('Der Tresor ließ sich nicht einrichten.'))
+      if (!r.ok) throw new Error(data.error ? tError(data.error) : t('Der Tresor ließ sich nicht einrichten.'))
       onDone(data.recoveryCodes, data.recoveryKey)
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
@@ -296,17 +310,22 @@ function ChangePassword() {
 
 // [feature:tresorreset]
 /** Tresor neu einrichten: Warnung und Bestätigung mit dem Konto in einem Dialog; danach zeigt die Seite wieder die Einrichtung. */
-function ResetTresor({ confirm, onDone }: { confirm?: string; onDone: () => void }) {
+function ResetTresor({ confirm, onDone,
+}: { confirm?: string; onDone: () => void
+}) {
   const { fail, me } = useApp()
   const go = async () => {
     // Finanzen nicht freigeschaltet: Die Anfrage scheitert, dann gibt es auch keine Verweise
     let text = t('Alles im Tresor wird endgültig gelöscht – Dateien und notizi-Datenbanken. Das lässt sich nicht rückgängig machen.')
-    if (confirm?.startsWith('password')) text += ' ' + t('Zur Bestätigung ist das Passwort deines Kontos nötig, nicht das Tresor-Passwort.')
-    const c = await askPassword(t('Tresor neu einrichten'), !!me?.twoFactor, t('Inhalt endgültig löschen'), text, t('Konto-Passwort'))
+    if (confirm?.startsWith('password')) text += ' ' + (
+      t('Zur Bestätigung ist das Passwort deines Kontos nötig, nicht das Tresor-Passwort.'))
+    const c = await askPassword(
+      t('Tresor neu einrichten'), !!me?.twoFactor, t('Inhalt endgültig löschen'), text, t('Konto-Passwort'))
     if (!c) return
     try { await api.post('/api/tresor/reset', c); onDone() } catch (e) { fail(e) }
   }
-  return <div><Button onClick={go}>{t('Tresor neu einrichten …')}</Button></div>
+  return <div><Button onClick={go}>{
+    t('Tresor neu einrichten …')}</Button></div>
 }
 // [/feature:tresorreset]
 
@@ -320,7 +339,7 @@ function DeleteTresor({ onDone }: { onDone: () => void }) {
     setBusy(true); setError(null)
     try {
       const r = await fetch('/api/tresor', { method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) })
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? t('Der Tresor ließ sich nicht löschen.'))
+      if (!r.ok) { const { error } = await r.json().catch(() => ({})); throw new Error(error ? tError(error) : t('Der Tresor ließ sich nicht löschen.')) }
       setAsk(false); onDone()
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }

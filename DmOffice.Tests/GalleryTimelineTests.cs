@@ -88,6 +88,28 @@ public class GalleryTimelineTests : IClassFixture<ChatFixture>
             Assert.Equal(dir + "/paar.cr2", paar.GetProperty("st")[0].GetProperty("i").GetString());
             var flat = await Get(c, "/api/gallery/timeline/bucket?stack=false&k=" + now);
             Assert.Contains(dir + "/paar.cr2", Ids(flat));
+            // [feature:rawfront]
+            // Weboberfläche: das RAW vorn, das JPG dahinter; ohne die Angabe (Handy-App, Drive) bleibt das JPG vorn
+            var front = (await Get(c, "/api/gallery/timeline/bucket?front=raw&k=" + now)).GetProperty("items").EnumerateArray().Single(i => i.GetProperty("i").GetString()!.StartsWith(dir + "/paar"));
+            Assert.Equal(dir + "/paar.cr2", front.GetProperty("i").GetString());
+            Assert.Equal([dir + "/paar.jpg"], front.GetProperty("st").EnumerateArray().Select(x => x.GetProperty("i").GetString()));
+            // Favorit am JPG: der Stapel bleibt in den Favoriten beisammen
+            Assert.True((await c.PostAsJsonAsync("/api/files/favorite", new { path = dir + "/paar.jpg", on = true })).IsSuccessStatusCode);
+            var fav = (await Get(c, "/api/gallery/timeline/bucket?front=raw&nav=fav&k=" + now)).GetProperty("items").EnumerateArray().Single();
+            Assert.Equal(dir + "/paar.cr2", fav.GetProperty("i").GetString());
+            Assert.Equal(1, fav.GetProperty("fv").GetInt32());
+            await c.PostAsJsonAsync("/api/files/favorite", new { path = dir + "/paar.jpg", on = false });
+            // [/feature:rawfront]
+
+            // Nur die Datei im Stapel markiert: der Monat gilt als geändert, sonst behielte Drive seine alte Kopie
+            db.Exec("UPDATE file_meta SET ok = 1 WHERE path = $p", ("$p", dir + "/paar.cr2")); // das unechte RAW gilt sonst als nicht lesbar
+            async Task<string?> Hash() => (await Get(c, "/api/gallery/timeline/buckets")).GetProperty("buckets").EnumerateArray().Single(x => x.GetProperty("k").GetString() == now).GetProperty("h").GetString();
+            var unmarked = await Hash();
+            var marked = await c.PostAsJsonAsync("/api/gallery/info", new { items = new[] { dir + "/paar.cr2" }, pick = -1 });
+            Assert.Empty((await marked.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("failed").EnumerateArray());
+            await GalleryInfo.AllPending(); // die Datei schreibt der Server im Hintergrund
+            Assert.NotEqual(unmarked, await Hash());
+            await c.PostAsJsonAsync("/api/gallery/info", new { items = new[] { dir + "/paar.cr2" }, pick = 0 });
 
             // Nach Tag: Abschnitt je Tag (Name vom Server), Fotos ohne Tag unter „Ohne Tag“ zuletzt; eine neue Zuordnung gilt sofort
             Assert.Equal(HttpStatusCode.NoContent, (await c.PostAsJsonAsync("/api/files/labels", new { paths = new[] { dir + "/neu.jpg" }, addTags = new[] { "Strand" } })).StatusCode);

@@ -426,7 +426,7 @@ export const dms: Record<string, string> = {
   'Feld wählen, dann im Dokument einen Rahmen um den Text ziehen.': 'Choose a field, then draw a frame around the text in the document.',
   'Im Dokument einen Rahmen um den Text ziehen': 'Draw a frame around the text in the document',
   'Im Rahmen wurde kein Text gefunden.': 'No text was found in the frame.',
-  'Kein Datum erkannt: „{text}“': 'No date recognised: “{text}”',
+  'Kein Datum erkannt: „{text}“': 'No date recognized: “{text}”',
   'Text wird gelesen …': 'Reading text …',
   'Übernommen: „{text}“': 'Taken: “{text}”',
   'Angaben übernehmen und nach dem Ordnermuster ablegen': 'Accept the details and file by the folder pattern',
@@ -530,7 +530,7 @@ export const dms: Record<string, string> = {
   '{n} lagen schon in der Ablage - Kopie im Tresor gelöscht': '{n} were already in the files area - copy in the vault deleted',
   'Ablage': 'Filing',
   'Für die Texterkennung in Scans und Bildern kannst du Tesseract auf diesem Gerät installieren. dmOffice Desktop findet es nach dem nächsten Start.': 'For text recognition in scans and images, you can install Tesseract on this device. dmOffice Desktop finds it the next time it starts.',
-  'Text in Scans und Bildern wird auf diesem Server nicht erkannt. Das lässt sich in der Verwaltung einrichten.': 'Text in scans and images is not recognised on this server. This can be set up in the administration.',
+  'Text in Scans und Bildern wird auf diesem Server nicht erkannt. Das lässt sich in der Verwaltung einrichten.': 'Text in scans and images is not recognized on this server. This can be set up in the administration.',
   '1 Dokument übernommen': '1 document imported',
   '{d} schon vorhanden': '{d} already present',
   'Aus Dateien': 'From Files',
@@ -600,6 +600,21 @@ export const dms: Record<string, string> = {
   'Änderung': 'Change',
   'Durch den Administrator': 'By the administrator',
   'Ordnerstruktur': 'Folder structure',
+  // [feature:dmsinternal]
+  'Das DMS legt die Dokumente im geschützten Bereich „[DMS] {name}“ ab. Dort lassen sie sich öffnen und herunterladen. Ändern, verschieben und löschen lassen sie sich nur im DMS.':
+    'The DMS files the documents in the protected area “[DMS] {name}”. There they can be opened and downloaded. They can only be changed, moved and deleted in the DMS.',
+  'Bis zum Bestätigen liegen Dokumente flach in diesem Ordner im Bereich des Ablageprofils, erst dann nach dem Ordnerstruktur-Muster.':
+    'Until confirmed, documents are kept flat in this folder within the filing profile’s area, only then according to the folder structure pattern.',
+  'Ablage folgt den Angaben: Ändern sich Korrespondent, Dokumenttyp, Titel, Tags oder Datum, wird die Datei nach dem Muster verschoben bzw. umbenannt.':
+    'Filing follows the details: if correspondent, document type, title, tags or date change, the file is moved or renamed according to the pattern.',
+  'Ein Ablageprofil legt fest, wo und unter welchem Namen das DMS ein Dokument ablegt: in der Dateiablage, im Tresor oder in einem externen Ordner. In der Dateiablage und im Tresor liegen die Dokumente im geschützten Bereich „[DMS] Profilname“ und lassen sich nur im DMS ändern. Jede Quelle verwendet ein Ablageprofil; beim Hochladen ist das als Standard markierte vorbelegt.':
+    'A filing profile defines where and under which name the DMS files a document: in Files, in the vault or in an external folder. In Files and in the vault, documents are kept in the protected area “[DMS] profile name” and can only be changed in the DMS. Each source uses a filing profile; the one marked as default is preselected for uploads.',
+  'Diesen Bereich verwaltet das DMS. Änderungen sind nur über das DMS möglich.': 'This area is managed by the DMS. Changes are only possible through the DMS.',
+  'Die Dokumente werden in die geschützte Ablage verschoben ({done} von {total}).': 'Documents are being moved to the protected area ({done} of {total}).',
+  'Neuer Ort für die Dokumente': 'New location for documents',
+  'Die Dokumente liegen jetzt in geschützten Ordnern: {where}. Dort lassen sie sich öffnen und herunterladen, ändern lassen sie sich nur im DMS. Nextcloud- und WebDAV-Clients entfernen den alten Ordner auf dem Gerät, auf dem Server bleiben die Dokumente erhalten.':
+    'Documents are now in protected folders: {where}. They can be opened and downloaded there, but only changed in the DMS. Nextcloud and WebDAV clients remove the old folder on the device; the documents remain on the server.',
+  // [/feature:dmsinternal]
   // Einheitliche Leer-Ansicht (EmptyState)
   'Die Inbox ist leer': 'The inbox is empty',
   'Noch keine Dokumente': 'No documents yet',

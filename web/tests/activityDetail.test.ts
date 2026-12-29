@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { englishNumber, translateDetail } from '../src/i18n/detail.ts'
+import { englishNumber, translateDetail, translateNumbers } from '../src/i18n/detail.ts'
 import { app } from '../src/i18n/en/app.ts'
+import { server } from '../src/i18n/en/server.ts'
 import { lenscorr } from '../src/i18n/en/lenscorr.ts'
 
 const en = { ...app, ...lenscorr }
@@ -22,6 +24,11 @@ test('Zahlen als Platzhalter, Teile an Komma und Punkt', () => {
   assert.equal(tr('24 Dateien am Ziel'), '24 files at the destination')
   assert.equal(tr('angehalten · 2 überwachte Ordner'), 'paused · 2 watched folders')
   assert.equal(tr('ausgeschaltet · 1.200 von 1.500 Inhalten am Ziel, 300 offen'), 'switched off · 1,200 of 1,500 items at the destination, 300 pending')
+})
+
+test('Fehlermeldung mit wechselnder Zahl', () => {
+  assert.equal(translateNumbers('Speicher voll – das Kontingent von 500 MB ist ausgeschöpft', server), 'Storage full – the quota of 500 MB has been used up')
+  assert.equal(translateNumbers('Die Datei 12.txt fehlt', server), undefined)
 })
 
 test('Muster mit wechselndem Text', () => {
@@ -45,4 +52,16 @@ test('Unbekanntes und schon Englisches bleiben', () => {
   assert.equal(tr('Lens correction added to 8 photos'), 'Lens correction added to 8 photos')
   assert.equal(tr('anna@example.org'), 'anna@example.org')
   assert.equal(tr(''), '')
+})
+
+test('Datenbank aus dem Backup ersetzt: die Teile der Meldung sind übersetzt', () => {
+  const s = (x: string) => translateDetail(x, server)
+  assert.equal(s('Aus dem Stand ersetzt. Die bisherige Datei liegt als ab12.db.beschaedigt-20261223-101500 daneben.'),
+    'Replaced from the backup. The previous file is kept next to it as ab12.db.beschaedigt-20261223-101500.')
+  assert.match(s('3 Dateien, die nach dem Stand dazukamen, liegen im Ordner „Nach Wiederherstellung gefunden“.'), /^Files added after the backup: 3\./)
+  // Der Wortlaut des Servers und der Schlüssel gehören zusammen
+  const cs = new URL('../../DmOffice.Server/Core/DbRescue.cs', import.meta.url)
+  const parts = [...readFileSync(cs, 'utf8').matchAll(/parts\.Add\(\$"([^"]+)"\)/g)].map(m => m[1].replace('{S3Mirror.RescueFolder}', 'Ordner').replace(/\{[^}]+\}/g, '30'))
+  assert.equal(parts.length, 3)
+  for (const p of parts) assert.notEqual(s(p), p)
 })

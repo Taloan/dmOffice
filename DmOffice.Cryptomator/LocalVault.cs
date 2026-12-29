@@ -205,34 +205,49 @@ public sealed class CryptomatorVault : IDisposable
         var (node, enc, isShort) = NodeOf(parentId, name);
         if (NodeExists(node)) throw new IOException("Diesen Namen gibt es dort schon.");
         var dirId = Guid.NewGuid().ToString();
-        Store.CreateDir(node);
-        if (isShort) WriteSync(Store, node + "/" + VaultNames.NameFile, Utf8.GetBytes(enc));
-        WriteSync(Store, node + "/" + VaultNames.DirFile, Utf8.GetBytes(dirId));
         var content = VaultNames.DirPath(Key, dirId);
-        Store.CreateDir(content);
-        WriteSync(Store, content + "/" + VaultNames.DirIdBackup, FileContent.Encrypt(Key, Encoding.UTF8.GetBytes(dirId)));
+        try
+        {
+            Store.CreateDir(node);
+            if (isShort) WriteSync(Store, node + "/" + VaultNames.NameFile, Utf8.GetBytes(enc));
+            WriteSync(Store, node + "/" + VaultNames.DirFile, Utf8.GetBytes(dirId));
+            Store.CreateDir(content);
+            WriteSync(Store, content + "/" + VaultNames.DirIdBackup, FileContent.Encrypt(Key, Encoding.UTF8.GetBytes(dirId)));
+        }
+        catch (Exception) { DiscardQuietly(node); DiscardQuietly(content); throw; }
+    }
+
+    /// <summary>Halb Angelegtes wieder weg: Die Auflistung zeigt es nicht, es belegte aber Platz und den Namen.</summary>
+    private void DiscardQuietly(string rel)
+    {
+        try { if (NodeExists(rel)) Store.Discard(rel); }
+        catch (Exception) { /* der ursprüngliche Fehler zählt */ }
     }
 
     /// <summary>Datei schreiben (neu oder ersetzen), gestreamt; der Speicher legt sie erst ganz an ihren Platz.</summary>
-    public async Task WriteAsync(string path, Stream content, CancellationToken ct = default)
+    /// <param name="fresh">Neue Datei: Was inzwischen unter dem Namen entstanden ist, bleibt (<see cref="IVaultFiles.WriteNewAsync"/>).</param>
+    public async Task WriteAsync(string path, Stream content, CancellationToken ct = default, bool fresh = false)
     {
+        Task Write(string file, Stream data) => fresh ? Store.WriteNewAsync(file, data, ct) : Store.WriteAsync(file, data, ct);
         var (parentId, name) = Parent(path);
         var (node, enc, isShort) = NodeOf(parentId, name);
-        string target;
-        if (isShort)
-        {
-            if (Store.FileExists(node + "/" + VaultNames.DirFile)) throw new IOException("Dort liegt ein Ordner.");
-            if (!Store.DirExists(node)) Store.CreateDir(node);
-            if (!Store.FileExists(node + "/" + VaultNames.NameFile)) WriteSync(Store, node + "/" + VaultNames.NameFile, Utf8.GetBytes(enc));
-            target = node + "/" + VaultNames.ContentsFile;
-        }
-        else
+        if (!isShort)
         {
             if (Store.DirExists(node)) throw new IOException("Dort liegt ein Ordner.");
-            target = node;
+            await using var direct = new EncryptingStream(Key, content);
+            await Write(node, direct);
+            return;
         }
-        await using var encrypting = new EncryptingStream(Key, content);
-        await Store.WriteAsync(target, encrypting, ct);
+        if (Store.FileExists(node + "/" + VaultNames.DirFile)) throw new IOException("Dort liegt ein Ordner.");
+        var made = !Store.DirExists(node);
+        try
+        {
+            if (made) Store.CreateDir(node);
+            if (!Store.FileExists(node + "/" + VaultNames.NameFile)) WriteSync(Store, node + "/" + VaultNames.NameFile, Utf8.GetBytes(enc));
+            await using var encrypting = new EncryptingStream(Key, content);
+            await Write(node + "/" + VaultNames.ContentsFile, encrypting);
+        }
+        catch (Exception) when (made && !(fresh && Store.FileExists(node + "/" + VaultNames.ContentsFile))) { DiscardQuietly(node); throw; }
     }
 
     public Stream OpenRead(string path)
@@ -241,11 +256,17 @@ public sealed class CryptomatorVault : IDisposable
         return new DecryptingStream(Key, Store.OpenRead(file));
     }
 
-    /// <summary>Datei oder Ordner samt Inhalt endgültig löschen.</summary>
-    public void Delete(string path)
+    /// <summary>
+    /// Datei oder Ordner samt Inhalt endgültig löschen. Zuerst geht der Eintrag selbst: Scheitert das, ist noch alles da; scheitert
+    /// danach etwas am Inhalt, bleibt kein halb leerer Ordner stehen.
+    /// </summary>
+    /// <param name="discard">Rest eines Abbruchs: auch nicht in den Papierkorb des Speichers</param>
+    public void Delete(string path, bool discard = false)
     {
         var (parentId, name) = Parent(path);
         var (node, _, _) = NodeOf(parentId, name);
+        List<string> contents = [];
+        void Remove(string rel) { if (discard) Store.Discard(rel); else Store.Delete(rel); }
         if (Store.FileExists(node + "/" + VaultNames.DirFile))
         {
             var chain = Chain(string.Join('/', Split(path)[..^1]))!;
@@ -254,10 +275,15 @@ public sealed class CryptomatorVault : IDisposable
             if (!chain.Contains(id))
             {
                 chain.Add(id);
-                foreach (var dir in Subtree(chain).ToList()) Store.Delete(dir);
+                contents = Subtree(chain).ToList();
             }
         }
-        Store.Delete(node);
+        Remove(node);
+        Exception? failed = null;
+        foreach (var dir in contents)
+            try { Remove(dir); }
+            catch (Exception e) { failed ??= e; }
+        if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
     }
 
     /// <summary>
@@ -296,24 +322,34 @@ public sealed class CryptomatorVault : IDisposable
         if (oldShort && newShort)
         {
             Store.Move(oldNode, newNode);
-            WriteSync(Store, newNode + "/" + VaultNames.NameFile, Utf8.GetBytes(newEnc));
+            try { WriteSync(Store, newNode + "/" + VaultNames.NameFile, Utf8.GetBytes(newEnc)); }
+            catch (Exception)
+            {
+                // Mit dem alten Namen am neuen Ort wäre der Eintrag über keinen von beiden zu finden
+                try { Store.Move(newNode, oldNode); } catch (Exception) { /* der ursprüngliche Fehler zählt */ }
+                throw;
+            }
             return;
         }
         // Zwischen kurzer und langer Form: Nutzlast (dir.c9r bzw. Inhalt) umhängen
         var payloadOld = isDir ? oldNode + "/" + VaultNames.DirFile : oldShort ? oldNode + "/" + VaultNames.ContentsFile : oldNode;
-        if (newShort)
+        var payloadNew = isDir ? newNode + "/" + VaultNames.DirFile : newShort ? newNode + "/" + VaultNames.ContentsFile : newNode;
+        try
         {
-            Store.CreateDir(newNode);
-            WriteSync(Store, newNode + "/" + VaultNames.NameFile, Utf8.GetBytes(newEnc));
-            Store.Move(payloadOld, newNode + "/" + (isDir ? VaultNames.DirFile : VaultNames.ContentsFile));
+            if (newShort || isDir) Store.CreateDir(newNode);
+            if (newShort) WriteSync(Store, newNode + "/" + VaultNames.NameFile, Utf8.GetBytes(newEnc));
+            Store.Move(payloadOld, payloadNew);
         }
-        else if (isDir)
+        catch (Exception)
         {
-            Store.CreateDir(newNode);
-            Store.Move(payloadOld, newNode + "/" + VaultNames.DirFile);
+            // Nur die leere Hülle: Kam die Nutzlast doch an, bleibt sie
+            bool arrived;
+            try { arrived = Store.FileExists(payloadNew); } catch (Exception) { arrived = true; }
+            if (!arrived) DiscardQuietly(newNode);
+            throw;
         }
-        else Store.Move(payloadOld, newNode);
-        Store.Delete(oldNode);
+        // Ohne Nutzlast ist die alte Hülle kein Eintrag mehr. Bei einer Datei mit kurzem Namen war sie die Nutzlast selbst
+        if (NodeExists(oldNode)) Store.Delete(oldNode);
     }
 
     public void Dispose() { if (_ownsKey) Key.Dispose(); }

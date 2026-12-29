@@ -13,12 +13,31 @@ public static class ProxyTrust
     /// mit Kennung proxytrust nur die eigene Maschine und die Netze der eigenen Schnittstellen (Docker-Netz,
     /// Gateway mit Portweiterleitung) - ein Gerät im Heimnetz kann dann keine Adresse mehr vorgeben.</summary>
     public static List<IPNetwork> Networks(string? configured, bool strict, IEnumerable<(IPAddress Address, int Prefix)>? own = null
+        // [feature:proxystrict]
+        , bool gatewayOnly = false, IEnumerable<IPAddress>? gateways = null
+        // [/feature:proxystrict]
         )
     {
         if (!string.IsNullOrWhiteSpace(configured))
             return configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(IPNetwork.Parse).ToList();
         if (!strict) return PrivateNets.Select(IPNetwork.Parse).ToList();
         var list = new List<IPNetwork> { IPNetwork.Parse("127.0.0.0/8"), IPNetwork.Parse("::1/128") };
+        // [feature:proxystrict]
+        // Kennung proxystrict: statt der ganzen eigenen Netze nur das Standard-Gateway der eigenen Schnittstellen (Docker-Bridge,
+        // über die Portweiterleitungen ankommen) - ein anderer Container im selben Netz gibt dann keine Adresse mehr vor
+        if (gatewayOnly)
+        {
+            foreach (var gw in gateways ?? OwnGateways())
+            {
+                var a = gw.IsIPv4MappedToIPv6 ? gw.MapToIPv4() : gw;
+                if (IPAddress.IsLoopback(a) || a.IsIPv6LinkLocal || a.Equals(IPAddress.Any) || a.Equals(IPAddress.IPv6Any)) continue;
+                if (!PrivateNets.Select(IPNetwork.Parse).Any(n => n.Contains(a))) continue;
+                var net = new IPNetwork(a, a.AddressFamily == AddressFamily.InterNetwork ? 32 : 128);
+                if (!list.Contains(net)) list.Add(net);
+            }
+            return list;
+        }
+        // [/feature:proxystrict]
         foreach (var (address, prefix) in own ?? OwnSubnets())
         {
             if (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal) continue;
@@ -47,6 +66,25 @@ public static class ProxyTrust
         return result;
     }
 
+    // [feature:proxystrict]
+    /// <summary>Standard-Gateways der eigenen, aktiven Schnittstellen.</summary>
+    public static List<IPAddress> OwnGateways()
+    {
+        var result = new List<IPAddress>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                foreach (var g in nic.GetIPProperties().GatewayAddresses)
+                    if (g.Address is { AddressFamily: AddressFamily.InterNetwork or AddressFamily.InterNetworkV6 } a && !result.Contains(a)) result.Add(a);
+            }
+        }
+        catch (NetworkInformationException) { }
+        catch (PlatformNotSupportedException) { }
+        return result;
+    }
+    // [/feature:proxystrict]
 
     private static IPAddress Mask(IPAddress address, int prefix)
     {

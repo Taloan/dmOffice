@@ -24,7 +24,7 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
     public static void RunNow(string userId) { Wanted[userId] = true; if (Signal.CurrentCount == 0) Signal.Release(); }
 
     /// <summary>Nach „Fortsetzen“ (jobcontrol): der angehaltene Lauf hat seinen Termin als erledigt vermerkt - gleich weitermachen.</summary>
-    static PlainBackupService() => JobControl.Resumed += (user, kind) => { if (kind == JobControl.DataExport && user != JobControl.Server) RunNow(user); };
+    static PlainBackupService() => JobControl.OnResumed((user, kind) => { if (kind == JobControl.DataExport && user != JobControl.Server) RunNow(user); }, CancellationToken.None);
     public static PlainProgress? Progress(string userId) => Running.GetValueOrDefault(userId);
     public static bool Queued(string userId) => Wanted.ContainsKey(userId);
 
@@ -133,10 +133,11 @@ public sealed class PlainBackupService(Spaces spaces, ServerConfig config, DataP
                 fresh.Lang = s.Lang;
                 PlainBackup.Save(db, fresh);
             }
-            var items = PlainBackupAreas.Items(space, s, services);
+            var gaps = new List<PlainGap>();
+            var items = PlainBackupAreas.Items(space, s, services, gaps);
             var tmp = Path.Combine(paths.Root, "tmp", "plainbackup", space.User.Id);
             result = await PlainBackup.RunAsync(db, s, d, items, tmp, () => PlainBackupReadMe.Text(space, s, started, services),
-                p => Running[space.User.Id] = p, stop.Token);
+                p => Running[space.User.Id] = p, stop.Token, gaps: gaps);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException)

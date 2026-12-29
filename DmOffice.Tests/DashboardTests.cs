@@ -127,6 +127,44 @@ public class DashboardTests : IClassFixture<ChatFixture>
         Assert.Equal("Hallo Übersicht", m.GetProperty("subject").GetString());
     }
 
+    /// <summary>Im gespeicherten Stand liegt eine Art, die diese Version nicht kennt: Speichern und Hintergrund gehen trotzdem, sie bleibt erhalten.</summary>
+    [Fact]
+    public async Task Gespeicherte_unbekannte_Widgets_bleiben_und_verhindern_das_Speichern_nicht()
+    {
+        var c = _fx.As("dora");
+        var db = _fx.Space("dora").Db;
+        List<string> Stored() => DashboardStore.Of(db).Widgets.SelectMany(w => (w.Stack ?? []).Prepend(w)).Select(w => w.Id + ":" + w.Type).Order().ToList();
+        try
+        {
+            db.SetJson(DashboardStore.Key, new Layout
+            {
+                Saved = true, Background = new() { Kind = "upload" },
+                Widgets = [new() { Id = "a", Type = "today" }, new() { Id = "x", Type = "zukunft" },
+                    new() { Id = "s", Type = "stack", Stack = [new() { Id = "b", Type = "mail" }, new() { Id = "y", Type = "zukunft" }] }],
+            });
+            string[] all = ["a:today", "b:mail", "s:stack", "x:zukunft", "y:zukunft"];
+
+            // Hintergrund setzen und entfernen
+            Assert.Equal(HttpStatusCode.OK, (await c.PutAsync("/api/dashboard/background", new ByteArrayContent(FileMetaTests.ExifJpeg()))).StatusCode);
+            Assert.Equal(all, Stored());
+            Assert.Equal(HttpStatusCode.OK, (await c.DeleteAsync("/api/dashboard/background")).StatusCode);
+            Assert.Equal("none", DashboardStore.Of(db).Background.Kind);
+            Assert.Null(DashboardStore.Image(db));
+            Assert.Equal(all, Stored());
+
+            // Zurückschicken, was die Oberfläche bekommen hat
+            var shown = await Get(c, "/api/dashboard/");
+            Assert.Equal(HttpStatusCode.OK, (await c.PutAsJsonAsync("/api/dashboard/", shown)).StatusCode);
+            Assert.Equal(all, Stored());
+
+            // Neu bleibt eine unbekannte Art abgelehnt, auch im Stapel und mit der Id eines vorhandenen Widgets; gespeichert bleibt alles
+            foreach (var w in new object[] { new { id = "neu", type = "zukunft" }, new { id = "a", type = "zukunft" }, new { id = "t", type = "stack", stack = new[] { new { id = "z", type = "zukunft" } } } })
+                Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/dashboard/", new { widgets = new[] { w }, background = new { } })).StatusCode);
+            Assert.Equal(all, Stored());
+        }
+        finally { DashboardStore.Reset(db); DashboardStore.RemoveImage(db); }
+    }
+
     [Fact]
     public void Speichern_mit_altem_Stand_behaelt_anderswo_hinzugefuegte_und_geaenderte_Widgets()
     {

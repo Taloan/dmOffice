@@ -110,12 +110,8 @@ public static class PreUpdateBackup
             try
             {
                 if (File.Exists(target)) File.Delete(target);
-                using (var conn = new SqliteConnection(UserDb.ConnectionStringOf(source, key)))
+                using (var conn = UserDb.Open(UserDb.ConnectionStringOf(source, key), DbDoor.Of(source), "PRAGMA busy_timeout=30000"))
                 {
-                    conn.Open();
-                    using var pragma = conn.CreateCommand();
-                    pragma.CommandText = "PRAGMA busy_timeout=30000";
-                    pragma.ExecuteNonQuery();
                     using var cmd = conn.CreateCommand();
                     cmd.CommandTimeout = 0;
                     cmd.CommandText = "VACUUM INTO $f";

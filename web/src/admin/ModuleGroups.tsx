@@ -51,10 +51,11 @@ export function ModuleBadges({ app }: { app: AdminApp }) {
 
 const muted = { color: tokens.colorNeutralForeground3 }
 
-function ModuleCard({ app, version, plugins, onChanged }: { app: AdminApp; version: string; plugins: PluginRow[]; onChanged: () => void }) {
+export function ModuleCard({ app, version, plugins, onChanged }: { app: AdminApp; version: string; plugins: PluginRow[]; onChanged: () => void }) {
   const p = app.plugin
   const desc = p ? p.description?.[lang] ?? p.description?.de : DESC[app.id]?.()
-  const needs = p ? p.requires.map(k => k === 'mail' ? t('E-Mail') : (() => { const x = plugins.find(y => y.key === k); return x ? pluginName(x) : k })()) : []
+  const needs = p ? p.requires.map(k => k === 'mail' ? t('E-Mail') : (() => { const x = plugins.find(y => y.key === k); return x ? pluginName(x) : k })())
+    : []
   return <div className="dm-card dm-card-pad" style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap', maxWidth: 1100, boxSizing: 'border-box', opacity: app.on ? 1 : 0.75 }}>
     <div style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>

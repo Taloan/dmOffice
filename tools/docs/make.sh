@@ -11,6 +11,9 @@ PORT=5098
 BASE="http://127.0.0.1:$PORT"
 BROWSER="${BROWSER:-/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe}"
 PASS="Doku-$(date +%s)-$RANDOM"
+# Nur fuer diesen Lauf: ohne Hauptschluessel startet eine neue Installation nicht
+export DMOFFICE_MASTER_KEY="doku-$(date +%s)-$RANDOM$RANDOM$RANDOM$RANDOM" DMOFFICE_SETUP_CODE=doku-setup
+export DMOFFICE_VERSION="${DMOFFICE_VERSION:-$(cat "$ROOT/DmOffice.Server/release.txt")}"
 
 [ -d node_modules ] || npm install --no-audit --no-fund
 rm -rf "$DATA"
@@ -28,7 +31,7 @@ trap stop EXIT
 
 start
 curl -sf -X POST "$BASE/api/auth/setup" -H 'Content-Type: application/json' \
-  -d "{\"login\":\"alex\",\"displayName\":\"Alex Berger\",\"password\":\"$PASS\"}" >/dev/null
+  -d "{\"code\":\"doku-setup\",\"login\":\"alex\",\"displayName\":\"Alex Berger\",\"password\":\"$PASS\"}" >/dev/null
 stop
 # Mails ohne IMAP-Server direkt in die Datenbank (Server dabei aus)
 DMOFFICE_DOCS_SEED="$DATA" dotnet test "$ROOT/DmOffice.Tests" --no-build --filter "FullyQualifiedName~DocsSeed" -v q >/dev/null

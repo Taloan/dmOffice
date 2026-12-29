@@ -12,7 +12,7 @@ import { undoAllOn } from '../shell/undo'
 import { lang, locale, t } from '../i18n'
 import { parseNaturalDate } from '../shell/naturalDate'
 import { taskDue } from '../shell/DateHint'
-import { fromDevice } from '../chat/store'
+import { fromDevice, systemText } from '../chat/store'
 import { composeItem, parseItem } from '../tasks/shopParse'
 import { usePrefs } from '../prefs'
 import { KindIcon, Thumb, hasThumb, kindOf } from '../files/common'
@@ -408,7 +408,7 @@ export function ChatWidget({ w, big }: { w: Widget; big: boolean }) {
   const s = useWidgetStyles()
   const { fail, me } = useApp()
   const { prefs } = usePrefs()
-  const { data, error, reload } = useWidgetData<{ unread: number; rooms: { id: number; title: string; kind: string; unread: number; mentioned: number; other: string | null; last: { created: string; from: string; text: string | null } | null }[]; pukki: number | null }>('chat', w.opts, 30_000)
+  const { data, error, reload } = useWidgetData<{ unread: number; rooms: { id: number; title: string; kind: string; unread: number; mentioned: number; other: string | null; last: { created: string; kind?: string; sender: string; from: string; text: string | null; names?: Record<string, string> | null } | null }[]; pukki: number | null }>('chat', w.opts, 30_000)
   const [reply, setReply] = useState<{ room: number; text: string } | null>(null)
   if (!data) return <Loading error={error} />
   const send = async () => {
@@ -426,7 +426,7 @@ export function ChatWidget({ w, big }: { w: Widget; big: boolean }) {
               <UserAvatar id={r.other ?? 'g' + r.id} name={r.title} accent={prefs.accent} size={26} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className={s.ell} style={{ fontSize: 13, fontWeight: r.unread ? 600 : 400 }}>{r.title}{r.mentioned > 0 && <span style={{ color: tokens.colorBrandForeground1 }}> @</span>}</div>
-                {r.last && <div className={mergeClasses(s.mut, s.ell)} style={{ fontSize: 11 }}>{r.last.from}: {r.last.text}</div>}
+                {r.last && <div className={mergeClasses(s.mut, s.ell)} style={{ fontSize: 11 }}>{r.last.kind === 'system' ? systemText(r.last.text, r.last.sender, id => id === me.id ? t('Du') : r.last?.names?.[id] ?? t('Jemand'), t, me.id) : `${r.last.from}: ${r.last.text ?? ''}`}</div>}
               </div>
               {r.unread > 0 && <span style={{ background: tokens.colorBrandBackground, color: tokens.colorNeutralForegroundOnBrand, borderRadius: 999, padding: '0 7px', fontSize: 11 }}>{r.unread}</span>}
               {big && r.unread > 0 && <Button size="small" appearance="subtle" icon={<Send16Regular />} aria-label={t('Antwort schreiben …')} onClick={e => { e.stopPropagation(); setReply(reply?.room === r.id ? null : { room: r.id, text: '' }) }} />}

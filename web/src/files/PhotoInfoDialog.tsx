@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
-import { Item } from './common'
+import { Item, unstack } from './common'
 import type { Meta } from './PhotoFilter'
 import { RAW } from './PhotoEditor'
 
@@ -66,12 +66,14 @@ export function PhotoInfoDialog({ items, metaOf, onClose, onDone }: {
       removeKeywords: removed,
     }
     const bad: typeof failed = []
+    // Stapel: das RAW bekommt dieselben Angaben
+    const all = unstack(usable)
     setFailed([]); setProgress(0)
     try {
-      for (let k = 0; k < usable.length; k += CHUNK) {
-        const r = await api.post<{ failed: typeof failed }>('/api/gallery/info', { items: usable.slice(k, k + CHUNK).map(i => i.path), ...body })
+      for (let k = 0; k < all.length; k += CHUNK) {
+        const r = await api.post<{ failed: typeof failed }>('/api/gallery/info', { items: all.slice(k, k + CHUNK).map(i => i.path), ...body })
         bad.push(...r.failed)
-        setProgress(Math.min(usable.length, k + CHUNK))
+        setProgress(Math.min(usable.length, Math.round((k + CHUNK) / all.length * usable.length)))
       }
     } catch (e) { fail(e) }
     setProgress(null)

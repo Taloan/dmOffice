@@ -303,7 +303,7 @@ public static class HeadlinesApi
             var (data, type, final) = await HeadlinesFetch.GetAsync(uri, HeadlinesFetch.MaxPage, ct, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5");
             if (type != null && !type.Contains("html", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Diese Adresse ist keine Webseite und lässt sich nur im Original öffnen.");
-            var page = HeadlinesReader.Build(HeadlinesFetch.Decode(data, type), final, ImageUrl, Filter(http, s));
+            var page = HeadlinesReader.Build(HeadlinesFetch.Decode(data, type), final, ImageUrl, Filter(http, s), ct);
             return Results.Ok(page);
         });
 

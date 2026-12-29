@@ -13,7 +13,7 @@ namespace DmOffice.Tests;
 /// </summary>
 public class UpdateSafetyTests
 {
-    private static readonly byte[] Key = Enumerable.Range(0, 32).Select(i => (byte)(i * 7 + 3)).ToArray();
+    internal static readonly byte[] Key = Enumerable.Range(0, 32).Select(i => (byte)(i * 7 + 3)).ToArray();
     private const long MB = 1024 * 1024;
 
     private sealed class Env
@@ -223,6 +223,23 @@ public class UpdateSafetyTests
         var second = Assert.Single(PreUpdateBackup.List(env.Paths));
         Assert.Equal(first.Name, second.Name);
         Assert.Equal(first.Users.Single().Created, second.Users.Single().Created);
+    }
+
+    [Fact]
+    public async Task Neues_Konto_meldet_keine_laufende_Datenaenderung()
+    {
+        var env = Env.Make(fixture: null);
+        var id = env.User.Id;
+        Task<UserSpace>? second = null;
+        // Mitten im Anlegen greift schon jemand zu: Er wartet kurz, statt „Deine Daten werden gerade auf den neuen Stand gebracht“ zu sehen
+        UserDb.StepHooks[id] = v => { if (v == UserDb.LatestVersion) { second = Task.Run(() => env.Spaces.Get(id)); Task.WaitAny([second], 500); } };
+        try
+        {
+            var first = env.Spaces.Get(id);
+            Assert.NotNull(second);
+            Assert.Same(first, await second!);
+        }
+        finally { UserDb.StepHooks.TryRemove(id, out _); }
     }
 
     [Fact]

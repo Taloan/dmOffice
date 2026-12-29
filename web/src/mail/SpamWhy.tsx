@@ -1,7 +1,10 @@
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components'
 import { useEffect, useState } from 'react'
 import { api, MailItem, q } from '../api'
+import type { FraudBoxInfo } from '../api' // [feature:fraudbox]
 import { t } from '../i18n'
+import { FraudHit, FraudTold, fraudHitText, fraudText } from './fraud' // [feature:fraudshare]
+import { fraudBoxText } from './fraudBoxText' // [feature:fraudbox]
 
 interface Reason { token: string; p: number; spam: number; ham: number }
 interface Why {
@@ -10,6 +13,11 @@ interface Why {
   final: number | null; rule: string | null; verified: string | null
   /** Wie viele andere auf diesem Server die Mail als Junk gemeldet haben (JunkPrints) */
   shared?: number
+  // [feature:fraudshare]
+  /** Von anderen dmOffice-Benutzern gemeldet: höchste Zahl eines Merkmals und die Treffer je Art */
+  fraud?: FraudTold | null; fraudHits?: FraudHit[]
+  // [/feature:fraudshare]
+  fraudBox?: FraudBoxInfo | null // [feature:fraudbox]
   /** Erkennungsregeln des Admins: die mit der festen Wirkung und alle zutreffenden (SpamRules) */
   custom?: string | null; rules?: { id: string; name: string }[]
   /** Catchall-Alias bei den Regeln alias-blocked / alias-unknown */
@@ -27,12 +35,14 @@ function checksOf(why: Why): Check[] {
   const c = why.checks
   if (!c) return []
   const out: Check[] = []
+  if (why.fraudBox) out.push({ state: 'bad', text: fraudBoxText(why.fraudBox) }) // [feature:fraudbox]
   if (c.dmarc === 'fail') out.push({ state: 'bad', text: t('Absenderprüfung (DMARC) gescheitert – die Absenderadresse ist vermutlich gefälscht') })
   else if (why.verified) out.push({ state: 'ok', text: t('Absender vom Mailserver bestätigt: {domain}', { domain: why.verified }) })
   else if (c.dkim.length) out.push({ state: 'info', text: t('Signiert von {domains}, aber nicht von der Absenderdomain', { domains: c.dkim.join(', ') }) })
   else out.push({ state: 'info', text: t('Absender nicht bestätigt (der Mailserver hat keine DMARC- oder DKIM-Prüfung mitgeschickt)') })
   if (c.forwarded) out.push({ state: 'info', text: t('Über {service} weitergeleitet', { service: c.forwarded }) })
   out.push(c.known === 'safe-list' ? { state: 'ok', text: t('Von dir als sicherer Absender eingetragen') }
+    : c.known === 'own-notice' ? { state: 'ok', text: t('Sicherheitsmail, die dmOffice selbst verschickt hat') }
     : c.known ? { state: 'ok', text: t('Bekannter Absender (Adressbuch oder schon von dir angeschrieben)') }
     : { state: 'info', text: t('Unbekannter Absender') })
   if (c.list) out.push({ state: 'info', text: t('Newsletter oder Verteiler mit Abmeldelink') })
@@ -42,6 +52,7 @@ function checksOf(why: Why): Check[] {
   if (c.randomId) out.push({ state: 'bad', text: t('Zufallskennung im Betreff') })
   if (c.hiddenFiller) out.push({ state: 'bad', text: t('Versteckter Text unter vielen leeren Zeilen') }) // [feature:phish23]
   if ((why.shared ?? 0) > 0) out.push({ state: 'bad', text: t('{n}× von anderen auf diesem Server als Junk gemeldet', { n: why.shared ?? 0 }) })
+  for (const h of why.fraudHits ?? []) out.push({ state: 'bad', text: fraudHitText(h) }) // [feature:fraudshare]
   for (const r of why.rules ?? []) out.push({ state: 'bad', text: t('Erkennungsregel „{name}“ trifft zu', { name: r.name }) })
   if (why.lists.length) out.push({ state: 'bad', text: t('Steht auf Spamlisten: {lists}', { lists: why.lists.map(l => l.name).join(', ') }) })
   // Urteil des eigenen Mailservers (Spam-Kopfzeilen, nur die eigenen, oberen)
@@ -54,11 +65,18 @@ function checksOf(why: Why): Check[] {
   return out
 }
 
+// [feature:fraudshare]
+const toldText = (why: Why) =>
+  why.fraudBox ? fraudBoxText(why.fraudBox) : // [feature:fraudbox]
+  fraudText(why.fraud ?? { cls: 'junk', count: 1, more: false })
+// [/feature:fraudshare]
+
 /** Satz zur festen Regel, die die Einstufung bestimmt hat. */
 function ruleText(why: Why): string | null {
   const p = why.final != null ? Math.round(why.final * 100) : 0
   switch (why.rule) {
     case 'trusted': return t('Der Absender steht in deinem Adressbuch oder hat schon Post von dir bekommen – darum gilt die Mail als gut ({p} %).', { p })
+    case 'own-notice': return t('Diese Sicherheitsmail hat dmOffice selbst an dich verschickt – darum gilt sie als gut ({p} %).', { p })
     case 'verified-brand': return t('Dein Mailserver hat bestätigt, dass die Mail wirklich von {domain} kommt – darum gilt sie als gut ({p} %).', { domain: why.verified ?? '', p })
     case 'obfuscated': return t('Der Absendername ist verschleiert (Buchstaben mit Abständen, unsichtbare Zeichen) – darum mindestens unsicher ({p} %).', { p })
     case 'obfuscated-random': return t('Der Absendername ist verschleiert, und der Betreff trägt eine Zufallskennung – darum Junk ({p} %).', { p })
@@ -71,6 +89,10 @@ function ruleText(why: Why): string | null {
     case 'shared-junk': return (why.shared ?? 0) >= 2
       ? t('{n} andere auf diesem Server haben dieselbe Mail als Junk gemeldet – darum Junk ({p} %).', { n: why.shared ?? 0, p })
       : t('Jemand anderes auf diesem Server hat dieselbe Mail als Junk gemeldet – darum mindestens unsicher ({p} %).', { p })
+    // [feature:fraudshare]
+    case 'fraud-junk': return toldText(why) + ' ' + t('Darum gilt die Mail als Junk ({p} %).', { p })
+    case 'fraud-uncertain': return toldText(why) + ' ' + t('Darum gilt die Mail mindestens als unsicher ({p} %).', { p })
+    // [/feature:fraudshare]
     case 'custom-junk': return t('Die Erkennungsregel „{name}“ trifft zu – darum Junk ({p} %).', { name: why.custom ?? '', p })
     case 'custom-uncertain': return t('Die Erkennungsregel „{name}“ trifft zu – darum mindestens unsicher ({p} %).', { name: why.custom ?? '', p })
     case 'alias-blocked': return t('Die Mail ging an den gesperrten Catchall-Alias {a} – darum Junk ({p} %).', { a: why.alias ?? '', p })
@@ -165,7 +187,7 @@ export function SpamWhy({ item, onClose }: { item: MailItem; onClose: () => void
             {!why && !error && <Spinner />}
             {why && <>
               <Text block>{t('Der lernende Filter bewertet diese Mail jetzt mit {p} % Junk-Wahrscheinlichkeit. Er hat bisher {spam} Junk-Mails und {ham} gute Mails gelernt.', { p: Math.round(why.score * 100), spam: why.nspam, ham: why.nham })}</Text>
-              {ruleText(why) && <MessageBar intent={why.rule === 'trusted' || why.rule === 'verified-brand' || why.rule === 'safe-list' || why.rule === 'verified-sender' || why.rule === 'few-learned' ? 'success' : 'warning'} layout="multiline" style={{ marginTop: 8 }}>
+              {ruleText(why) && <MessageBar intent={why.rule === 'trusted' || why.rule === 'own-notice' || why.rule === 'verified-brand' || why.rule === 'safe-list' || why.rule === 'verified-sender' || why.rule === 'few-learned' ? 'success' : 'warning'} layout="multiline" style={{ marginTop: 8 }}>
                 <MessageBarBody>{ruleText(why)}</MessageBarBody></MessageBar>}
               {checksOf(why).length > 0 && <div style={{ marginTop: 12 }}>
                 <Text weight="semibold">{t('Prüfungen')}</Text>

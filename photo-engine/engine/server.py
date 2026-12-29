@@ -58,10 +58,15 @@ from . import lenslib
 from .analyzer import analyze, refine
 from .preview import preview_jpeg
 from .jpegio import ImageTooLarge, develop_jpeg
-from .metrics import face_detector_status, load_image, merge_exif
+# [feature:photoprocess]
+from .metrics import face_detector_status, load_image, load_scene, merge_exif
+# [feature:photoprocess:else]
+# from .metrics import face_detector_status, load_image, merge_exif
+# [/feature:photoprocess]
 from .schema import RESPONSE_SCHEMA, SCHEMA_VERSION, sanitize
 
 MAX_BODY = 80 * 1024 * 1024
+STACK = 16 * 1024 * 1024
 DEVELOP_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("PHOTO_ENGINE_MAX_JOBS", "2"))))
 log = logging.getLogger("photo_engine")
 
@@ -127,9 +132,15 @@ class Handler(BaseHTTPRequestHandler):
         except (binascii.Error, ValueError):
             raise BadRequest("'image' ist kein gültiges base64")
 
-    def _decode(self, img_bytes: bytes):
+    # [feature:photoprocess]
+    def _decode(self, img_bytes: bytes, camera: str = ""):
         try:
-            return load_image(img_bytes)
+            return load_image(img_bytes, camera=camera)
+    # [feature:photoprocess:else]
+    # def _decode(self, img_bytes: bytes):
+    #     try:
+    #         return load_image(img_bytes)
+    # [/feature:photoprocess]
         except Exception as e:
             raise BadRequest(f"Bild nicht lesbar: {e}")
 
@@ -204,8 +215,22 @@ class Handler(BaseHTTPRequestHandler):
                     supplied_exif = json.loads(self.headers["X-Exif"])
                 except json.JSONDecodeError:
                     raise BadRequest("Header X-Exif ist kein gültiges JSON")
-        rgb, exif = self._decode(img_bytes)
-        return analyze(rgb, merge_exif(exif, supplied_exif))
+        # Dieselben Plätze wie die Entwicklung: jede Analyse hält ein ganzes Bild und rechnet auf allen Kernen
+        with DEVELOP_SLOTS:
+            return self._analyzed(img_bytes, supplied_exif)
+
+    def _analyzed(self, img_bytes: bytes, supplied_exif) -> dict:
+        # [feature:photoprocess]
+        # ?process=2: Vorschlag für die Entwicklung in Fassung 2; ohne Angabe wie bisher (Fassung 1)
+        q = {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        process = 2 if q.get("process") == "2" else 1
+        rgb, exif = self._decode(img_bytes, "full" if process >= 2 else "")
+        return analyze(rgb, merge_exif(exif, supplied_exif), process=process,
+                       raw=load_scene(img_bytes, rgb.shape) if process >= 2 else None)
+        # [feature:photoprocess:else]
+        # rgb, exif = self._decode(img_bytes)
+        # return analyze(rgb, merge_exif(exif, supplied_exif))
+        # [/feature:photoprocess]
 
     def _refine(self) -> dict:
         data = self._json(self._body())
@@ -325,6 +350,9 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=int(os.environ.get("PHOTO_ENGINE_PORT", "8765")))
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    # Je Auftrag ein Thread: Ohne begrenzten Stapel im Container bekommt er nur 2 MB, daran stürzt OpenBLAS
+    # schon beim Lösen kleiner Gleichungssysteme (ab rund 128 Unbekannten) mit dem ganzen Prozess ab.
+    threading.stack_size(STACK)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     log.info("Photo-Engine %s läuft auf http://%s:%d", __version__, args.host, args.port)
     try:

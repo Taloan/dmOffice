@@ -11,7 +11,7 @@ import { CategoryChips } from './Categories'
 import { Expiry, ExpiryTag } from './ExpiryMenu'
 import { mailAccountType } from './dragTypes'
 import { locale, t } from '../i18n'
-import { offsetsOf, rangeOf } from './virtualList'
+import { covers, offsetsOf, rangeOf } from './virtualList'
 
 const useStyles = makeStyles({
   root: { flex: 1, overflowY: 'auto' },
@@ -129,6 +129,8 @@ interface Props {
 type Entry = { head: string; key: string } | { item: MailItem; member: boolean; key: string }
 /** Rand über und unter dem sichtbaren Ausschnitt, der schon im DOM steht (Pfeiltasten, schnelles Scrollen) */
 const OVERSCAN = 800
+// Neue Zeilen entstehen erst, wenn weniger als so viel Rand übrig ist: nicht bei jedem Schritt des Mausrads
+const MARGIN = 400
 
 const inboxZero = () => [
   t('Posteingang leer – Zeit für einen Kaffee. ☕'),
@@ -140,11 +142,12 @@ const inboxZero = () => [
   t('Alles abgearbeitet. Der Rest des Tages gehört dir.'),
 ]
 
-export function MessageList({ items, selected, onSelect, loading, showFolder, folders, more, loadingMore = false, onMore, onToggleFlag, snoozeOf, expiryOf, onContextMenu, onEmptyContext, onRemoveCategory, empty, onOpen, grouped = true, groupOf
+export function MessageList(props: Props) {
+  const { items, selected, onSelect, loading, showFolder, folders, more, loadingMore = false, onMore, onToggleFlag, snoozeOf, expiryOf, onContextMenu, onEmptyContext, onRemoveCategory, empty, onOpen, grouped = true, groupOf
   , toOf // [feature:mailtocolumn]
   , onSenderFilter // [feature:mailavatarfilter]
   , expanded, onToggleThread // [feature:mailthreads]
-}: Props) {
+  } = props
   // Einmal je Anzeige auswuerfeln, nicht bei jedem Neuzeichnen
   const saying = useMemo(() => { const l = inboxZero(); return l[Math.floor(Math.random() * l.length)] }, [empty])
   const s = useStyles()
@@ -207,6 +210,7 @@ export function MessageList({ items, selected, onSelect, loading, showFolder, fo
     return out
   }, [items, grouped, groupOf])
   const heights = useRef(new Map<string, number>())
+  const rows = useRef({ props, prefs, done: new Map<string, JSX.Element>() })
   const avg = useRef({ head: [0, 0], mail: [0, 0] })
   // Andere Abstände oder Vorschau: alle Höhen neu messen
   const layoutKey = `${density}|${lines}|${avatars}`
@@ -220,6 +224,8 @@ export function MessageList({ items, selected, onSelect, loading, showFolder, fo
     return n ? sum / n : 'head' in e ? 30 : 64
   }), [entries, measured, layoutKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [first, last] = rangeOf(offsets, box.top, box.height, OVERSCAN)
+  const drawn = useRef({ offsets, first, last })
+  drawn.current = { offsets, first, last }
   useLayoutEffect(() => {
     if (!root || !root.clientHeight) return
     let changed = false
@@ -246,8 +252,8 @@ export function MessageList({ items, selected, onSelect, loading, showFolder, fo
   }, [selected, items, root, first, last]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget
-    readBox(el)
+    const el = e.currentTarget, d = drawn.current
+    if (!covers(d.offsets, d.first, d.last, el.scrollTop, el.clientHeight, MARGIN)) readBox(el)
     if (more && !loadingMore && el.scrollTop + el.clientHeight > el.scrollHeight - 300) onMore()
   }
 
@@ -259,6 +265,13 @@ export function MessageList({ items, selected, onSelect, loading, showFolder, fo
     </div>
   )
 
+  // Beim Scrollen kommen nur Zeilen dazu: Die vorhandenen bleiben, solange sich weder Angaben noch Einstellungen geändert haben (dann ist props ein neues Objekt)
+  if (rows.current.props !== props || rows.current.prefs !== prefs) rows.current = { props, prefs, done: new Map() }
+  const rowOf = (item: MailItem, member: boolean, key: string) => {
+    const done = rows.current.done
+    if (!done.has(key)) done.set(key, renderItem(item, member, key))
+    return done.get(key)!
+  }
   const renderItem = (item: MailItem, member: boolean, key: string) => {
     // [feature:mailthreads]
     const count = item.threadCount ?? 0
@@ -353,7 +366,7 @@ export function MessageList({ items, selected, onSelect, loading, showFolder, fo
       <div style={{ height: offsets[first] }} />
       {entries.slice(first, last).map(e => 'head' in e
         ? <div className={s.group} key={e.key} data-vkey={e.key} data-vhead="1">{e.head}</div>
-        : renderItem(e.item, e.member, e.key))}
+        : rowOf(e.item, e.member, e.key))}
       <div style={{ height: offsets[entries.length] - offsets[last] }} />
       {more && <div style={{ padding: 12, textAlign: 'center' }}>{loadingMore ? <Spinner size="tiny" /> : <Button appearance="subtle" onClick={onMore}>{t('Mehr laden')}</Button>}</div>}
     </div>

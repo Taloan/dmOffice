@@ -44,7 +44,8 @@ public sealed class ShareStore
         _shares = File.Exists(_path) ? JsonSerializer.Deserialize<List<Share>>(File.ReadAllText(_path), Json) ?? new() : new();
         // Ältere Dateien ohne Beitrittszeit: ab jetzt
         var now = DateTime.UtcNow;
-        if (_shares.Any(x => Stamp(x.Members, x.Since, now))) Save();
+        var changed = _shares.Count(x => Stamp(x.Members, x.Since, now)) > 0;
+        if (changed) Save();
     }
 
     public List<Share> All() { lock (_lock) return _shares.Select(Copy).ToList(); }
@@ -70,7 +71,7 @@ public sealed class ShareStore
     public void SetFolder(string owner, string folder, IEnumerable<string> members, IEnumerable<string>? readOnly = null, IEnumerable<string>? showOnly = null) =>
         SetCore(owner, 0, folder, members, readOnly, showOnly);
 
-    private void SetCore(string owner, long collection, string? folder, IEnumerable<string> members, IEnumerable<string>? readOnly, IEnumerable<string>? showOnly)
+    private void SetCore(string owner, long collection, string? folder, IEnumerable<string> members, IEnumerable<string>? readOnly, IEnumerable<string>? showOnly, bool keepEmpty = false)
     {
         var list = members.Where(m => m != owner).Distinct().ToList();
         // Zeigen ist eine Teilmenge von nur lesen - so greifen alle Schreibsperren weiter
@@ -79,7 +80,7 @@ public sealed class ShareStore
         lock (_lock)
         {
             var s = _shares.FirstOrDefault(x => x.Owner == owner && x.Collection == collection && x.Folder == folder);
-            if (list.Count == 0) { if (s != null) _shares.Remove(s); }
+            if (list.Count == 0 && !keepEmpty) { if (s != null) _shares.Remove(s); }
             else if (s == null) _shares.Add(new Share { Id = _shares.Count == 0 ? 1 : _shares.Max(x => x.Id) + 1, Owner = owner, Collection = collection, Folder = folder, Members = list, ReadOnly = ro, ShowOnly = show, Since = list.ToDictionary(m => m, _ => DateTime.UtcNow) });
             else { s.Members = list; s.ReadOnly = ro; s.ShowOnly = show; Stamp(s.Members, s.Since, DateTime.UtcNow); }
             Save();
@@ -141,11 +142,17 @@ public sealed class ShareStore
 /// <summary>Ein Kalender oder eine Liste, wie der angemeldete Benutzer sie sieht: eigene oder geteilte. CanWrite: eigene oder mit Bearbeitungsrecht geteilt.</summary>
 public sealed record ListRef(UserSpace Space, long Collection, long PublicId, Share? Share, bool CanWrite = true, bool ShowOnly = false)
 {
+    public bool CanChange => CanWrite;
+    public ListRef ForChange() => Writable();
+    public ListRef ForCreate() => Writable();
+    public ListRef ForDelete() => Writable();
+
     /// <summary>Nur gezeigt (Version 2): kein Export, keine Kopie - sonst 403.</summary>
     public ListRef NotShowOnly() => ShowOnly ? throw new UnauthorizedAccessException("Nur gezeigt – exportieren ist nicht erlaubt.") : this;
 
     /// <summary>Aenderungen nur mit Bearbeitungsrecht - sonst 403.</summary>
-    public ListRef Writable() => CanWrite ? this : throw new UnauthorizedAccessException("Nur lesbar – der Besitzer hat dir keine Bearbeitung erlaubt.");
+    public ListRef Writable() => CanWrite ? this
+        : throw new UnauthorizedAccessException("Nur lesbar – der Besitzer hat dir keine Bearbeitung erlaubt.");
 }
 
 public static class SharedLists
@@ -185,13 +192,22 @@ public static class SharedLists
 
     public static IEnumerable<(Share Share, UserSpace Owner, Collection Coll)> For(ShareStore shares, Spaces spaces, string userId)
     {
-        foreach (var s in shares.All().Where(s => s.Folder == null && s.Members.Contains(userId)))
-        {
-            UserSpace owner;
-            try { owner = spaces.Get(s.Owner); } catch { continue; }
-            if (PimStore.Find(owner.Db, s.Collection) is { } c) yield return (s, owner, c);
-        }
+        foreach (var s in shares.All())
+            if (Visible(spaces, s, userId) is { } x) yield return (s, x.Owner, x.Coll);
     }
+
+    /// <summary>Besitzer und Sammlung einer Freigabe, wenn diese Person sie sehen darf (auch für CalDAV und Module); sonst null.</summary>
+    public static (UserSpace Owner, Collection Coll)? Visible(Spaces spaces, Share s, string userId)
+    {
+        if (s.Folder != null || !s.Members.Contains(userId)) return null;
+        UserSpace owner;
+        try { owner = spaces.Get(s.Owner); } catch { return null; }
+        return PimStore.Find(owner.Db, s.Collection) is { } c ? (owner, c) : null;
+    }
+
+    /// <summary>Darf die Person in dieser geteilten Sammlung etwas ändern?</summary>
+    public static bool MayWrite(Spaces spaces, Share s, string userId) => !s.ReadOnly.Contains(userId);
+    public static bool MayEdit(Spaces spaces, Share s, string userId) => !s.ReadOnly.Contains(userId);
 
     /// <summary>Wem eine Liste gehoert und mit wem sie geteilt ist - an die kann man Aufgaben zuweisen (Version 2).</summary>
     public static List<UserRecord> People(IServiceProvider services, ListRef r)

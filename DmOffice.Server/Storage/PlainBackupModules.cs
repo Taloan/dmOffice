@@ -29,27 +29,29 @@ public static partial class PlainBackupAreas
         // [feature:headlines]
         PlainBackup.Headlines => Features.On(Features.Headlines),
         // [/feature:headlines]
+        PlainBackup.Chat => Features.On(Features.ExportFull) && Features.On(Features.Chat), // [feature:exportfull]
+        PlainBackup.Prefs => Features.On(Features.ExportFull), // [feature:exportfull]
         _ => false,
     };
 
     /// <param name="exported">Pfade im Ziel, die schon in diesem Lauf stehen (eigene Dateien werden dann nur genannt, nicht doppelt kopiert)</param>
     private static IEnumerable<PlainItem> MoreItems(UserSpace space, HashSet<string> on, PlainBackup.Names names,
-        Dictionary<string, string> fileMap, HashSet<string> exported, bool en, IServiceProvider? services)
+        Dictionary<string, string> fileMap, HashSet<string> exported, bool en, IServiceProvider? services, List<PlainGap>? gaps)
     {
         var list = new List<PlainItem>();
-        // Ein Fehler in einem Bereich bricht nur diesen ab
-        void Add(string area, Func<IEnumerable<PlainItem>> items)
+        // Ein Fehler in einem Bereich bricht nur diesen ab; was von ihm schon am Ziel liegt, bleibt dort (folder)
+        void Add(string area, string folder, Func<IEnumerable<PlainItem>> items)
         {
             if (!on.Contains(area)) return;
             try { list.AddRange(items().ToList()); }
-            catch (Exception e) { (services?.GetService(typeof(ILoggerFactory)) as ILoggerFactory)?.CreateLogger("PlainBackup").LogWarning(e, "Datenexport: Bereich {Area} übersprungen", area); }
+            catch (Exception e) { Gap(gaps, services, area, folder, e); }
         }
         // [feature:household]
-        Add(PlainBackup.Household, () => HouseholdItems(space, names, fileMap, exported, en, services));
+        Add(PlainBackup.Household, names.L.Household, () => HouseholdItems(space, names, fileMap, exported, en, services));
         // [/feature:household]
-        Add(PlainBackup.Audio, () => AudioItems(space, names, services));
+        Add(PlainBackup.Audio, names.L.Audio, () => AudioItems(space, names, services));
         // [feature:headlines]
-        Add(PlainBackup.Headlines, () => HeadlineItems(space, names, en));
+        Add(PlainBackup.Headlines, names.L.Headlines, () => HeadlineItems(space, names, en));
         // [/feature:headlines]
         return list;
     }

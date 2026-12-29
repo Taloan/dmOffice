@@ -4,6 +4,7 @@ obj/
 *.user
 node_modules/
 web/dist/
+web/extension/dist/
 DmOffice.Server/wwwroot/
 data/
 *.db

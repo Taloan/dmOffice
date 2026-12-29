@@ -98,7 +98,7 @@ public sealed class WopiFixture : IDisposable
 
     public void Dispose()
     {
-        Factory.Dispose();
+        TestHost.Stop(Factory);
         try { _data.Delete(true); } catch (IOException) { /* Datenbank noch offen */ }
     }
 }
@@ -501,6 +501,35 @@ public class WopiTests : IClassFixture<WopiFixture>
         Assert.StartsWith("https://collabora.example.org/browser/22ce52fb51/cool.html?WOPISrc=",
             Discovery.ActionUrl(d.Edit["docx"], "https://dm.example.org/wopi/files/u_1", "de"));
     }
+    /// <summary>PDF aus dem Tresor geht nie an den Office-Server (kein Zugang, auf beiden Wegen); docx im Tresor und PDF außerhalb wie sonst.</summary>
+    [Fact]
+    public async Task PDF_im_Tresor_bekommt_keinen_Zugang_fuer_den_Office_Server()
+    {
+        Tresor.ArgonMemory = 1024; Tresor.ScryptCost = 1024;
+        Tresor.ArgonIterations = 1;
+        var c = _fx.Client();
+        var user = _fx.Berta.User.Id;
+        Tresor.Delete(user);
+        try
+        {
+            await Json(await c.PostAsJsonAsync("/api/tresor/setup", new { password = "tresor-pass-1", name = "Test" }));
+            async Task<long> Put(string name, byte[] data) =>
+                (await Json(await c.PostAsync("/api/tresor/files/upload?parent=0&name=" + name, new ByteArrayContent(data)))).GetProperty("id").GetInt64();
+            var pdf = await Put("Geheim.PDF", Samples.Pdf("Geheim"));
+            var docx = await Put("Brief.docx", OfficeTemplates.Create("docx"));
+            foreach (var body in new object[] { new { path = "", tresor = pdf }, new { path = "", tresor = pdf, view = true }, new { path = "tresor:/Geheim.PDF", view = true } })
+            {
+                var r = await c.PostAsJsonAsync("/api/office/open", body);
+                Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+                Assert.DoesNotContain("token", await r.Content.ReadAsStringAsync());
+            }
+            Assert.NotEmpty((await Json(await c.PostAsJsonAsync("/api/office/open", new { path = "", tresor = docx }))).GetProperty("token").GetString()!);
+            FileStore.Put(_fx.Berta.Db, "offen-wopi.pdf", Samples.Pdf("Offen"), "application/pdf");
+            Assert.NotEmpty((await Json(await c.PostAsJsonAsync("/api/office/open", new { path = "offen-wopi.pdf", view = true }))).GetProperty("token").GetString()!);
+        }
+        finally { FileStore.Delete(_fx.Berta.Db, "offen-wopi.pdf"); Tresor.Delete(user); }
+    }
+
     /// <summary>
     /// Office im Tresor (docs/tresor-konzept.md, „Office im Browser“): öffnen und laden nur bei offenem Tresor; Speichern geht auch
     /// geschlossen - abgelegt und beim Öffnen übernommen; passt der Stand nicht mehr, kommt das Gespeicherte als „(Konflikt)“ daneben.
@@ -576,4 +605,5 @@ public class WopiTests : IClassFixture<WopiFixture>
         Assert.Equal((HttpStatusCode)423, (await c.PostAsJsonAsync("/api/office/open", new { path = "", tresor = id })).StatusCode);
         Tresor.Delete(user);
     }
+
 }

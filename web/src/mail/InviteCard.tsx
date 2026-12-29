@@ -3,7 +3,7 @@ import {
   CalendarCheckmark20Regular, CalendarQuestionMark20Regular, CalendarCancel20Regular, CalendarLtr24Regular, Warning16Regular,
 } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
-import { api, MailItem, q } from '../api'
+import { api, MailInvite as Invite, Message, q } from '../api'
 import { useApp } from '../App'
 import { fmtDay, fmtLong, fmtTime } from '../shell/hooks'
 import { locale, t } from '../i18n'
@@ -11,29 +11,19 @@ import { MenuDivider, MenuItem } from '@fluentui/react-components'
 import { CalendarLtr20Regular, Location20Regular } from '@fluentui/react-icons'
 import { ContextMenu, useContextMenu } from '../shell/context'
 import { inPopup, pimMenus, useCopy } from './SenderMenu'
-
-/** Einladung aus der Mail (vom Server ausgewertet, iTIP). */
-interface Invite {
-  method: 'REQUEST' | 'CANCEL' | 'REPLY' | 'PUBLISH' | string
-  uid: string; title: string; start: string | null; end: string | null; allDay: boolean
-  location?: string | null; organizerName?: string | null; organizerEmail?: string | null; recurring: boolean
-  myStatus?: string | null; calendarId?: number | null; calendarName?: string | null; outdated: boolean
-  conflicts: string[]; replyFrom?: string | null; replyStatus?: string | null
-  /** Eigene Einladung: keine Antwortknöpfe, stattdessen die Teilnehmer */
-  mine?: boolean; attendees?: { name: string; status: string }[] | null
-}
+import { PANE_EDGE, usePaneActions } from './PaneNotice'
+import { patchCards } from './messageCache'
 
 const attendeeText = (s: string) =>
   s === 'ACCEPTED' ? t('zugesagt') : s === 'TENTATIVE' ? t('mit Vorbehalt') : s === 'DECLINED' ? t('abgesagt') : t('noch keine Antwort')
 
 const useStyles = makeStyles({
-  card: { margin: '0 20px 10px', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '8px', flexShrink: 0 },
+  card: { margin: `0 ${PANE_EDGE} 8px`, padding: '12px', '--fui-Card--border-radius': tokens.borderRadiusXLarge, display: 'flex', flexDirection: 'column', gap: '8px', flexShrink: 0 },
   head: { display: 'flex', gap: '12px', alignItems: 'flex-start' },
   icon: { color: tokens.colorBrandForeground1, flexShrink: 0, marginTop: '2px' },
   meta: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
   muted: { color: tokens.colorNeutralForeground3 },
   warn: { color: tokens.colorPaletteDarkOrangeForeground1, display: 'inline-flex', gap: '4px', alignItems: 'center' },
-  actions: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' },
 })
 
 const statusText = (s?: string | null) =>
@@ -55,22 +45,25 @@ function when(i: Invite) {
 }
 
 /** Einladung im Lesebereich: Zusagen, Mit Vorbehalt, Absagen - wie in Outlook. */
-export function InviteCard({ item }: { item: MailItem }) {
+export function InviteCard({ message: item }: { message: Message }) {
   const s = useStyles()
+  const pane = usePaneActions()
   const { fail, notify } = useApp()
-  const [invite, setInvite] = useState<Invite | null>(null)
+  const [invite, setInvite] = useState<Invite | null>(item.cards?.invite ?? null)
   const [busy, setBusy] = useState(false)
   const [send, setSend] = useState(true)
   const menu = useContextMenu<null>()
   const copy = useCopy()
 
+  const take = (r: Invite | null) => { setInvite(r); patchCards(item, { invite: r }) }
+  // Mit der Mail geliefert (cards): sofort da, danach still auffrischen - der Stand im Kalender kann sich seit dem Vorladen geändert haben
   useEffect(() => {
+    if (item.cards && !item.cards.invite) return
     let alive = true
-    setInvite(null)
     api.get<Invite | undefined>(`/api/mail/${item.account}/invite?` + q({ folder: item.folder, uid: item.uid }))
-      .then(r => { if (alive) setInvite(r ?? null) }).catch(() => {})
+      .then(r => { if (alive) take(r ?? null) }).catch(() => {})
     return () => { alive = false }
-  }, [item.account, item.folder, item.uid])
+  }, [item.account, item.folder, item.uid]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!invite || invite.method === 'PUBLISH') return null
 
@@ -78,7 +71,7 @@ export function InviteCard({ item }: { item: MailItem }) {
     setBusy(true)
     try {
       const r = await api.post<{ sent: boolean; invite: Invite }>(`/api/mail/${item.account}/invite`, { folder: item.folder, uid: item.uid, response, send })
-      setInvite(r.invite)
+      take(r.invite)
       notify(response === 'decline' ? t('Abgesagt') : response === 'remove' ? t('Aus dem Kalender entfernt') : response === 'apply' ? t('Antwort übernommen') : t('Im Kalender eingetragen'),
         r.sent ? t('Antwort an {name} gesendet.', { name: invite.organizerName || invite.organizerEmail || '' }) : undefined)
     } catch (e) { fail(e) } finally { setBusy(false) }
@@ -139,23 +132,25 @@ export function InviteCard({ item }: { item: MailItem }) {
         <Text size={200} className={s.muted}>{t('Steht im Kalender „{name}“.', { name: invite.calendarName })}</Text>
       )}
       {invite.method === 'REQUEST' && !invite.outdated && !invite.mine && (
-        <div className={s.actions}>
-          <Button appearance={invite.myStatus === 'ACCEPTED' ? 'primary' : 'secondary'} icon={<CalendarCheckmark20Regular />} disabled={busy} onClick={() => respond('accept')}>{t('Zusagen')}</Button>
-          <Button appearance={invite.myStatus === 'TENTATIVE' ? 'primary' : 'secondary'} icon={<CalendarQuestionMark20Regular />} disabled={busy} onClick={() => respond('tentative')}>{t('Mit Vorbehalt')}</Button>
-          <Button appearance={invite.myStatus === 'DECLINED' ? 'primary' : 'secondary'} icon={<CalendarCancel20Regular />} disabled={busy} onClick={() => respond('decline')}>{t('Absagen')}</Button>
-          {organizer && <Checkbox label={t('Antwort an den Organisator senden')} checked={send} onChange={(_, d) => setSend(!!d.checked)} />}
+        <>
+        {organizer && <Checkbox style={{ alignSelf: 'flex-start', marginLeft: '-6px' }} label={t('Antwort an den Organisator senden')} checked={send} onChange={(_, d) => setSend(!!d.checked)} />}
+        <div className={pane.actions} style={{ width: '100%' }}>
           {busy && <Spinner size="tiny" />}
+          <Button size="small" appearance={invite.myStatus === 'ACCEPTED' ? 'primary' : 'secondary'} icon={<CalendarCheckmark20Regular />} disabled={busy} onClick={() => respond('accept')}>{t('Zusagen')}</Button>
+          <Button size="small" appearance={invite.myStatus === 'TENTATIVE' ? 'primary' : 'secondary'} icon={<CalendarQuestionMark20Regular />} disabled={busy} onClick={() => respond('tentative')}>{t('Mit Vorbehalt')}</Button>
+          <Button size="small" appearance={invite.myStatus === 'DECLINED' ? 'primary' : 'secondary'} icon={<CalendarCancel20Regular />} disabled={busy} onClick={() => respond('decline')}>{t('Absagen')}</Button>
         </div>
+        </>
       )}
       {invite.method === 'CANCEL' && invite.calendarId != null && (
-        <div className={s.actions}>
-          <Button icon={<CalendarCancel20Regular />} disabled={busy} onClick={() => respond('remove')}>{t('Aus dem Kalender entfernen')}</Button>
+        <div className={pane.actions} style={{ width: '100%' }}>
+          <Button size="small" icon={<CalendarCancel20Regular />} disabled={busy} onClick={() => respond('remove')}>{t('Aus dem Kalender entfernen')}</Button>
         </div>
       )}
       {invite.method === 'CANCEL' && invite.calendarId == null && <Text size={200} className={s.muted}>{t('Steht nicht (mehr) im Kalender.')}</Text>}
       {invite.method === 'REPLY' && invite.calendarId != null && (
-        <div className={s.actions}>
-          <Button disabled={busy} onClick={() => respond('apply')}>{t('Im Termin vermerken')}</Button>
+        <div className={pane.actions} style={{ width: '100%' }}>
+          <Button size="small" disabled={busy} onClick={() => respond('apply')}>{t('Im Termin vermerken')}</Button>
         </div>
       )}
     </Card>

@@ -123,27 +123,12 @@ public static class ReceiptParser
     /// <summary>TSV von Tesseract zu Zeilen (ganze Zeile, ohne Spaltentrennung).</summary>
     public static List<ReceiptLine> FromTsv(string tsv)
     {
-        var words = new List<(int Key, int Line, double L, double T, double W, double H, string Text, double Conf)>();
-        foreach (var row in tsv.Split('\n'))
-        {
-            var c = row.TrimEnd('\r').Split('\t');
-            if (c.Length < 12 || c[0] != "5") continue;
-            var text = c[11].Trim();
-            if (text.Length == 0) continue;
-            if (!int.TryParse(c[2], out var block) || !int.TryParse(c[3], out var par) || !int.TryParse(c[4], out var ln)) continue;
-            double.TryParse(c[6], NumberStyles.Float, Inv, out var l);
-            double.TryParse(c[7], NumberStyles.Float, Inv, out var t);
-            double.TryParse(c[8], NumberStyles.Float, Inv, out var w);
-            double.TryParse(c[9], NumberStyles.Float, Inv, out var h);
-            double.TryParse(c[10], NumberStyles.Float, Inv, out var conf);
-            words.Add((block * 10000 + par, ln, l, t, w, h, text, conf));
-        }
-        return words.GroupBy(w => (w.Key, w.Line))
+        return DmOffice.Search.OcrWords.Parse(tsv).Words.GroupBy(w => (w.Block, w.Par, w.Line))
             .Select(g =>
             {
-                var ws = g.OrderBy(w => w.L).ToList();
-                var top = ws.Min(w => w.T);
-                return new ReceiptLine(ws.Select(w => new ReceiptWord(w.Text, w.L, w.L + w.W, w.Conf)).ToList(), top, ws.Max(w => w.T + w.H) - top);
+                var ws = g.OrderBy(w => w.Left).ToList();
+                var top = ws.Min(w => w.Top);
+                return new ReceiptLine(ws.Select(w => new ReceiptWord(w.Text, w.Left, w.Left + w.Width, w.Conf)).ToList(), top, ws.Max(w => w.Top + w.Height) - top);
             })
             .OrderBy(l => l.Top + l.Height / 2).ToList();
     }

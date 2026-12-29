@@ -9,8 +9,10 @@ import { registerServiceWorker } from './pwa'
 import { captureHandle } from './linkhandler'
 import { themesFor, useIsDark } from './theme'
 import { keepMenuScroll } from './shell/menuScroll'
+import { backScrollers } from './shell/scrollBacking'
 
 keepMenuScroll()
+backScrollers()
 
 // Oeffentlicher Link (/s/{token}): eigene Seite ohne Anmeldung
 const PublicShare = lazy(() => import('./files/PublicShare'))

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Konscious.Security.Cryptography;
+using Microsoft.Data.Sqlite;
 
 namespace DmOffice.Core;
 
@@ -117,7 +118,8 @@ public static class Tresor
     private static readonly ConcurrentDictionary<string, object> Gates = new();
     private static object Gate(string userId) => Gates.GetOrAdd(userId, _ => new object());
 
-    public static bool Exists(string userId) => Paths != null && File.Exists(MetaPath(userId));
+    internal static bool Present(string userId) => Paths != null && File.Exists(MetaPath(userId));
+    public static bool Exists(string userId) => Present(userId);
 
     /// <summary>System-Tresor über Nextcloud und WebDAV bereitgestellt? (je WebDAV-Eintrag gefragt - aus dem Zwischenspeicher)</summary>
     public static bool DavEnabled(string userId)
@@ -125,6 +127,7 @@ public static class Tresor
         if (Paths == null) return false;
         var p = MetaPath(userId);
         if (!File.Exists(p)) return false;
+        // Der Tresor liegt in Sanctum: der bisherige ist nur noch Rückhalt und lässt sich von außen nicht mehr ändern
         var at = File.GetLastWriteTimeUtc(p);
         if (DavCache.TryGetValue(userId, out var c) && c.At == at) return c.On;
         var on = Meta(userId)?.Settings.Dav == true;
@@ -245,7 +248,7 @@ public static class Tresor
 
     private static async Task<Created> CreateLockedAsync(string userId, string password, CancellationToken ct)
     {
-        if (Exists(userId)) throw new InvalidOperationException("Es ist schon ein Tresor eingerichtet.");
+        if (Present(userId)) throw new InvalidOperationException("Es ist schon ein Tresor eingerichtet.");
         var key = RandomNumberGenerator.GetBytes(32);
         using var ec = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         using var masterkey = UserDbOf != null ? Cryptomator.Masterkey.Generate() : null;
@@ -273,7 +276,7 @@ public static class Tresor
         m.Wraps.Add(SecretWrap(TresorWrap.Recovery, Encoding.UTF8.GetBytes(recovery), key));
         lock (Gate(userId))
         {
-            if (Exists(userId)) throw new InvalidOperationException("Es ist schon ein Tresor eingerichtet.");
+            if (Present(userId)) throw new InvalidOperationException("Es ist schon ein Tresor eingerichtet.");
             Save(userId, m);
         }
         // Datenbank gleich anlegen, dann ist sie beim ersten Öffnen da
@@ -464,12 +467,15 @@ public static class Tresor
     {
         var vault = VaultOf(userId, key);
         if (vault == null) return new TresorDb(DbPath(userId), key, BlobDir(userId));
-        // Liegt noch eine Arbeitskopie da (Absturz), ist sie nie zurückgeschrieben worden: Markierung nicht überschreiben
-        var leftover = File.Exists(WorkDb(userId));
+        // Noch nie zurückgeschrieben: eine Arbeitskopie nach einem Absturz, die Datenbank eines Tresors von vor dem Cryptomator-Format, eine neue
+        var unwritten = File.Exists(WorkDb(userId)) || vault.DirIdOf("/.dmoffice") == null || vault.CipherFileOf(DbInVault) == null;
         var db = new TresorDb(PrepareWork(userId, vault), key, BlobDir(userId), _ => new DmOffice.CryptomatorTresorStorage(vault));
         if (vault.DirIdOf("/.dmoffice") != null && vault.CipherFileOf(DbInVault) != null) RememberInternal(userId, vault);
         // Stand der Arbeitskopie beim Öffnen: was danach geändert wird, geht beim Zurückschreiben in den Tresor
-        Flushed[userId] = leftover ? DateTime.MinValue : LastWrite(userId);
+        var last = LastWrite(userId);
+        // Sonst trüge die nächste Änderung womöglich dieselbe Zeit und gälte als schon zurückgeschrieben
+        for (var i = 0; !unwritten && i < 10 && Recently(last); i++) Thread.Sleep(5);
+        Flushed[userId] = unwritten ? DateTime.MinValue : last;
         return db;
     }
 
@@ -487,6 +493,9 @@ public static class Tresor
 
     /// <summary>Zuletzt zurückgeschriebener Stand je Person (Änderungszeit der Arbeitskopie).</summary>
     private static readonly ConcurrentDictionary<string, DateTime> Flushed = new();
+
+    /// <summary>So kurz nach dem Schreiben kann eine weitere Änderung dieselbe Änderungszeit bekommen (Auflösung des Dateisystems).</summary>
+    private static bool Recently(DateTime write) => (DateTime.UtcNow - write).Duration() < TimeSpan.FromMilliseconds(20);
 
     private static DateTime LastWrite(string userId)
     {
@@ -513,7 +522,8 @@ public static class Tresor
             File.Move(tmp, work);
             return work;
         }
-        foreach (var side in new[] { "", "-wal", "-shm" })
+        // Die Datenbank selbst zuletzt: Bricht es dazwischen ab, geht es beim nächsten Öffnen weiter
+        foreach (var side in new[] { "-shm", "-wal", "" })
             if (File.Exists(DbPath(userId) + side)) File.Move(DbPath(userId) + side, work + side);
         return work;
     }
@@ -530,6 +540,12 @@ public static class Tresor
     /// </summary>
     public static bool Flush(string userId, bool force)
     {
+        // Einer zugleich: Zeitgeber, Sicherung und Schließen nutzen dieselbe Zwischendatei
+        lock (Gate(userId + ":flush")) return FlushLocked(userId, force);
+    }
+
+    private static bool FlushLocked(string userId, bool force)
+    {
         if (!Dbs.TryGetValue(userId, out var db) || db.Files.Storage is not DmOffice.CryptomatorTresorStorage storage) return true;
         var last = LastWrite(userId);
         if (Flushed.TryGetValue(userId, out var done) && last <= done) return true;
@@ -542,13 +558,33 @@ public static class Tresor
             if (storage.Vault.DirIdOf("/.dmoffice") == null) storage.Vault.CreateDirectory("/.dmoffice");
             using (var s = File.OpenRead(tmp)) storage.Vault.WriteAsync(DbInVault, s).GetAwaiter().GetResult();
             RememberInternal(userId, storage.Vault);
-            Flushed[userId] = last;
+            Flushed[userId] = Recently(last) ? last.AddTicks(-1) : last;
+            NoteEmpty(userId, db); // [feature:tresorempty]
             return true;
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
 
-    /// <summary>Alle offenen Tresore: nach Leerlauf (Zeitgeber) bzw. sofort (Herunterfahren, vor Sicherungen).</summary>
+    // [feature:tresorempty]
+    /// <summary>Nach dem Zurückschreiben festhalten, ob der Tresor leer ist (TresorEmpty.cs). Nur unter der Sperre des Zurückschreibens.</summary>
+    private static void NoteEmpty(string userId, TresorDb db)
+    {
+        if (Keys.TryGetValue(userId, out var key)) DmOffice.TresorEmpty.Note(userId, db, key);
+    }
+    // [/feature:tresorempty]
+
+    /// <summary>
+    /// Der Server fährt herunter: alle Tresore im Cryptomator-Format schließen. Ist alles zurückgeschrieben, bleibt keine Arbeitskopie liegen, auch
+    /// wenn der Tresor nie automatisch gesperrt wird. Öffnen muss man ihn nach dem Start ohnehin neu, der Schlüssel steht nur im Arbeitsspeicher.
+    /// </summary>
+    public static void Stop()
+    {
+        foreach (var (user, db) in Dbs.ToArray())
+            if (db.Files.Storage is DmOffice.CryptomatorTresorStorage)
+                try { CloseAll(user); } catch (Exception) { /* die Arbeitskopie bleibt */ }
+    }
+
+    /// <summary>Alle offenen Tresore: nach Leerlauf (Zeitgeber) bzw. sofort (vor Sicherungen).</summary>
     public static void FlushAll(bool force)
     {
         foreach (var user in Dbs.Keys.ToArray())
@@ -618,10 +654,10 @@ public static class Tresor
     /// <summary>Kennung dieses Browsers (Cookie dm_tresor); create: anlegen, wenn es noch keine gibt.</summary>
     public static string? BrowserToken(HttpContext http, bool create)
     {
-        if (http.Request.Cookies[Cookie] is { Length: >= 20 } c) return c;
+        if (HttpCookies.Token(http.Request, Cookie) is { } c) return c;
         if (!create) return null;
         var token = E2e.Base64Url(RandomNumberGenerator.GetBytes(32));
-        http.Response.Cookies.Append(Cookie, token, new CookieOptions
+        HttpCookies.Append(http, Cookie, token, new CookieOptions
         {
             HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = http.Request.IsHttps, Path = "/", IsEssential = true,
             Expires = DateTimeOffset.UtcNow.AddYears(1),
@@ -642,8 +678,7 @@ public static class Tresor
                 && E2e.HasDevice(http.RequestServices.GetRequiredService<Spaces>().Get(id).Db, device)) return null;
             return "a:" + id + ":" + device;
         }
-        var c = http.Request.Cookies[Cookie];
-        return c is { Length: >= 20 } ? "c:" + id + ":" + c : null;
+        return HttpCookies.Token(http.Request, Cookie) is { } c ? "c:" + id + ":" + c : null;
     }
 
     // ---------------- Frisch geöffnet ----------------
@@ -676,24 +711,61 @@ public static class Tresor
     /// <summary>Abgelaufene Geräte schließen - auch ohne Tresor-Aufruf (<see cref="TresorSweep"/> jede Minute).</summary>
     public static void SweepNow() => Sweep();
 
-    private static void Sweep()
+    /// <param name="wait">Auf das Schließen dieser Person warten, wenn es schon läuft. Sonst hält ein fremdes Schließen niemanden auf.</param>
+    private static void Sweep(string? wait = null)
     {
         var now = Now();
         foreach (var (k, d) in Devices.ToArray())
             if (!Fresh(d, now)) Devices.TryRemove(k, out _);
         foreach (var user in Keys.Keys.ToArray())
-            if (!Devices.Values.Any(d => d.UserId == user)) Drop(user);
+        {
+            if (!Devices.Values.Any(d => d.UserId == user)) TryDrop(user, false, user == wait);
+        }
     }
 
-    private static void Drop(string userId)
+    private static void TryDrop(string userId, bool force, bool wait)
     {
+        var gate = Gate(userId + ":db");
+        if (wait) Monitor.Enter(gate);
+        else if (!Monitor.TryEnter(gate)) return;
+        try { Drop(userId, force); }
+        finally { Monitor.Exit(gate); }
+    }
+
+    /// <summary>So lange wartet das Schließen auf Zugriffe, die schon begonnen haben.</summary>
+    internal static TimeSpan CloseWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Schließen, unter derselben Sperre wie das Öffnen: Wer zugleich entsperrt, wartet und öffnet danach neu. Begonnenes Schreiben wird erst fertig
+    /// und geht mit zurück in den Tresor, späteres wird abgelehnt.
+    /// </summary>
+    /// <param name="force">Auch, wenn der Tresor auf einem Gerät offen ist.</param>
+    private static void Drop(string userId, bool force = true)
+    {
+        lock (Gate(userId + ":db")) DropLocked(userId, force);
+    }
+
+    private static void DropLocked(string userId, bool force)
+    {
+        // Zugleich wieder entsperrt: Er bleibt offen
+        if (!force && Devices.Values.Any(d => d.UserId == userId)) return;
         // Erst zurückschreiben; gelingt das, ist die Arbeitskopie überflüssig - sonst bleibt sie für das nächste Öffnen
-        var flushed = false;
-        try { flushed = Flush(userId, force: true); } catch (Exception) { }
-        if (Dbs.TryRemove(userId, out var db))
+        if (Dbs.TryGetValue(userId, out var db))
         {
             var vaultMode = db.Files.Storage is DmOffice.CryptomatorTresorStorage;
+            bool paused = false, quiet = false, flushed = false;
+            if (vaultMode)
+            {
+                paused = db.Files.Pause(CloseWait);
+                db.Retired = true;
+                // Schreibt danach noch jemand, bleibt die Arbeitskopie mit seiner Änderung liegen
+                quiet = db.Settle(CloseWait);
+                try { flushed = Flush(userId, force: true) && quiet; } catch (Exception) { }
+                if (flushed) lock (Gate(userId + ":flush")) NoteEmpty(userId, db); // [feature:tresorempty]
+            }
+            Dbs.TryRemove(userId, out _);
             db.Dispose();
+            if (paused) db.Files.Resume();
             if (vaultMode && flushed)
             {
                 Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
@@ -709,15 +781,31 @@ public static class Tresor
         }
     }
 
+    /// <summary>Kopie des Schlüssels: Das Schließen nullt den im Speicher, auch während eine Anfrage noch damit rechnet.</summary>
+    private static byte[]? KeyCopy(string userId)
+    {
+        if (!Keys.TryGetValue(userId, out var key)) return null;
+        byte[] copy = [.. key];
+        // Erst entfernt, dann genullt: Ist er noch da, ist die Kopie vollständig
+        return Keys.TryGetValue(userId, out var now) && ReferenceEquals(now, key) ? copy : null;
+    }
+
     /// <summary>Ein eigener Schlüssel aus dem Tresor-Schlüssel (HKDF) für einen Zweck - null, wenn der Tresor nirgends offen ist.</summary>
     public static byte[]? SubKey(string userId, string purpose)
     {
-        if (!OpenAnywhere(userId) || !Keys.TryGetValue(userId, out var key)) return null;
+        if (!OpenAnywhere(userId) || KeyCopy(userId) is not { } key) return null;
         return HKDF.DeriveKey(HashAlgorithmName.SHA256, key, 32, [], Encoding.UTF8.GetBytes(purpose));
     }
 
     /// <summary>Öffnen für diesen Zugang mit einem geprüften Schlüssel; übernimmt dabei, was bei geschlossenem Tresor ankam.</summary>
     public static void Grant(HttpContext http, string userId, byte[] key, string? name)
+    {
+        // Schließt der Tresor gerade auf einem anderen Gerät, wird das erst fertig
+        lock (Gate(userId + ":db")) GrantLocked(http, userId, key, name);
+        AfterOpen(userId);
+    }
+
+    private static void GrantLocked(HttpContext http, string userId, byte[] key, string? name)
     {
         var now = Now();
         // Derselbe Schlüssel schon da: den vorhandenen behalten - andere Anfragen nutzen ihn womöglich gerade, nullen hieße
@@ -728,16 +816,26 @@ public static class Tresor
         if (device != null) access = "a:" + userId + ":" + device;
         else
         {
-            var token = http.Request.Cookies[Cookie] is { Length: >= 20 } c ? c : E2e.Base64Url(RandomNumberGenerator.GetBytes(32));
+            var token = HttpCookies.Token(http.Request, Cookie) ?? E2e.Base64Url(RandomNumberGenerator.GetBytes(32));
             access = "c:" + userId + ":" + token;
-            http.Response.Cookies.Append(Cookie, token, new CookieOptions
+            HttpCookies.Append(http, Cookie, token, new CookieOptions
             {
                 HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = http.Request.IsHttps, Path = "/", IsEssential = true,
                 Expires = DateTimeOffset.UtcNow.AddYears(1),
             });
         }
         Devices[access] = new OpenDevice { UserId = userId, Name = string.IsNullOrWhiteSpace(name) ? (device != null ? "App" : "Browser") : name.Trim()[..Math.Min(name.Trim().Length, 60)],
-            At = now, Used = now, App = device != null };
+            At = now, Used = now, App = device != null,
+        };
+    }
+
+    /// <summary>Nach dem Öffnen: Altes umziehen und Neues übernehmen.</summary>
+    private static void AfterOpen(string userId)
+    {
+        // [feature:tresorempty]
+        // Auch wer nichts darin ansieht, hat die Datenbank offen: Sonst könnte das Schließen nicht festhalten, ob er leer ist
+        if (Features.On(Features.TresorEmpty)) try { DbOf(userId); } catch (Exception) { }
+        // [/feature:tresorempty]
         // Übernehmen darf das Öffnen nie verhindern - was nicht geht, bleibt liegen
         try { Absorb(userId); } catch (Exception) { }
     }
@@ -763,31 +861,32 @@ public static class Tresor
     {
         var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
         if (!IsOpen(http)) throw new TresorClosedException();
+        // Was diese Anfrage liefert, kann aus dem Tresor stammen: Seitenbilder einer PDF daraus nicht zwischenspeichern, nur im Arbeitsspeicher rechnen
+        DmOffice.Dav.PdfPages.MarkSealed(http);
         return DbOf(userId) ?? throw new TresorClosedException();
     }
 
     /// <summary>Datenbank, wenn der Tresor irgendwo offen ist (ohne Gerät: WebDAV).</summary>
     public static TresorDb? DbOf(string userId)
     {
-        if (!OpenAnywhere(userId) || !Keys.TryGetValue(userId, out var key) || Upgrading.ContainsKey(userId)) return null;
+        if (!OpenAnywhere(userId) || Upgrading.ContainsKey(userId)) return null;
         if (Dbs.TryGetValue(userId, out var db)) return db;
         // Nur einmal öffnen: GetOrAdd ruft Open bei gleichzeitigen Anfragen sonst mehrfach auf - über dieselbe Arbeitskopie
-        lock (Gate(userId + ":db")) return Dbs.GetOrAdd(userId, id => Open(id, key));
+        lock (Gate(userId + ":db")) return Keys.TryGetValue(userId, out var key) ? Dbs.GetOrAdd(userId, id => Open(id, key)) : null;
     }
 
     /// <summary>Schlüssel für Änderungen an den Hüllen (Passwort, Codes, Geräte) - nur mit offenem Tresor auf diesem Gerät.</summary>
     public static byte[] KeyFor(HttpContext http)
     {
         var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
-        if (!IsOpen(http) || !Keys.TryGetValue(userId, out var key)) throw new TresorClosedException();
-        return key;
+        return IsOpen(http) && KeyCopy(userId) is { } key ? key : throw new TresorClosedException();
     }
 
     /// <summary>Schließen auf diesem Zugang (Abmelden, „Tresor schließen“).</summary>
     public static void Close(HttpContext http)
     {
         if (AccessOf(http) is { } access) Devices.TryRemove(access, out _);
-        Sweep();
+        Sweep(http.User.FindFirstValue(ClaimTypes.NameIdentifier));
     }
 
     /// <summary>Ein anderes Gerät schließen (Liste der Geräte mit offenem Tresor).</summary>
@@ -796,14 +895,17 @@ public static class Tresor
         var hit = Devices.FirstOrDefault(x => x.Value.UserId == userId && DeviceId(x.Key) == deviceId);
         if (hit.Key == null) return false;
         Devices.TryRemove(hit.Key, out _);
-        Sweep();
+        Sweep(userId);
         return true;
     }
 
     public static void CloseAll(string userId)
     {
-        foreach (var (k, d) in Devices.ToArray()) if (d.UserId == userId) Devices.TryRemove(k, out _);
-        Drop(userId);
+        lock (Gate(userId + ":db"))
+        {
+            foreach (var (k, d) in Devices.ToArray()) if (d.UserId == userId) Devices.TryRemove(k, out _);
+            Drop(userId);
+        }
     }
 
     /// <summary>Kennung eines offenen Geräts für die Liste - nicht der Zugang selbst (der ist geheim).</summary>
@@ -825,8 +927,8 @@ public static class Tresor
     /// </summary>
     public static bool AdminReset(string userId)
     {
-        if (Meta(userId) is null) return false;
-        Update(userId, x => x.Wraps.RemoveAll(w => w.Kind is TresorWrap.Remember or TresorWrap.Biometric));
+        if (Meta(userId) is null && !Exists(userId)) return false;
+        if (Meta(userId) != null) Update(userId, x => x.Wraps.RemoveAll(w => w.Kind is TresorWrap.Remember or TresorWrap.Biometric));
         CloseAll(userId);
         return true;
     }
@@ -838,11 +940,12 @@ public static class Tresor
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         lock (Gate(userId))
         {
-            foreach (var f in new[] { MetaPath(userId), DbPath(userId), DbPath(userId) + "-wal", DbPath(userId) + "-shm" })
+            string db = DbPath(userId), blobs = BlobDir(userId), inbox = InboxDir(userId), notes = NotesDir(userId);
+            foreach (var f in new[] { MetaPath(userId), db, db + "-wal", db + "-shm" })
                 if (File.Exists(f)) File.Delete(f);
-            if (Directory.Exists(BlobDir(userId))) Directory.Delete(BlobDir(userId), recursive: true);
-            if (Directory.Exists(InboxDir(userId))) Directory.Delete(InboxDir(userId), recursive: true);
-            if (Directory.Exists(NotesDir(userId))) Directory.Delete(NotesDir(userId), recursive: true);
+            if (Directory.Exists(blobs)) Directory.Delete(blobs, recursive: true);
+            if (Directory.Exists(inbox)) Directory.Delete(inbox, recursive: true);
+            if (Directory.Exists(notes)) Directory.Delete(notes, recursive: true);
             if (Directory.Exists(WorkDir(userId))) Directory.Delete(WorkDir(userId), recursive: true);
             // System-Tresor in der Dateiablage (endgültig, ohne Papierkorb)
             if (systemVault && UserDbOf?.Invoke(userId) is { } udb)
@@ -851,14 +954,15 @@ public static class Tresor
     }
 
     /// <summary>Belegung für das Kontingent - 0 ohne Tresor oder ohne eingerichtete Ablage (Tests).</summary>
-    public static long SizeOf(string userId) => Paths == null || !Exists(userId) ? 0 : Size(userId);
+    public static long SizeOf(string userId) => Paths == null || !Present(userId) ? 0 : Size(userId);
 
     /// <summary>Belegung: Datenbank, Dateien und noch nicht Übernommenes.</summary>
     public static long Size(string userId)
     {
         long n = 0;
-        foreach (var f in new[] { DbPath(userId), DbPath(userId) + "-wal" }) if (File.Exists(f)) n += new FileInfo(f).Length;
-        foreach (var d in new[] { BlobDir(userId), InboxDir(userId), NotesDir(userId) })
+        string db = DbPath(userId), blobs = BlobDir(userId), inbox = InboxDir(userId), notes = NotesDir(userId);
+        foreach (var f in new[] { db, db + "-wal" }) if (File.Exists(f)) n += new FileInfo(f).Length;
+        foreach (var d in new[] { blobs, inbox, notes })
             if (Directory.Exists(d)) n += Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
         return n;
     }
@@ -876,29 +980,59 @@ public static class Tresor
     /// Tresor in einen Sicherungsstand (Core-Backup): Hüllen, Datenbank, Abgelegtes und Dateien - alles bleibt mit dem
     /// Tresor-Schlüssel verschlüsselt, Wiederherstellen braucht das Tresor-Passwort oder einen Code. Offen: stimmige Kopie mit dem
     /// Schlüssel im Arbeitsspeicher; zu: die Dateien, wie sie sind (dann schreibt niemand daran). Die Dateien gehen mit, weil der
-    /// Storage Extender den Tresor nicht spiegelt.
+    /// Storage Extender den Tresor nicht spiegelt. Lässt sich von einer beschädigten Datenbank keine stimmige Kopie ziehen, kommen
+    /// ihre Dateien mit, wie sie sind, und alles Übrige geht weiter.
     /// </summary>
-    public static void Backup(string userId, string stage)
+    /// <param name="damaged">Nimmt die Meldungen zu beschädigten Datenbanken auf; ohne sie endet das Sichern mit der Ausnahme.</param>
+    public static void Backup(string userId, string stage, List<string>? damaged = null)
     {
+        bool Whole(Action copy)
+        {
+            try { copy(); return true; }
+            catch (SqliteException e) when (damaged != null && IsDamaged(e)) { damaged.Add(e.Message); return false; }
+        }
         if (!Exists(userId)) return;
         // Stimmiger Stand im Cryptomator-Tresor vor jeder Sicherung
         try { Flush(userId, force: true); } catch (Exception) { }
         var users = Path.Combine(stage, "users");
         Directory.CreateDirectory(users);
-        lock (Gate(userId)) File.Copy(MetaPath(userId), Path.Combine(users, userId + ".tresor.json"), overwrite: true);
+        lock (Gate(userId))
+        {
+            if (!File.Exists(MetaPath(userId))) return; // inzwischen gelöscht oder leer entfernt
+            File.Copy(MetaPath(userId), Path.Combine(users, userId + ".tresor.json"), overwrite: true);
+        }
         var db = Path.Combine(users, userId + ".tresor.db");
-        if (DbOf(userId) is { } open) open.SnapshotTo(db);
-        else
-            foreach (var side in new[] { "", "-wal" })
-                if (File.Exists(DbPath(userId) + side)) File.Copy(DbPath(userId) + side, db + side, overwrite: true);
+        // Offen im Cryptomator-Format: die Arbeitskopie
+        string from = DbPath(userId);
+        var open = false;
+        if (!Whole(() =>
+            {
+                if (DbOf(userId) is not { } o) return;
+                if (o.Files.Storage is DmOffice.CryptomatorTresorStorage) from = WorkDb(userId);
+                open = true;
+                o.SnapshotTo(db);
+            }) || !open) CopyDb(from, db);
         Copy(InboxDir(userId), Path.Combine(users, userId + ".tresor.in"));
         // Notizen der Datenbanken im Tresor samt noch nicht Abgeglichenem - verschlüsselt mit einem Schlüssel aus dem Tresor-Schlüssel
         var notes = Path.Combine(users, userId + ".tresor.notes");
-        if (NotesBackup is { } backupNotes) backupNotes(userId, notes); else Copy(NotesDir(userId), notes);
+        if (NotesBackup is { } backupNotes) Whole(() => backupNotes(userId, notes)); else Copy(NotesDir(userId), notes);
         Copy(BlobDir(userId), Path.Combine(stage, BackupBlobs, userId));
     }
 
-    private static void Copy(string from, string to)
+
+    /// <summary>SQLite meldet die Datenbank selbst als beschädigt (11: SQLITE_CORRUPT, 26: SQLITE_NOTADB).</summary>
+    internal static bool IsDamaged(SqliteException e) => e.SqliteErrorCode is 11 or 26;
+
+    /// <summary>Eine Datenbank in die Sicherung kopieren, wie sie auf der Platte liegt, samt noch nicht Übernommenem.</summary>
+    internal static void CopyDb(string from, string to)
+    {
+        // Rest einer abgebrochenen Kopie
+        foreach (var side in new[] { "", "-wal", "-journal" }) File.Delete(to + side);
+        foreach (var side in new[] { "", "-wal" })
+            if (File.Exists(from + side)) File.Copy(from + side, to + side, overwrite: true);
+    }
+
+    internal static void Copy(string from, string to)
     {
         if (!Directory.Exists(from)) return;
         foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
@@ -937,8 +1071,7 @@ public static class Tresor
         var sealedData = Seal(key, plain, "tresor-drop");
         var dir = InboxDir(userId);
         Directory.CreateDirectory(dir);
-        // Die Art steht auch im Namen (nicht geheim): so zählt etwa das DMS nur seine eigenen wartenden Dateien
-        var name = Now().Ticks.ToString("D20") + "-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant() + "." + kind;
+        var name = InboxName(kind);
         using (var f = File.Create(Path.Combine(dir, name + ".tmp")))
         {
             f.Write(BitConverter.GetBytes((ushort)eph.Length));
@@ -948,6 +1081,10 @@ public static class Tresor
         File.Move(Path.Combine(dir, name + ".tmp"), Path.Combine(dir, name + ".bin"));
         if (OpenAnywhere(userId)) try { Absorb(userId); } catch (Exception) { }
     }
+
+    /// <summary>Die Art steht auch im Namen (nicht geheim): so zählt etwa das DMS nur seine eigenen wartenden Dateien.</summary>
+    private static string InboxName(string kind) =>
+        Now().Ticks.ToString("D20") + "-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant() + "." + kind;
 
     /// <summary>Wartet etwas auf Übernahme? Mit kind nur diese Art (ältere Einträge ohne Art im Namen zählen dann nicht).</summary>
     public static int Pending(string userId, string? kind = null) =>
@@ -966,24 +1103,40 @@ public static class Tresor
         // Der öffentliche Schlüssel steht offen in tresor.json - passt er nicht zum (verschlüsselten) privaten, hat ihn jemand
         // getauscht: dann hätten andere die Ablagen lesen können. Nichts übernehmen.
         if (!CryptographicOperations.FixedTimeEquals(own.ExportSubjectPublicKeyInfo(), Convert.FromBase64String(m.PublicKey))) return 0;
-        int n = 0;
-        lock (Gate(userId + ":in"))
-            foreach (var file in Directory.EnumerateFiles(dir, "*.bin").Order(StringComparer.Ordinal).ToList())
+        return Absorb(userId, dir, db, file =>
+        {
+            var data = File.ReadAllBytes(file);
+            try
             {
-                var data = File.ReadAllBytes(file);
                 var len = BitConverter.ToUInt16(data, 0);
                 var eph = data.AsSpan(2, len).ToArray();
                 using var theirs = ECDiffieHellman.Create();
                 theirs.ImportSubjectPublicKeyInfo(eph, out _);
                 var plain = Unseal(Hkdf(own.DeriveRawSecretAgreement(theirs.PublicKey), eph, "tresor-drop"), data[(2 + len)..], "tresor-drop");
-                if (plain == null) continue;   // beschädigt: liegen lassen, nicht verlieren
+                if (plain == null) return null;
                 var zero = Array.IndexOf(plain, (byte)0);
-                var kind = Encoding.UTF8.GetString(plain, 0, zero);
-                if (!Absorbers.TryGetValue(kind, out var take)) continue;
+                return (Encoding.UTF8.GetString(plain, 0, zero), plain[(zero + 1)..]);
+            }
+            // Leer oder gekürzt (etwa nach einem Stromausfall): beschädigt wie falsch verschlüsselt, die übrigen Einträge gehen weiter
+            catch (Exception e) when (e is CryptographicException or ArgumentException or IndexOutOfRangeException) { return null; }
+        });
+    }
+
+    private static int Absorb(string userId, string dir, TresorDb db, Func<string, (string Kind, byte[] Payload)?> open
+    )
+    {
+        int n = 0;
+        lock (Gate(userId + ":in"))
+            foreach (var file in Directory.EnumerateFiles(dir, "*.bin").Order(StringComparer.Ordinal).ToList())
+            {
+                if (open(file) is not { } item) continue;   // beschädigt: liegen lassen, nicht verlieren
+                if (!Absorbers.TryGetValue(item.Kind, out var take)) continue;
                 // Ein Eintrag, den der Übernehmer nicht verarbeiten kann, blockiert die übrigen nicht: beiseite (.bad), nicht verloren
-                try { take(db, plain[(zero + 1)..]); }
+                try { take(db, item.Payload); }
                 catch (Exception e) when (e is not OutOfMemoryException)
                 {
+                    // Zugleich geschlossen oder umgestellt: Der Eintrag ist in Ordnung und bleibt für später liegen
+                    if (e is TresorClosedException || db.Retired) return n;
                     try { File.Move(file, Path.ChangeExtension(file, ".bad"), overwrite: true); } catch (IOException) { }
                     continue;
                 }

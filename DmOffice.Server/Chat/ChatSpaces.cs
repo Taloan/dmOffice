@@ -19,15 +19,19 @@ public static class GroupSpaces
 
     public record NewSpace(string Kind);
 
-    /// <summary>Freigaben aller Raeume einer Gruppe an die aktuellen Mitglieder angleichen.</summary>
+    /// <summary>
+    /// Freigaben aller Raeume einer Gruppe an die aktuellen Mitglieder angleichen: Wer zur Gruppe gehoert und noch fehlt, kommt dazu
+    /// (Teilen = bearbeiten). Was der Besitzer im Freigabe-Dialog eingestellt hat, bleibt stehen: eingeschraenkte Rechte einzelner
+    /// Mitglieder und Personen ausserhalb der Gruppe.
+    /// </summary>
     public static void Sync(IServiceProvider services, long room)
     {
         var chat = services.GetRequiredService<ChatStore>();
         var members = chat.MembersOf(room);
         foreach (var s in chat.SpacesOf(room))
         {
-            if (!members.Contains(s.Owner)) { Unshare(services, s); chat.RemoveSpace(room, s.Kind); continue; }
-            Share(services, s, members.Where(m => m != s.Owner).ToList());
+            if (!members.Contains(s.Owner)) { Change(services, s, [], members); chat.RemoveSpace(room, s.Kind); continue; }
+            Change(services, s, members.Where(m => m != s.Owner), []);
         }
     }
 
@@ -35,25 +39,59 @@ public static class GroupSpaces
     public static void Left(IServiceProvider services, long room, string user)
     {
         var chat = services.GetRequiredService<ChatStore>();
-        foreach (var s in chat.SpacesOf(room).Where(s => s.Owner == user))
+        var members = chat.MembersOf(room);
+        foreach (var s in chat.SpacesOf(room))
         {
-            Unshare(services, s);
+            if (s.Owner != user) { Change(services, s, [], [user]); continue; }
+            Change(services, s, [], members);
             chat.RemoveSpace(room, s.Kind);
         }
         Sync(services, room);
     }
 
-    private static void Share(IServiceProvider services, ChatSpace s, List<string> members)
+    /// <summary>
+    /// Freigabe eines Raums aendern, ohne sie neu aufzubauen: add kommt dazu (Teilen = bearbeiten), remove verliert den Zugriff.
+    /// Alle anderen behalten ihn mit ihrer Stufe (nur lesen, nur zeigen) - auch wer nicht zur Gruppe gehoert.
+    /// </summary>
+    private static void Change(IServiceProvider services, ChatSpace s, IEnumerable<string> add, IEnumerable<string> remove)
     {
+        List<string> Members(List<string>? now) => (now ?? []).Except(remove).Union(add).ToList();
         switch (s.Kind)
         {
-            case ChatSpace.Calendar or ChatSpace.List: services.GetRequiredService<ShareStore>().Set(s.Owner, long.Parse(s.Ref), members); break;
-            case ChatSpace.Folder: services.GetRequiredService<FolderShareStore>().Set(s.Owner, long.Parse(s.Ref), members); break;
-            case ChatSpace.Notes: services.GetRequiredService<ShareStore>().SetFolder(s.Owner, s.Ref, members); break;
+            case ChatSpace.Calendar or ChatSpace.List:
+            {
+                var shares = services.GetRequiredService<ShareStore>();
+                var now = shares.Of(s.Owner, long.Parse(s.Ref));
+                shares.Set(s.Owner, long.Parse(s.Ref), Members(now?.Members), now?.ReadOnly, now?.ShowOnly);
+                break;
+            }
+            case ChatSpace.Folder:
+            {
+                var shares = services.GetRequiredService<FolderShareStore>();
+                var now = shares.Of(s.Owner, long.Parse(s.Ref));
+                shares.Set(s.Owner, long.Parse(s.Ref), Members(now?.Members), now?.ReadOnly, now?.ShowOnly);
+                break;
+            }
+            case ChatSpace.Notes:
+            {
+                var shares = services.GetRequiredService<ShareStore>();
+                var now = shares.OfFolder(s.Owner, s.Ref);
+                shares.SetFolder(s.Owner, s.Ref, Members(now?.Members), now?.ReadOnly, now?.ShowOnly);
+                break;
+            }
         }
     }
 
-    private static void Unshare(IServiceProvider services, ChatSpace s) => Share(services, s, new());
+    /// <summary>Den Raum gibt es beim Besitzer nicht mehr: die Freigabe endet fuer alle.</summary>
+    private static void Unshare(IServiceProvider services, ChatSpace s)
+    {
+        switch (s.Kind)
+        {
+            case ChatSpace.Calendar or ChatSpace.List: services.GetRequiredService<ShareStore>().Set(s.Owner, long.Parse(s.Ref), []); break;
+            case ChatSpace.Folder: services.GetRequiredService<FolderShareStore>().Set(s.Owner, long.Parse(s.Ref), []); break;
+            case ChatSpace.Notes: services.GetRequiredService<ShareStore>().SetFolder(s.Owner, s.Ref, []); break;
+        }
+    }
 
     /// <summary>Raum anlegen: beim Einrichtenden, benannt nach der Gruppe, dann mit allen geteilt.</summary>
     public static void Create(HttpContext http, long room, string kind)
@@ -61,6 +99,8 @@ public static class GroupSpaces
         var services = http.RequestServices;
         var chat = services.GetRequiredService<ChatStore>();
         var me = http.Space();
+        // Notfallsitzung: kein neuer Raum - er wäre mit der Gruppe geteilt, und die Freigabe gälte über das Zurücknehmen des Notfallzugangs hinaus
+        if (DmOffice.Emergency.EmergencyApi.InSession(http)) throw new UnauthorizedAccessException(DmOffice.Emergency.EmergencyApi.NotAllowed);
         if (!ChatSpace.Kinds.Contains(kind)) throw new ArgumentException("Unbekannte Art.");
         chat.RequireSpaceAdmin(me.User.Id, room);
         if (chat.SpacesOf(room).Any(s => s.Kind == kind)) throw new InvalidOperationException("Diese Gruppe hat schon so einen Raum.");
@@ -92,7 +132,8 @@ public static class GroupSpaces
         Sync(services, room);
     }
 
-    /// <summary>Raum aus der Gruppe nehmen (nur der Besitzer): die Freigabe endet, die Daten bleiben bei ihm.</summary>
+    /// <summary>Raum aus der Gruppe nehmen (nur der Besitzer): die Freigabe an die Gruppe endet, die Daten bleiben bei ihm.
+    /// Wem er den Raum ausserhalb der Gruppe freigegeben hat, der behaelt ihn.</summary>
     public static void Remove(HttpContext http, long room, string kind)
     {
         var services = http.RequestServices;
@@ -101,7 +142,7 @@ public static class GroupSpaces
         chat.CheckMember(me, room);
         var s = chat.SpacesOf(room).FirstOrDefault(x => x.Kind == kind) ?? throw new KeyNotFoundException("Kein solcher Raum.");
         if (s.Owner != me) throw new UnauthorizedAccessException("Nur wer den Raum eingerichtet hat, kann ihn herausnehmen.");
-        Unshare(services, s);
+        Change(services, s, [], chat.MembersOf(room));
         chat.RemoveSpace(room, kind);
     }
 

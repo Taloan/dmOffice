@@ -19,8 +19,9 @@ import { fmtIsoDay } from '../shell/hooks'
 
 const useStyles = makeStyles({
   md: { display: 'flex', gap: '20px', alignItems: 'flex-start', flexWrap: 'wrap' },
-  left: { flex: '1 1 300px', minWidth: 0, maxWidth: '380px', display: 'flex', flexDirection: 'column', gap: '8px' },
-  right: { flex: '1 1 460px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: `${ADMIN_FORM_WIDTH}px` },
+  // Nie breiter als die Seite: Die Karte rechts gibt nicht nach (dm-card-section: flex-shrink 0)
+  left: { flex: '1 1 min(300px, 100%)', minWidth: 0, maxWidth: '380px', display: 'flex', flexDirection: 'column', gap: '8px' },
+  right: { flex: '1 1 min(460px, 100%)', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: `${ADMIN_FORM_WIDTH}px` },
   bar: { display: 'flex', gap: '8px', flexWrap: 'wrap' },
   list: { border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, overflow: 'hidden' },
   li: {

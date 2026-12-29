@@ -56,7 +56,7 @@ public static partial class PukkiSearch
     /// <summary>Eigene Termine rund um heute (ein Jahr zurück und voraus), die passen - je Termin ein Vorkommen.</summary>
     private static (List<(EventDto E, DateTime Local)> Next, List<(EventDto E, DateTime Local)> Last) Events(UserSpace space, List<string> terms)
     {
-        var now = DateTime.UtcNow;
+        var now = Pukki.UtcNow;
         var cals = PimStore.Collections(space.Db, PimStore.Calendar).Where(c => c.Components.Contains("VEVENT")).Select(c => c.Id).ToList();
         var hits = CalendarModel.Events(space, now.AddDays(-400), now.AddDays(400), cals)
             .Where(e => Matches(e.Title + " " + e.Location + " " + e.Description, terms))

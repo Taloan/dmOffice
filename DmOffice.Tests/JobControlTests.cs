@@ -47,10 +47,17 @@ public class JobControlTests : IClassFixture<ChatFixture>, IDisposable
         JobControl.Init(_dir.FullName);
         Assert.True(JobControl.Paused(u, g));
         var resumed = new List<string>();
-        JobControl.Resumed += (user, kind) => resumed.Add(user + "|" + kind);
+        using var service = new CancellationTokenSource();
+        JobControl.OnResumed((user, kind) => resumed.Add(user + "|" + kind), service.Token);
         JobControl.Resume(u, g);
         Assert.False(JobControl.Blocked(u, g));
         Assert.Contains(u + "|" + g, resumed);
+        // Ein beendeter Dienst ist abgemeldet (sonst bliebe sein Server im Speicher)
+        service.Cancel();
+        resumed.Clear();
+        JobControl.Pause(u, g);
+        JobControl.Resume(u, g);
+        Assert.Empty(resumed);
 
         // Überspringen bis zum nächsten Termin; ein ausdrücklicher Auftrag hebt es auf, das Anhalten nicht
         JobControl.Skip(u, g, DateTime.UtcNow.AddMinutes(15));

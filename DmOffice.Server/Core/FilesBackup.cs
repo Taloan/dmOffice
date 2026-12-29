@@ -55,7 +55,8 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
     /// </summary>
     public sealed record State(bool Running, DateTime? LastRun, string? LastError, long Uploaded, long Count, long Bytes, long Pending, DateTime? CompleteSince,
         long Done = 0, long Total = 0);
-    public sealed record RestoreState(bool Running, long Missing, long Restored, long NotThere, long Failed, string? Error);
+    /// <param name="Again">Es ist noch etwas offen, dmOffice versucht es von selbst wieder.</param>
+    public sealed record RestoreState(bool Running, long Missing, long Restored, long NotThere, long Failed, string? Error, bool Again = false);
 
     private State _state = new(false, null, null, 0, 0, 0, 0, null);
     public State Status => _state;
@@ -129,6 +130,65 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
 
     public void Kick() => _kick.Release();
 
+    // ---------------- Holen nach einer Wiederherstellung ----------------
+
+    /// <summary>Wartezeit nach dem Start und nach dem ersten unvollständigen Holen; danach verdoppelt sie sich, höchstens bis zu einem Tag.</summary>
+    internal TimeSpan FirstWait = TimeSpan.FromSeconds(45), RetryWait = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan MaxRetryWait = TimeSpan.FromDays(1);
+    private DateTime _nextFetch = DateTime.MinValue;
+    private int _fetchTries;
+    private volatile bool _fetchAsked;
+    private string Flag => Path.Combine(paths.Root, RestoreFlag);
+
+    /// <summary>„Erneut holen“: Was die Datenbanken kennen und hier fehlt, gleich noch einmal vom Ziel holen.</summary>
+    public void RequestRestore()
+    {
+        // Der Merker zuerst: Er übersteht auch einen Neustart
+        File.WriteAllText(Flag, DateTime.UtcNow.ToString("o"));
+        _fetchAsked = true;
+        Restore = new RestoreState(true, 0, 0, 0, 0, null);
+        Kick();
+    }
+
+    /// <summary>Steht das Holen an (Merker) und ist es Zeit dafür, dann holen. Der Merker geht erst, wenn alles hier ist oder sicher nicht am
+    /// Ziel liegt - Ziel nicht erreichbar, Speicherplatz knapp oder ein Lesefehler heißt: später noch einmal.</summary>
+    private async Task FetchAsync(CancellationToken ct)
+    {
+        var asked = _fetchAsked;
+        if (!asked && (DateTime.UtcNow < _nextFetch || !File.Exists(Flag))) return;
+        _fetchAsked = false;
+        if (asked) _fetchTries = 0;
+        // Ausgeschaltet oder nicht eingerichtet: Der Merker bleibt für später
+        if (!BackupRules.FilesOn(config.Current) || !Configured(config))
+        {
+            _nextFetch = DateTime.UtcNow + RetryWait;
+            if (asked) Restore = new RestoreState(false, 0, 0, 0, 0, "Das Files-Backup ist nicht eingeschaltet.");
+            return;
+        }
+        var complete = false;
+        try { using var remote = RemoteOverride ?? RemoteOf(config); complete = await RestoreAsync(remote, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception e)
+        {
+            var error = S3Remote.Describe(e);
+            Restore = (Restore ?? new RestoreState(false, 0, 0, 0, 0, null)) with { Running = false, Error = error };
+            log.LogWarning("Aus dem Files-Backup holen: {Error}", error);
+        }
+        if (complete)
+            try { File.Delete(Flag); _fetchTries = 0; return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.LogWarning("Aus dem Files-Backup holen: Merker nicht gelöscht: {Error}", e.Message); }
+        Restore = Restore! with { Again = true };
+        _nextFetch = DateTime.UtcNow + TimeSpan.FromTicks(Math.Min(MaxRetryWait.Ticks, RetryWait.Ticks << Math.Min(_fetchTries++, 10)));
+    }
+
+    /// <summary>So lange höchstens auf den nächsten Lauf warten: bis das Holen wieder dran ist, ohne Merker unbegrenzt.</summary>
+    private TimeSpan UntilFetch()
+    {
+        if (!File.Exists(Flag)) return Timeout.InfiniteTimeSpan;
+        var left = _nextFetch - DateTime.UtcNow;
+        return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+    }
+
     /// <summary>Vor dem Core-Stand: Abwarten, bis ein ganzer Lauf nach diesem Aufruf fertig ist.</summary>
     public Task BeforeCoreAsync(CancellationToken ct)
     {
@@ -150,21 +210,22 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         Load();
-        try { await Task.Delay(TimeSpan.FromSeconds(45), ct); } catch (OperationCanceledException) { return; }
-        var flag = Path.Combine(paths.Root, RestoreFlag);
-        if (File.Exists(flag))
-        {
-            try { if (BackupRules.FilesOn(config.Current) && Configured(config)) { using var remote = RemoteOf(config); await RestoreAsync(remote, ct); } }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-            catch (Exception e) { Restore = new RestoreState(false, 0, 0, 0, 0, S3Remote.Describe(e)); log.LogWarning("Aus dem Files-Backup holen: {Error}", S3Remote.Describe(e)); }
-            try { File.Delete(flag); } catch (IOException) { }
-        }
+        try { await Task.Delay(FirstWait, ct); } catch (OperationCanceledException) { return; }
+        try { await FetchAsync(ct); } catch (OperationCanceledException) { return; }
         // Die erste Kopie wartet nicht auf das nächste Core-Backup: Bis sie vollständig ist, hält der Storage Extender seine Frist
         if (BackupRules.FilesOn(config.Current) && !config.Current.FilesBackupOwnTarget && !config.Current.FilesBackupCopied && Configured(config)) Kick();
         while (!ct.IsCancellationRequested)
         {
             // Hat keinen eigenen Zeitplan: läuft, wenn das Core-Backup wartet oder der Admin Ziel oder Schalter geändert hat
-            try { await _kick.WaitAsync(ct); } catch (OperationCanceledException) { return; }
+            try
+            {
+                var kicked = await _kick.WaitAsync(UntilFetch(), ct);
+                // Der Anstoß von „Erneut holen“ gilt nur dem Holen
+                var asked = _fetchAsked;
+                await FetchAsync(ct);
+                if (!kicked || asked) continue;
+            }
+            catch (OperationCanceledException) { return; }
             var s = config.Current;
             if (!BackupRules.FilesOn(s) || !Configured(config))
             {
@@ -197,7 +258,7 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
         string? error = null;
         // Vorab zählen, damit die Übersicht den Fortschritt zeigen kann
         long total = 0;
-        foreach (var sp in spaces.All()) total += S3Mirror.Referenced(sp.Db).Union(sp.Db.Blobs.List().Select(b => b.Id)).Count();
+        foreach (var sp in spaces.Owners()) total += S3Mirror.Referenced(sp.Db).Union(sp.Db.Blobs.List().Select(b => b.Id)).Count();
         _state = _state with { Running = true, Done = 0, Total = total, Uploaded = 0 };
         // Hält die Quelle für Verdrängtes nur offen, wenn sie gebraucht wird
         IBlobRemote? source = null;
@@ -225,7 +286,8 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
                 same && await remote.TryCopyAsync(from, key, ct) && await remote.SizeAsync(key, ct) == size;
             var other = await S3Mirror.OtherServerAsync(remote, PrefixOf(s), S3Mirror.ServerId(paths), Keep(s), ct);
             if (other != null) log.LogWarning("Files-Backup: am selben Ziel arbeitet auch ein anderer dmOffice-Server (zuletzt {At:u}) - dort wird nichts gelöscht", other);
-            foreach (var space in spaces.All())
+            var closed = new List<ClosedAccount>();
+            foreach (var space in spaces.Owners(closed))
             {
                 ct.ThrowIfCancellationRequested();
                 var blobs = space.Db.Blobs;
@@ -233,6 +295,10 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
                 var sizes = (await remote.ListSizesAsync(userPrefix, ct)).ToDictionary(x => x.Key, x => x.Size, StringComparer.Ordinal);
                 var here = blobs.List().Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
                 var needed = S3Mirror.Referenced(space.Db);
+                // Originale im DMS, die es weder hier noch im Storage Extender gibt: nichts zu sichern, kein Fehler des Laufs
+                // (nicht solange Dateien des Kontos noch an einem früheren Ort des Storage Extenders liegen: dann fehlt der Inhalt nur gerade)
+                var onlyDms = HeldAccounts.Has(config.Current, space.User.Id) ? [] : Dms.DmsImport.OnlyOriginals(space.Db);
+                var lost = new List<string>();
                 var mirrorUser = mirrorPrefix + space.User.Id + "/";
                 // Erste Kopie: Auch was der Storage Extender nur noch für seine Frist hält, kommt mit - für ältere Core-Stände
                 var held = same && !s.FilesBackupCopied
@@ -264,8 +330,10 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
                         {
                             // Verdrängt: die Bytes kurz vom Storage Extender holen, ohne den Cache zu füllen
                             source ??= same ? remote : S3Mirror.Configured(config.Current, config.S3SecretKey()) ? mirror.RemoteOverride ?? S3Mirror.RemoteOf(config) : null;
+                            if (source == null && onlyDms.Contains(id)) { lost.Add(id); continue; }
                             if (source == null) { pending++; error ??= "Dateiinhalte fehlen auf dem Server, und kein Storage Extender ist eingerichtet."; continue; }
                             var size = await source.SizeAsync(from, ct);
+                            if (size < 0 && onlyDms.Contains(id)) { lost.Add(id); continue; }
                             if (size < 0) { pending++; error ??= "Ein Dateiinhalt fehlt auf dem Server und im Storage Extender."; continue; }
                             if (await CopyWithin(from, key, size)) { uploaded++; sizes[key] = size; done++; _state = _state with { Done = done, Uploaded = uploaded }; continue; }
                             if (mirror.Headroom() < size) { pending++; error ??= "Auf dem lokalen Speichervolumen ist nur noch der frei zu lassende Speicherplatz verfügbar – das Files-Backup setzt beim nächsten Lauf fort."; continue; }
@@ -280,12 +348,15 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
                     done++;
                     _state = _state with { Done = done, Uploaded = uploaded };
                 }
+                if (lost.Count > 0) Dms.DmsImport.MarkLost(space.Db, lost, add: true);
                 var there = sizes.Keys.ToHashSet(StringComparer.Ordinal);
-                var sweep = await S3Mirror.SweepAsync(remote, blobs.Dir, GoneFile, there, here, needed, Keep(config.Current), other != null, S3Backup.HoldDeletes(config.Current, paths, DateTime.UtcNow), space.User.Login, log, ct);
+                var sweep = await S3Mirror.SweepAsync(remote, blobs.Dir, GoneFile, there, here, needed, Keep(config.Current), other != null, S3Backup.HoldDeletes(config.Current, paths, DateTime.UtcNow) || Dav.FileStore.BlobsHeld(space.Db), space.User.Login, log, ct);
                 error ??= sweep.Error;
                 count += there.Count - sweep.Deleted;
                 bytes += sizes.Values.Sum();
             }
+            // Ohne diese Konten ist die Kopie nicht vollständig, der Storage Extender behält seine längere Frist
+            if (closed.Count > 0) { pending += closed.Count; error ??= Spaces.ClosedText(closed); }
         }
         catch (SwitchedOff) { _state = _state with { Running = false }; return; }
         catch (OperationCanceledException) when (!outer.IsCancellationRequested && !BackupRules.FilesOn(config.Current)) { _state = _state with { Running = false }; return; }
@@ -306,17 +377,20 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
     /// Nach einer Wiederherstellung: Was die Datenbanken kennen, hier fehlt und auch im Storage Extender nicht liegt, vom Ziel
     /// des Files-Backups holen. Was im Storage Extender liegt, holt der Abgleich.
     /// </summary>
-    public async Task RestoreAsync(IBlobRemote remote, CancellationToken ct)
+    /// <returns>Fertig: alles geholt, oder der Rest liegt sicher nicht am Ziel. false: Später lohnt ein neuer Versuch.</returns>
+    public async Task<bool> RestoreAsync(IBlobRemote remote, CancellationToken ct)
     {
         var s = config.Current;
         var prefix = S3Mirror.Prefix(PrefixOf(s));
         long missing = 0, restored = 0, notThere = 0, failed = 0;
         string? error = null;
+        var anything = false;
         void Show(bool running) => Restore = new RestoreState(running, missing, restored, notThere, failed, error);
         Show(true);
         using var mirrorRemote = s.S3Mirror && S3Mirror.Configured(s, config.S3SecretKey()) ? S3Mirror.RemoteOf(config) : null;
         var mirrorPrefix = S3Mirror.Prefix(s.S3Prefix);
-        foreach (var space in spaces.All())
+        var closed = new List<ClosedAccount>();
+        foreach (var space in spaces.Owners(closed))
         {
             ct.ThrowIfCancellationRequested();
             var blobs = space.Db.Blobs;
@@ -324,24 +398,33 @@ public sealed class FilesBackup(Spaces spaces, ServerConfig config, DataPaths pa
             if (wanted.Count == 0) continue;
             var atMirror = mirrorRemote == null ? new HashSet<string>() : await mirrorRemote.ListAsync(mirrorPrefix + space.User.Id + "/", ct);
             wanted = wanted.Where(id => !atMirror.Contains(mirrorPrefix + space.User.Id + "/" + id[..2] + "/" + id)).ToList();
-            missing += wanted.Count;
             var userPrefix = prefix + space.User.Id + "/";
             var there = (await remote.ListSizesAsync(userPrefix, ct)).ToDictionary(x => x.Key, x => x.Size, StringComparer.Ordinal);
+            anything |= there.Count > 0;
+            // Als verloren vermerkte Originale: liegt doch eines am Ziel, kommt es mit - sonst fehlt nichts Neues
+            var lost = Dms.DmsImport.LostOriginals(space.Db);
+            wanted.RemoveAll(id => lost.Contains(id) && !there.ContainsKey(userPrefix + id[..2] + "/" + id));
+            missing += wanted.Count;
             foreach (var id in wanted)
             {
                 ct.ThrowIfCancellationRequested();
                 var key = userPrefix + id[..2] + "/" + id;
                 if (!there.TryGetValue(key, out var size)) { notThere++; continue; }
-                if (mirror.Headroom() < size) { error = "Auf dem lokalen Speichervolumen ist nur noch der frei zu lassende Speicherplatz verfügbar – das Zurückholen ist angehalten."; Show(false); log.LogWarning("Aus dem Files-Backup holen: {Error}", error); return; }
+                if (mirror.Headroom() < size) { error = "Auf dem lokalen Speichervolumen ist nur noch der frei zu lassende Speicherplatz verfügbar – das Zurückholen ist angehalten."; Show(false); log.LogWarning("Aus dem Files-Backup holen: {Error}", error); return false; }
                 var raw = blobs.RawTemp();
                 try { await remote.DownloadAsync(key, raw, ct); blobs.Adopt(id, raw); restored++; }
                 catch (Exception e) when (e is not OperationCanceledException) { failed++; error ??= S3Remote.Describe(e); if (File.Exists(raw)) File.Delete(raw); }
                 if ((restored + failed) % 20 == 0) Show(true);
             }
         }
+        // Ein ganz leeres Ziel ist eher nicht eingehängt oder falsch eingestellt, als dass dort nie etwas lag
+        if (notThere > 0 && !anything && (await remote.ListAsync(prefix, ct)).Count == 0) error ??= "Am Ziel des Files-Backups liegen keine Dateien. Bitte prüfen, ob es erreichbar und richtig eingestellt ist.";
+        // Was diesen Konten fehlt, weiß erst ihre Datenbank: später noch einmal
+        if (closed.Count > 0) error ??= Spaces.ClosedText(closed);
         if (error != null) log.LogWarning("Aus dem Files-Backup holen: {Error}", error);
         if (notThere > 0) log.LogWarning("Aus dem Files-Backup holen: {Count} Inhalte waren nicht am Ziel", notThere);
         Show(false);
+        return error == null && failed == 0;
     }
 
     private sealed class SwitchedOff : Exception;

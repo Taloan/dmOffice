@@ -99,4 +99,50 @@ public class WebPushTests : IClassFixture<ChatFixture>
         push.Unsubscribe(_fx.Id("anna"), endpoint);
         Assert.Empty(push.Of(_fx.Id("anna")));
     }
+
+    [Fact]
+    public async Task Abo_endet_mit_der_Sitzung()
+    {
+        var push = _fx.Factory.Services.GetRequiredService<WebPush>();
+        var ben = _fx.Id("ben");
+        async Task<HttpClient> Login()
+        {
+            var c = _fx.Factory.CreateClient(new() { HandleCookies = true });
+            Assert.True((await c.PostAsJsonAsync("/api/auth/login", new { login = "ben", password = "geheim-123456" })).IsSuccessStatusCode);
+            return c;
+        }
+        static string Endpoint(string what) => $"https://fcm.googleapis.com/fcm/send/{what}-{Guid.NewGuid():N}";
+        static (string P256dh, string Auth) Keys()
+        {
+            using var ua = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            return (WebPush.B64(Point(ua)), WebPush.B64(RandomNumberGenerator.GetBytes(16)));
+        }
+        using var a = await Login();
+        using var b = await Login();
+
+        // Abo im Browser a: an dessen Sitzung gebunden
+        var bound = Endpoint("sitzung");
+        var k = Keys();
+        Assert.True((await a.PostAsJsonAsync("/api/push/web/subscribe", new { endpoint = bound, keys = new { p256dh = k.P256dh, auth = k.Auth } })).IsSuccessStatusCode);
+        var sid = (await a.GetFromJsonAsync<JsonElement>("/api/auth/sessions")).EnumerateArray().Single(s => s.GetProperty("current").GetBoolean()).GetProperty("id").GetString()!;
+        Assert.Equal(sid, push.Of(ben).Single(s => s.Endpoint == bound).Session);
+        // Abo von vor der Bindung: ohne Sitzung
+        var old = Endpoint("alt");
+        k = Keys();
+        push.Subscribe(ben, old, k.P256dh, k.Auth, "Alt");
+
+        // Browser a aus der Ferne abgemeldet: sein Abo ist weg, das alte bleibt bis zum nächsten Abmelden
+        Assert.True((await b.DeleteAsync("/api/auth/sessions/" + sid)).IsSuccessStatusCode);
+        Assert.DoesNotContain(push.Of(ben), s => s.Endpoint == bound);
+        Assert.Contains(push.Of(ben), s => s.Endpoint == old);
+        Assert.True((await b.PostAsync("/api/auth/logout", null)).IsSuccessStatusCode);
+        Assert.DoesNotContain(push.Of(ben), s => s.Endpoint == old);
+
+        // Sitzung gibt es nicht mehr (abgelaufen, aus der Liste gefallen): beim Senden übersprungen und entfernt
+        var gone = Endpoint("weg");
+        k = Keys();
+        push.Subscribe(ben, gone, k.P256dh, k.Auth, "Weg", "gibt-es-nicht");
+        Assert.Equal(0, await push.Send(ben, "Titel", "Text", "/", "test"));
+        Assert.DoesNotContain(push.Of(ben), s => s.Endpoint == gone);
+    }
 }

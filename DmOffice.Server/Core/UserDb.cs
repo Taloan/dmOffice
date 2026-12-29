@@ -35,6 +35,7 @@ public sealed class UserDb : ISqlStore
         // "x'…'": roher Schluessel, keine Ableitung - er ist schon zufaellig.
         _connectionString = ConnectionStringOf(path, key);
         _gate = Gates.GetOrAdd(Path.GetFullPath(path), _ => new WriteGate());
+        _door = DbDoor.Of(path);
 
         Migrate();
         // Ab hier gibt es die Datei. Wird das Konto geloescht, waehrend ein Hintergrunddienst diese Instanz noch haelt,
@@ -54,6 +55,7 @@ public sealed class UserDb : ISqlStore
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, WriteGate> Gates = new();
     private readonly WriteGate _gate;
+    private readonly DbDoor _door;
 
     /// <summary>Hoechstens so lange auf die eigene Warteschlange warten, dann wie bisher SQLite warten lassen.</summary>
     private static readonly TimeSpan GateWait = TimeSpan.FromSeconds(60);
@@ -114,15 +116,65 @@ public sealed class UserDb : ISqlStore
         return new Writer(conn, held);
     }
 
+    /// <summary>
+    /// Hält andere Schreiber im Prozess an, ohne eine Transaktion zu öffnen: für mehrere Schritte hintereinander, etwa Vergleichen und danach Löschen
+    /// (<see cref="BeginWrite"/> im selben Ablauf läuft weiter). Ist die Sperre zu lange besetzt, geht es ohne sie weiter.
+    /// </summary>
+    public IDisposable HoldWrites()
+    {
+        if (_gate.Held.Value || !_gate.Lock.Wait(GateWait)) return new Hold(null);
+        _gate.Held.Value = true;
+        return new Hold(_gate);
+    }
+
+    private sealed class Hold(WriteGate? held) : IDisposable
+    {
+        private WriteGate? _held = held;
+        public void Dispose()
+        {
+            if (_held is not { } gate) return;
+            _held = null;
+            gate.Held.Value = false;
+            gate.Lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Spalten nachrüsten, die nach der ersten Fassung einer Tabelle dazukamen. Fehlt keine, bleibt es beim Nachsehen; sonst einer zugleich
+    /// je Datenbankdatei: Zwei gleichzeitige Aufrufe fügten dieselbe Spalte zweimal hinzu, einer scheiterte mit „duplicate column name“.
+    /// Es ist die Sperre der Schreiber (<see cref="HoldWrites"/>), die im selben Ablauf auch verschachtelt geht - eine zweite daneben könnte
+    /// sich mit ihr verklemmen.
+    /// </summary>
+    public void AddColumns(string table, params (string Name, string Type)[] columns)
+    {
+        List<(string Name, string Type)> Missing()
+        {
+            var have = Query($"PRAGMA table_info({table})", r => r.GetString(1)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return columns.Where(c => !have.Contains(c.Name)).ToList();
+        }
+        if (Missing().Count == 0) return;
+        using var hold = HoldWrites();
+        foreach (var (name, type) in Missing()) Exec($"ALTER TABLE {table} ADD COLUMN {name} {type}");
+    }
+
     public SqliteConnection Open()
     {
-        var conn = new SqliteConnection(_connectionString);
-        conn.Open();
-        using var pragma = conn.CreateCommand();
         // journal_size_limit: nach einem Checkpoint wird das Journal auf 64 MB gekuerzt - sonst bleibt es so gross wie sein Hoechststand
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;";
-        pragma.ExecuteNonQuery();
-        return conn;
+        return Open(_connectionString, _door, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;");
+    }
+
+    /// <summary>Verbindung durch die Tür der Datei öffnen (<see cref="DbDoor"/>) und einrichten. Scheitert das (beschädigte Datei),
+    /// bleibt keine offene Verbindung zurück - auf sie wartete sonst jeder Eingriff an der Datei vergeblich.</summary>
+    internal static SqliteConnection Open(string connectionString, DbDoor door, string pragmas, bool patient = false)
+    {
+        var conn = new SqliteConnection(connectionString);
+        try
+        {
+            door.Open(conn, patient);
+            Exec(conn, pragmas);
+            return conn;
+        }
+        catch { conn.Dispose(); throw; }
     }
 
     public int Exec(string sql, params (string Name, object? Value)[] args)
@@ -541,12 +593,14 @@ CREATE INDEX IF NOT EXISTS mail_msgid ON mail(account, message_id);" + ThreadLin
         var version = Convert.ToInt32(Query(conn, "PRAGMA user_version", r => r.GetInt64(0)).First());
         var todo = Steps.Where(s => s.Version > version).ToList();
         if (todo.Count == 0) return;
-        using var activity = Activity.Start(UserId, Activity.Migration, total: todo.Count);
+        // Ein neues Konto hat noch nichts, was sich ändern ließe: keine Meldung „Deine Daten werden gerade auf den neuen Stand gebracht“
+        var fresh = version == 0 && Query(conn, "SELECT 1 FROM sqlite_master LIMIT 1", _ => true).Count == 0;
+        using var activity = fresh ? null : Activity.Start(UserId, Activity.Migration, total: todo.Count);
         try
         {
             foreach (var step in todo)
             {
-                activity.Progress(step.Version - todo[0].Version, detail: step.Title);
+                activity?.Progress(step.Version - todo[0].Version, detail: step.Title);
                 // Jeder Schritt fuer sich, samt user_version: entweder ganz oder gar nicht
                 using var tx = conn.BeginTransaction();
                 step.Run(conn);
@@ -555,7 +609,7 @@ CREATE INDEX IF NOT EXISTS mail_msgid ON mail(account, message_id);" + ThreadLin
                 tx.Commit();
             }
         }
-        catch (Exception ex) { activity.Fail(ex.Message); throw; }
+        catch (Exception ex) { activity?.Fail(ex.Message); throw; }
         Exec(conn, "PRAGMA wal_checkpoint(TRUNCATE)");
     }
 
@@ -611,9 +665,7 @@ CREATE INDEX IF NOT EXISTS mail_msgid ON mail(account, message_id);" + ThreadLin
     public static Inspection Inspect(string path, byte[] key)
     {
         long Size(string f) => File.Exists(f) ? new FileInfo(f).Length : 0;
-        using var conn = new SqliteConnection(ConnectionStringOf(path, key));
-        conn.Open();
-        Exec(conn, "PRAGMA busy_timeout=30000");
+        using var conn = Open(ConnectionStringOf(path, key), DbDoor.Of(path), "PRAGMA busy_timeout=30000");
         var version = Convert.ToInt32(Query(conn, "PRAGMA user_version", r => r.GetInt64(0)).First());
         bool Has(string table, string? column = null) =>
             Query(conn, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$t", r => 1, ("$t", table)).Count > 0

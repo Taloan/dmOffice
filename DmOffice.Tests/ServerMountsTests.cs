@@ -84,6 +84,38 @@ public class ServerMountsTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public async Task Auf_Personen_beschraenkt_ohne_Person_wird_nicht_gespeichert()
+    {
+        var before = Config.Current.ExternalFolders;
+        var root = Directory.CreateTempSubdirectory("dmsrvmount-wer").FullName;
+        try
+        {
+            var admin = await Browser("anna");
+            Config.Update(s => s.ExternalFolders = []);
+            object Mount(string id, string[] users, bool? restricted) => new { id, name = "Musik", path = root, users, restricted, readOnly = false };
+
+            // Nur für Cleo gespeichert
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/admin/external", Body(Mount("", [_fx.Id("cleo")], true)))).StatusCode);
+            var saved = Assert.Single(Config.Current.ExternalFolders);
+            Assert.Equal([_fx.Id("cleo")], saved.Users);
+            // Die Angabe gehört nur zum Speichern
+            Assert.Null(saved.Restricted);
+            Assert.DoesNotContain("Restricted", JsonSerializer.Serialize(saved));
+
+            // Beschränkt, aber niemand gewählt: abgelehnt, der gespeicherte Stand bleibt - eine leere Liste hieße alle
+            var r = await admin.PutAsJsonAsync("/api/admin/external", Body(Mount(saved.Id, [], true)));
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+            Assert.Contains("mindestens eine Person", await r.Content.ReadAsStringAsync());
+            Assert.Equal([_fx.Id("cleo")], Assert.Single(Config.Current.ExternalFolders).Users);
+
+            // Ausdrücklich für alle
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/admin/external", Body(Mount(saved.Id, [], false)))).StatusCode);
+            Assert.Empty(Assert.Single(Config.Current.ExternalFolders).Users);
+        }
+        finally { Config.Update(s => s.ExternalFolders = before); Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Webdav_Mount_anlegen_Passwort_bleibt_auf_dem_Server()
     {
         var before = Config.Current.ExternalFolders;

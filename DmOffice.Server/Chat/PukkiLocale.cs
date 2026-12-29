@@ -25,19 +25,54 @@ public static partial class Pukki
     internal static string L(string de, string en) => SpeaksEnglish ? en : de;
 
     /// <summary>Sprache und Zeitzone des Geräts, von dem die letzte Nachricht kam. Ohne Angabe (andere Programme): die des Kontos.</summary>
-    public static void FromDevice(string user, string? zone, string? lang) => Devices[user] = (zone, lang);
+    public static void FromDevice(UserSpace space, string? zone, string? lang)
+    {
+        Devices[space.User.Id] = (zone, lang);
+        // Ohne Wahl in den Einstellungen folgt die Oberfläche dem Browser: merken, damit Tagesüberblick und Erinnerungen dieselbe Sprache haben
+        SeenIn(space.Db, lang);
+    }
+
+    private const string DeviceLang = "chat.device.lang", AppLang = "chat.app.lang";
+
+    /// <summary>
+    /// Sprache, in der die Oberfläche gerade läuft: Der Browser nennt sie beim Laden, die App von Zeit zu Zeit. So kennt der Server sie auch,
+    /// wenn jemand nie an Pukki schreibt. Die App für sich, damit ihr Abruf im Hintergrund nicht die Sprache des Browsers ersetzt.
+    /// </summary>
+    /// <returns>Bis dahin war für dieses Konto keine Sprache bekannt.</returns>
+    public static bool SeenIn(UserDb db, string? lang, bool app = false)
+    {
+        if (lang is not ("en" or "de")) return false;
+        var first = !KnowsLanguage(db);
+        var key = app ? AppLang : DeviceLang;
+        if (db.Get(key) != lang) db.Set(key, lang);
+        return first;
+    }
+
+    /// <summary>Ist bekannt, welche Sprache diese Person benutzt? Sonst gilt Deutsch nur mangels Angabe.</summary>
+    public static bool KnowsLanguage(UserDb db) => LanguageOf(db) != null;
+
+    private static string? LanguageOf(UserDb db) => Chosen(db) ?? db.Get(DeviceLang) ?? db.Get(AppLang);
 
     /// <summary>Spricht diese Person Englisch? Angabe des Geräts, sonst die Einstellung im Konto.</summary>
-    public static bool WantsEnglish(UserSpace space, string? lang = null)
+    public static bool WantsEnglish(UserSpace space, string? lang = null) => lang is "en" or "de" ? lang == "en" : WantsEnglish(space.Db);
+
+    /// <summary>Einstellung im Konto; ist dort keine Sprache gewählt, die des zuletzt benutzten Browsers, sonst die der App.</summary>
+    public static bool WantsEnglish(UserDb db) => LanguageOf(db) == "en";
+
+    /// <summary>In den Einstellungen gewählte Sprache; null: keine Wahl.</summary>
+    private static string? Chosen(UserDb db)
     {
-        if (lang is "en" or "de") return lang == "en";
         try
         {
-            if (space.Db.Get("ui.prefs") is not { } json) return false;
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.TryGetProperty("language", out var l) && l.ValueKind == JsonValueKind.String && l.GetString() == "en";
+            if (db.Get("ui.prefs") is { } json)
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("language", out var l) && l.ValueKind == JsonValueKind.String && l.GetString() is "en" or "de")
+                    return l.GetString();
+            }
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException) { return false; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { }
+        return null;
     }
 
     private sealed class Scope(bool before, IDisposable? zone) : IDisposable

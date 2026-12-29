@@ -149,7 +149,7 @@ public sealed class FileHashJob(Spaces spaces, ILogger<FileHashJob> log) : Backg
         {
             await Task.Run(() =>
             {
-                foreach (var space in spaces.All())
+                foreach (var space in spaces.Owners())
                 {
                     if (ct.IsCancellationRequested) return;
                     // Verdraengte Inhalte (Zwischenspeicher) nicht aus S3 holen - die bekommen ihre Pruefsumme, wenn sie wieder hier sind

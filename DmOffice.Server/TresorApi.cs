@@ -94,7 +94,7 @@ public static class TresorApi
         api.MapPost("/open", async (OpenBody body, HttpContext http, UserStore users) =>
         {
             var u = Me(http, users);
-            if (!Tresor.Exists(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
+            if (!Tresor.Present(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
             var key = FailKey(u);
             if (Auth.Blocked(key)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
             byte[]? tresorKey = null;
@@ -122,7 +122,8 @@ public static class TresorApi
             else if (body.DeviceId is { Length: > 0 } did && Tresor.KindOfWrap(u.Id, did) == TresorWrap.Passkey) Tresor.MarkFresh(http, Tresor.ByPasskey);
             else Tresor.MarkFresh(http, null);
             object? device = null;
-            if (body.Remember == true && Tresor.Meta(u.Id)!.Settings.AutoClose == TresorSettings.Never)
+            if (body.Remember == true && Tresor.Meta(u.Id)!.Settings.AutoClose == TresorSettings.Never
+            )
             {
                 var (wrapId, s) = Tresor.Remember(u.Id, tresorKey, TresorWrap.Remember, body.Name);
                 device = new { id = wrapId, secret = s };
@@ -299,7 +300,7 @@ public static class TresorApi
         api.MapPost("/password", async (PasswordBody body, HttpContext http, UserStore users) =>
         {
             var u = Me(http, users);
-            if (!Tresor.Exists(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
+            if (!Tresor.Present(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
             if (!PasswordOk(body.Password)) return Results.BadRequest(new { error = "Das Tresor-Passwort braucht mindestens 10 Zeichen, nicht nur Wiederholungen." });
             if (Passwords.Verify(body.Password, u.PasswordHash)) return Results.BadRequest(new { error = "Bitte ein anderes Passwort als das zum Anmelden nehmen." });
             var key = FailKey(u);
@@ -360,7 +361,7 @@ public static class TresorApi
         api.MapPost("/reset", (ResetBody body, HttpContext http, UserStore users) =>
         {
             var u = Me(http, users);
-            if (!Tresor.Exists(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
+            if (!Tresor.Present(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
             if (Auth.Confirm(users, u, body.Password, body.Code, needCode: true, http) is { } refused) return refused;
             Tresor.Delete(u.Id);
             SecurityNotice.Own(http.RequestServices, u.Id, "Tresor zum Neueinrichten gelöscht");
@@ -375,7 +376,7 @@ public static class TresorApi
         //     // Ohne oder mit unlesbarem Inhalt: wie ohne Passwort
         //     try { body = await http.Request.ReadFromJsonAsync<DeleteBody>(http.RequestAborted); }
         //     catch (System.Text.Json.JsonException) { body = null; }
-        //     if (!Tresor.Exists(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
+        //     if (!Tresor.Present(u.Id)) return Results.BadRequest(new { error = "Es ist kein Tresor eingerichtet." });
         //     var key = FailKey(u);
         //     if (Auth.Blocked(key)) return Results.Json(new { error = "Zu viele Versuche, bitte kurz warten." }, statusCode: 429);
         //     if (body?.Password is not { Length: > 0 } pw || await Tresor.KeyFromPasswordAsync(u.Id, pw, http.RequestAborted) == null)

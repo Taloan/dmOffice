@@ -145,9 +145,31 @@ Ausgeführt wird auf dem Server, auch wenn kein Gerät offen ist. Wurde die Mail
 
 ### Junk-E-Mail
 
-Der Junk-Filter lernt mit einem statistischen Verfahren aus dem, was Sie als *Junk* oder *Kein Junk* markieren. Er bewertet und verschiebt erst, wenn er je 10 Mails beider Sorten gelernt hat; bis dahin bleibt alles im Posteingang. Schneller geht es mit *Aus Ordnern lernen*. Kontakte und Empfänger gesendeter Mails gelten als sichere Absender und landen nie im Junk. Einstellungen und Schwellen unter *Einstellungen* → *E-Mail* → *Junk-E-Mail*.
+Der Junk-Filter lernt mit einem statistischen Verfahren aus dem, was du als *Junk* oder *Kein Junk* markierst. Er bewertet und verschiebt erst, wenn er je 10 Mails beider Sorten gelernt hat; bis dahin bleibt alles im Posteingang. Schneller geht es mit *Aus Ordnern lernen*. Kontakte und Empfänger gesendeter Mails gelten als sichere Absender und landen nie im Junk. Einstellungen und Schwellen unter *Einstellungen* → *E-Mail* → *Junk-E-Mail*.
 
 ![Junk-E-Mail](img/de/einstellungen-junk.png)
+
+<!-- [feature:fraudshare] -->
+### dmOffice Fraud & Junk Prevention
+
+Teilnehmende dmOffice-Installationen warnen sich gegenseitig vor Junk und Phishing. dmOffice lädt dafür eine gemeinsame Liste gemeldeter Merkmale und prüft neue Mails auf dem eigenen Server damit.
+
+- **Teilnehmen:** Jeder Benutzer kann die Teilnahme unter *Einstellungen* → *E-Mail* → *Junk-E-Mail* im Reiter *dmOffice Fraud & Junk Prevention* aktivieren. Sie ist anfangs deaktiviert.
+- **Melden:** Im Browser stehen im Menüband und im Kontextmenü unter *Melden* die Befehle *Junk melden* und *Phishing melden*. Eine zu Unrecht beanstandete Mail lässt sich *Als vertrauenswürdig einstufen*. Wer eine Mail nur in den Ordner *Junk-E-Mail* verschiebt, meldet sie nicht.
+<!-- [feature:fraudbox] -->
+- **Meldungen anderer:** Haben andere Benutzer Mails mit gleichen Merkmalen gemeldet, steht das mit der Anzahl über der Mail. Mit *Bestätigen* kannst du dich der Einstufung anschließen.
+<!-- [/feature:fraudbox] -->
+- **Was die Liste bewirkt:** Gemeldet wird immer eine Mail, nie eine Domain oder ein anderes einzelnes Merkmal. Eine neue Mail gilt deshalb nur als auffällig, wenn ihr Inhalt übereinstimmt: mehrere Textabschnitte oder ein Anhang zusammen mit einem weiteren Merkmal. dmOffice kennzeichnet sie dann als unsicher oder verschiebt sie nach *Junk-E-Mail*. Absender, Links und Telefonnummern reichen dafür nicht aus, auch nicht zusammen. Stimmt nur der Text überein, gilt sie höchstens als unsicher. Sichere Absender und Kontakte haben Vorrang.
+- **Was übertragen wird:** Übertragen werden Prüfsummen der Absenderdomain, der Domains in Links, der Telefonnummern, der Textabschnitte und der Anhänge, unter Umständen auch eine gemeinsame Prüfsumme aus der Absenderdomain und der Domain eines Linkziels oder der Antwortadresse. Dazu kommen die Anzahl der Benutzer je Einstufung und eine Kennung der Installation. Mails, Betreffs, Namen, E-Mail-Adressen und Dateien bleiben auf dem eigenen Server. Aus der Prüfsumme einer Domain oder Telefonnummer lässt sich der Wert durch Ausprobieren ermitteln. Einzelheiten und Speicherdauer stehen im selben Reiter unter *Daten und Privatsphäre*.
+- **Beenden:** Die Teilnahme lässt sich jederzeit deaktivieren. dmOffice nimmt die eigenen Meldungen dann zurück.
+- **Für Administratoren:** Unter *Verwaltung* → *E-Mail* → *Spamlisten* lässt sich der Dienst für den ganzen Server deaktivieren. Dort steht auch die Kennung der Installation.
+
+![Fraud & Junk Prevention aktivieren](img/en/fraud-einstellungen.png)
+
+![Melden](img/en/fraud-melden.png)
+
+![Hinweis über der Mail](img/en/fraud-hinweis.png)
+<!-- [/feature:fraudshare] -->
 
 ### Hell und dunkel
 
@@ -266,6 +288,7 @@ Mit einem eigenen Office-Server öffnen Word-, Excel- und PowerPoint-Dateien (DO
 
 Den Office-Server verbindet der Admin unter *Verwaltung* → *Office*. Empfohlen ist **Collabora Online (CODE)**, das auch auf dem Handy bearbeitet; ein vorhandener **ONLYOFFICE Docs** geht ebenso. Einrichtung, Reverse-Proxy-Beispiele und Fehlersuche: [office.de.md](office.de.md). Ohne Office-Server funktioniert die Dateiablage wie bisher.
 
+
 ---
 
 ## 10. Android-App
@@ -329,6 +352,25 @@ Die Einstellungen sind in Bereiche gegliedert: links der Bereich, in der Mitte d
 ### Aktivität
 
 dmOffice erledigt vieles im Hintergrund: E-Mails abgleichen, den Postausgang senden, Dateiinhalte aus der Datenbank auslagern, Prüfsummen berechnen, den Volltextindex aufbauen und Text erkennen, Vorschaubilder erzeugen, Notizen mit notizi abgleichen, Kalender-Abos abrufen, aufräumen und verdichten. Die Aktivitätsanzeige in der Titelleiste zeigt, wann etwas läuft; *Einstellungen* → *Aktivität* listet jede Aufgabe mit Zustand (läuft, wartet, zuletzt) und Fortschritt. Man muss dort nichts tun – es erklärt nur, warum der Server nach einem großen Import eine Weile beschäftigt ist.
+
+<!-- [feature:ribbongroups] -->
+### Menüband anpassen
+
+Die Befehle im Menüband stehen in benannten Gruppen. Unter *Ansicht* → *Menüband* → *Menüband anpassen* lässt sich das Menüband für jeden Bereich einzeln einrichten:
+
+- **Gruppen** lassen sich anlegen, umbenennen, verschieben und entfernen.
+- **Befehle** lassen sich innerhalb einer Gruppe, in eine andere Gruppe oder nach *Mehr* verschieben.
+- **Größe:** Jeder Befehl hat ein großes oder ein kleines Symbol.
+- **Trenner** unterteilen eine Gruppe.
+- **Standard wiederherstellen** setzt das Menüband des Bereichs zurück.
+
+Änderungen gelten sofort. Wird das Fenster schmaler, fasst dmOffice Gruppen zu einem Menü zusammen.
+![Menüband](img/en/menueband-mail.png)
+
+![Menüband anpassen](img/en/menueband-anpassen.png)
+
+![Menüband im schmalen Fenster](img/en/menueband-mail-schmal.png)
+<!-- [/feature:ribbongroups] -->
 
 ---
 
@@ -405,3 +447,5 @@ Dann lassen sich die Datenbanken nicht mehr öffnen. Mails liegen weiter auf dem
 dmOffice versiegelt die Benutzerliste (`users.json`) und die Server-Einstellungen (`server.json`) mit einem aus dem Hauptschlüssel abgeleiteten Schlüssel (Datei `config.seal` im Datenverzeichnis) und prüft das Siegel bei jedem Start. Hat etwas anderes als dmOffice eine der Dateien geändert, gelöscht oder ersetzt, hält der Server mit dieser Meldung im Container-Log an. Stammt die Änderung von dir – Datei von Hand bearbeitet, ältere Sicherung zurückgelegt, Rückkehr von einer älteren Version –, den Inhalt prüfen und bei gestopptem Container neu versiegeln:
 `docker run --rm -e DMOFFICE_MASTER_KEY -v <Datenverzeichnis>:/data <Image> reseal-config` (dieselbe Variable und dasselbe Datenverzeichnis wie der Container; auf Unraid im Terminal, Datenverzeichnis `/mnt/user/appdata/dmoffice`). Der Befehl nennt alle Benutzer mit Verwaltungsrecht – steht dort jemand, der nicht dorthin gehört, `users.json` aus einer Sicherung zurückholen und erneut versiegeln. Ohne Siegel (erster Start dieser Version, ältere Sicherung) versiegelt dmOffice die Dateien so, wie sie sind, und schreibt eine Warnung ins Log.
 <!-- [/feature:cfgseal] -->
+
+

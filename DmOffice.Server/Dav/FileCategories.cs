@@ -535,7 +535,7 @@ public sealed class FileCategoryJob(Spaces spaces, ILogger<FileCategoryJob> log)
             var clean = DateTime.UtcNow - cleaned > TimeSpan.FromHours(1);
             await Task.Run(() =>
             {
-                foreach (var space in spaces.All())
+                foreach (var space in spaces.Owners())
                 {
                     if (ct.IsCancellationRequested) return;
                     try

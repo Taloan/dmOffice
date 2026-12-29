@@ -296,6 +296,22 @@ CREATE TABLE IF NOT EXISTS reputation (key TEXT PRIMARY KEY, score INTEGER NOT N
         return IPNetwork.TryParse(s, out var n) ? n : throw new ArgumentException("Keine gültige Adresse oder kein gültiges Netz (etwa 203.0.113.7 oder 203.0.113.0/24).");
     }
 
+    // [feature:proxyalert]
+    /// <summary>Wann die Administratoren zuletzt von diesem nicht bestätigten Reverse-Proxy erfahren haben (Core/ProxyAlert.cs).</summary>
+    public DateTime? ProxyTold(string address)
+    {
+        using var conn = Open();
+        return UserDb.Query(conn, "SELECT value FROM kv WHERE key=$k", r => r.GetString(0), ("$k", "proxyTold:" + address)).FirstOrDefault() is { } v
+            && long.TryParse(v, out var at) ? Time(at) : null;
+    }
+
+    public void SetProxyTold(string address, DateTime at)
+    {
+        using var conn = Open();
+        UserDb.Exec(conn, "INSERT OR REPLACE INTO kv(key, value) VALUES($k,$v)", ("$k", "proxyTold:" + address), ("$v", Unix(at).ToString()));
+    }
+    // [/feature:proxyalert]
+
     public void Save(Settings s)
     {
         if (s.FirstDays is < 1 or > 365 || s.SeenDays is < 1 or > 365 || s.KeepDays is < 7 or > 3650 || s.AbuseScore is < 1 or > 100 || s.AbuseDays is < 1 or > 365)
@@ -344,9 +360,22 @@ CREATE TABLE IF NOT EXISTS reputation (key TEXT PRIMARY KEY, score INTEGER NOT N
     public static bool Known(HttpContext ctx)
     {
         var path = ctx.Request.Path;
-        if (ctx.GetEndpoint() is { } ep && !(ep is RouteEndpoint re && re.RoutePattern.RawText?.StartsWith("{*", StringComparison.Ordinal) == true)) return true;
-        return Page(path) || BrowserAsks(path);
+        return Endpoint(ctx) || Page(path) || BrowserAsks(path);
     }
+
+    /// <summary>Ein eigener Endpunkt, nicht der Rückfall auf die Startseite.</summary>
+    private static bool Endpoint(HttpContext ctx) =>
+        ctx.GetEndpoint() is { } ep && !(ep is RouteEndpoint re && re.RoutePattern.RawText?.StartsWith("{*", StringComparison.Ordinal) == true);
+
+    // [feature:trapplus]
+    /// <summary>Dateien mit Zugangsdaten oder Quelltext, nach denen nur Scanner fragen. Alles, was auf einer Website auch verlinkt sein
+    /// könnte (backup.zip, index.php, alte WordPress-Bilder), fehlt hier: ein toter Link darf niemanden sperren.</summary>
+    [GeneratedRegex(@"/(\.env[^/]*|\.(git|svn|hg|aws|ssh|docker|kube)(/.*)?|\.(npmrc|htpasswd|netrc|git-credentials)|wp-config[^/]*|wp-login\.php|xmlrpc\.php|appsettings[^/]*\.json|credentials\.json|phpinfo\.php|(db|dump|database)\.sql)$",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex Baits();
+
+    public static bool Bait(string path) => Baits().IsMatch(path);
+    // [/feature:trapplus]
 
     /// <summary>Seiten der Oberfläche - alles andere läuft über #/… hinter „/“.</summary>
     public static bool Page(PathString path)
@@ -376,7 +405,7 @@ CREATE TABLE IF NOT EXISTS reputation (key TEXT PRIMARY KEY, score INTEGER NOT N
     {
         var h = ctx.Request.Headers;
         return ctx.User.Identity?.IsAuthenticated == true || h.ContainsKey("Authorization") || h.ContainsKey(Tickets.Header) || h.ContainsKey(E2e.SessionHeader)
-            || ctx.Request.Cookies.ContainsKey("dmoffice") || IsEnvelope(ctx.Request.Path);
+            || ctx.Request.Cookies.ContainsKey("dmoffice") || ctx.Request.Cookies.ContainsKey("dmoffice" + HttpCookies.Suffix) || IsEnvelope(ctx.Request.Path);
     }
 
     private static bool IsEnvelope(PathString path)
@@ -400,6 +429,17 @@ CREATE TABLE IF NOT EXISTS reputation (key TEXT PRIMARY KEY, score INTEGER NOT N
         var method = ctx.Request.Method;
         var path = ctx.Request.Path.Value ?? "";
         string? agent = ctx.Request.Headers.UserAgent;
+        // [feature:searchbots]
+        // Mit öffentlicher Website: eine Suchmaschine (Adresse aus der Liste ihres Betreibers) sperrt dmOffice nicht von selbst,
+        // eine Sperre von Hand gilt weiter
+        if (Features.On(Features.SearchBots) && SearchBots.Wanted && SearchBots.Contains(ip) && sc.BlockOf(key) is not { By: not null })
+        {
+            if (sc.BlockOf(key) != null) sc.Unblock(key, "dmOffice: Suchmaschine");
+            if (sc.Current.Traps && !HasCredential(ctx) && !Known(ctx)) { ctx.Response.StatusCode = 404; return; }
+            await next();
+            return;
+        }
+        // [/feature:searchbots]
         if (sc.BlockOf(key) != null)
         {
             // Gesperrt: nur noch wirklich Angemeldete (Haushalt hinter derselben Adresse) - ein vorgetäuschtes Merkmal genügt nicht
@@ -421,6 +461,10 @@ CREATE TABLE IF NOT EXISTS reputation (key TEXT PRIMARY KEY, score INTEGER NOT N
         if (sc.BlockOf(key) == null && sc.Current.Traps && !HasCredential(ctx))
         {
             var kind = IsScanner(agent) ? "scanner" : !Known(ctx) ? "falle" : null;
+            // [feature:trapplus]
+            // Seiten der Oberfläche nehmen keine Daten an: POST darauf ist ein Angriffsversuch
+            if (kind == null && Features.On(Features.TrapPlus) && HttpMethods.IsPost(method) && Page(ctx.Request.Path) && !Endpoint(ctx)) kind = "falle";
+            // [/feature:trapplus]
             if (kind != null)
             {
                 sc.Attack(key, kind, method, path, agent);
@@ -432,6 +476,12 @@ CREATE TABLE IF NOT EXISTS reputation (key TEXT PRIMARY KEY, score INTEGER NOT N
         if (ctx.User.Identity?.IsAuthenticated == true) sc.Good(key);
         else if (ctx.Response.StatusCode == 404 && IsShareToken(ctx.Request.Path))
             sc.Suspicious(key, "link", 3, method, path, agent, "unbekannter Freigabelink");
+        // [feature:trapplus]
+        // Unter /p/… beantwortet das Plugin jeden Weg selbst: Fehlt dort eine Datei, nach der nur Scanner fragen, ist das ebenso eine Falle
+        else if (ctx.Response.StatusCode == 404 && Features.On(Features.TrapPlus) && sc.Current.Traps && !HasCredential(ctx)
+            && ctx.Request.Path.StartsWithSegments("/p") && Bait(path))
+            sc.Attack(key, "falle", method, path, agent);
+        // [/feature:trapplus]
     });
 
     /// <summary>Wirklich angemeldet: Cookie oder App-Passwort, Ticket, Umschlag (wie die Bremse prüft).</summary>

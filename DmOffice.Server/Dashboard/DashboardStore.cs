@@ -134,13 +134,18 @@ public static class DashboardStore
         ],
     };
 
+    /// <summary>Alle Widgets samt denen in Stapeln.</summary>
+    private static IEnumerable<Widget> All(Layout l) => l.Widgets.Concat(l.Widgets.SelectMany(w => w.Stack ?? []));
+
     public static void Save(UserDb db, Layout l, string device = "desktop")
     {
-        foreach (var w in l.Widgets.Concat(l.Widgets.SelectMany(w => w.Stack ?? [])))
-            if (!Types.Contains(w.Type) && w.Type != "stack") throw new ArgumentException($"Unbekanntes Widget „{w.Type}“.");
-        // Widgets nicht freigeschalteter oder unbekannter Arten hat die Oberfläche nicht gesehen: aus der bisherigen Fassung übernehmen
-        // (auch aus der Vorgabe, solange noch nie gespeichert)
         var before = Of(db, device);
+        // Unbekannte Arten: neu abgelehnt; schon gespeicherte (aus einer anderen Version) bleiben, sonst ließe sich die Übersicht nicht mehr speichern
+        var stored = All(before).Select(w => (w.Id, w.Type)).ToHashSet();
+        foreach (var w in All(l))
+            if (!Types.Contains(w.Type) && w.Type != "stack" && !stored.Contains((w.Id, w.Type))) throw new ArgumentException($"Unbekanntes Widget „{w.Type}“.");
+        // Widgets nicht freigeschalteter oder unbekannter Arten hat die Oberfläche nicht gesehen: aus dem bisherigen Stand übernehmen
+        // (auch aus der Vorgabe, solange noch nie gespeichert)
         if (l.Base != null) l.Widgets = Merge(l.Base, l.Widgets, before.Widgets);
         l.Base = null;
         {
@@ -155,7 +160,7 @@ public static class DashboardStore
         }
         l.Saved = true;
         l.Widgets = l.Widgets.Take(60).ToList();
-        foreach (var w in l.Widgets.Concat(l.Widgets.SelectMany(w => w.Stack ?? [])))
+        foreach (var w in All(l))
         {
             w.Size = Math.Clamp(w.Size, 1, 4);
             if (w.X is int x) w.X = Math.Clamp(x, 0, 23);

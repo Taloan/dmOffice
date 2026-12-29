@@ -20,6 +20,8 @@ namespace DmOffice.Tests;
 /// ~Regex, !Regex (darf nicht passen), @neu (legt etwas an), @nichts (legt nichts an), @knopf:Beschriftung.
 /// Arten ohne @: talk, zeit, frage, unsinn → @nichts; termin, aufgabe, notiz, einkauf, essen → @neu.
 /// PUKKI_KORPUS=Pfad schreibt alle Antworten in eine Datei (zum Nachlesen).
+/// Pukkis Uhr steht dabei auf einem festen Tag (<see cref="Tag"/>), damit das Ergebnis nicht vom Datum des Laufs abhängt
+/// („ist morgen ein feiertag“ am 24.12.). PUKKI_VERSATZ=Stunden verstellt sie: so lässt sich jeder Wochentag prüfen.
 /// </remarks>
 [Collection("server")]
 public class PukkiCorpusTests : IClassFixture<ChatFixture>
@@ -27,6 +29,11 @@ public class PukkiCorpusTests : IClassFixture<ChatFixture>
     private readonly ChatFixture _fx;
     private readonly ITestOutputHelper _out;
     public PukkiCorpusTests(ChatFixture fx, ITestOutputHelper output) { _fx = fx; _out = output; }
+
+    /// <summary>Dienstag ohne Feiertag, Zeitumstellung oder Monatswechsel in der Nähe, vormittags (Ortszeit).</summary>
+    private static readonly DateTime Tag = new(2026, 10, 13, 10, 0, 0);
+
+    private static TimeSpan ShiftTo(DateTime local, UserSpace space) => TimeZoneInfo.ConvertTimeToUtc(local, space.Zone) - DateTime.UtcNow;
 
     private sealed record Line(string File, int No, string Dialog, string Kind, string Text, string Expect);
 
@@ -127,17 +134,16 @@ public class PukkiCorpusTests : IClassFixture<ChatFixture>
             Emails = [new TypedValue("work", "praxis@zahnarzt-weiss.example")], Phones = [new TypedValue("work", "030 987654")] });
     }
 
-    private static string Check(Line l, Pukki.Reply reply)
+    private static string Check(Line l, Pukki.Reply reply, DateTime today)
     {
         var text = reply.Text;
         var made = reply.Actions?.Any(a => a.Key == "undo") == true;
         var errors = new List<string>();
         // Erwartetes Datum (etwa „3.11.“) liegt gestern (laufender Zeitraum), heute, morgen oder übermorgen: Pukki sagt dann zu Recht „gestern“, „heute“, „morgen“, „übermorgen“
-        static bool NearDate(string want, string text)
+        bool NearDate(string want, string text)
         {
             var m = Regex.Match(want.Trim(), @"^(\d{1,2})\.(\d{1,2})\.$");
             if (!m.Success) return false;
-            var today = DateTime.Today;
             for (var days = -1; days <= 2; days++)
             {
                 var d = today.AddDays(days);
@@ -177,8 +183,31 @@ public class PukkiCorpusTests : IClassFixture<ChatFixture>
         var services = _fx.Factory.Services;
         var chat = services.GetRequiredService<ChatStore>();
         var space = _fx.Space("anna");
-        // PUKKI_VERSATZ=Stunden: Pukkis Uhr verstellen - so lässt sich der Korpus an jedem Wochentag und spätabends prüfen
-        Pukki.Shift = TimeSpan.FromHours(double.TryParse(Environment.GetEnvironmentVariable("PUKKI_VERSATZ"), System.Globalization.CultureInfo.InvariantCulture, out var h) ? h : 0);
+        var hours = double.TryParse(Environment.GetEnvironmentVariable("PUKKI_VERSATZ"), System.Globalization.CultureInfo.InvariantCulture, out var h) ? h : 0;
+        Pukki.Shift = ShiftTo(Tag.AddHours(hours), space);
+        try { Run(services, chat, space); }
+        finally { Pukki.Shift = TimeSpan.Zero; }
+    }
+
+    [Fact]
+    public void Feiertag_nach_Pukkis_Uhr()
+    {
+        var space = _fx.Space("cleo");
+        var chat = _fx.Factory.Services.GetRequiredService<ChatStore>();
+        Pukki.Ensure(chat, space.User.Id);
+        var room = chat.DirectRoom(space.User.Id, Pukki.Id)!.Value;
+        string Ask(DateTime day)
+        {
+            Pukki.Shift = ShiftTo(day, space);
+            try { return Pukki.Answer(_fx.Factory.Services, space, "ist morgen ein feiertag", chat, room).Text; }
+            finally { Pukki.Shift = TimeSpan.Zero; }
+        }
+        Assert.Equal("Ja, morgen ist 1. Weihnachtstag.", Ask(new DateTime(2026, 12, 24, 10, 0, 0)));
+        Assert.StartsWith("Morgen ist kein bundesweiter Feiertag.", Ask(Tag));
+    }
+
+    private void Run(IServiceProvider services, ChatStore chat, UserSpace space)
+    {
         Seed(space);
         Pukki.Ensure(chat, space.User.Id);
         var room = chat.DirectRoom(space.User.Id, Pukki.Id)!.Value;
@@ -206,7 +235,7 @@ public class PukkiCorpusTests : IClassFixture<ChatFixture>
                 try { reply = Pukki.Answer(services, space, l.Text, chat, room); }
                 catch (Exception e) { reply = new Pukki.Reply("FEHLER " + e.GetType().Name + ": " + e.Message); }
                 posted.Add(chat.Post(Pukki.Id, room, reply.Text, refs: reply.Refs, actions: reply.Actions));
-                var err = Check(l, reply);
+                var err = Check(l, reply, Pukki.Now(space).Date);
                 var buttons = reply.Actions is { Count: > 0 } a ? " [" + string.Join(" | ", a.Select(x => x.Label)) + "]" : "";
                 report.Append($"{(err.Length > 0 ? "FAIL" : "ok  ")}\t{l.File}:{l.No}\t{l.Dialog}\t{l.Kind}\t{l.Text.Replace("\n", "\\n")}\t=> {reply.Text.Replace("\n", " / ")}{buttons}");
                 if (err.Length > 0) report.Append($"\t!! {err}");
@@ -221,7 +250,6 @@ public class PukkiCorpusTests : IClassFixture<ChatFixture>
             foreach (var (id, name) in History().Except(history)) Lists.Forget(space.Db, id, name);
         }
         Pukki.Reset(space.User.Id);
-        Pukki.Shift = TimeSpan.Zero;
 
         if (Environment.GetEnvironmentVariable("PUKKI_KORPUS") is { Length: > 0 } path) File.WriteAllText(path, report.ToString(), Encoding.UTF8);
         _out.WriteLine($"{lines.Count} Sätze in {groups.Count} Gruppen, {failures.Count} daneben, {watch.Elapsed.TotalSeconds:0.0} s");

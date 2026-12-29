@@ -47,17 +47,20 @@ function lookup(dict: Record<string, string>, de: string): string | undefined {
   return dict[Ctx + de] ?? dict[de]
 }
 
+/** Zahlen als Platzhalter: „1.234 Fotos und Videos“ → „{n} Fotos und Videos“; undefined, wenn das Wörterbuch den Satz nicht kennt. */
+export function translateNumbers(p: string, dict: Record<string, string>): string | undefined {
+  const numbers = p.match(NumberRx) ?? []
+  if (!numbers.length || numbers.length > NumberNames.length) return undefined
+  let i = 0
+  const to = lookup(dict, p.replace(NumberRx, () => `{${NumberNames[i++]}}`))
+  return to == null ? undefined : fill(to, Object.fromEntries(numbers.map((x, j) => [NumberNames[j], englishNumber(x)])))
+}
+
 function part(dict: Record<string, string>, p: string, depth: number): string {
   const direct = lookup(dict, p)
   if (direct != null) return direct
-  // Zahlen als Platzhalter: „1.234 Fotos und Videos“ → „{n} Fotos und Videos“
-  const numbers = p.match(NumberRx) ?? []
-  if (numbers.length > 0 && numbers.length <= NumberNames.length) {
-    let i = 0
-    const template = p.replace(NumberRx, () => `{${NumberNames[i++]}}`)
-    const to = lookup(dict, template)
-    if (to != null) return fill(to, Object.fromEntries(numbers.map((x, j) => [NumberNames[j], englishNumber(x)])))
-  }
+  const numbered = translateNumbers(p, dict)
+  if (numbered != null) return numbered
   // Muster mit wechselndem Text: Pfade und Namen bleiben, ein Schritt ({step}) wird übersetzt
   for (const pt of patternsOf(dict)) {
     const m = pt.rx.exec(p)

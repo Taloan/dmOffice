@@ -3,7 +3,6 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using AngleSharp.Html.Parser;
 using DmOffice.Core;
 using MimeKit;
 using MimeKit.Cryptography;
@@ -31,7 +30,15 @@ public static partial class PhishCheck
     /// Kind "brandlogo": Domain = Absenderdomain, Like = Marke, Target = Domain, von der das Logo geladen wird.
     /// Kind "redirect": Target = Weiterleitungs- oder Kurzlinkdienst, Shown = Linktext (kann fehlen).
     /// Kind "lure": Geld oder Gewinn mit Frist gegen Bank- oder persönliche Daten. Kind "filler": viele Leerzeilen, dahinter weiterer Inhalt.
+    // [feature:phishreplyto]
     /// Ab 2.3.2 (phishreplyto): Kind "replyto": Domain = Absenderdomain, Target = abweichende Domain der Antwortadresse.
+    // [/feature:phishreplyto]
+    // [feature:mailtoself]
+    /// Ab 2.4 (mailtoself): Kind "toself": in „An“ steht nur die Absenderadresse selbst, die eigene weder in „An“ noch in „Cc“.
+    // [/feature:mailtoself]
+    // [feature:fraudshare]
+    /// Ab 2.4 (fraudshare): Kind "fraudshare": Merkmale der Mail wurden als Phishing gemeldet (Zahl der Benutzer: MessageDto.Fraud).
+    // [/feature:fraudshare]
     /// Strong: allein schon Grund zur Warnung; sonst erst zusammen mit einem zweiten Merkmal.</summary>
     public sealed record Finding(string Kind, bool Strong, string? Domain = null, string? Shown = null, string? Target = null,
         string? Like = null, string? Detail = null);
@@ -57,6 +64,17 @@ public static partial class PhishCheck
         /// <summary>Antwortadresse mit anderer Domain als der Absender. Vom Server aus <see cref="Features.PhishReplyTo"/>.</summary>
         public bool ReplyTo { get; init; }
         // [/feature:phishreplyto]
+        // [feature:mailtoself]
+        /// <summary>Mail nur an die Absenderadresse selbst gerichtet. Vom Server aus <see cref="Features.MailToSelf"/>.</summary>
+        public bool ToSelf { get; init; }
+        /// <summary>Gehört die Adresse außer <see cref="OwnAddresses"/> dem Benutzer (weitere eigene Adresse, Alias, Catchall-Domain)? Nur für <see cref="ToSelf"/>.</summary>
+        public Func<string, bool> Mine { get; init; } = _ => false;
+        // [/feature:mailtoself]
+        // [feature:fraudpairs]
+        /// <summary>Gilt die Verbindung von Absenderdomain (Host), Zieldomain (Host) und Pfad als unbedenklich? Gefragt wird bei jeder Abweichung von
+        /// Link oder Antwortadresse, die sonst ein Hinweis würde, und nur, wenn der eigene Mailserver die Absenderdomain bestätigt hat.</summary>
+        public Func<string, string, string, bool>? Released { get; init; }
+        // [/feature:fraudpairs]
     }
 
     private const int MaxPerKind = 3;
@@ -71,9 +89,21 @@ public static partial class PhishCheck
     }
 
     /// <summary>Geprüft und nichts gefunden. Lässt sich die Mail nicht prüfen, gilt sie nicht als sauber.</summary>
-    internal static bool Clean(UserSpace space, MailAccount account, MimeMessage m)
+    // [feature:fraudpairs]
+    /// <param name="pairs">false: Freigaben der gemeinsamen Liste (<see cref="FraudPairs"/>) außer Acht lassen</param>
+    // [/feature:fraudpairs]
+    internal static bool Clean(UserSpace space, MailAccount account, MimeMessage m
+        , bool pairs = true // [feature:fraudpairs]
+        )
     {
-        try { return Evaluate(space, account, m).Count == 0; }
+        try
+        {
+            return Evaluate(space, account, m
+                , pairs // [feature:fraudpairs]
+                )
+                .Where(f => f.Kind != "toself") // nur ein Hinweis, hält für sich allein nichts zurück // [feature:mailtoself]
+                .Count() == 0;
+        }
         catch (Exception) { return false; }
     }
 
@@ -83,19 +113,51 @@ public static partial class PhishCheck
         && Auth(m, [account.ImapHost, DomainOf(account.Email)]) is var auth
         && auth.Dmarc != "fail" && (auth.Dmarc == "pass" || auth.DkimDomains.Contains(Registrable(host)));
 
-    private static List<Finding> Evaluate(UserSpace space, MailAccount account, MimeMessage m)
+    // [feature:fraudpairs]
+    /// <summary>Alle Abweichungen von Link und Antwortadresse einer Mail mit bestätigter Absenderdomain an <paramref name="each"/> geben, wie bei der Prüfung.</summary>
+    /// <param name="stranger">true: wie bei einem unbekannten Absender prüfen</param>
+    /// <param name="each">Antwort true: zählt nicht zu den höchstens drei Hinweisen</param>
+    internal static void Mismatches(UserSpace space, MailAccount account, MimeMessage m, bool stranger, Func<string, string, string, bool> each)
     {
-        var known = SafeSenders.Known(space);
         var from = m.From.Mailboxes.FirstOrDefault()?.Address?.ToLowerInvariant() ?? "";
-        var domains = new HashSet<string>(KnownDomainsOf(known));
+        Analyze(m, new Context
+        {
+            KnownSender = !stranger && KnownSender(space, account, m, from),
+            KnownDomains = DomainsOf(space),
+            OwnHosts = [account.ImapHost, DomainOf(account.Email)],
+            OwnAddresses = space.Settings.MailAccounts.Select(a => a.Email.ToLowerInvariant()).ToList(),
+            WroteBefore = () => true,
+            // [feature:phishreplyto]
+            ReplyTo = Features.On(Features.PhishReplyTo),
+            // [/feature:phishreplyto]
+            Released = each,
+        });
+    }
+    // [/feature:fraudpairs]
+
+    /// <summary>Bekannte Domains samt denen der eigenen Mailkonten.</summary>
+    private static HashSet<string> DomainsOf(UserSpace space)
+    {
+        var domains = new HashSet<string>(KnownDomainsOf(SafeSenders.Known(space)));
         foreach (var a in space.Settings.MailAccounts)
             if (Ascii(DomainOf(a.Email)) is { } own) domains.Add(Registrable(own));
+        return domains;
+    }
+
+    /// <summary>Adressbuch und Gesendet. Sichere Absender aus „Kein Betrug“/„Kein Junk“ (SafeList) zählen wie bekannte - nur mit bestätigter Absenderdomain.</summary>
+    private static bool KnownSender(UserSpace space, MailAccount account, MimeMessage m, string from) =>
+        from.Length > 0 && (SafeSenders.Known(space).Contains(from) || (Features.On(Features.PhishTrust)
+            && SafeList.Trusts(space.Db, m, SpamSignals.Of(m, [account.ImapHost, DomainOf(account.Email)]))));
+
+    private static List<Finding> Evaluate(UserSpace space, MailAccount account, MimeMessage m
+        , bool pairs = true // [feature:fraudpairs]
+        )
+    {
+        var from = m.From.Mailboxes.FirstOrDefault()?.Address?.ToLowerInvariant() ?? "";
         var ctx = new Context
         {
-            // Sichere Absender aus „Kein Betrug“/„Kein Junk“ (SafeList) zählen wie bekannte - nur mit bestätigter Absenderdomain
-            KnownSender = from.Length > 0 && (known.Contains(from) || (Features.On(Features.PhishTrust)
-                && SafeList.Trusts(space.Db, m, SpamSignals.Of(m, [account.ImapHost, DomainOf(account.Email)])))),
-            KnownDomains = domains,
+            KnownSender = KnownSender(space, account, m, from),
+            KnownDomains = DomainsOf(space),
             OwnHosts = [account.ImapHost, DomainOf(account.Email)],
             OwnAddresses = space.Settings.MailAccounts.Select(a => a.Email.ToLowerInvariant()).ToList(),
             // Die angezeigte Mail liegt selbst schon in der Datenbank - "frueher" heisst also eine zweite. Bei Firefox Relay
@@ -108,9 +170,49 @@ public static partial class PhishCheck
             // [feature:phishreplyto]
             ReplyTo = Features.On(Features.PhishReplyTo),
             // [/feature:phishreplyto]
+            // [feature:mailtoself]
+            ToSelf = Features.On(Features.MailToSelf),
+            Mine = a => Alias(space, a),
+            // [/feature:mailtoself]
+            // [feature:fraudpairs]
+            // Von anderen Teilnehmern bestätigte Verbindungen von Absenderdomain und Linkziel; null ohne Teilnahme
+            Released = pairs ? FraudShare.Shared?.PairFilter(space) : null,
+            // [/feature:fraudpairs]
         };
-        return Analyze(m, ctx);
+        var found = Analyze(m, ctx);
+        // [feature:fraudshare]
+        // Als Phishing gemeldet (gemeinsame Liste aller Installationen); sichere Absender nimmt FraudShare.Check aus
+        if (FraudShare.Shared is { } fraud && fraud.On(space) && fraud.Check(space, m, SpamSignals.Of(m, [account.ImapHost, DomainOf(account.Email)])).Phishing)
+            found.Insert(0, new("fraudshare", true));
+        // [/feature:fraudshare]
+        return found;
     }
+
+    // [feature:mailtoself]
+    /// <summary>Weitere Adresse des Benutzers neben den Mailkonten: bestätigte eigene Adresse, Alias oder eine Adresse seiner Catchall-Domains.</summary>
+    private static bool Alias(UserSpace space, string address)
+    {
+        var own = space.Settings.OwnAddresses ?? Enumerable.Empty<string>();
+        // Auch „Name <adresse>“
+        if (own.Any(x => MailboxAddress.TryParse(x, out var mb) && Plain(mb.Address) == Plain(address))) return true;
+        return Features.On(Features.Catchall) && Ascii(DomainOf(address)) is { } d
+            && CatchallAliases.DomainsOf(CatchallAliases.Load(space.Db), null).Contains(d);
+    }
+
+    /// <summary>Adresse zum Vergleichen: klein, Domain in ASCII (Punycode).</summary>
+    private static string Same(string? address)
+    {
+        address = address?.Trim().ToLowerInvariant() ?? "";
+        return address.LastIndexOf('@') is var at and > 0 ? address[..at] + "@" + (Ascii(address[(at + 1)..]) ?? address[(at + 1)..]) : address;
+    }
+
+    /// <summary>Wie <see cref="Same"/>, dazu ohne Zusatz nach „+“ (ich+shop@… ist das Postfach ich@…). Nur für die Adressen des Benutzers.</summary>
+    private static string Plain(string? address)
+    {
+        var a = Same(address);
+        return a.LastIndexOf('@') is var at and > 0 && a.IndexOf('+') is var plus and > 0 && plus < at ? a[..plus] + a[at..] : a;
+    }
+    // [/feature:mailtoself]
 
     /// <summary>Domains der sicheren Absender, je Fassung der Menge einmal gerechnet (SafeSenders haelt sie 10 Minuten).</summary>
     private static readonly ConditionalWeakTable<HashSet<string>, HashSet<string>> DomainCache = new();
@@ -153,12 +255,31 @@ public static partial class PhishCheck
         // bei Freemail-Domains schon, dort kann sich jeder eine Adresse anlegen
         bool ownTarget(string host) => senderVerified && fromReg != null && Registrable(host) == fromReg
             && ctx.KnownDomains.Contains(fromReg) && !SafeList.Freemail.Contains(fromReg);
+        // Dieselbe Marke unter anderer Endung („dpd.de“ führt zu www.dpd.com): kein Hinweis, wenn beide Domains nachweislich dem gleichen
+        // Inhaber gehören - eingebaute Liste, oder die angezeigte ist die bestätigte Domain des Absenders selbst. Gemietete Seiten
+        // und Weiterleitungen zählen nicht dazu; eine fremde Domain mit gleichem Namen (dpd.example) bleibt ein Hinweis
+        bool sameBrand(string shown, Link l)
+        {
+            var (a, b) = (Registrable(shown), Registrable(l.Host));
+            if (a.Split('.')[0] != b.Split('.')[0] || Hosted(l.Host, l.Path)) return false;
+            if (Redirector(l.Host, l.Path)) return false; // [feature:phish23]
+            if (Owners.Any(o => o.Lists(a) && o.Lists(b))) return true; // [feature:phish23]
+            return senderVerified && a == fromReg && !SafeList.Freemail.Contains(a);
+        }
+        // [feature:fraudpairs]
+        // Nur mit genau einem Absender: Bei mehreren sagt die Bestätigung nicht, für welchen sie gilt
+        bool released(string host, string path) => ctx.Released != null && senderVerified && auth.Dmarc != "fail" && m.From.Mailboxes.Count() == 1
+            && m.Headers.Count(h => h.Id == HeaderId.From) == 1 && ctx.Released(fromHost!, host, path);
+        // [/feature:fraudpairs]
         var seen = new HashSet<(string, string)>();
         foreach (var l in links)
         {
             if (senderVerified && ctx.KnownSender) break;
             if (ShownHost(l.Text) is not { } shown) continue;
-            if (Registrable(shown) == Registrable(l.Host) || ownTarget(l.Host) || !seen.Add((shown, l.Host))) continue;
+            if (Registrable(shown) == Registrable(l.Host) || ownTarget(l.Host) || sameBrand(shown, l)) continue;
+            // Ein Link, der sich als Marke oder Behörde ausgibt, bleibt ein Hinweis
+            if (released(l.Host, l.Path) && !ForeignBrand(shown, fromHost!)) continue; // [feature:fraudpairs]
+            if (!seen.Add((shown, l.Host))) continue;
             found.Add(new("link", !vouched, Shown: shown, Target: l.Host));
             if (seen.Count >= MaxPerKind) break;
         }
@@ -177,13 +298,28 @@ public static partial class PhishCheck
             if (++alike >= MaxPerKind) break;
         }
 
+        // [feature:mailtoself]
+        // In „An“ steht nur die Absenderadresse selbst, der Empfänger stand verdeckt in Bcc. Newsletter und Verteiler adressieren
+        // oft so (dort kein Hinweis), ebenso Alias-Dienste, die eine Tarnadresse als Absender einsetzen
+        bool toSelf = ctx.ToSelf && !ctx.KnownSender && decoded == null && ToSelf(m, from, ctx);
+        // [/feature:mailtoself]
+
         // 4. Kostenloses Postfach unter einem Firmennamen („Cloud-Support-Team“ von zohomail.com) - Firmen schreiben nicht von
         // dort. Ist sie dazu gar nicht an einen selbst adressiert (Massenversand per Bcc), ist das allein Grund zur Warnung
         if (!ctx.KnownSender && !ctx.OwnAddresses.Contains(from.ToLowerInvariant()) && fwd == null && SpamSignals.FreemailOrgName(name, fromReg))
         {
             var notToMe = SpamSignals.NotToMe(m, ctx.OwnAddresses);
-            found.Add(new("freemail-org", notToMe, Domain: from.ToLowerInvariant(), Like: name, Detail: notToMe ? "not-to-me" : null));
+            // [feature:mailtoself]
+            // An den Absender selbst: „Nicht an dich, sondern …“ steht dann schon im eigenen Hinweis
+            // [/feature:mailtoself]
+            found.Add(new("freemail-org", notToMe, Domain: from.ToLowerInvariant(), Like: name, Detail: notToMe
+                && !toSelf // [feature:mailtoself]
+                ? "not-to-me" : null));
         }
+
+        // [feature:mailtoself]
+        if (toSelf) found.Add(new("toself", false));
+        // [/feature:mailtoself]
 
         // [feature:phishreplyto]
         // 4a. Antworten gehen an eine andere Domain als die des Absenders (Absender absender.example, Antwort an andere-domain.example): so
@@ -192,7 +328,9 @@ public static partial class PhishCheck
         if (ctx.ReplyTo && !ctx.KnownSender && fromReg != null && decoded == null && !(auth.Dmarc == "pass" && m.Headers.Contains(HeaderId.ListUnsubscribe))
             && m.ReplyTo.Mailboxes.Select(r => r.Address?.ToLowerInvariant() ?? "")
                 .FirstOrDefault(r => r.Length > 0 && !ctx.OwnAddresses.Contains(r) && Ascii(DomainOf(r)) is { } rh
-                    && Registrable(rh) != fromReg && Forwarders.ServiceOf(Registrable(rh)) == null) is { } reply)
+                    && Registrable(rh) != fromReg && Forwarders.ServiceOf(Registrable(rh)) == null
+                    && !released(rh, "/") // [feature:fraudpairs]
+                    ) is { } reply)
             found.Add(new("replyto", false, Domain: Unicode(fromHost!), Target: Unicode(Ascii(DomainOf(reply))!)));
         // [/feature:phishreplyto]
 
@@ -245,6 +383,23 @@ public static partial class PhishCheck
 
         return found;
     }
+
+    // [feature:mailtoself]
+    /// <summary>Alle Adressen in „An“ sind die des Absenders, und keine Adresse des Benutzers steht in „An“ oder „Cc“. Ohne Adresse
+    /// in „An“ (undisclosed-recipients), bei Mails von einem selbst und bei Verteilern false.</summary>
+    private static bool ToSelf(MimeMessage m, string from, Context ctx)
+    {
+        var to = m.To.Mailboxes.Select(x => x.Address).ToList();
+        // Von gegen An mit der vollen Adresse: Ob „+“ dasselbe Postfach meint, ist bei fremden Anbietern nicht bekannt
+        var sender = Same(from);
+        if (sender.Length == 0 || to.Count == 0 || to.Any(a => Same(a) != sender)) return false;
+        // Ältere Verteiler tragen weder List-Id noch List-Unsubscribe, aber Precedence oder List-Post
+        if (m.Headers[HeaderId.Precedence]?.Trim().ToLowerInvariant() is "bulk" or "list" or "junk" || m.Headers.Contains(HeaderId.ListPost)) return false;
+        // Der Absender steht auch in „An“: Mails von einer eigenen Adresse fallen damit ebenfalls heraus
+        var own = ctx.OwnAddresses.Select(Plain).ToHashSet();
+        return SpamSignals.NotToMe(m, ctx.OwnAddresses) && !to.Concat(m.Cc.Mailboxes.Select(x => x.Address)).Any(a => own.Contains(Plain(a)) || ctx.Mine(a));
+    }
+    // [/feature:mailtoself]
 
     // [feature:phish23]
     /// <param name="senderSite">Registrierbare Domain des Absenders (bei Alias-Diensten die des eigentlichen Absenders)</param>
@@ -301,6 +456,9 @@ public static partial class PhishCheck
             + @")[\s-]+(?:team|kundendienst|kundenservice|kundenteam|support|service)\b|©\s*(?:\d{4}\s*)?(?:" + pattern + "))",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+        /// <summary>Steht die registrierbare Domain ausdrücklich in der Liste der Marke?</summary>
+        public bool Lists(string registrable) => domains.Contains(registrable);
+
         /// <summary>Gehört der Host zur Marke oder Behörde (auch Subdomains, bei Behörden die Domains von Bund und Ländern)?</summary>
         public bool Owns(string host)
         {
@@ -350,7 +508,7 @@ public static partial class PhishCheck
         new("Microsoft", @"\bmicrosoft\b|\boffice 365\b|\boutlook\b", ["microsoft.com", "office.com", "microsoftonline.com", "microsoft365.com", "office365.com"]),
         new("Google", @"\bgoogle\b|\bgmail\b", ["google.com", "google.de", "youtube.com"]),
         new("DHL", @"\bdhl\b|\bdeutsche post\b", ["dhl.de", "dhl.com", "deutschepost.de"]),
-        new("DPD", @"(?-i:\bDPD\b)", ["dpd.de"]),
+        new("DPD", @"(?-i:\bDPD\b)", ["dpd.de", "dpd.com"]),
         new("Hermes", @"\bhermes\b", ["hermesworld.com"]),
         new("UPS", @"(?-i:\bUPS\b)", ["ups.com"]),
         new("Österreichische Post", @"\bösterreichische post\b", ["post.at"]),
@@ -390,7 +548,10 @@ public static partial class PhishCheck
     private static List<string> ImageHosts(string html)
     {
         var hosts = new List<string>();
-        foreach (var img in new HtmlParser().ParseDocument(html).QuerySelectorAll("img[src]"))
+        // Lässt sich der Aufbau in der Zeit nicht lesen, zeigt die Anzeige nur Text und damit auch keine Logos
+        using var doc = MailHtml.Read(html);
+        if (doc == null) return hosts;
+        foreach (var img in doc.QuerySelectorAll("img[src]"))
             if (Target(img.GetAttribute("src")) is { } t && !hosts.Contains(t.Host) && hosts.Count < 50) hosts.Add(t.Host);
         return hosts;
     }
@@ -460,7 +621,9 @@ public static partial class PhishCheck
             return (SpaceRx().Replace(cut is int c ? text[..c] : text, " ").Trim(), cut != null);
         }
         var start = FillerStart(html, true);
-        var visible = new HtmlParser().ParseDocument(start is int s ? html[..s] : html).Body?.TextContent ?? "";
+        var shown = start is int s ? html[..s] : html;
+        using var doc = MailHtml.Read(shown, of: html);
+        var visible = doc == null ? MailHtml.CrudeText(shown) : doc.Body?.TextContent ?? "";
         return (SpaceRx().Replace(visible, " ").Trim(), start != null);
     }
 
@@ -513,7 +676,14 @@ public static partial class PhishCheck
         var list = new List<Link>();
         if (m.HtmlBody is { } html)
         {
-            var doc = new HtmlParser().ParseDocument(html);
+            using var doc = MailHtml.Read(html);
+            // Lässt sich der Aufbau in der Zeit nicht lesen, werden die Ziele trotzdem geprüft, nur ohne ihren sichtbaren Text
+            if (doc == null)
+            {
+                foreach (var href in MailHtml.CrudeLinks(html))
+                    if (Target(href) is { } uri) list.Add(new Link(uri.Host, uri.AbsolutePath, "", href));
+                return list;
+            }
             // Klickbereiche einer Bildkarte (area) zählen wie Links; ihr sichtbarer Text ist das alt-Attribut
             foreach (var a in doc.QuerySelectorAll("a[href], area[href]"))
             {
@@ -579,6 +749,21 @@ public static partial class PhishCheck
         return HostedSites.Any(s => host == s || host.EndsWith("." + s, StringComparison.Ordinal));
     }
 
+    // [feature:fraudpairs]
+    /// <summary>Gehört der angezeigte Host zu einer Marke oder Behörde, zu der die Absenderdomain nicht gehört?</summary>
+    private static bool ForeignBrand(string shown, string sender)
+    {
+        if (Ascii(shown) is not { } host || Registrable(host) is var reg && reg == Registrable(sender)) return false;
+        var owners = Owners.Where(o => o.Owns(host)).ToList();
+        return (owners.Count > 0 || Brands.Contains(reg) || Government(host)) && !owners.Any(o => o.Owns(sender));
+    }
+
+    /// <summary>Gemietete Seite, Kurzlink oder Weiterleiter: Die Domain sagt nichts über den Inhaber der Seite.</summary>
+    internal static bool Rented(string host, string path) =>
+        Redirector(host, path) || // [feature:phish23]
+        Hosted(host, path);
+    // [/feature:fraudpairs]
+
     /// <summary>Eigene Adresse, die als Base64 im Link steckt (ref=ZGltZXNAZ214LmRl) - so sieht der Absender, wer klickt,
     /// und fuellt seine Anmeldeseite vor. Offen dastehende Adressen nicht: das tun auch Abmeldelinks jedes Newsletters.</summary>
     private static string? HiddenAddress(string href, IReadOnlySet<string> mine)
@@ -608,7 +793,11 @@ public static partial class PhishCheck
     // [/feature:phish23]
     {
         var text = m.TextBody;
-        if (string.IsNullOrWhiteSpace(text) && m.HtmlBody is { } html) text = new HtmlParser().ParseDocument(html).Body?.TextContent;
+        if (string.IsNullOrWhiteSpace(text) && m.HtmlBody is { } html)
+        {
+            using var doc = MailHtml.Read(html);
+            text = doc == null ? MailHtml.CrudeText(html) : doc.Body?.TextContent;
+        }
         if (string.IsNullOrWhiteSpace(text)) return false;
         if (text.Length > 50_000) text = text[..50_000];
         text = SpaceRx().Replace(text, " ");

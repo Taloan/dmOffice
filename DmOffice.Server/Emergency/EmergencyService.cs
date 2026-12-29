@@ -15,17 +15,19 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
     public const string GrantKey = "emergency-grant"; // [feature:emergrant]
     private static readonly TimeSpan RemindEvery = TimeSpan.FromHours(20);
 
+    private static readonly TimeSpan Every = TimeSpan.FromMinutes(1);
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         // Release-Liste: in dieser Version nicht freigeschaltet - nichts im Hintergrund
-        if (!DmOffice.Core.Features.On(DmOffice.Core.Features.Emergency)) return;
+        if (!DmOffice.Core.Features.InRelease(DmOffice.Core.Features.Emergency)) return;
         try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { return; }
         ClearSettled(); // [feature:emergrant]
         while (!ct.IsCancellationRequested)
         {
-            try { Tick(DateTime.UtcNow); }
+            try { if (DmOffice.Core.Features.On(DmOffice.Core.Features.Emergency)) Tick(DateTime.UtcNow); else store.Postpone(Every); }
             catch (Exception e) { log.LogWarning(e, "Notfallzugang: Durchgang fehlgeschlagen"); }
-            try { await Task.Delay(TimeSpan.FromMinutes(1), ct); } catch (OperationCanceledException) { return; }
+            try { await Task.Delay(Every, ct); } catch (OperationCanceledException) { return; }
         }
     }
 
@@ -198,11 +200,14 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
     }
     // [/feature:emeralarm]
 
-    public void Revoked(EmergencyPackage p, EmergencyRequest r)
+    /// <param name="removed">Die Person ohne Konto, wenn sie dabei aus dem Paket genommen wurde: Das Paket kennt sie nicht mehr, ihre
+    /// Mailadresse steht nur noch hier. Ihr Link gilt nicht mehr und steht deshalb nicht in der Mail.</param>
+    public void Revoked(EmergencyPackage p, EmergencyRequest r, EmergencyContact? removed = null)
     {
         var text = $"{Name(r.DecidedBy ?? p.Owner)} hat den Notfallzugang „{p.Name}“ zurückgenommen.";
         Tell(r.Requester, En(r.Requester) ? $"{Name(r.DecidedBy ?? p.Owner)} has withdrawn the emergency access “{p.Name}”." : text);
-        if (store.ContactByUser(r.Requester) is { } pc) Mail(pc.Package, pc.Contact, text);
+        if (removed != null) Mail(p, removed, text, withLink: false);
+        else if (store.ContactByUser(r.Requester) is { } pc) Mail(pc.Package, pc.Contact, text);
     }
 
     public void Entered(EmergencyPackage p, EmergencyRequest r)
@@ -318,12 +323,12 @@ public sealed class EmergencyService(IServiceProvider services, EmergencyStore s
         p.LinkBase is { Length: > 0 } b ? b.TrimEnd('/') + "/n/" + store.TokenOf(c) : null;
 
     /// <summary>Mail an eine Person ohne Konto, im Hintergrund; Fehler ins Protokoll.</summary>
-    private void Mail(EmergencyPackage p, EmergencyContact c, string text)
+    private void Mail(EmergencyPackage p, EmergencyContact c, string text, bool withLink = true)
     {
         // Ohne Mailadresse nur der Link: dort steht der Stand immer
         if (c.Email.Length == 0) return;
         var owner = Name(p.Owner);
-        var link = LinkOf(p, c);
+        var link = withLink ? LinkOf(p, c) : null;
         var body = text + (link != null ? $"\n\nDein Link: {link}" : "") + "\n\n" + EmergencyMail.Footer(owner);
         UserSpace space;
         try { space = services.GetRequiredService<Spaces>().Get(p.Owner); } catch (KeyNotFoundException) { return; }

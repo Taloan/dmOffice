@@ -1,17 +1,21 @@
 import { DmsAttachmentButton, DmsAttachmentMenuItem, DmsFiledHint } from '../dms/MailToDms'
 import { HouseholdAttachmentButton, HouseholdAttachmentMenuItem } from '../household/ToHousehold' // [feature:household]
 import {
-  Avatar, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Text, Tooltip, makeStyles, tokens,
+  Avatar, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, Spinner, Text, Tooltip, makeStyles, tokens,
   Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Slider,
 } from '@fluentui/react-components'
 import {
   Attach16Regular, ArrowDownload16Regular, LockClosed16Regular,
-  ShieldError16Regular, Eye20Regular, ZoomIn16Regular, ZoomOut16Regular, Open20Regular, ArrowDownload20Regular, Open16Regular, SaveArrowRight20Regular, SaveMultiple20Regular,
+  ShieldError20Regular, MailMultiple20Regular, ImageOff20Regular, ChevronDown20Regular, Eye20Regular, ZoomIn16Regular, ZoomOut16Regular, Open20Regular, ArrowDownload20Regular, Open16Regular, SaveArrowRight20Regular, SaveMultiple20Regular,
 } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
-import { addrFull, api, featureOn, fmtSize, MailItem, Message, q } from '../api'
+import { Addr, addrFull, api, featureOn, fmtSize, MailItem, Message, q } from '../api'
 import { asLightMail } from './lightMail'
 import { clearAll, peek, remember } from './messageCache'
+// [feature:fraudshare]
+import { REPORTED, fraudText, useFraudOn } from './fraud' // [feature:fraudshare]
+import { FraudBox } from './FraudBox' // [feature:fraudbox]
+// [/feature:fraudshare]
 import { useApp } from '../App'
 import { CategoryChips } from './Categories'
 import { AliasHint } from './CatchallFolders'
@@ -37,36 +41,34 @@ import { darkTextOnly, darkTextStyle, withoutImportantColor } from './darkText' 
 import { SenderKey, senderKeyOn } from './SenderKey'
 import { inPopup, pimMenus, useSenderMenu } from './SenderMenu'
 import { useBodyMenu } from './BodyMenu'
+import { PANE_EDGE, PaneNotice } from './PaneNotice'
 import type { At } from '../shell/context'
 import { cancelExpiry, ExpiryIcon, expiryOf, expiryText, useExpiries } from './ExpiryMenu'
 
 const useStyles = makeStyles({
   root: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', backgroundColor: tokens.colorNeutralBackground2 },
-  head: { padding: '16px 20px 12px', display: 'flex', flexDirection: 'column', gap: '10px' },
+  head: { padding: `16px ${PANE_EDGE} 12px`, display: 'flex', flexDirection: 'column', gap: '10px' },
   meta2: { display: 'flex', flexDirection: 'column', gap: '8px', paddingBottom: '4px' },
   subject: { fontSize: '20px', fontWeight: 600, lineHeight: '26px', wordBreak: 'break-word' },
   sender: { display: 'flex', gap: '12px', alignItems: 'flex-start', flexWrap: 'wrap' },
   meta: { flex: 1, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '2px', overflowWrap: 'anywhere' },
   who: { borderRadius: tokens.borderRadiusSmall, ':hover': { textDecorationLine: 'underline' } },
   small: { fontSize: '12px', color: tokens.colorNeutralForeground3, wordBreak: 'break-word' },
-  atts: { display: 'flex', flexWrap: 'wrap', gap: '8px', padding: '0 20px' },
+  atts: { display: 'flex', flexWrap: 'wrap', gap: '8px', padding: `0 ${PANE_EDGE} 8px` },
   att: {
-    display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 10px', borderRadius: tokens.borderRadiusMedium,
+    display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 10px', borderRadius: tokens.borderRadiusXLarge,
     border: `1px solid ${tokens.colorNeutralStroke2}`, maxWidth: '260px', color: tokens.colorNeutralForeground1, textDecoration: 'none',
     ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
   },
   attName: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '13px' },
   // Der Inhalt der Mail auf eigener Flaeche - klar getrennt von Kopf, Hinweisen und Anhaengen
   frameWrap: {
-    margin: '4px 16px 16px', padding: '16px 20px', flexGrow: 1, flexShrink: 0, borderRadius: tokens.borderRadiusXLarge,
+    margin: `0 ${PANE_EDGE} 16px`, padding: '16px 20px', flexGrow: 1, flexShrink: 0, borderRadius: tokens.borderRadiusXLarge,
     backgroundColor: tokens.colorNeutralBackground1, border: `1px solid ${tokens.colorNeutralStroke2}`, boxShadow: tokens.shadow4,
   },
   frame: { width: '100%', border: 'none', minHeight: '200px', display: 'block', backgroundColor: 'transparent' },
-  // flexShrink 0: in der Spaltenansicht drueckt das Flex-Layout die Leiste sonst auf ihre Mindesthoehe,
-  // und die zweite Zeile (Knopf "Bilder anzeigen") rutscht unter den Mailinhalt
-  bar: { margin: '0 20px', flexShrink: 0 },
   muted: { color: tokens.colorNeutralForeground3 },
-  imgBar: { display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 },
+  hint: { margin: `0 ${PANE_EDGE} 8px`, flexShrink: 0 },
 })
 
 /** Einstellung „Als gelesen markieren“ (Sekunden; 0 = sofort, -1 = nie), einmal geholt; nach dem Speichern neu (Ereignis dmoffice:mailsettings) */
@@ -91,6 +93,12 @@ interface Props {
   onMarkSeen?: (item: MailItem) => void
   /** Nachfassen-Leiste: „Antworten“ */
   onReply: (all: boolean) => void
+  // [feature:mailreplyatt]
+  /** „Mit Anhängen antworten“ im Rechtsklick-Menü des Mailtexts; ohne fehlt der Eintrag */
+  onReplyAttachments?: () => void
+  // [/feature:mailreplyatt]
+  /** Klick in den Mailtext (eigener Rahmen) */
+  onTouch?: () => void // [feature:mailconvactions]
   onAct: (what: any) => void
   /** „Kein Betrug“: Angebot „Diesem Absender immer vertrauen?“ erscheint über der Mailliste, nicht im Lesebereich (er würde den Text verschieben). */
   onTrustOffer?: (check: TrustCheck, onTrusted: () => void) => void
@@ -113,7 +121,10 @@ interface Props {
   // [/feature:attpreview]
 }
 
-export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrustOffer, onRemoveCategory, invert = true, onWriteTo, onSenderMails, onMailMenu,
+export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrustOffer, onRemoveCategory, invert = true, onWriteTo, onSenderMails,
+  onMailMenu,
+  onReplyAttachments, // [feature:mailreplyatt]
+  onTouch, // [feature:mailconvactions]
   embedded, // [feature:mailthreads]
   onPreview, previewIndex, // [feature:attpreview]
 }: Props) {
@@ -143,6 +154,7 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
   // PDFs können Schadcode enthalten: erst nach Rückfrage ansehen
   const [askPdf, setAskPdf] = useState<{ index: number; name: string; tab?: boolean } | null>(null)
   const [spamWhy, setSpamWhy] = useState(false)
+  const fraudOn = useFraudOn() // [feature:fraudshare]
   const [officeAtt, setOfficeAtt] = useState<{ index: number; name: string } | null>(null)
   const office = useOffice()
   // Newsletter abmelden: One-Click oder Mail erledigt der Server, sonst den Link im Browser oeffnen
@@ -166,6 +178,8 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
     if (el) { el.style.zoom = String(zoomPct / 100); fit() }
   }
   useEffect(() => { applyZoom() }, [zoomPct]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Zoom, mit dem der Mailtext zuerst gezeichnet wird; späteres Ändern geht über applyZoom, ohne den Rahmen neu zu laden
+  const drawn = useRef({ doc: '', zoom: 100 })
   const [message, setMessage] = useState<Message | null>(null)
   useEffect(() => setUnsubDone(false), [message?.account, message?.folder, message?.uid])
   const [images, setImages] = useState(false)
@@ -174,9 +188,14 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
   const pim = pimMenus()
   const pgp = usePgpSignature(message)
   const who = useSenderMenu({ onWriteTo, onSenderMails, canPlan: !inPopup() })
+  const fromTarget = (from: Addr) => ({ ...from, junk: featureOn('junklock') && !!message?.junk,
+  })
   const body = useBodyMenu({
     frame, subject: message?.subject ?? '', junk: featureOn('junklock') && !!message?.junk, canPlan: !inPopup(),
     onAddress: who.openAt, onMailMenu, onReply, onPrint: () => printMail(), onDelete: () => onAct('delete'),
+    onTouch, // [feature:mailconvactions]
+    // Nur bei echten Anhängen (ohne eingebettete Bilder)
+    onReplyAttachments: featureOn('mailreplyatt') && message?.attachments.some(a => !a.inline) ? onReplyAttachments : undefined, // [feature:mailreplyatt]
   })
 
   /** Drucken: Kopf (Betreff, Von, An, Cc, Datum, Anhänge) nur für den Ausdruck vor den Inhalt setzen, danach wieder weg. */
@@ -203,7 +222,8 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
   // Menüband (Mehr → Drucken) druckt die angezeigte Mail
   useEffect(() => {
     if (column) return
-    const h = () => printMail()
+    // In einer Unterhaltung sind mehrere Mails offen: nur die genannte druckt
+    const h = (e: Event) => { const id = (e as CustomEvent<number | undefined>).detail; if (id == null || id === item.id) printMail() }
     window.addEventListener('dm-mail-print', h)
     return () => window.removeEventListener('dm-mail-print', h)
   })
@@ -248,6 +268,24 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
     }
     return () => { alive = false; if (t) clearTimeout(t) }
   }, [item.id, images]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // [feature:fraudshare]
+  // Gemeldet und hier geblieben (Junk-Ordner, „Als vertrauenswürdig einstufen“ im Posteingang): Hinweise mit dem neuen Stand zeigen
+  useEffect(() => {
+    let alive = true
+    const h = (e: Event) => {
+      const m = (e as CustomEvent<{ account: string; folder: string; uid: number }>).detail
+      if (m.account !== item.account || m.folder !== item.folder || m.uid !== item.uid) return
+      api.get<Message>(`/api/mail/${item.account}/message?` + q({ folder: item.folder, uid: item.uid, images, markSeen: false })).then(now => {
+        if (!alive) return
+        if (!images) remember(item, now)
+        setMessage(now); onLoaded(now)
+      }).catch(() => { /* inzwischen verschoben */ })
+    }
+    window.addEventListener(REPORTED, h)
+    return () => { alive = false; window.removeEventListener(REPORTED, h) }
+  }, [item.id, images]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:fraudshare]
 
   // Hoehe des iframes an den Inhalt anpassen (gleiche Herkunft, keine Skripte darin)
   const fit = () => {
@@ -299,6 +337,8 @@ export function ReadingPane({ item, onLoaded, onMarkSeen, onReply, onAct, onTrus
     ? '@media screen{html{color-scheme:dark;filter:invert(1) hue-rotate(180deg);background:transparent}body{background:transparent}:where(a){color:#0b5cad}:is(img,video,[style*="background-image"]):not(:is(img,video,[style*="background-image"]) *){filter:invert(1) hue-rotate(180deg)}}'
     : ''
   const html = asLightMail(message.html)
+  // Karten gehören zur angezeigten Mail, nicht zur eben angeklickten Zeile
+  const cardKey = `${message.account}/${message.folder}/${message.uid}`
   let doc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank">
 <style>body{margin:0;font-family:'Segoe UI',Calibri,Arial,sans-serif;font-size:14px;line-height:1.45;color:#242424;background:#fff;word-wrap:break-word;overflow-wrap:anywhere}
 img{max-width:100%;height:auto}pre{white-space:pre-wrap}blockquote{margin-left:8px;padding-left:10px;border-left:3px solid #ccc}
@@ -307,7 +347,23 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
   // Nur dunkle Schrift (Kennung maildarktext): nicht invertieren, sondern helle Schrift auf dunklem Grund
   if (darkText) doc = doc.replace(darkStyle, darkTextStyle).replace(html, () => withoutImportantColor(html))
   // [/feature:maildarktext]
+  // Gleich in der eingestellten Größe: Erst nach dem Laden gesetzt, sprang der Text sichtbar von 100 % auf den Zoom
+  if (drawn.current.doc !== doc) drawn.current = { doc, zoom: zoomPct }
+  doc = doc.replace('<html>', `<html style="zoom:${drawn.current.zoom / 100}">`)
 
+  // [feature:fraudbox]
+  /** Kasten „andere dmOffice-Benutzer“: Er nennt die Zahl und trägt die Knöpfe, die übrigen Hinweise dann nicht mehr */
+  const box = featureOn('fraudbox') && fraudOn ? message.fraudBox : null
+  // [/feature:fraudbox]
+  /** Hinweise der Betrugswarnung */
+  const phish = message.phish
+    ?.filter(f => !box || f.kind !== 'fraudshare') // [feature:fraudbox]
+  // [feature:fraudshare]
+  // Zahl der Meldungen einmal: in der Betrugswarnung, sonst beim unsicheren Spamfilter bzw. in der Leiste im Junk-Ordner
+  const reported = message.fraud &&
+    !box && // [feature:fraudbox]
+    !(message.phish?.some(f => f.kind === 'fraudshare') && !safeDone) ? ' ' + fraudText(message.fraud) : ''
+  // [/feature:fraudshare]
   const recipients = [...message.to, ...message.cc]
   /** „An: …“ mit anklickbaren Empfängern, Wortlaut wie ohne Menü */
   const recipientLine = (list: typeof recipients) => {
@@ -315,6 +371,8 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
     return <>{before}{list.map((a, i) => <span key={i}>{i > 0 && '; '}<span className={s.who} {...who.props({ ...a, recipient: true, junk: junkLock })}>{addrFull(a)}</span></span>)}{after}</>
   }
   // Der Kalenderteil einer Einladung steckt in der Karte - nicht noch einmal als "Teil 1" zeigen; echte .ics-Dateien bleiben
+  /** Hinweis „Der Spamfilter ist unsicher“ */
+  const spamUnsure = !message.junk && message.spam != null && message.spam >= 0.2 && message.spam < 0.9
   const junkLock = featureOn('junklock') && !!message.junk // [feature:junklock]
   const shownAttachments = shownAtts(message)
   type Att = (typeof shownAttachments)[number]
@@ -368,10 +426,10 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
         {item.keywords?.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><CategoryChips keywords={item.keywords} onRemove={onRemoveCategory} /></div>}
         <div className={s.sender}>
           {pim && message.from
-            ? <Avatar name={message.from.name || message.from.address} size={40} color="colorful" {...who.props({ ...message.from, junk: junkLock })} aria-label={addrFull(message.from)} />
+            ? <Avatar name={message.from.name || message.from.address} size={40} color="colorful" {...who.props(fromTarget(message.from))} aria-label={addrFull(message.from)} />
             : <Avatar name={message.from?.name || message.from?.address} size={40} color="colorful" />}
           <div className={s.meta}>
-            <Text weight="semibold">{message.from && <SenderKey message={message} state={pgp} />}{message.from ? pim ? <span className={s.who} {...who.props({ ...message.from, junk: junkLock })}>{addrFull(message.from)}</span> : addrFull(message.from) : t('(ohne Absender)')}</Text>
+            <Text weight="semibold">{message.from && <SenderKey message={message} state={pgp} />}{message.from ? pim ? <span className={s.who} {...who.props(fromTarget(message.from))}>{addrFull(message.from)}</span> : addrFull(message.from) : t('(ohne Absender)')}</Text>
             <span className={s.small}>
               {pim ? recipientLine(showAllTo ? recipients : recipients.slice(0, 4))
                 : t('An: {recipients}', { recipients: (showAllTo ? recipients : recipients.slice(0, 4)).map(addrFull).join('; ') })}
@@ -383,26 +441,36 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
         </div>
       </div>
 
+      {box && <FraudBox box={box} onAct={onAct} />} {/* [feature:fraudbox] */}
       {/* Nachfassen: fester Platz ganz oben; die Angabe kommt mit der Zeile der Liste, verschiebt also nichts nachträglich */}
       {expiry && !column && (
-        <MessageBar intent={expiry.kind === 'destroy' ? 'warning' : 'info'} className={s.bar} layout="singleline" icon={<ExpiryIcon />}>
-          <MessageBarBody>{expiryText(expiry)}</MessageBarBody>
-          <MessageBarActions>
-            <Button size="small" onClick={() => cancelExpiry([item]).then(() => notify(t('Entfernen nach Zeit zurückgenommen'))).catch(fail)}>{t('mail|Zurücknehmen')}</Button>
-          </MessageBarActions>
-        </MessageBar>
+        <PaneNotice intent={expiry.kind === 'destroy' ? 'warning' : 'info'} icon={<ExpiryIcon />} actions={
+          <Button size="small" onClick={() => cancelExpiry([item]).then(() => notify(t('Entfernen nach Zeit zurückgenommen'))).catch(fail)}>{t('mail|Zurücknehmen')}</Button>}>
+          {expiryText(expiry)}
+        </PaneNotice>
       )}
       {/* Phishing-Verdacht: Absenderpruefung, Linktext gegen Linkziel, aehnliche Domains, erstmaliger Absender */}
       {(message.encrypted === 'nokey' || message.encrypted === 'error') && (
-        <MessageBar intent="warning" className={s.bar} layout="multiline">
-          <MessageBarBody>{message.encrypted === 'nokey'
+        <PaneNotice intent="warning">{message.encrypted === 'nokey'
             ? t('Diese E-Mail ist verschlüsselt. In dmOffice ist kein passender privater Schlüssel hinterlegt.')
-            : t('Diese E-Mail ist verschlüsselt und lässt sich nicht entschlüsseln. Sie ist beschädigt oder nicht gegen Veränderung geschützt.')}</MessageBarBody>
-        </MessageBar>
+            : t('Diese E-Mail ist verschlüsselt und lässt sich nicht entschlüsseln. Sie ist beschädigt oder nicht gegen Veränderung geschützt.')}</PaneNotice>
       )}
-      {message.pgp && !checks && !senderKeyOn() && <PgpBarView message={message} state={pgp} className={s.bar} />}
-      {message.phish && !safeDone && <PhishBar found={message.phish} className={s.bar} onJunk={message.junk ? undefined : () => onAct('junk')}
-        onSafe={message.junk || !featureOn('phishtrust') || !onTrustOffer ? undefined : async () => {
+      {message.pgp && !checks && !senderKeyOn() && <PgpBarView message={message} state={pgp} />}
+      {phish && !safeDone && <PhishBar found={phish}
+        // [feature:fraudshare]
+        fraud={message.fraud}
+        onPhishing={message.junk
+          || box // [feature:fraudbox]
+          ? undefined : () => onAct('report-phishing')}
+        // [/feature:fraudshare]
+        onJunk={message.junk
+          || fraudOn && spamUnsure // [feature:fraudshare]
+          || box // [feature:fraudbox]
+          ? undefined : () => onAct('junk')}
+        onSafe={message.junk || !featureOn('phishtrust') || !onTrustOffer
+          || box // [feature:fraudbox]
+          ? undefined : async () => {
+          if (fraudOn) { onAct('report-good'); return } // [feature:fraudshare]
           const k = itemKey
           const done = () => { if (keyNow.current === k) setSafeDone(true) }
           try {
@@ -417,64 +485,76 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
         }} />}
       {message.junk && (
         // Wie Outlook: in Junk keine Bilder und keine Links - erst "Kein Junk" gibt die Mail frei
-        <MessageBar intent="error" className={s.bar} layout="multiline">
-          <MessageBarBody><ShieldError16Regular /> {junkLock
+        <PaneNotice intent="error" icon={<ShieldError20Regular />} actions={
+          !box && // [feature:fraudbox]
+          <Button size="small" onClick={() => onAct(
+            fraudOn ? 'report-good' : // [feature:fraudshare]
+            'notjunk')}>{t('Kein Junk')}</Button>}>
+          {/* [feature:fraudbox] */}
+          {box ? junkLock
+            ? t('Junk-E-Mail: Bilder, Links und Anhänge sind gesperrt, ebenso Antworten, Weiterleiten und das Übernehmen in andere Bereiche.')
+            : t('Junk-E-Mail: Bilder und Links sind gesperrt.') : null}
+          {/* [/feature:fraudbox] */}
+          {
+            box ? null : // [feature:fraudbox]
+            junkLock
             ? t('Junk-E-Mail: Bilder, Links und Anhänge sind gesperrt, ebenso Antworten, Weiterleiten und das Übernehmen in andere Bereiche. Mit „Kein Junk“ wird die Mail freigegeben.')
-            : t('Junk-E-Mail: Bilder und Links sind gesperrt. Zum Freigeben die Mail als „Kein Junk“ in den Posteingang verschieben.')}</MessageBarBody>
-          <MessageBarActions>
-            <Button size="small" onClick={() => onAct('notjunk')}>{t('Kein Junk')}</Button>
-          </MessageBarActions>
-        </MessageBar>
+            : t('Junk-E-Mail: Bilder und Links sind gesperrt. Zum Freigeben die Mail als „Kein Junk“ in den Posteingang verschieben.')}
+          {reported} {/* [feature:fraudshare] */}
+        </PaneNotice>
       )}
-      {!message.junk && message.spam != null && message.spam >= 0.2 && message.spam < 0.9 && (
-        <MessageBar intent="warning" className={s.bar} layout="multiline">
-          <MessageBarBody><ShieldError16Regular /> {t('Der Spamfilter ist unsicher ({p} %).', { p: Math.round(message.spam * 100) })}{' '}<Link onClick={() => setSpamWhy(true)}>{t('Warum?')}</Link></MessageBarBody>
-          <MessageBarActions>
-            {/* Reihenfolge wie an der Phishing-Warnung: erst „Kein …“, dann „Junk“ */}
-            <Button size="small" onClick={() => { onAct('notjunk'); setMessage(m => m && { ...m, spam: 0 }) }}>{t('Kein Junk')}</Button>
-            <Button size="small" onClick={() => onAct('junk')}>{t('Junk')}</Button>
-          </MessageBarActions>
-        </MessageBar>
+      {spamUnsure && (
+        <PaneNotice intent="warning" icon={<ShieldError20Regular />} actions={
+          !box && // [feature:fraudbox]
+          <>
+          <Button size="small" onClick={() => {
+            if (fraudOn) { onAct('report-good'); return } // [feature:fraudshare]
+            onAct('notjunk'); setMessage(m => m && { ...m, spam: 0 })
+          }}>{t('Kein Junk')}</Button>
+          {fraudOn && (!phish?.length || safeDone) && <Button size="small" onClick={() => onAct('report-phishing')}>{t('Phishing melden')}</Button>} {/* [feature:fraudshare] */}
+          <Button size="small" onClick={() => onAct('junk')}>{t('Junk')}</Button>
+        </>}>
+          {t('Der Spamfilter ist unsicher ({p} %).', { p: Math.round((message.spam ?? 0) * 100) })}
+          {reported} {/* [feature:fraudshare] */}
+          {' '}<Link onClick={() => setSpamWhy(true)}>{t('Warum?')}</Link>
+        </PaneNotice>
       )}
       {message.unsubscribe && !message.junk && !column && (
-        <MessageBar intent={unsubDone ? 'success' : 'info'} className={s.bar} layout="singleline" icon={null}>
-          <MessageBarBody className={s.imgBar}>
-            {unsubDone ? <Text size={200}>{t('Vom Newsletter abgemeldet')}</Text> : <>
-              <Button size="small" onClick={unsubscribe}>{t('Vom Newsletter abmelden')}</Button>
-              <Text size={200} className={s.muted}>{t('Diese Mail kommt von einer Verteilerliste.')}</Text>
-            </>}
-          </MessageBarBody>
-        </MessageBar>
+        <PaneNotice intent={unsubDone ? 'success' : 'info'} icon={unsubDone ? undefined : <MailMultiple20Regular />}
+          actions={!unsubDone && <Button size="small" onClick={unsubscribe}>{t('Vom Newsletter abmelden')}</Button>}>
+          {unsubDone ? t('Vom Newsletter abgemeldet') : t('Diese Mail kommt von einer Verteilerliste.')}
+        </PaneNotice>
       )}
       {message.hasRemoteImages && !message.imagesAllowed && !message.junk && (
-        // Einzeilig, Knopf vorne; die Begruendung steht im Tooltip statt als langer Satz
-        <MessageBar intent="info" className={s.bar} layout="singleline" icon={null}>
-          <MessageBarBody className={s.imgBar}>
-            <Menu positioning="below-start">
-              <MenuTrigger disableButtonEnhancement><Button size="small" appearance="primary">{t('Bilder anzeigen')} ▾</Button></MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  <MenuItem onClick={() => setImages(true)}>{t('Nur diesmal')}</MenuItem>
-                  {message.from && <MenuItem onClick={() => trust(message.from!.address)}>{t('Immer für {who}', { who: message.from.address })}</MenuItem>}
-                  {message.from?.address.includes('@') && <MenuItem onClick={() => trust('@' + message.from!.address.split('@')[1])}>{t('Immer für {who}', { who: '@' + message.from.address.split('@')[1] })}</MenuItem>}
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-            <Tooltip content={t('Bilder aus dem Internet wurden blockiert – sie verraten dem Absender, dass die Mail gelesen wurde.')} relationship="description">
-              <Text size={200} className={s.muted}>{t('Externe Bilder blockiert')}</Text>
-            </Tooltip>
-          </MessageBarBody>
-        </MessageBar>
+        // Die Begruendung steht im Tooltip statt als langer Satz
+        <PaneNotice icon={<ImageOff20Regular />} actions={
+          <Menu positioning="below-end">
+            <MenuTrigger disableButtonEnhancement><Button size="small" icon={<ChevronDown20Regular />} iconPosition="after">{t('Bilder anzeigen')}</Button></MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                <MenuItem onClick={() => setImages(true)}>{t('Nur diesmal')}</MenuItem>
+                {message.from && <MenuItem onClick={() => trust(message.from!.address)}>{t('Immer für {who}', { who: message.from.address })}</MenuItem>}
+                {message.from?.address.includes('@') && <MenuItem onClick={() => trust('@' + message.from!.address.split('@')[1])}>{t('Immer für {who}', { who: '@' + message.from.address.split('@')[1] })}</MenuItem>}
+              </MenuList>
+            </MenuPopover>
+          </Menu>}>
+          <Tooltip content={t('Bilder aus dem Internet wurden blockiert – sie verraten dem Absender, dass die Mail gelesen wurde.')} relationship="description">
+            <span>{t('Externe Bilder blockiert')}</span>
+          </Tooltip>
+        </PaneNotice>
+      )}
+      {message.textOnly && (
+        <PaneNotice>{t('Diese Mail ist zu umfangreich aufgebaut. Angezeigt wird nur ihr Text, ohne Bilder und Links.')}</PaneNotice>
       )}
       {!message.cached && (
-        <MessageBar intent="info" className={s.bar} layout="multiline"><MessageBarBody>{t('Vom Server geladen – zu groß für die Datenbank, oder der Sync ist noch nicht so weit.')}</MessageBarBody></MessageBar>
+        <PaneNotice>{t('Vom Server geladen – zu groß für die Datenbank, oder der Sync ist noch nicht so weit.')}</PaneNotice>
       )}
 
       {/* Lieferung oder Buchung (Paket, Flug, Hotel ...) */}
-      {!junkLock && !column && <SmartCard item={item} />}
+      {!junkLock && !column && <SmartCard key={cardKey} message={message} />}
       {/* Einladung (text/calendar): Zusagen / Mit Vorbehalt / Absagen */}
-      {!junkLock && !column && message.attachments.some(a => /calendar|ics/i.test(a.mime) || /\.ics$/i.test(a.name)) && <InviteCard item={item} />}
-      {!checks && !column && <DmsFiledHint account={item.account} messageId={message.messageId} />}
+      {!junkLock && !column && message.attachments.some(a => /calendar|ics/i.test(a.mime) || /\.ics$/i.test(a.name)) && <InviteCard key={cardKey} message={message} />}
+      {!checks && !column && <DmsFiledHint account={item.account} messageId={message.messageId} className={s.hint} />}
       {/* Junk: Anhänge nur mit Namen und Größe, ohne Öffnen, Herunterladen und Ablegen */}
       {/* [feature:junklock] */}
       {shownAttachments.length > 0 && junkLock && (

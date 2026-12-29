@@ -61,4 +61,20 @@ public class RestoreToolTests
         Assert.Null(RestoreTool.Pick(all, "2026-11-01"));
         Assert.Throws<ArgumentException>(() => RestoreTool.Pick(all, "gestern"));
     }
+
+    /// <summary>„stands“ zeigt nur Minuten: Mit dieser Angabe kommt genau der angezeigte Stand, mit Sekunden gilt die Sekunde.</summary>
+    [Fact]
+    public void Stand_nach_Uhrzeit_ohne_Sekunden_gilt_bis_zum_Ende_der_Minute()
+    {
+        var a = new S3Backup.Stand("k1", "a", new DateTime(2026, 11, 4, 14, 46, 51, DateTimeKind.Utc), 1);
+        var b = new S3Backup.Stand("k2", "b", new DateTime(2026, 11, 4, 14, 50, 14, DateTimeKind.Utc), 1);
+        List<S3Backup.Stand> all = [a, b];
+        foreach (var s in all)
+            foreach (var form in new[] { "yyyy-MM-dd HH:mm", "yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mmzzz" })
+                Assert.Equal(s.Name, RestoreTool.Pick(all, new DateTimeOffset(s.Created).ToLocalTime().ToString(form, System.Globalization.CultureInfo.InvariantCulture))!.Name);
+        string At(DateTime t) => t.ToLocalTime().ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal("b", RestoreTool.Pick(all, At(b.Created))!.Name);
+        Assert.Equal("a", RestoreTool.Pick(all, At(b.Created.AddSeconds(-1)))!.Name);
+        Assert.Null(RestoreTool.Pick(all, a.Created.AddMinutes(-1).ToLocalTime().ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture)));
+    }
 }

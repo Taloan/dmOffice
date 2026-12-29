@@ -33,7 +33,12 @@ public static class Bls
     public const string Attribution = "Max Rubner-Institut (2025): Bundeslebensmittelschlüssel (BLS), Version 4.0 — Deutsche Nährstoffdatenbank. Karlsruhe. DOI: 10.25826/Data20251217-134202-0 (CC BY 4.0)";
 
     /// <summary>Micro: Vitamine, Mineralstoffe und Alkohol je 100 g mit den BLS-Kürzeln (VITB12, FE, ALC …), soweit angegeben.</summary>
-    public sealed record Entry(string Code, string Name, string NameEn, Nutrients Per100, Dictionary<string, double> Micro, string Folded, string[] Words);
+    public sealed record Entry(string Code, string Name, string NameEn, Nutrients Per100, Dictionary<string, double> Micro, string Folded, string[] Words)
+    {
+        /// <summary>Englischer Name zum Suchen: vereinfacht, Wörter in der Einzahl.</summary>
+        internal string FoldedEn { get; init; } = "";
+        internal string[] WordsEn { get; init; } = [];
+    }
 
     private static readonly Lazy<Dictionary<string, Entry>> All = new(Load);
     public static IReadOnlyCollection<Entry> Entries => All.Value.Values;
@@ -59,7 +64,8 @@ public static class Bls
             foreach (var m in new[] { "VITB12", "VITD", "VITC", "FOL", "FE", "CA", "MG", "K", "ZN", "ID", "ALC" })
                 if (N(m) is double v) micro[m] = v;
             var folded = Fold(c[1]);
-            map[c[0]] = new Entry(c[0], c[1], c[2], per, micro, folded, Words(folded));
+            var en = WordsEn(c[2]);
+            map[c[0]] = new Entry(c[0], c[1], c[2], per, micro, folded, Words(folded)) { FoldedEn = string.Join(' ', en), WordsEn = en };
         }
         return map;
     }
@@ -74,6 +80,12 @@ public static class Bls
     }
 
     public static string[] Words(string folded) => Regex.Split(folded, @"[^\p{L}\p{N}]+").Where(w => w.Length > 0).ToArray();
+
+    /// <summary>Englische Wörter vereinfacht und in der Einzahl: „Fresh eggs“ → fresh, egg; „berries“ → berry.</summary>
+    private static string[] WordsEn(string s) => Words(Fold(s)).Select(w =>
+        w.Length <= 3 || !w.EndsWith('s') || w.EndsWith("ss", StringComparison.Ordinal) || w.EndsWith("us", StringComparison.Ordinal) ? w
+        : w.EndsWith("ies", StringComparison.Ordinal) ? w[..^3] + "y"
+        : w.EndsWith("oes", StringComparison.Ordinal) || w.EndsWith("shes", StringComparison.Ordinal) || w.EndsWith("ches", StringComparison.Ordinal) ? w[..^2] : w[..^1]).ToArray();
 
     /// <summary>Wie gut passt ein Name zur Suche? 0: gar nicht. Ganze Wörter vor Wortanfängen vor Teilwörtern, kurze Namen vorn.</summary>
     public static double Score(string[] query, string folded, string[] words)
@@ -100,7 +112,7 @@ public static class Bls
         if (compact == q0) score += 10;
         else if (compact.StartsWith(q0, StringComparison.Ordinal)) score += 3;
         // „roh“ ist bei Grundlebensmitteln meist gemeint, wenn nichts anderes dasteht
-        if (words.Contains("roh")) score += 1;
+        if (words.Contains("roh") || words.Contains("raw")) score += 1;
         // Kurze Namen (Grundlebensmittel) vor langen (Gerichte mit Zutatenliste)
         return score - folded.Length / 12.0;
     }
@@ -116,6 +128,9 @@ public static class Bls
         return Words(Fold(query)).All(q => words.Contains(q) || IsHead(q, words) || Joined(q) || (Synonyms.TryGetValue(q, out var x) && words.Contains(x)));
     }
 
+    /// <summary>Wie <see cref="Fits(string, string)"/> für den englischen Namen: jedes Wort steht darin.</summary>
+    public static bool FitsEnglish(Entry e, string query) => WordsEn(query) is { Length: > 0 } q && q.All(e.WordsEn.Contains);
+
     /// <summary>Alltagswörter, die der BLS anders nennt („Nudeln“ heißen dort „Teigwaren“).</summary>
     private static readonly Dictionary<string, string> Synonyms = new()
     {
@@ -126,15 +141,18 @@ public static class Bls
         ["staudensellerie"] = "bleichsellerie", ["stangensellerie"] = "bleichsellerie", ["selleriestangen"] = "bleichsellerie",
     };
 
-    public static List<Entry> Search(string q, int limit = 30)
+    /// <param name="english">Zusätzlich im englischen Namen suchen (die Entsprechung steht je Eintrag im BLS).</param>
+    public static List<Entry> Search(string q, int limit = 30, bool english = false)
     {
         var query = Words(Fold(q));
         if (query.Length == 0) return [];
         // Dazu dieselbe Suche mit den BLS-Wörtern (etwas weniger Gewicht, damit wörtliche Treffer vorn bleiben)
         var alt = query.Select(w => Synonyms.TryGetValue(w, out var x) ? x : w).ToArray();
         var hasAlt = !alt.SequenceEqual(query);
+        var en = english ? WordsEn(q) : [];
         // Gerichte (BLS-Gruppe X) hinter Grundlebensmittel, außer man sucht sie genau
-        return Entries.Select(e => (e, s: Math.Max(Score(query, e.Folded, e.Words), hasAlt ? Score(alt, e.Folded, e.Words) - 0.5 : 0))).Where(x => x.s > 0)
+        return Entries.Select(e => (e, s: Math.Max(Math.Max(Score(query, e.Folded, e.Words), hasAlt ? Score(alt, e.Folded, e.Words) - 0.5 : 0),
+                en.Length > 0 ? Score(en, e.FoldedEn, e.WordsEn) : 0))).Where(x => x.s > 0)
             .Select(x => (x.e, s: x.e.Code.StartsWith('X') ? x.s - 2 : x.s))
             .OrderByDescending(x => x.s).ThenBy(x => x.e.Name.Length).Take(limit).Select(x => x.e).ToList();
     }
@@ -181,7 +199,7 @@ public static class Portions
         ("kiwi", [new("1 Kiwi", 75)]),
         ("pfirsich", [new("1 Pfirsich", 130)]),
         ("tomate", [new("1 Tomate", 80), new("1 Cocktailtomate", 15)]),
-        ("gurke", [new("½ Gurke", 200), new("1 Scheibe", 10)]),
+        ("gurke", [new("½ Gurke", 200), new("1 Gurke", 400), new("1 Scheibe", 10)]),
         ("paprika", [new("1 Paprika", 150)]),
         ("karotte", [new("1 Karotte", 70)]),
         ("mohre", [new("1 Möhre", 70)]),
@@ -191,7 +209,7 @@ public static class Portions
         ("gemusepaprika", [new("1 Paprika", 150)]),
         ("zucchini", [new("1 Zucchini", 200)]),
         ("kartoffel", [new("1 Kartoffel (mittel)", 100)]),
-        ("avocado", [new("½ Avocado", 70)]),
+        ("avocado", [new("½ Avocado", 70), new("1 Avocado", 140)]),
         ("brot", [new("1 Scheibe", 50), new("1 dünne Scheibe", 35)]),
         ("brotchen", [new("1 Brötchen", 60)]),
         ("semmel", [new("1 Semmel", 60)]),
@@ -286,8 +304,8 @@ public static class Portions
         ("popcorn", [new("1 Portion", 50)]),
     ];
 
-    /// <summary>Tabellenwörter, die auch als Ende einer Zusammensetzung passen (längere zuerst, damit „brotchen“ vor „brot“ kommt).</summary>
-    private static readonly string[] CompoundEnds = ["schokolade", "brotchen", "schinken", "joghurt", "kuchen", "quark", "milch", "wurst", "torte",
+    /// <summary>Tabellenwörter, die auch als Ende einer Zusammensetzung passen (längere zuerst, damit „brotchen“ vor „brot“ und „dicksaft“ vor „saft“ kommt).</summary>
+    private static readonly string[] CompoundEnds = ["schokolade", "dicksaft", "brotchen", "schinken", "joghurt", "kuchen", "quark", "milch", "wurst", "torte",
         "suppe", "kase", "brot", "saft", "bier", "salat", "auflauf", "burger"];
 
     private static readonly string[] LiquidWords = ["milch", "saft", "getrank", "bier", "wein", "kaffee", "espresso", "cappuccino", "tee",
@@ -303,6 +321,28 @@ public static class Portions
         return Bls.Words(f).Any(w => LiquidWords.Any(l => w.StartsWith(l, StringComparison.Ordinal) || w.EndsWith(l, StringComparison.Ordinal)));
     }
 
+    /// <summary>Obst und Gemüse, deren Portion ein ganzes frisches Stück ist.</summary>
+    private static readonly HashSet<string> Whole = ["apfel", "banane", "birne", "orange", "mandarine", "clementine", "kiwi", "pfirsich", "nektarine", "aprikose", "pflaume", "zwetschge",
+        "erdbeere", "zitrone", "limette", "mango", "ananas", "feige", "grapefruit", "tomate", "gurke", "paprika", "karotte", "mohre", "zwiebel", "zucchini", "aubergine", "kohlrabi",
+        "kartoffel", "avocado"];
+    private static readonly HashSet<string> Fruit = ["apfel", "banane", "birne", "pfirsich", "aprikose", "pflaume", "feige", "mango", "ananas", "erdbeere"];
+    /// <summary>Danach ist es kein ganzes frisches Stück mehr.</summary>
+    private static readonly string[] Processed = ["getrocknet", "trocken", "pulver", "kandiert", "passiert", "puree", "mus", "frittiert"];
+    private static readonly HashSet<string> With = ["mit", "aus", "und", "in", "auf"];
+
+    /// <summary>
+    /// Ist das ganze Stück gemeint? „Apfel roh“ ja; „Apfel-Mohntorte“, „Apfel getrocknet“, „Quarkspeise mit Erdbeeren“ und
+    /// „Fruchtsaftschorle Orange“ nicht.
+    /// </summary>
+    private static bool IsWhole(string word, string folded, string[] words, int at, bool liquid)
+    {
+        if (liquid || words.Any(w => Processed.Any(p => w == p || p.Length > 4 && w.StartsWith(p, StringComparison.Ordinal)))) return false;
+        // Mehrzahl ja („Tomaten“), anderes Wort nein („Apfelmus“, „Mangold“, „Erdbeereis“)
+        if (words[at][word.Length..] is not ("" or "n" or "en" or "s" or "e")) return false;
+        if (words[..at].Any(With.Contains)) return false;
+        return !System.Text.RegularExpressions.Regex.IsMatch(folded, @"\b" + word + @"\p{L}{0,3}(?:-|/\p{L}*-)\p{L}") && !System.Text.RegularExpressions.Regex.IsMatch(folded, @"\([^)]*\b" + word);
+    }
+
     /// <summary>Portionen zu einem Namen: passende aus der Tabelle (erstes Wort zuerst), dann 100 g bzw. 100 ml.</summary>
     public static List<Portion> For(string name, bool liquid)
     {
@@ -311,25 +351,34 @@ public static class Portions
         var list = new List<Portion>();
         // Treffer nach ihrer Stelle im Namen: das Hauptwort steht vorn - „Baguette-Brötchen mit … Tomaten“ ist ein Brötchen, keine Tomate
         var hits = new List<(int At, Portion[] Portions)>();
+        // Was hinter „mit“, „aus“ … steht, ist nur Zutat: „Bananensalat mit Honig“ ist kein Teelöffel Honig.
+        // „und“ trennt nicht: „Roggen- und Weizenbrot“ ist ein Brot
+        var main = Array.FindIndex(words, w => w != "und" && With.Contains(w));
+        if (main <= 0) main = words.Length;
         foreach (var (word, portions) in Table)
         {
             var parts = word.Split(' ');
             var at = parts.Length > 1 ? folded.IndexOf(word, StringComparison.Ordinal)
                 : Array.FindIndex(words, w => w == word || w.StartsWith(word, StringComparison.Ordinal) && w.Length <= word.Length + 3);
             if (at < 0) continue;
+            // „Wiener Boden“ ist ein Tortenboden, kein Würstchen
+            if (word == "wiener" && words.ElementAtOrDefault(at + 1) == "boden") continue;
+            if (Whole.Contains(word) && !IsWhole(word, folded, words, at, liquid)) continue;
             // Mehrwortige Einträge: Stelle im Text auf die Wortzählung umrechnen (Wörter davor)
             if (parts.Length > 1) at = Bls.Words(folded[..at]).Length;
-            hits.Add((at, [.. portions]));
+            if (at < main) hits.Add((at, [.. portions]));
         }
         foreach (var (_, portions) in hits.OrderBy(h => h.At))
         {
             foreach (var p in portions) if (list.All(x => x.Label != p.Label)) list.Add(p);
             if (list.Count >= 4) break;
         }
+        if (list.Count == 0 && words.Length > 0 && words.Any(w => w.StartsWith("getrocknet", StringComparison.Ordinal)) && Fruit.Any(f => words[0].StartsWith(f, StringComparison.Ordinal)))
+            list.Add(new Portion("1 Handvoll", 30));
         // Sonst Wortzusammensetzungen mit bekanntem Ende: „Weizenbrötchen“, „Schnittkäse“, „Roggenmischbrot“, „Vollmilch“
         if (list.Count == 0)
             foreach (var end in CompoundEnds)
-                if (words.Any(w => w.Length > end.Length && w.EndsWith(end, StringComparison.Ordinal)))
+                if (words.Take(main).Any(w => w.Length > end.Length && w.EndsWith(end, StringComparison.Ordinal)))
                 {
                     list.AddRange(Table.First(x => x.Word == end).Portions);
                     break;

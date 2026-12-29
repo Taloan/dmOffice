@@ -120,6 +120,26 @@ public class PukkiTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public async Task Korrektur_einer_Serie_schreibt_die_genannte_Wiederholung_nicht_still_um()
+    {
+        var room = await PukkiRoom("ben");
+        var space = _fx.Space("ben");
+        EventDto Series(string title) => PimStore.Collections(space.Db, PimStore.Calendar).SelectMany(c => PimStore.InRange(space.Db, [c.Id], "VEVENT", null, null))
+            .Select(o => CalendarModel.MasterOf(o, space.Zone)!).Single(e => e.Title == title);
+        Assert.Contains("werktags", await Ask("ben", room, "jeden Werktag 7 Uhr Tabletten nehmen"));
+        var rule = Series("Tabletten nehmen").RRule;
+        Assert.Contains("Geändert", await Ask("ben", room, "nein, erst ab Montag"));
+        Assert.Equal((rule, DayOfWeek.Monday), (Series("Tabletten nehmen").RRule, CalendarModel.ParseIso(Series("Tabletten nehmen").Start, out _).DayOfWeek));
+        // Samstag gehört nicht zu „jeden Werktag“: gesagt statt gedreht
+        Assert.Contains("lässt sich nicht auf einen anderen Tag", await Ask("ben", room, "nein, erst ab Samstag"));
+        Assert.Equal(rule, Series("Tabletten nehmen").RRule);
+
+        await Ask("ben", room, "jeden Montag 18 Uhr Training");
+        Assert.Contains("Die Wiederholung liegt jetzt auf Dienstag", await Ask("ben", room, "nein, Dienstag"));
+        Assert.Equal("FREQ=WEEKLY;BYDAY=TU", Series("Training").RRule);
+    }
+
+    [Fact]
     public async Task Gruppenfrage_aus_dem_Gruppen_Kalender_und_Ausblenden()
     {
         var group = (await Json(await _fx.As("cleo").PostAsJsonAsync("/api/chat/rooms", new { title = "Familie P", members = new[] { _fx.Id("dora") } }))).GetProperty("id").GetInt64();

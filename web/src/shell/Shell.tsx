@@ -35,6 +35,7 @@ import { PlaceMenu, PlaceSlot } from './PlaceMenu' // [feature:moduleplaces]
 import { ModulePlace } from './ModulePlace' // [feature:modulename]
 import { HelpMenu } from './Help'
 import { copyText } from './browser'
+import { fraudStatus } from '../mail/fraud' // [feature:fraudshare]
 import { Notifier } from './Notifier'
 import { Bookmarks } from './Bookmarks'
 import { ContextMenu, useContextMenu } from './context'
@@ -332,6 +333,7 @@ export function Shell() {
   // Neue Mails erst zählen, wenn ihre Liste vorgeladen ist (mail/preload.ts); das Vorladen startet hier, auch ohne offenen Mailbereich
   const preloadVersion = usePreloadVersion()
   useEffect(() => { statusSeen(status) }, [status])
+  useEffect(() => { fraudStatus(status) }, [status]) // [feature:fraudshare]
   useMailPush() // [feature:mailpush]
   const shownUnread = useRef<Record<string, Shown>>({})
   const chatStatus = useChatStatus()
@@ -591,9 +593,11 @@ export function Shell() {
         </Menu>
         {/* Tresor offen: grünes Schloss, solange der Server den Schlüssel hält (auch wenn er auf einem anderen Gerät geöffnet wurde) */}
         {/* [feature:vaultlock] */}
-        {featureOn('vault') && featureOn('vaultlock') && tresor?.exists && (() => {
+        {featureOn('vault') && featureOn('vaultlock') && tresor?.exists &&
+          (() => {
           const isOpen = !!(tresor.open || tresor.openAnywhere)
-          const tip = isOpen ? t('Tresor entsperrt: Der Server kann die Inhalte entschlüsseln') : t('Tresor gesperrt')
+          const tip =
+            isOpen ? t('Tresor entsperrt: Der Server kann die Inhalte entschlüsseln') : t('Tresor gesperrt')
           return (
             <Menu>
               <MenuTrigger disableButtonEnhancement>
@@ -606,8 +610,10 @@ export function Shell() {
                 <MenuList>
                   <MenuItem disabled>{tip}</MenuItem>
                   {isOpen
-                    ? <MenuItem icon={<LockClosed20Regular />} onClick={() => closeTresor().then(() => notify(t('Tresor gesperrt'))).catch(() => {})}>{t('Tresor sperren')}</MenuItem>
-                    : <MenuItem icon={<LockOpen20Regular />} onClick={() => { void requestTresorOpen() }}>{t('Tresor entsperren …')}</MenuItem>}
+                    ? <MenuItem icon={<LockClosed20Regular />} onClick={() => closeTresor().then(() => notify(t('Tresor gesperrt'))).catch(() => {})}>{
+                      t('Tresor sperren')}</MenuItem>
+                    : <MenuItem icon={<LockOpen20Regular />} onClick={() => { void requestTresorOpen() }}>{
+                      t('Tresor entsperren …')}</MenuItem>}
                 </MenuList>
               </MenuPopover>
             </Menu>
@@ -617,14 +623,14 @@ export function Shell() {
         <HelpMenu className={s.topButton} release={version.release} build={version.build} extra={version.extra} />
         {version.release && (
           <Tooltip content={version.build ? `${t('Build')} ${version.build} – ${t('Klick kopiert die Version')}` : t('Klick kopiert die Version')} relationship="description">
-            <span className={s.release} role="button" tabIndex={0} onClick={copyVersion}
+            <span className={mergeClasses(s.release, 'dm-release')} role="button" tabIndex={0} onClick={copyVersion}
               onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') copyVersion() }}
               title={version.extra.length ? t('Zusätzlich freigeschaltet: {list}', { list: version.extra.join(', ') }) : undefined}>v{version.release}{version.extra.length ? '+' : ''}</span>
           </Tooltip>
         )}
         <Menu>
           <MenuTrigger disableButtonEnhancement>
-            <Button appearance="transparent" className={s.topButton} aria-label={t('Konto')}>
+            <Button appearance="transparent" className={mergeClasses(s.topButton, 'dm-account')} aria-label={t('Konto')}>
               {/* Version 2: eigenes Profilbild, sonst Anfangsbuchstabe in der Akzentfarbe */}
               <UserAvatar id={me.id} name={me.displayName} login={me.login} avatar={chatStatus?.avatar} accent={prefs.accent} size={28} />
             </Button>
@@ -635,7 +641,8 @@ export function Shell() {
               <MenuDivider />
               <MenuItem icon={<Settings24Regular />} onClick={() => go('settings')}>{t('Einstellungen')}</MenuItem>
               {mobile && adminReach && <MenuItem icon={<ShieldPersonRegular />} onClick={() => go('admin')}>{t('Verwaltung')}</MenuItem>}
-              {tresor?.open && featureOn('vault') && <MenuItem icon={<LockClosed20Regular />} onClick={() => closeTresor().then(() => notify(t('Tresor gesperrt'))).catch(() => {})}>{t('Tresor sperren')}</MenuItem>}
+              {tresor?.open && featureOn('vault') &&
+                <MenuItem icon={<LockClosed20Regular />} onClick={() => closeTresor().then(() => notify(t('Tresor gesperrt'))).catch(() => {})}>{t('Tresor sperren')}</MenuItem>}
               <MenuItem icon={<SignOut20Regular />} onClick={logout}>{t('Abmelden')}</MenuItem>
             </MenuList>
           </MenuPopover>

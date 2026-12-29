@@ -41,6 +41,7 @@ export const pgp: Record<string, string> = {
   'Wird mit OpenPGP verschlüsselt – klicken, um unverschlüsselt zu senden': 'Will be encrypted with OpenPGP – click to send unencrypted',
   'Text und Anhänge werden verschlüsselt. Der Betreff bleibt lesbar.': 'Text and attachments will be encrypted. The subject remains readable.',
   'Noch nicht bestätigter Schlüssel: {who}': 'Key not confirmed yet: {who}',
+  'Für {who} sind mehrere unbestätigte Schlüssel bekannt. Solange keiner bestätigt ist, verwendet dmOffice den zuerst bekannten.': 'Several unconfirmed keys are known for {who}. Until one is confirmed, dmOffice uses the one known first.',
   'Zum Verschlüsseln fehlt ein gültiger Schlüssel für: {who}': 'No valid encryption key for: {who}',
   'Die E-Mail wurde nicht gesendet. Zum Verschlüsseln fehlt ein gültiger Schlüssel für': 'The email was not sent. No valid encryption key for',
   'Eine verschlüsselte E-Mail kann keine Bcc-Empfänger haben, weil die anderen Empfänger sie erkennen könnten.': 'An encrypted email cannot have Bcc recipients because the other recipients could identify them.',
@@ -94,4 +95,6 @@ export const pgp: Record<string, string> = {
   'Diesen Schlüssel gibt es nicht.': 'This key does not exist.',
   'Für dieses Konto gibt es keinen Schlüssel.': 'There is no key for this account.',
   'Das Konto hat keine Mailadresse.': 'The account has no email address.',
+  'Die verschlüsselte Mail kam von {from}. Die Antwort geht an {to}. Das Zitat enthält den entschlüsselten Text.':
+    'The encrypted email came from {from}. The reply goes to {to}. The quote contains the decrypted text.',
 }

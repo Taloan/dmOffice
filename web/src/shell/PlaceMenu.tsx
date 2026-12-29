@@ -57,7 +57,7 @@ function Places({ area, title: customTitle, caption, current, shortcuts, choices
   }
   const title = customTitle ?? (area === 'files' ? t('Dateien') : t('Kalender'))
   const recent = history.recent.filter(x => !history.pins.includes(x))
-  return <Menu><MenuTrigger disableButtonEnhancement><button className="dm-place-trigger">{caption ?? title} <ChevronDown16Regular /></button></MenuTrigger>
+  return <Menu><MenuTrigger disableButtonEnhancement><button className="dm-place-trigger">{caption ?? <span className="dm-place-name">{title}</span>}<ChevronDown16Regular /></button></MenuTrigger>
     <MenuPopover style={{ maxHeight: '70vh', overflowY: 'auto' }}><MenuList>
       {group(t('Angeheftet'), history.pins)}
       {group(t('Zuletzt besucht'), recent)}

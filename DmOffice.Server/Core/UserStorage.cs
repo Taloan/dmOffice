@@ -25,6 +25,7 @@ public static class UserStorage
         return bytes;
     }
 
+
     /// <summary>Beim naechsten Zugriff neu messen (nach grossen Aenderungen).</summary>
     public static void Refresh(UserDb db)
     {

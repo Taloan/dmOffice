@@ -208,43 +208,57 @@ public static partial class ChatApi
                 .Select(m => new { room = m.Room, roomTitle = titles[m.Room], message = MessageDto(m, users, chat) });
         });
 
-        api.MapPost("/rooms/{id:long}/messages", (long id, PostBody body, HttpContext http, ChatStore chat, UserStore users) =>
+        // sendId (auch bei /upload und /uploads/…/send): Kennung des Versuchs - eine Wiederholung bekommt die schon gesendete Nachricht
+        api.MapPost("/rooms/{id:long}/messages", (long id, string? sendId, PostBody body, HttpContext http, ChatStore chat, UserStore users) =>
         {
             var space = http.Space();
+            if (Repeated(chat, users, space.User.Id, id, sendId) is { } earlier) return earlier;
             var settings = ChatSettings.Of(space.Db);
             var rights = chat.Rights(space.User.Id);
             if (body.Refs is { Count: > 0 }) NoRefsInEmergency(http);
             // Alben: immer nur zeigen
             var refs = (body.Refs ?? new()).Select(r => WithMode(Resolve(space, r),
                 r.Type == ChatRef.TypeAlbum ? ChatRef.Show : r.Mode ?? (r.Type is ChatRef.TypeFile or ChatRef.TypeFolder ? settings.FilesMode : settings.ItemsMode), settings, rights)).ToList();
-            Pukki.FromDevice(space.User.Id, body.Zone, body.Lang);
-            var msg = chat.Post(space.User.Id, id, body.Text, body.ReplyTo, refs, MentionsOf(body.Text, id, chat, users));
+            Pukki.FromDevice(space, body.Zone, body.Lang);
+            var msg = chat.Post(space.User.Id, id, body.Text, body.ReplyTo, refs, MentionsOf(body.Text, id, chat, users), sendId: sendId);
             return MessageDto(chat.Message(space.User.Id, msg), users, chat);
         });
 
         // Bild oder Datei direkt aus dem Chat (Handy, Einfuegen, Ziehen): landet in der eigenen Ablage unter "Chat",
         // die Nachricht zeigt darauf. Inhalt roh im Koerper (kein Formular - das laege sonst unverschluesselt in /tmp).
         // mode: show|send, ohne: Vorgabe "vom Geraet" aus den Einstellungen.
-        api.MapPost("/rooms/{id:long}/upload", async (long id, string name, string? text, string? mode, long? replyTo, HttpRequest request, HttpContext http,
+        api.MapPost("/rooms/{id:long}/upload", async (long id, string name, string? text, string? mode, long? replyTo, string? sendId, HttpRequest request, HttpContext http,
             ChatStore chat, UserStore users, CancellationToken ct) =>
         {
             NoRefsInEmergency(http);
             var space = http.Space();
+            if (Repeated(chat, users, space.User.Id, id, sendId) is { } earlier)
+            {
+                // Inhalt trotzdem annehmen: Bricht der Server das Hochladen ab, sieht der Client nur einen Verbindungsfehler und versucht es ewig
+                await request.Body.CopyToAsync(Stream.Null, ct);
+                return earlier;
+            }
             chat.Room(space.User.Id, id);
             var settings = ChatSettings.Of(space.Db);
             var file = SafeName(name);
             var mime = request.ContentType is { Length: > 0 } ct0 && !ct0.StartsWith("application/octet-stream") ? ct0.Split(';')[0].Trim() : DavServer.Mime(file);
             var f = await StoreUpload(space.Db, file, mime, request.Body, ct);
             var msg = chat.Post(space.User.Id, id, text, replyTo, new[] { WithMode(FileRef(space, f), mode ?? settings.DeviceMode, settings, chat.Rights(space.User.Id)) },
-                MentionsOf(text, id, chat, users));
+                MentionsOf(text, id, chat, users), sendId: sendId);
             return MessageDto(chat.Message(space.User.Id, msg), users, chat);
         });
 
         // In Stuecken hochgeladen (/api/files/uploads, Version 2): fertig zusammensetzen und als Anhang verschicken
-        api.MapPost("/uploads/{upload}/send", async (string upload, long room, string? text, string? mode, long? replyTo, HttpContext http, ChatStore chat, UserStore users, CancellationToken ct) =>
+        api.MapPost("/uploads/{upload}/send", async (string upload, long room, string? text, string? mode, long? replyTo, string? sendId, HttpContext http, ChatStore chat, UserStore users, CancellationToken ct) =>
         {
             NoRefsInEmergency(http);
             var space = http.Space();
+            if (Repeated(chat, users, space.User.Id, room, sendId) is { } earlier)
+            {
+                // Für die Wiederholung noch einmal Hochgeladenes braucht niemand mehr; beim ersten Versuch ist die Sitzung schon weg
+                try { FilesApi.DropSession(space.Db, FilesApi.RequireComplete(space.Db, upload)); } catch (Exception) { }
+                return earlier;
+            }
             chat.Room(space.User.Id, room);
             var session = FilesApi.RequireComplete(space.Db, upload);
             var settings = ChatSettings.Of(space.Db);
@@ -254,7 +268,7 @@ public static partial class ChatApi
             await using (var body = FilesApi.OpenSession(space.Db, session)) f = await StoreUpload(space.Db, file, mime, body, ct);
             FilesApi.DropSession(space.Db, session);
             var msg = chat.Post(space.User.Id, room, text, replyTo, new[] { WithMode(FileRef(space, f), mode ?? settings.DeviceMode, settings, chat.Rights(space.User.Id)) },
-                MentionsOf(text, room, chat, users));
+                MentionsOf(text, room, chat, users), sendId: sendId);
             return MessageDto(chat.Message(space.User.Id, msg), users, chat);
         });
 
@@ -514,6 +528,7 @@ public static partial class ChatApi
             {
                 var (owner, f) = OpenFile(http, chat, spaces, id, i);
                 var dir = FileStore.Normalize(body.Folder ?? settings.SaveFolder);
+                DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, me, null, dir + "/*");
                 FileStore.EnsureDir(me.Db, dir);
                 var target = FileStore.FreeName(me.Db, (dir.Length == 0 ? "" : dir + "/") + f.Name);
                 await using (var data = FileStore.OpenRead(owner.Db, f.Path))
@@ -731,6 +746,7 @@ public static partial class ChatApi
             title = TitleOf(r, me, users),
             r.Created, r.CreatedBy, r.Seq, r.Unread,
             r.Mentioned,
+            // Team-Chat: Name und Mitglieder folgen dem Team, die Oberfläche bietet beides dort nicht an
             muted = mine?.Muted ?? false, admin = mine?.Admin ?? false, lastRead = mine?.LastRead ?? 0, color = mine?.Color,
             // Standort-Anfrage: darf ich den anderen fragen? (nur zu zweit)
             askLocation = MayAskLocation(chat, r, me),
@@ -746,10 +762,23 @@ public static partial class ChatApi
         };
     }
 
+    /// <summary>
+    /// Antwort auf die Wiederholung eines schon gelungenen Versuchs (Kennung sendId); null: neu. Inzwischen gelöscht, durch die Aufbewahrung entfernt
+    /// oder die Unterhaltung verlassen: gesendet ist sie trotzdem, der Client darf sie nicht für abgelehnt halten.
+    /// </summary>
+    private static object? Repeated(ChatStore chat, UserStore users, string me, long room, string? sendId)
+    {
+        if (chat.SentAs(me, sendId) is not { } id) return null;
+        try { return MessageDto(chat.Message(me, id), users, chat); }
+        catch (KeyNotFoundException) { return MessageDto(new ChatMessage(id, room, me, DateTime.UtcNow, null, true, ChatStore.KindText, null, null, [], [], 0), users, chat); }
+    }
+
     private static object MessageDto(ChatMessage m, UserStore users, ChatStore chat) => new
     {
         m.Id, m.Room, m.Sender, senderName = NameOf(users, m.Sender), m.Created, m.Edited, m.Deleted, m.Kind, m.Text, m.ReplyTo,
         mentions = m.Mentions ?? [],
+        // Hinweis im Verlauf: Namen auch für Benutzer, die nicht (mehr) zur Unterhaltung gehören
+        names = m.Kind == "system" ? DmOffice.Dashboard.DashboardData.SystemNames(m, users) : null,
         // Pukkis Stimmung (Pose neben der Nachricht); ai: die Antwort stammt von der KI
         Mood = m.Mood == Pukki.AiMood ? null : m.Mood,
         ai = m.Mood == Pukki.AiMood,
@@ -768,6 +797,7 @@ public static partial class ChatApi
             lat = x.State == "ok" ? x.Ref.Lat : null, lon = x.State == "ok" ? x.Ref.Lon : null, accuracy = x.State == "ok" ? x.Ref.Accuracy : null,
             // Live-Teilen: bis wann (danach "letzter Standort") und Zeit der letzten Position
             liveUntil = x.State == "ok" ? x.Ref.LiveUntil : null, at = x.State == "ok" ? x.Ref.At : null,
+            // Aufgabe einer Teamliste: ihre Kennung, damit die Karte im Chat zur Aufgabe führt (Empfänger sind Mitglieder des Teams)
         }),
         reactions = m.Reactions.Select(x => new { x.Emoji, x.Users }),
         m.Seq,

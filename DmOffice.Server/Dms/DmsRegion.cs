@@ -22,13 +22,15 @@ public static class DmsRegion
     /// <summary>Bildbreite für die Texterkennung des Ausschnitts (etwa 300 dpi bei A4).</summary>
     private const int OcrWidth = 2480;
 
-    public static Found TextIn(byte[] pdf, Area a, DmsHost host, CancellationToken ct)
+    /// <param name="inMemory">Dokument aus dem Tresor-Bereich: Das Seitenbild für den Ausschnitt entsteht nur im Arbeitsspeicher
+    /// (die ganze PDF kommt nicht in den Arbeitsordner). Die Texterkennung des Ausschnitts selbst bleibt, wie sie ist.</param>
+    public static Found TextIn(byte[] pdf, Area a, DmsHost host, CancellationToken ct, bool inMemory = false)
     {
         var (x0, x1) = (Math.Clamp(Math.Min(a.X0, a.X1), 0, 1), Math.Clamp(Math.Max(a.X0, a.X1), 0, 1));
         var (y0, y1) = (Math.Clamp(Math.Min(a.Y0, a.Y1), 0, 1), Math.Clamp(Math.Max(a.Y0, a.Y1), 0, 1));
         var text = FromTextLayer(pdf, a.Page, x0, y0, x1, y1);
         if (text.Length > 0 || !Ocr.Available) return new(text, false);
-        var page = host.PdfPage(pdf, a.Page, OcrWidth);
+        var page = host.PdfPage(pdf, a.Page, OcrWidth, inMemory);
         if (page == null) return new("", false);
         return new(Clean(Ocr.Region(Crop(page, x0, y0, x1, y1), TimeSpan.FromSeconds(60), ct)), true);
     }
@@ -38,7 +40,7 @@ public static class DmsRegion
     {
         try
         {
-            using var doc = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+            using var doc = PdfDocument.Open(pdf, DmOffice.Search.PdfGuard.Options());
             if (pageIndex < 0 || pageIndex >= doc.NumberOfPages) return "";
             var page = doc.GetPage(pageIndex + 1);
             // PDF: Ursprung unten links
@@ -71,7 +73,7 @@ public static class DmsRegion
         var pages = new List<PageText>();
         try
         {
-            using var doc = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+            using var doc = PdfDocument.Open(pdf, DmOffice.Search.PdfGuard.Options());
             var chars = 0;
             for (var n = 1; n <= Math.Min(doc.NumberOfPages, maxPages); n++)
             {

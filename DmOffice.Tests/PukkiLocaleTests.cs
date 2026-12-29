@@ -66,9 +66,56 @@ public class PukkiLocaleTests : IClassFixture<ChatFixture>
     [Fact]
     public async Task Ohne_Angabe_des_Geraets_gelten_Konto_und_Deutsch()
     {
-        var room = await PukkiRoom("anna");
-        var reply = await Ask("anna", room, new { text = "termin morgen 15 Uhr Bank" + Guid.NewGuid().ToString("N")[..4] });
+        // Eigener Benutzer: Die Sprache des letzten Geräts gilt weiter, wenn eine Nachricht keine nennt
+        var room = await PukkiRoom("ben");
+        var reply = await Ask("ben", room, new { text = "termin morgen 15 Uhr Bank" + Guid.NewGuid().ToString("N")[..4] });
         Assert.Contains("Eingetragen: morgen, 15:00", reply);
+    }
+
+    [Fact]
+    public async Task Nachrichten_ohne_Geraet_folgen_der_Sprache_der_Oberflaeche()
+    {
+        var space = _fx.Space("dora");
+        string Voice() { using (Pukki.ForAccount(space)) return Pukki.L("deutsch", "englisch"); }
+        Assert.Equal("deutsch", Voice());
+
+        // Keine Sprache gewählt: Die Oberfläche folgt dem Browser, Tagesüberblick und Erinnerungen ebenso
+        await Ask("dora", await PukkiRoom("dora"), new { text = "hello", lang = "en" });
+        Assert.Equal("englisch", Voice());
+
+        // Eine Wahl in den Einstellungen geht vor
+        space.Db.Set("ui.prefs", "{\"language\":\"de\"}");
+        Assert.Equal("deutsch", Voice());
+    }
+
+    [Fact]
+    public async Task Sprache_ohne_Nachricht_an_Pukki()
+    {
+        var db = _fx.Space("cleo").Db;
+        Assert.False(Pukki.KnowsLanguage(db));
+        var app = _fx.As("cleo"); // App-Passwort: die App auf dem Handy
+        var browser = _fx.Factory.CreateClient();
+        (await browser.PostAsJsonAsync("/api/auth/login", new { login = "cleo", password = "geheim-123456" })).EnsureSuccessStatusCode();
+        async Task Load(HttpClient c, string lang) => (await c.GetAsync("/api/settings/ui" + lang)).EnsureSuccessStatusCode();
+
+        // Ohne Angabe oder mit einer anderen Sprache ist nichts bekannt
+        await Load(browser, "");
+        await Load(browser, "?lang=fr");
+        Assert.False(Pukki.KnowsLanguage(db));
+
+        await Load(app, "?lang=en");
+        Assert.True(Pukki.WantsEnglish(db));
+        // Der Browser geht vor, auch wenn die App danach wieder abruft
+        await Load(browser, "?lang=de");
+        await Load(app, "?lang=en");
+        Assert.False(Pukki.WantsEnglish(db));
+        await Load(browser, "?lang=en");
+        Assert.True(Pukki.WantsEnglish(db));
+
+        // Eine Wahl in den Einstellungen geht vor
+        db.Set("ui.prefs", "{\"language\":\"de\"}");
+        await Load(browser, "?lang=en");
+        Assert.False(Pukki.WantsEnglish(db));
     }
 
     [Fact]

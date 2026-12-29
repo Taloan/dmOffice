@@ -13,6 +13,7 @@ public static class TresorFiles
 {
     public sealed record FolderBody(long Parent, string Name);
     public sealed record ChangeBody(string? Name, long? Parent);
+    private static string Join(string dir, string name) => dir.Length == 0 ? name : dir + "/" + name; // [feature:dmsinternal]
     public sealed record CopyOutBody(List<long> Ids, string Folder);
 
     /// <summary>Tabelle der Dateien (Schritt 2 der Tresor-Datenbank). Wurzel: parent = 0. blob: Kennung im Speicher.</summary>
@@ -28,7 +29,8 @@ public static class TresorFiles
     /// <summary>Name prüfen: nicht leer, keine Schrägstriche, nicht . oder ..</summary>
     public static string CleanName(string? name)
     {
-        var n = (name ?? "").Trim();
+        // Zusammengesetzte Umlaute wie im Cryptomator-Tresor: macOS schickt sie zerlegt
+        var n = (name ?? "").Trim().Normalize();
         if (n.Length is 0 or > 255 || n is "." or ".." || n.IndexOfAny(['/', '\\', '\0']) >= 0) throw new ArgumentException("Ungültiger Name.");
         return n;
     }
@@ -98,6 +100,7 @@ public static class TresorFiles
         api.MapPost("/folder", (FolderBody body, HttpContext http) =>
         {
             var tf = Tresor.Db(http).Files;
+            TresorPaths.Changeable(http, Join(tf.PathOf(body.Parent) ?? "", body.Name)); // [feature:dmsinternal]
             var (id, name) = tf.CreateFolder(body.Parent, body.Name);
             return Results.Ok(new { id, name });
         });
@@ -108,6 +111,7 @@ public static class TresorFiles
             var files = Tresor.Db(http).Files;
             files.RequireFolder(parent);
             var clean = CleanName(name);
+            TresorPaths.Changeable(http, Join(files.PathOf(parent) ?? "", clean)); // [feature:dmsinternal]
             var space = http.Space();
             var quota = FileStore.Quota(space.Db);
             var left = quota > 0 ? Math.Max(0, quota - UserStorage.Counted(space.Db)) : long.MaxValue;
@@ -123,6 +127,8 @@ public static class TresorFiles
             var files = Tresor.Db(http).Files;
             if (files.Find(id) is not { IsDir: false } e) return Results.NotFound(new { error = "Diese Datei gibt es im Tresor nicht." });
             http.Response.Headers.CacheControl = "no-store";
+            // Seitenbilder einer PDF von hier: nicht zwischenspeichern, nur im Arbeitsspeicher rechnen
+            Dav.PdfPages.MarkSealed(http);
             var (mime, download) = Dav.FilesApi.Shown(http, e.Mime, e.Name, inline == true);
             return Results.Stream(files.OpenRead(id), mime, download, enableRangeProcessing: true);
         });
@@ -141,6 +147,8 @@ public static class TresorFiles
         {
             var files = Tresor.Db(http).Files;
             var e = files.Find(id) ?? throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
+            TresorPaths.Changeable(http, files.PathOf(id) ?? ""); // [feature:dmsinternal]
+            TresorPaths.Changeable(http, Join(files.PathOf(body.Parent ?? e.Parent) ?? "", body.Name ?? e.Name)); // [feature:dmsinternal]
             var name = files.Move(id, body.Parent ?? e.Parent, body.Name);
             return Results.Ok(new { id, name });
         });
@@ -148,6 +156,7 @@ public static class TresorFiles
         api.MapDelete("/{id:long}", (long id, HttpContext http) =>
         {
             var tf = Tresor.Db(http).Files;
+            TresorPaths.Changeable(http, tf.PathOf(id) ?? ""); // [feature:dmsinternal]
             tf.Delete(id);
             UserStorage.Refresh(http.Space().Db);
             return Results.Ok();
@@ -159,6 +168,7 @@ public static class TresorFiles
             var files = Tresor.Db(http).Files;
             var space = http.Space();
             var folder = FileStore.Normalize(body.Folder ?? "");
+            Emergency.EmergencyApi.NoMoveIntoShared(http, space, null, folder + "/*");
             // Zielordner bei Bedarf anlegen (Vorgabe der Oberfläche: „Aus dem Tresor“)
             if (folder.Length > 0) FileStore.EnsureDir(space.Db, folder);
             var copied = new List<string>();

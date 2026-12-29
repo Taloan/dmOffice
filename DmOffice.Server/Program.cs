@@ -8,6 +8,9 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 
+// Kein Muster rechnet unbegrenzt: Wo eines an Text von außen hängen bliebe, endet es mit einem Fehler statt einen Kern zu belegen
+AppContext.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromSeconds(10));
+
 // Kommandozeilenwerkzeug: einzelne Dateien aus Core-Stand und Files-Backup holen - startet keinen Server und keine Hintergrunddienste
 if (args.Length > 0 && args[0] == RestoreTool.Command) Environment.Exit(await RestoreTool.RunAsync(args[1..], Console.Out, Console.Error, CancellationToken.None));
 // [feature:cfgseal]
@@ -89,6 +92,8 @@ builder.Services.AddSingleton<DmOffice.Emergency.EmergencyStore>();
 builder.Services.AddSingleton<DmOffice.Emergency.EmergencyContent>();
 builder.Services.AddSingleton<DmOffice.Core.SecurityCenter>();
 builder.Services.AddHostedService<DmOffice.Core.SecurityHousekeeping>();
+builder.Services.AddSingleton<DmOffice.Core.ProxyAlert>(); // [feature:proxyalert]
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DmOffice.Core.ProxyAlert>()); // [feature:proxyalert]
 builder.Services.AddSingleton<DmOffice.Gallery.AlbumStore>();
 builder.Services.AddSingleton<DmOffice.Emergency.EmergencyService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DmOffice.Emergency.EmergencyService>());
@@ -191,6 +196,10 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<DmOffice.Pim.Graph
 builder.Services.AddSingleton<DmOffice.Search.TextIndexer>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DmOffice.Search.TextIndexer>());
 builder.Services.AddSingleton<DmOffice.Mail.JunkPrints>();
+// [feature:fraudshare]
+builder.Services.AddSingleton<DmOffice.Mail.FraudShare>();
+builder.Services.AddHostedService<DmOffice.Mail.FraudShareJob>();
+// [/feature:fraudshare]
 builder.Services.AddHostedService<DmOffice.Mail.SpamMaintenance>();
 builder.Services.AddMemoryCache(o => o.SizeLimit = 300);
 
@@ -245,8 +254,15 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     // Andere Netze: DMOFFICE_TRUSTED_PROXIES="203.0.113.0/24,2001:db8::/32"
     o.KnownIPNetworks.Clear();
     o.KnownProxies.Clear();
+    // [feature:proxystrict]
+    // Kennung proxystrict: ohne Eintrag nur diese Maschine und das Standard-Gateway (Portweiterleitung der Docker-Bridge)
+    var strictProxies = DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyStrict);
     foreach (var n in DmOffice.Core.ProxyTrust.Networks(Environment.GetEnvironmentVariable("DMOFFICE_TRUSTED_PROXIES"),
-        DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyTrust))) o.KnownIPNetworks.Add(n);
+        strictProxies || DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyTrust), gatewayOnly: strictProxies)) o.KnownIPNetworks.Add(n);
+    // [feature:proxystrict:else]
+    // foreach (var n in DmOffice.Core.ProxyTrust.Networks(Environment.GetEnvironmentVariable("DMOFFICE_TRUSTED_PROXIES"),
+    //     DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyTrust))) o.KnownIPNetworks.Add(n);
+    // [/feature:proxystrict]
 });
 // Oeffentliche Links (/api/public): je Adresse gebremst - Ordner mit vielen Vorschaubildern gehen, Durchprobieren nicht
 builder.Services.AddRateLimiter(o =>
@@ -308,7 +324,7 @@ Auth.Log = app.Logger;
 Tresor.Paths = paths;
 // Tresor-Datenbank im Cryptomator-Tresor: nach 30 Minuten Ruhe zurückschreiben (Prüfung jede Minute), beim Herunterfahren sofort
 var tresorFlush = new System.Threading.Timer(_ => Tresor.FlushAll(force: false), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
-app.Lifetime.ApplicationStopping.Register(() => { tresorFlush.Dispose(); Tresor.FlushAll(force: true); });
+app.Lifetime.ApplicationStopping.Register(() => { tresorFlush.Dispose(); Tresor.Stop(); });
 // Systemprotokoll: was noch im Puffer steht, in die Datei
 app.Lifetime.ApplicationStopped.Register(DmOffice.Core.SystemLogFile.Stop);
 // System-Tresor (Cryptomator) liegt in der Dateiablage der Person
@@ -341,6 +357,7 @@ if (app.Services.GetRequiredService<UserStore>().Empty) Auth.EnsureSetupCode(app
     // Virenprüfung (aus, bis der Admin sie unter Verwaltung → Sicherheit einschaltet)
     // Gemeinsames Junk-Wissen (Fingerabdrücke) für Spamfilter und Mailabruf
     DmOffice.Mail.JunkPrints.Shared = app.Services.GetRequiredService<DmOffice.Mail.JunkPrints>();
+    DmOffice.Mail.FraudShare.Shared = app.Services.GetRequiredService<DmOffice.Mail.FraudShare>(); // [feature:fraudshare]
     DmOffice.Mail.SpamRules.Config = app.Services.GetRequiredService<ServerConfig>();
     DmOffice.Core.VirusScan.Config = app.Services.GetRequiredService<ServerConfig>();
     DmOffice.Core.VirusScan.DataRoot = app.Services.GetRequiredService<DataPaths>().Root;
@@ -389,6 +406,7 @@ if (vault.KeyInDataDir)
     catch (Exception ex) { app.Logger.LogWarning("Chat ausgeblendete Unterhaltungen: {Error}", ex.Message); }
 }
 
+
 // Datei-Speicher je Benutzer begrenzen (Verwaltung: Vorgabe und je Benutzer)
 {
     var users = app.Services.GetRequiredService<UserStore>();
@@ -432,11 +450,20 @@ if (OperatingSystem.IsLinux() && DmOffice.Core.Features.On(DmOffice.Core.Feature
 // [feature:proxyconfirm]
 // Ohne DMOFFICE_TRUSTED_PROXIES: X-Forwarded-* nur von Proxys, die in der Verwaltung bestätigt (oder nach dem Update übernommen) sind
 var trustedProxiesEnv = Environment.GetEnvironmentVariable("DMOFFICE_TRUSTED_PROXIES");
-var proxyConfirm = DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyConfirm) && string.IsNullOrWhiteSpace(trustedProxiesEnv);
+// [feature:proxystrict]
+// Kennung proxystrict: die bestätigten Proxys gelten zusätzlich zu DMOFFICE_TRUSTED_PROXIES (ohne Neustart), Absender ohne Bestätigung stehen in der Liste
+var proxyStrict = DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyStrict);
+var proxyConfirm = DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyConfirm) && (string.IsNullOrWhiteSpace(trustedProxiesEnv) || proxyStrict);
+// [feature:proxystrict:else]
+// var proxyConfirm = DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyConfirm) && string.IsNullOrWhiteSpace(trustedProxiesEnv);
+// [/feature:proxystrict]
 if (proxyConfirm)
 {
     var confirm = DmOffice.Core.ProxyConfirm.Shared = new DmOffice.Core.ProxyConfirm(Path.Combine(app.Services.GetRequiredService<DataPaths>().Root, "proxies.json"),
         DmOffice.Core.ProxyTrust.Networks(null, DmOffice.Core.Features.On(DmOffice.Core.Features.ProxyTrust)))
+    // [feature:proxystrict]
+    { Fixed = proxyStrict && !string.IsNullOrWhiteSpace(trustedProxiesEnv) ? DmOffice.Core.ProxyTrust.Networks(trustedProxiesEnv, true) : [] }
+    // [/feature:proxystrict]
     ;
     var any = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost, ForwardLimit = 1 };
     any.KnownIPNetworks.Clear();
@@ -810,6 +837,7 @@ app.MapFallback(async ctx =>
 
 // Gastkonten frueherer Versionen einmalig entfernen - bevor die Hintergrunddienste loslaufen
 DmOffice.Core.LegacyGuestCleanup.Run(app.Services, app.Logger);
+
 
 app.Run();
 

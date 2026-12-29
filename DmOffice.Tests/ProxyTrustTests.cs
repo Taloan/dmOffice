@@ -34,5 +34,29 @@ public class ProxyTrustTests
         Assert.False(nets.Any(n => n.Contains(IPAddress.Parse("fe80::2"))));
     }
 
+    // [feature:proxystrict]
+    [Fact]
+    public void Strikt_nur_eigene_Maschine_und_Standard_Gateway()
+    {
+        IPAddress[] gateways = [IPAddress.Parse("172.18.0.1"), IPAddress.Parse("0.0.0.0"), IPAddress.Parse("fe80::1"), IPAddress.Parse("203.0.113.1")];
+        var nets = ProxyTrust.Networks(null, strict: true, Container, gatewayOnly: true, gateways: gateways);
+        Assert.True(nets.Any(n => n.Contains(IPAddress.Parse("127.0.0.1"))));
+        Assert.True(nets.Any(n => n.Contains(IPAddress.Parse("::1"))));
+        Assert.True(nets.Any(n => n.Contains(IPAddress.Parse("172.18.0.1"))));    // Gateway der Docker-Bridge (Portweiterleitung)
+        Assert.False(nets.Any(n => n.Contains(IPAddress.Parse("172.18.0.7"))));   // anderer Container im selben Netz
+        Assert.False(nets.Any(n => n.Contains(IPAddress.Parse("192.168.178.20"))));
+        Assert.False(nets.Any(n => n.Contains(IPAddress.Parse("203.0.113.1"))));  // öffentliches Gateway
+        Assert.False(nets.Any(n => n.Contains(IPAddress.Parse("fe80::2"))));
+        Assert.Equal(3, nets.Count);
+    }
+    // [/feature:proxystrict]
 
+    // [feature:proxystrict]
+    [Fact]
+    public void Strikt_mit_Eintrag_gilt_allein_der_Eintrag()
+    {
+        var nets = ProxyTrust.Networks("10.208.85.1/32", strict: true, Container, gatewayOnly: true, gateways: [IPAddress.Parse("172.18.0.1")]);
+        Assert.Equal([IPNetwork.Parse("10.208.85.1/32")], nets);
+    }
+    // [/feature:proxystrict]
 }

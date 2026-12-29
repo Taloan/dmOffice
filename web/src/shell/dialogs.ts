@@ -55,6 +55,16 @@ export function installDialogBehaviour() {
   let mine: number | null = null
   let mineAt = ''
   let leaving: number | undefined
+  // Das eigene Zurück wirkt erst kurz nach dem Aufruf. Wechselt die Seite genau dazwischen die Adresse (Ordner umbenannt: die Liste
+  // zeigt ihn unter dem neuen Namen), nähme es diese neue Adresse wieder zurück. Dann wird sie gleich wieder eingetragen, und die
+  // Seite erfährt davon nichts.
+  let stepping: string | null = null
+  window.addEventListener('hashchange', e => {
+    if (stepping == null || e.newURL !== stepping || e.oldURL === stepping) return
+    stepping = null
+    e.stopImmediatePropagation()
+    history.pushState(null, '', e.oldURL)
+  }, true)
   const sync = () => {
     returnFocus()
     nameControls()
@@ -71,7 +81,7 @@ export function installDialogBehaviour() {
         if (topDialog() || mine == null) return
         const depth = mine
         mine = null
-        if (history.state?.dmBack === depth) history.back()
+        if (history.state?.dmBack === depth) { stepping = location.href; history.back() }
       }, 80)
     }
   }
@@ -83,6 +93,7 @@ export function installDialogBehaviour() {
   }).observe(document.body, { childList: true, subtree: true })
 
   window.addEventListener('popstate', () => {
+    if (stepping) window.setTimeout(() => { stepping = null }, 50)
     if (mine == null || (Number(history.state?.dmBack) || 0) >= mine) return
     mine = null
     // Eine neue Adresse aus dem Dialog heraus (Link darin) ist kein Zurück: der Eintrag darunter hat dieselbe Adresse

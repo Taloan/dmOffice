@@ -62,6 +62,34 @@ public class FormerTargetsTests
         Assert.Empty(config.Current.FormerTargets);
     }
 
+    /// <summary>Derselbe Speicher unter anderer Angabe: als anders geschriebener Pfad, und als Ordner, der im bisherigen liegt.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Derselbe_Ort_anders_angegeben_wird_nicht_geloescht(bool nested)
+    {
+        var dir = Directory.CreateTempSubdirectory("dmformer");
+        var config = new ServerConfig(new DataPaths(Path.Combine(dir.FullName, "data")));
+        var a = Directory.CreateDirectory(Path.Combine(dir.FullName, "a")).FullName;
+        Directory.CreateDirectory(Path.Combine(a, "dm", "u1", "ab"));
+        File.WriteAllText(Path.Combine(a, "dm", "u1", "ab", "inhalt"), "nur hier");
+        config.Update(s => { s.StorageTarget = "folder"; s.StorageFolder = a; s.S3Prefix = "dm"; s.S3Mirror = true; });
+        var before = config.Current;
+        if (nested) config.Update(s => { s.StorageFolder = Path.Combine(a, "dm"); s.S3Prefix = null; });
+        else config.Update(s => s.StorageFolder = Path.Combine(a, "..", "a"));
+        FormerTargets.Track(config, "storage", before);
+        var f = Assert.Single(config.Current.FormerTargets);
+        Assert.False(FormerTargets.StillUsed(f, config.Current));
+
+        Assert.True(FormerTargets.StartDelete(config, f, "admin", NullLogger.Instance));
+        for (var i = 0; i < 200 && FormerTargets.RunOf(f.Id) is { Busy: true }; i++) await Task.Delay(50);
+        Assert.Contains("derselbe", FormerTargets.RunOf(f.Id)!.Error);
+        Assert.Equal("nur hier", File.ReadAllText(Path.Combine(a, "dm", "u1", "ab", "inhalt")));
+        Assert.Single(config.Current.FormerTargets);
+        // Die Marke der Prüfung bleibt nicht liegen
+        Assert.DoesNotContain(Directory.EnumerateFiles(a, "*", SearchOption.AllDirectories), p => Path.GetFileName(p).StartsWith(".dmoffice-ort-"));
+    }
+
     [Fact]
     public void Wird_der_Ort_wieder_genutzt_lehnt_Loeschen_ab()
     {

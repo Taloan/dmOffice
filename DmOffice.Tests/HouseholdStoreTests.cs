@@ -124,6 +124,38 @@ public class HouseholdStoreTests : IDisposable
         Assert.Equal(["2026-12-06"], _store.Entries(h.Id).Select(e => e.Date).ToArray());
     }
 
+    // [feature:hhseries]
+    [Fact]
+    public void Serie_aendern_fuer_alle_baut_gebuchte_neu_und_behaelt_geaenderte()
+    {
+        var h = Home();
+        var r = _store.SaveRecurring(h, new HhRecurring { Amount = 97000, Payer = M("ben"), Payee = HhParty.Home, Unit = "month", Every = 1, Start = "2026-09-06" }, "ben");
+        Assert.Equal(4, _store.BookDue(h, "2026-12-06"));
+        // Oktober von Hand geändert: bleibt als Ausnahme
+        var oct = _store.Entries(h.Id).Single(e => e.Date == "2026-10-06");
+        Thread.Sleep(5);
+        oct.Amount = 50000; _store.Save(h, oct, "ben");
+        r.Start = "2026-09-01"; r.Amount = 100000;
+        _store.SaveRecurring(h, r, "ben", "all");
+        Assert.Equal(3, _store.BookDue(h, "2026-12-06"));
+        var rows = _store.Entries(h.Id).OrderBy(e => e.Date).Select(e => (e.Date, e.Amount)).ToArray();
+        Assert.Equal([("2026-09-01", 100000L), ("2026-10-06", 50000L), ("2026-11-01", 100000L), ("2026-12-01", 100000L)], rows);
+        // Der Stichtag 01.10. wird nicht gebucht: die geänderte Buchung vom 06.10. steht für den Oktober
+    }
+
+    [Fact]
+    public void Serie_aendern_ab_Datum_laesst_fruehere_stehen()
+    {
+        var h = Home();
+        var r = _store.SaveRecurring(h, new HhRecurring { Amount = 97000, Payer = M("ben"), Payee = HhParty.Home, Unit = "month", Every = 1, Start = "2026-09-01" }, "ben");
+        Assert.Equal(4, _store.BookDue(h, "2026-12-06"));
+        r.Amount = 100000;
+        _store.SaveRecurring(h, r, "ben", "from", "2026-11-01");
+        Assert.Equal(2, _store.BookDue(h, "2026-12-06"));
+        Assert.Equal([97000L, 97000L, 100000L, 100000L], _store.Entries(h.Id).OrderBy(e => e.Date).Select(e => e.Amount).ToArray());
+        Assert.Throws<ArgumentException>(() => _store.SaveRecurring(h, r, "ben", "from", "kein Datum"));
+    }
+    // [/feature:hhseries]
 
     [Fact]
     public void Wiederkehrende_Einzahlung_eines_Mitglieds_und_Wochenschritt()

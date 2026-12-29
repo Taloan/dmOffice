@@ -35,7 +35,8 @@ public static class ErasedUsers
         File.Move(temp, file, overwrite: true);
     }
 
-    private static bool Valid(string id) => id.Length == 32 && id.All(Uri.IsHexDigit);
+    private static bool Valid(string id) =>
+        id.Length == 32 && id.All(Uri.IsHexDigit);
 
     /// <summary>Konto wurde gelöscht: vormerken.</summary>
     public static void Note(DataPaths paths, string id)
@@ -163,7 +164,8 @@ public sealed class ErasedUsersJob(IServiceProvider services, ServerConfig confi
             if (s.FilesBackupOwnTarget && FilesBackup.Configured(config)) folders.Add(Use(FilesBackup.RemoteOf(config), s.FilesBackupS3Prefix));
             if (s.BackupOwnTarget && S3Backup.TargetConfigured(config)) marks.Add(Use(S3Backup.RemoteOf(config), S3Backup.PrefixOf(s)));
             if (flag)
-                await ErasedUsers.AfterRestoreAsync(paths, marks, users.All().Select(u => u.Id).ToList(), id =>
+                await ErasedUsers.AfterRestoreAsync(paths, marks, users.All().Select(u => u.Id)
+                    .ToList(), id =>
                 {
                     log.LogWarning("Konto {Id} wurde nach diesem Core-Backup gelöscht - wird wieder entfernt", id);
                     AdminApi.Erase(services, id);

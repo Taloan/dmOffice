@@ -42,12 +42,44 @@ public sealed class FileStoreVaultFiles(UserDb db, string root) : IVaultFiles
         using (FileStore.SystemAccess()) await FileStore.PutAsync(db, path, data, "application/octet-stream", ct: ct);
     }
 
+    public async Task WriteNewAsync(string rel, Stream data, CancellationToken ct = default)
+    {
+        var path = P(rel);
+        if (FileStore.Parent(path) is { Length: > 0 } dir) FileStore.EnsureDir(db, dir);
+        using (FileStore.SystemAccess()) await FileStore.PutFreshAsync(db, path, data, "application/octet-stream", ct);
+    }
+
     public void CreateDir(string rel) => FileStore.EnsureDir(db, P(rel));
 
     public List<(string Name, bool IsDir, long Size, DateTime Modified)> List(string rel) =>
         FileStore.Children(db, P(rel)).Select(e => (e.Path[(e.Path.LastIndexOf('/') + 1)..], e.IsDir, e.Size, e.Modified)).ToList();
 
     public void Delete(string rel) => FileStore.Delete(db, P(rel));
+    public void Discard(string rel) { if (FileStore.Delete(db, P(rel), out var trash) && trash > 0) FileStore.PurgeTrash(db, [trash]); }
+
+    /// <summary>Stand der Datei bzw. des Ordners samt Inhalt (voller Pfad → ETag, Ordner null), für <see cref="DeleteKnown"/>. Ohne das, was in
+    /// einem Eintrag nicht zu ihm gehört: Es wird nicht mitgelesen, der Eintrag bleibt darum stehen.</summary>
+    internal Dictionary<string, string?> Known(string rel) => FileStore.Descendants(db, P(rel)).Append(FileStore.Get(db, P(rel)))
+        .OfType<FileEntry>().DistinctBy(f => f.Path).Where(f => !VaultNames.ForeignInEntry(f.Path)).ToDictionary(f => f.Path, f => f.IsDir ? null : f.Etag);
+
+    /// <summary>Der Teil eines Stands, der zu diesem Eintrag gehört.</summary>
+    internal Dictionary<string, string?> Part(Dictionary<string, string?> known, string rel) =>
+        new[] { "", "/" + VaultNames.DirFile, "/" + VaultNames.ContentsFile, "/" + VaultNames.NameFile }.Select(n => P(rel) + n).Where(known.ContainsKey).ToDictionary(p => p, p => known[p]);
+
+    /// <summary>Namen, die nach diesem Stand unmittelbar in dem Ordner liegen.</summary>
+    internal IEnumerable<string> NamesIn(Dictionary<string, string?> known, string rel) =>
+        known.Keys.Where(k => k.StartsWith(P(rel) + "/", StringComparison.Ordinal)).Select(k => k[(P(rel).Length + 1)..]).Where(n => !n.Contains('/'));
+
+    /// <summary>Liegt noch genau das da?</summary>
+    internal bool Unchanged(Dictionary<string, string?> known) =>
+        known.Count > 0 && known.All(k => FileStore.Get(db, k.Key) is { } f && f.IsDir == (k.Value == null) && (f.IsDir || f.Etag == k.Value));
+
+    /// <summary>Löschen, wenn nur darin liegt, was bekannt ist - geprüft in derselben Schreibsperre. false: inzwischen geändert, alles bleibt.</summary>
+    internal bool DeleteKnown(string rel, Dictionary<string, string?> known)
+    {
+        try { FileStore.Delete(db, P(rel), out _, expected: known); return true; }
+        catch (Pim.PreconditionFailedException) { return false; }
+    }
 
     public void Move(string from, string to)
     {
@@ -72,14 +104,23 @@ public sealed class CryptomatorTresorStorage(CryptomatorVault vault) : ITresorSt
         return (null, counted.Count);
     }
 
+    public async Task<(string? Ref, long Size)> WriteNewAsync(string path, Stream data, long maxLength, Func<Exception>? tooLarge, CancellationToken ct)
+    {
+        var counted = new CountingStream(data, maxLength, tooLarge);
+        await vault.WriteAsync(Abs(path), counted, ct, fresh: true);
+        return (null, counted.Count);
+    }
+
     public Stream OpenRead(string path, string? reference) => vault.OpenRead(Abs(path));
     public void Delete(string path, string? reference, bool isDir) => vault.Delete(Abs(path));
+    public void Discard(string path, string? reference, bool isDir) => vault.Delete(Abs(path), discard: true);
     public void CreateFolder(string path) => vault.CreateDirectory(Abs(path));
     public void Move(string from, string to, bool isDir) => vault.Move(Abs(from), Abs(to));
+    public bool? Exists(string path, bool isDir) => (isDir ? vault.DirIdOf(Abs(path)) : vault.CipherFileOf(Abs(path))) != null;
     public void Release(string? reference) { }
 
     /// <summary>Zählt den Klartext beim Schreiben (Größe für die Tabelle) und bricht über der Grenze ab.</summary>
-    private sealed class CountingStream(Stream inner, long max, Func<Exception>? tooLarge) : Stream
+    internal sealed class CountingStream(Stream inner, long max, Func<Exception>? tooLarge) : Stream
     {
         public long Count { get; private set; }
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));

@@ -45,7 +45,7 @@ export const filesHash = (dir: string) => '#/files/' + dir.split('/').filter(Boo
 const useStyles = makeStyles({
   row: {
     display: 'flex', alignItems: 'center', gap: '10px', minWidth: '260px', maxWidth: '100%', padding: '8px 10px', cursor: 'pointer',
-    border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusLarge, backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusXLarge, backgroundColor: tokens.colorNeutralBackground1,
     ':hover': { border: `1px solid ${tokens.colorBrandStroke1}` },
   },
   icon: {
@@ -56,7 +56,7 @@ const useStyles = makeStyles({
   name: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '13px', fontWeight: tokens.fontWeightSemibold },
   sub: { fontSize: '12px', color: tokens.colorNeutralForeground3 },
   bar: {
-    display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '6px 10px', borderRadius: tokens.borderRadiusMedium,
+    display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '6px 10px', borderRadius: tokens.borderRadiusXLarge,
     backgroundColor: tokens.colorStatusSuccessBackground1, color: tokens.colorStatusSuccessForeground1, fontSize: '13px',
   },
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', fontSize: '12px', color: tokens.colorNeutralForeground3 },

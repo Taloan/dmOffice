@@ -47,7 +47,14 @@ public static class JobControl
     private static string Key(string user, string kind) => user + "|" + kind;
 
     /// <summary>Für die Jobs: wird nach „Fortsetzen“ oder nach dem Ende einer Sperre aufgerufen, damit sie gleich weitermachen.</summary>
-    public static event Action<string, string>? Resumed;
+    private static event Action<string, string>? Resumed;
+
+    /// <summary>Bei „Fortsetzen“ aufrufen, bis der Dienst endet. Ohne Abmelden hielte die statische Liste jeden beendeten Server fest (Tests).</summary>
+    public static void OnResumed(Action<string, string> action, CancellationToken stop)
+    {
+        Resumed += action;
+        stop.Register(() => Resumed -= action);
+    }
 
     public static void Init(string dataDir)
     {

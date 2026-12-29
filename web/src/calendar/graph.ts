@@ -10,6 +10,9 @@ export function graphAccounts(collections: Collection[]): { account: string; ema
   return [...seen].map(([account, v]) => ({ account, ...v }))
 }
 
+/** Gehört die Liste oder der Kalender einem Team? */
+export const isTeams = (c: { id: number; team?: string | null }) => !!c.team
+
 /** Hinweis an der Zeile: Stand des Abgleichs mit Microsoft. */
 export function graphTitle(c: Collection): string {
   const g = c.graph

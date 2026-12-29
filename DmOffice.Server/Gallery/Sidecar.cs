@@ -11,7 +11,11 @@ namespace DmOffice.Gallery;
 /// </summary>
 public static class Sidecar
 {
-    public sealed record Data(string? Title, string? Description, List<string> Keywords, int? Rating, string? Label = null, double? Lat = null, double? Lon = null, int? Pick = null);
+    public sealed record Data(string? Title, string? Description, List<string> Keywords, int? Rating, string? Label = null, double? Lat = null, double? Lon = null, int? Pick = null)
+    {
+        /// <summary>Steht mehr darin als ein Ort? Dann gelten alle Angaben von hier, sonst die im Foto.</summary>
+        public bool HasInfo => Title != null || Description != null || Rating != null || Label != null || Pick != null || Keywords.Count > 0;
+    }
 
     private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/", Xmp = "http://ns.adobe.com/xap/1.0/",
         Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#", Exif = "http://ns.adobe.com/exif/1.0/", XmpDM = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
@@ -34,7 +38,7 @@ public static class Sidecar
         {
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxBytes * 2 };
             using var reader = XmlReader.Create(new MemoryStream(xml), settings);
-            var doc = XDocument.Load(reader);
+            var doc = DmOffice.Core.XmlDepth.Checked(XDocument.Load(reader));
             string? Alt(XName n) => doc.Descendants(n).Descendants(Rdf + "li").Select(x => x.Value.Trim()).FirstOrDefault(v => v.Length > 0);
             var keywords = doc.Descendants(Dc + "subject").Descendants(Rdf + "li").Select(x => x.Value.Trim()).Where(v => v.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();

@@ -58,7 +58,9 @@ public static partial class DavServer
     /// heisst bei dem Benutzer "shared-&lt;Freigabe&gt;" und "Name (von Besitzer)". Coll in Target traegt diese Adresse
     /// und diesen Namen, aber die Id der Sammlung beim Besitzer.
     /// </summary>
-    private sealed record Shared(Share Share, UserSpace Owner, bool ReadOnly);
+    private sealed record Shared(Share Share, UserSpace Owner, bool ReadOnly)
+    {
+    }
 
     /// <summary>Datenbank, in der die Sammlung des Ziels liegt: die eigene oder die des Besitzers.</summary>
     private static UserDb DbOf(UserSpace space, Target t) => t.Sh?.Owner.Db ?? space.Db;
@@ -79,7 +81,15 @@ public static partial class DavServer
     private static IEnumerable<(Collection Coll, Shared Sh)> SharedCalendars(HttpContext http, UserSpace space) =>
         SharedLists.For(http.RequestServices.GetRequiredService<ShareStore>(), http.RequestServices.GetRequiredService<Spaces>(), space.User.Id)
             .Where(x => !x.Share.IsShowOnly(space.User.Id) && !PimStore.IsReserved(x.Coll))
-            .Select(x => (Present(x.Coll, x.Share, x.Owner), new Shared(x.Share, x.Owner, x.Share.ReadOnly.Contains(space.User.Id))));
+            .Select(x => (Present(x.Coll, x.Share, x.Owner), SharedFor(http, space, x.Share, x.Owner)));
+
+    private static Shared SharedFor(HttpContext http, UserSpace space, Share share, UserSpace owner)
+    {
+        var spaces = http.RequestServices.GetRequiredService<Spaces>();
+        var sh = new Shared(share, owner, !SharedLists.MayWrite(spaces, share, space.User.Id));
+        return sh;
+    }
+
 
     private static Collection Present(Collection c, Share share, UserSpace owner) =>
         c with { Uri = SharedPrefix + share.Id, Name = SharedLists.DisplayName(c, owner), SortOrder = 1000 + c.SortOrder };
@@ -88,11 +98,10 @@ public static partial class DavServer
     {
         if (!uri.StartsWith(SharedPrefix, StringComparison.Ordinal) || !int.TryParse(uri[SharedPrefix.Length..], out var id)) return (null, null);
         var share = http.RequestServices.GetRequiredService<ShareStore>().ById(id);
-        if (share == null || !share.Members.Contains(space.User.Id) || share.IsShowOnly(space.User.Id)) return (null, null);
-        UserSpace owner;
-        try { owner = http.RequestServices.GetRequiredService<Spaces>().Get(share.Owner); } catch { return (null, null); }
-        var c = PimStore.Find(owner.Db, share.Collection);
-        return c == null || PimStore.IsReserved(c) ? (null, null) : (Present(c, share, owner), new Shared(share, owner, share.ReadOnly.Contains(space.User.Id)));
+        if (share == null || share.IsShowOnly(space.User.Id)) return (null, null);
+        // Dieselbe Prüfung wie in der Weboberfläche: Mitglied, Modul Teams, Leserecht je Liste
+        if (SharedLists.Visible(http.RequestServices.GetRequiredService<Spaces>(), share, space.User.Id) is not { } x || PimStore.IsReserved(x.Coll)) return (null, null);
+        return (Present(x.Coll, share, x.Owner), SharedFor(http, space, share, x.Owner));
     }
 
     /// <summary>Unter welcher Adresse die Anfrage kam: /dav, /remote.php/dav oder /remote.php/webdav.</summary>
@@ -123,6 +132,7 @@ public static partial class DavServer
         // Systemordner des Tagebuchs: für jeden WebDAV-Zugang unsichtbar
         FileStore.InRoot(path, FileStore.ReservedRoot) || VaultHidden(space, path)
         // Ablage des DMS: nur als „[DMS] Profilname“ (nur lesbar), nie roh
+        || DmsAreas.Raw(path) // [feature:dmsinternal]
         // von der Person ausgeblendete Ordner (Kontextmenü der Dateiablage): für jeden WebDAV-Zugang
         || DavHidden.Covers(space.Db, path)
         || AlsoHidden(space, path)
@@ -133,6 +143,7 @@ public static partial class DavServer
     /// <summary>Liegt unter dem Pfad etwas, das dieser Zugang nicht sieht (Gegenstück zu <see cref="HiddenFor"/> für ganze Ordner)?</summary>
     private static bool HidesInside(HttpContext http, UserSpace space, string path, bool nextcloud) =>
         FileStore.Contains(path, FileStore.ReservedRoot)
+        || (DmsAreas.Guarded && FileStore.Contains(path, DmsAreas.Root)) // [feature:dmsinternal]
         || (FileStore.Contains(path, FileStore.SystemVault) && !Tresor.DavEnabled(space.User.Id))
         || DavHidden.Within(space.Db, path)
         || AlsoHiddenWithin(space, path)
@@ -295,6 +306,7 @@ public static partial class DavServer
                 return;
             }
 
+
             // Abgleich-Ordner einer notizi-Datenbank im Tresor (Tresor Stufe 4): eigene Ablage, Lesen nur bei offenem Tresor
             if (target.Kind == Kind.Files && DmOffice.Notes.TresorNotizi.Rel(space, target.FilePath) is { } vaultRel)
             {
@@ -323,7 +335,9 @@ public static partial class DavServer
                 case "REPORT": await Report(http, space, target); return;
                 case "GET":
                 case "HEAD": await Get(http, space, target, method == "HEAD"); return;
-                case "PUT": await Put(http, space, target); return;
+                case "PUT":
+                    await Put(http, space, target);
+                    return;
                 case "DELETE": Delete(http, space, target); return;
                 case "MKCOL":
                 case "MKCALENDAR": await Mkcol(http, space, target, method == "MKCALENDAR"); return;
@@ -373,6 +387,10 @@ public static partial class DavServer
     /// <summary>PROPFIND, PROPPATCH, REPORT: XML-Anfragen sind klein - mehr wird nicht gelesen (sonst 413).</summary>
     private const long MaxXmlBody = 4L * 1024 * 1024;
 
+    /// <summary>So viele verschiedene Eigenschaften darf eine Anfrage nennen (sonst 413). Die Antwort führt jede davon je
+    /// Ressource auf; Programme fragen nach wenigen Dutzend.</summary>
+    internal const int MaxPropNames = 128;
+
     /// <summary>Termin, Aufgabe oder Kontakt (PUT): ein Eintrag samt eingebettetem Foto oder Anhang - mehr wird nicht gelesen (sonst 413).</summary>
     internal const long MaxPimObject = 20L * 1024 * 1024;
     /// <summary>Datei im Abgleichordner von notizi im Tresor (PUT): liegt ganz in der Tresor-Datenbank, darum begrenzt (sonst 413).</summary>
@@ -393,7 +411,7 @@ public static partial class DavServer
         using var reader = new StreamReader(new MemoryStream(raw), Encoding.UTF8);
         var text = await reader.ReadToEndAsync();
         if (string.IsNullOrWhiteSpace(text)) return null;
-        return XDocument.Parse(text);
+        return DmOffice.Core.XmlDepth.Checked(XDocument.Parse(text));
     }
 
     private static PropRequest ParseProps(XElement? root)
@@ -401,7 +419,10 @@ public static partial class DavServer
         if (root == null || root.Element(D + "allprop") != null) return new PropRequest(true, false, new());
         if (root.Element(D + "propname") != null) return new PropRequest(false, true, new());
         var prop = root.Element(D + "prop");
-        return new PropRequest(false, false, prop?.Elements().Select(e => e.Name).ToList() ?? new());
+        // Jede Eigenschaft einmal: mehrfach Genanntes steht auch in der Antwort nur einmal
+        var names = prop?.Elements().Select(e => e.Name).Distinct().ToList() ?? new();
+        if (names.Count > MaxPropNames) throw new DmOffice.Core.ReadLimit.TooLargeException();
+        return new PropRequest(false, false, names);
     }
 
     private static async Task Propfind(HttpContext http, UserSpace space, Target t)
@@ -411,13 +432,12 @@ public static partial class DavServer
         var depthHeader = http.Request.Headers["Depth"].ToString();
         int depth = depthHeader == "0" ? 0 : depthHeader == "1" ? 1 : (t.Kind == Kind.Files ? 1 : 1);   // infinity wie 1: genuegt jedem Programm
 
-        var responses = new List<XElement>();
         var self = Describe(http, space, t);
         if (self == null) { http.Response.StatusCode = 404; return; }
-        responses.Add(Response(self, req));
-        if (depth >= 1)
-            foreach (var child in Members(http, space, t)) responses.Add(Response(child, req));
-        await Multistatus(http, responses);
+        // Was es gibt, steht vor der ersten Zeile der Antwort fest; ihr XML entsteht erst beim Schreiben
+        var resources = new List<Resource> { self };
+        if (depth >= 1) resources.AddRange(Members(http, space, t));
+        await Multistatus(http, resources.Select(r => Response(r, req)));
     }
 
     /// <summary>Eine Ressource mit allen Eigenschaften, die sie hat.</summary>
@@ -448,20 +468,43 @@ public static partial class DavServer
     private static XElement PropStat(List<XElement> props, int status) =>
         new(D + "propstat", new XElement(D + "prop", props), new XElement(D + "status", $"HTTP/1.1 {status} {(status == 200 ? "OK" : "Not Found")}"));
 
-    private static async Task Multistatus(HttpContext http, IEnumerable<XElement> responses, string? syncToken = null)
+    /// <summary>Ab so vielen Zeichen geht der fertige Teil einer Multistatus-Antwort an das Programm.</summary>
+    private const int MultistatusChunk = 64 * 1024;
+
+    /// <summary>
+    /// Die Antwort wird fortlaufend geschrieben: Jede Ressource wird erst erzeugt, wenn sie an der Reihe ist, und geht
+    /// danach an das Programm. Im Speicher liegt so nie die ganze Antwort, sondern ein Abschnitt.
+    /// </summary>
+    internal static async Task Multistatus(HttpContext http, IEnumerable<XElement> responses, string? syncToken = null)
     {
-        // Praefixe wie Nextcloud (sabre/dav): manche Apps lesen nach Praefix statt nach Namespace (Business Calendar: x1:calendar-color)
-        var ms = new XElement(D + "multistatus",
-            new XAttribute(XNamespace.Xmlns + "d", D), new XAttribute(XNamespace.Xmlns + "cal", C),
-            new XAttribute(XNamespace.Xmlns + "card", CR), new XAttribute(XNamespace.Xmlns + "cs", CS),
-            new XAttribute(XNamespace.Xmlns + "x1", ICAL), new XAttribute(XNamespace.Xmlns + "x2", "http://nextcloud.com/ns"),
-            new XAttribute(XNamespace.Xmlns + "oc", OC), new XAttribute(XNamespace.Xmlns + "nc", NC), responses);
-        if (syncToken != null) ms.Add(new XElement(D + "sync-token", syncToken));
         http.Response.StatusCode = 207;
         http.Response.ContentType = "application/xml; charset=utf-8";
+        var text = new StringBuilder("<?xml version=\"1.0\"?>\n");
+        using var xml = System.Xml.XmlWriter.Create(text, new System.Xml.XmlWriterSettings { OmitXmlDeclaration = true });
+        // Praefixe wie Nextcloud (sabre/dav): manche Apps lesen nach Praefix statt nach Namespace (Business Calendar: x1:calendar-color)
+        xml.WriteStartElement("d", "multistatus", D.NamespaceName);
+        foreach (var (prefix, ns) in new[] { ("d", D), ("cal", C), ("card", CR), ("cs", CS), ("x1", ICAL), ("x2", (XNamespace)"http://nextcloud.com/ns"), ("oc", OC), ("nc", NC) })
+            xml.WriteAttributeString("xmlns", prefix, null, ns.NamespaceName);
+
         // Auch die Schreibweise wie sabre/dav: leere Elemente ohne Leerzeichen ("<d:displayname/>").
-        // " />" kommt nur in Tags vor - im Text maskiert XmlWriter das ">".
-        await http.Response.WriteAsync("<?xml version=\"1.0\"?>\n" + ms.ToString(SaveOptions.DisableFormatting).Replace(" />", "/>"));
+        // " />" kommt nur in Tags vor - im Text maskiert XmlWriter das ">". Geschrieben wird nur nach einem ganzen
+        // Element, die Zeichenfolge liegt also nie auf zwei Abschnitte verteilt.
+        async Task Send()
+        {
+            xml.Flush();
+            var chunk = text.ToString().Replace(" />", "/>");
+            text.Clear();
+            await http.Response.WriteAsync(chunk, http.RequestAborted);
+        }
+
+        foreach (var response in responses)
+        {
+            response.WriteTo(xml);
+            if (text.Length >= MultistatusChunk) await Send();
+        }
+        if (syncToken != null) new XElement(D + "sync-token", syncToken).WriteTo(xml);
+        xml.WriteEndElement();
+        await Send();
     }
 
     private static object Href(string h) => new XElement(D + "href", h);
@@ -539,7 +582,7 @@ public static partial class DavServer
             case Kind.Files:
             {
                 var loc = SharedFiles.Resolve(http, t.FilePath);
-                if (loc.Virtual) return DescribeShared(http, space, t.FilesBase);
+                if (loc.Virtual) return DescribeShared(http, space, t.FilesBase, loc.Path);
                 var f = FileStore.Get(loc.Db, loc.Path);
                 return f == null ? null : DescribeFile(http, space, loc, f, t.FilesBase);
             }
@@ -628,10 +671,12 @@ public static partial class DavServer
         // Ordner und Kerndateien des System-Tresors: kein Löschen, Umbenennen, Verschieben (der Client stellt lokal Gelöschtes wieder her)
         !loc.Shared && FileStore.IsSystemCore(f.Path) ? (f.IsDir ? "RGCK" : "RG")
         // Ablagebereich des DMS: nur lesen (der Client stellt lokal Gelöschtes wieder her und lädt nichts hoch)
+        : loc.Area != null ? "G" // [feature:dmsinternal]
         : !loc.Shared ? (f.IsDir ? "RGDNVCK" : "RGDNVW")
         : !loc.CanWrite ? "SG"
         : loc.IsMountRoot ? "SGCK"
         : f.IsDir ? "SGDNVCK" : "SGDNVW";
+
 
     /// <summary>Eine Datei oder ein Ordner; entry ist der Eintrag in der Ablage, in der er liegt (bei geteilten Ordnern die des Besitzers).</summary>
     private static Resource DescribeFile(HttpContext http, UserSpace space, FileLoc loc, FileEntry entry, string filesBase)
@@ -646,7 +691,8 @@ public static partial class DavServer
             [D + "getlastmodified"] = f.Modified.ToUniversalTime().ToString("R", CultureInfo.InvariantCulture),
             [D + "creationdate"] = f.Created.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
             [D + "current-user-principal"] = Href(PrincipalHref(space.User.Login)),
-            [D + "current-user-privilege-set"] = Privileges(loc.CanWrite),
+            [D + "current-user-privilege-set"] = Privileges(loc.CanWrite
+            ),
             [D + "supportedlock"] = new XElement(D + "supportedlock", new XElement(D + "lockentry",
                 new XElement(D + "lockscope", new XElement(D + "exclusive")), new XElement(D + "locktype", new XElement(D + "write")))),
             [D + "lockdiscovery"] = new XElement(D + "lockdiscovery"),
@@ -654,7 +700,7 @@ public static partial class DavServer
             [OC + "id"] = OcId(f),
             [OC + "fileid"] = f.FileId.ToString(CultureInfo.InvariantCulture),
             [OC + "permissions"] = OcPermissions(entry, loc),
-            [OC + "size"] = FileStore.TreeSize(db, entry).ToString(CultureInfo.InvariantCulture),
+            [OC + "size"] = (f.IsDir ? FileStore.TreeSize(db, entry) : f.Size).ToString(CultureInfo.InvariantCulture),
             [OC + "owner-id"] = loc.Space.User.Login,
             [OC + "owner-display-name"] = loc.Space.User.DisplayName,
             [OC + "share-types"] = new XElement(OC + "share-types"),
@@ -670,8 +716,8 @@ public static partial class DavServer
         {
             // Aendert sich etwas in einem mit mir geteilten Ordner, muss sich auch die Wurzel aendern - sonst steigen
             // Nextcloud-Clients nicht hinab und finden es nie
-            if (SharedFiles.Mounts(http) is { Count: > 0 } mounts)
-                p[D + "getetag"] = "\"" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(f.Etag + SharedFiles.RootEntry(mounts).Etag)))[..16].ToLowerInvariant() + "\"";
+            if (SharedFiles.Roots(http) is { Count: > 0 } roots)
+                p[D + "getetag"] = "\"" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(f.Etag + string.Concat(roots.Select(r => SharedFiles.RootEntry(http, r).Etag)))))[..16].ToLowerInvariant() + "\"";
             var used = UserStorage.Used(space.Db);
             var quota = FileStore.Quota(space.Db);
             p[D + "quota-used-bytes"] = used.ToString();
@@ -704,10 +750,10 @@ public static partial class DavServer
                 var self = DmOffice.Notes.TresorNotizi.Get(space, rel);
                 if (self == null) { http.Response.StatusCode = 404; return; }
                 var req = ParseProps((await Body(http))?.Root);
-                var responses = new List<XElement> { Response(VaultResource(space, t, self), req) };
+                var resources = new List<Resource> { VaultResource(space, t, self) };
                 if (self.IsDir && http.Request.Headers["Depth"].ToString() != "0")
-                    foreach (var child in DmOffice.Notes.TresorNotizi.List(space, rel)) responses.Add(Response(VaultResource(space, t, child), req));
-                await Multistatus(http, responses);
+                    foreach (var child in DmOffice.Notes.TresorNotizi.List(space, rel)) resources.Add(VaultResource(space, t, child));
+                await Multistatus(http, resources.Select(r => Response(r, req)));
                 return;
             }
             case "GET":
@@ -744,6 +790,7 @@ public static partial class DavServer
         }
     }
 
+
     private static async Task TresorLocked(HttpContext http)
     {
         http.Response.StatusCode = StatusCodes.Status423Locked;
@@ -771,11 +818,11 @@ public static partial class DavServer
         return new Resource(FileHref(t.FilesBase, new FileEntry(path, e.IsDir, e.Size, e.Etag, null, e.Modified, e.Modified)), p);
     }
 
-    /// <summary>„Mit mir geteilt“ selbst: nur lesen, darin liegen die geteilten Ordner.</summary>
-    private static Resource DescribeShared(HttpContext http, UserSpace space, string filesBase)
+    /// <summary>„Mit mir geteilt“ (oder der Ordner der Teams) selbst: nur lesen, darin liegen die geteilten Ordner.</summary>
+    private static Resource DescribeShared(HttpContext http, UserSpace space, string filesBase, string root)
     {
-        var mounts = SharedFiles.Mounts(http);
-        var f = SharedFiles.RootEntry(mounts);
+        var mounts = SharedFiles.MountsIn(http, root);
+        var f = SharedFiles.RootEntry(http, root);
         var p = new Dictionary<XName, object?>
         {
             [D + "displayname"] = f.Name,
@@ -838,7 +885,7 @@ public static partial class DavServer
                 var loc = SharedFiles.Resolve(http, t.FilePath);
                 if (loc.Virtual)
                 {
-                    foreach (var m in SharedFiles.Mounts(http)) yield return DescribeFile(http, space, new FileLoc(m.Owner, m.Dir.Path, m), m.Dir, t.FilesBase);
+                    foreach (var m in SharedFiles.MountsIn(http, loc.Path)) yield return DescribeFile(http, space, new FileLoc(m.Owner, m.Dir.Path, m), m.Dir, t.FilesBase);
                 }
                 else if (loc.Shared && FileStore.Get(loc.Db, loc.Path) is { IsDir: true })
                 {
@@ -850,16 +897,27 @@ public static partial class DavServer
                     bool nextcloud = t.FilesBase.StartsWith("/remote.php/", StringComparison.Ordinal);
                     foreach (var f in FileStore.Children(space.Db, loc.Path))
                     {
-                        if (HiddenFor(http, space, f.Path, nextcloud) || SharedFiles.Hidden(http, f.Path)) continue;
+                        // [feature:dmsinternal]
+                        if ((loc.Area == null && HiddenFor(http, space, f.Path, nextcloud)) || SharedFiles.Hidden(http, f.Path)) continue;
+                        // [feature:dmsinternal:else]
+                        // if (HiddenFor(http, space, f.Path, nextcloud) || SharedFiles.Hidden(http, f.Path)) continue;
+                        // [/feature:dmsinternal]
                         yield return DescribeFile(http, space, loc, f, t.FilesBase);
                     }
+                    // [feature:dmsinternal]
+                    // Ablagebereiche des DMS (Ziel Dateiablage) als „[DMS] Profilname“ in der Wurzel, nur lesbar
+                    if (t.FilePath.Length == 0)
+                        foreach (var a in DmsAreas.Of(http, "files"))
+                            if (FileStore.Get(space.Db, a.Dir) is { IsDir: true } dir) yield return DescribeFile(http, space, new FileLoc(space, a.Dir, null, Area: a), dir, t.FilesBase);
+                    // [/feature:dmsinternal]
                     // Datenbanken im Tresor stehen in der notizi-Wurzel als Ordner - notizi findet sie, liest sie aber erst bei offenem Tresor
                     if (t.FilePath == FileStore.Normalize(space.Settings.Notizi.Root))
                         foreach (var vault in DmOffice.Notes.TresorNotizi.Folders(space))
                             if (DmOffice.Notes.TresorNotizi.Get(space, vault) is { } e)
                                 yield return VaultResource(space, t, e);
                     // „Mit mir geteilt“ in der Wurzel, solange jemand etwas mit mir teilt
-                    if (t.FilePath.Length == 0 && SharedFiles.Mounts(http).Count > 0) yield return DescribeShared(http, space, t.FilesBase);
+                    if (t.FilePath.Length == 0)
+                        foreach (var r in SharedFiles.Roots(http)) yield return DescribeShared(http, space, t.FilesBase, r);
                 }
                 break;
             }
@@ -907,20 +965,30 @@ public static partial class DavServer
 
         if (root.Name == C + "calendar-multiget" || root.Name == CR + "addressbook-multiget")
         {
-            var responses = new List<XElement>();
+            // Jeder Eintrag steht einmal in der Antwort, wie oft und in welcher Schreibweise die Anfrage ihn auch nennt.
+            // Wohin eine Adresse zeigt, steht vor der ersten Zeile der Antwort fest; geladen wird ein Eintrag erst,
+            // wenn er an der Reihe ist.
+            var wanted = new List<(string Href, Target? Object)>();
+            var seenObjects = new HashSet<(UserDb Db, long Collection, string CollectionUri, string Name)>();
+            var seenOther = new HashSet<string>(StringComparer.Ordinal);
             foreach (var href in root.Elements(D + "href").Select(h => h.Value))
             {
                 var segs = (Uri.TryCreate(href, UriKind.Absolute, out var a) ? a.AbsolutePath : href)
                     .Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(Uri.UnescapeDataString).ToList();
                 var ot = Resolve(http, space, (Flavor.Dav, segs));
-                var obj = ot?.Coll != null && ot.Name != null && ot.Kind is Kind.CalendarObject or Kind.BookObject
-                    ? PimStore.Object(DbOf(space, ot), ot.Coll.Id, ot.Name) : null;
-                if (obj == null)
-                    responses.Add(new XElement(D + "response", new XElement(D + "href", href), new XElement(D + "status", "HTTP/1.1 404 Not Found")));
-                else
-                    responses.Add(Response(DescribeObject(space, ot!.Coll!, obj.Uri, obj.Etag, obj.Data.Length, obj.Modified, obj.Data, ReadOnlyFor(space, ot)), req));
+                if (ot?.Coll != null && ot.Name != null && ot.Kind is Kind.CalendarObject or Kind.BookObject)
+                {
+                    if (seenObjects.Add((DbOf(space, ot), ot.Coll.Id, ot.Coll.Uri, ot.Name))) wanted.Add((href, ot));
+                }
+                else if (seenOther.Add(href)) wanted.Add((href, null));
             }
-            await Multistatus(http, responses);
+            await Multistatus(http, wanted.Select(w =>
+            {
+                var obj = w.Object == null ? null : PimStore.Object(DbOf(space, w.Object), w.Object.Coll!.Id, w.Object.Name!);
+                return obj == null
+                    ? new XElement(D + "response", new XElement(D + "href", w.Href), new XElement(D + "status", "HTTP/1.1 404 Not Found"))
+                    : Response(DescribeObject(space, w.Object!.Coll!, obj.Uri, obj.Etag, obj.Data.Length, obj.Modified, obj.Data, ReadOnlyFor(space, w.Object)), req);
+            }));
             return;
         }
 
@@ -950,11 +1018,12 @@ public static partial class DavServer
             // Adresse und Name so, wie der Benutzer sie kennt; Stand des Sync-Tokens frisch aus der Datenbank
             var current = t.Coll with { SyncToken = PimStore.Find(db, t.Coll.Id)!.SyncToken };
             bool ro = ReadOnlyFor(space, t);
-            var responses = new List<XElement>();
+            // Wie oben: Das XML eines Eintrags entsteht erst, wenn er an der Reihe ist
+            IEnumerable<XElement> responses;
             if (tokenText.Length == 0)
             {
-                foreach (var o in PimStore.Objects(db, current.Id))
-                    responses.Add(Response(DescribeObject(space, current, o.Uri, o.Etag, o.Data.Length, o.Modified, o.Data, ro), req));
+                responses = PimStore.Objects(db, current.Id)
+                    .Select(o => Response(DescribeObject(space, current, o.Uri, o.Etag, o.Data.Length, o.Modified, o.Data, ro), req));
             }
             else
             {
@@ -967,15 +1036,14 @@ public static partial class DavServer
                     await http.Response.WriteAsync(new XElement(D + "error", new XAttribute(XNamespace.Xmlns + "d", D), new XElement(D + "valid-sync-token")).ToString());
                     return;
                 }
-                foreach (var (uri, deleted) in changes)
+                responses = changes.Select(change =>
                 {
-                    var o = deleted ? null : PimStore.Object(db, current.Id, uri);
-                    if (o == null)
-                        responses.Add(new XElement(D + "response", new XElement(D + "href", CollHref(current, space.User.Login) + Esc(uri)),
-                            new XElement(D + "status", "HTTP/1.1 404 Not Found")));
-                    else
-                        responses.Add(Response(DescribeObject(space, current, o.Uri, o.Etag, o.Data.Length, o.Modified, o.Data, ro), req));
-                }
+                    var o = change.Deleted ? null : PimStore.Object(db, current.Id, change.Uri);
+                    return o == null
+                        ? new XElement(D + "response", new XElement(D + "href", CollHref(current, space.User.Login) + Esc(change.Uri)),
+                            new XElement(D + "status", "HTTP/1.1 404 Not Found"))
+                        : Response(DescribeObject(space, current, o.Uri, o.Etag, o.Data.Length, o.Modified, o.Data, ro), req);
+                });
             }
             await Multistatus(http, responses, SyncToken(current));
             return;
@@ -1013,7 +1081,7 @@ public static partial class DavServer
             case Kind.Files:
             {
                 var loc = SharedFiles.Resolve(http, t.FilePath);
-                if (loc.Virtual) { await DirListing(http, SharedFiles.Mounts(http).Select(SharedFiles.MountEntry), t.FilesBase); return; }
+                if (loc.Virtual) { await DirListing(http, SharedFiles.MountsIn(http, loc.Path).Select(SharedFiles.MountEntry), t.FilesBase); return; }
                 var f = FileStore.Get(loc.Db, loc.Path) ?? throw new KeyNotFoundException();
                 if (f.IsDir) { await DirListing(http, FileStore.Children(loc.Db, loc.Path).Where(x => !loc.Protected(x.Path)).Select(loc.Show), t.FilesBase); return; }
                 if (http.Request.Headers.IfNoneMatch.ToString() == f.Etag) { http.Response.StatusCode = 304; return; }
@@ -1064,6 +1132,7 @@ public static partial class DavServer
 
     private static string? Header(HttpContext http, string name) =>
         http.Request.Headers[name].ToString() is { Length: > 0 } v ? v.Trim() : null;
+
 
     private static async Task Put(HttpContext http, UserSpace space, Target t)
     {
@@ -1200,6 +1269,25 @@ public static partial class DavServer
     //  MOVE, COPY, LOCK
     // ==================================================================
 
+    /// <summary>
+    /// Aufgabe per MOVE verschoben: Verknüpfungen, Verlauf, Beobachter und Kommentare ziehen mit wie beim Verschieben in der Oberfläche.
+    /// Was an einem überschriebenen Eintrag hing, entfällt; eine Kopie beginnt ohne.
+    /// </summary>
+    private static void Carry(UserSpace space, Target t, Target dest, bool replaced, bool copy)
+    {
+        if (t.Kind != Kind.CalendarObject) return;
+        var (from, to) = (DbOf(space, t), DbOf(space, dest));
+    }
+
+    // [feature:pimext]
+    private static void Moved(UserSpace space, Target t, Target dest, bool copy)
+    {
+        if (t.Kind != Kind.CalendarObject) return;
+        DmOffice.Plugins.PimEvents.Changed(dest.Sh?.Owner ?? space, dest.Coll!.Id, dest.Name);
+        if (!copy) DmOffice.Plugins.PimEvents.Changed(t.Sh?.Owner ?? space, t.Coll!.Id, t.Name);
+    }
+    // [/feature:pimext]
+
     private static async Task MoveCopy(HttpContext http, UserSpace space, Target t, bool copy)
     {
         var destSegs = DestinationSegments(http);
@@ -1236,7 +1324,9 @@ public static partial class DavServer
             // Verschieben eines Ordners, in dem der notizi-Abgleichordner liegt, nimmt ihn mit (wie FilesApi.LocTree)
             if (!asCopy && FileStore.Contains(from.Path, FileStore.ProtectedRoot(from.Db))) { http.Response.StatusCode = 403; return; }
             bool created;
-            if (from.Db == to.Db) created = FileStore.MoveOrCopy(to.Db, from.Path, to.Path, overwrite, asCopy);
+            bool across = from.Db != to.Db;
+            // Wer die Quelle nur ansehen darf, kopiert auch innerhalb derselben Ablage nur, was er sehen darf
+            if (!across) created = FileStore.MoveOrCopy(to.Db, from.Path, to.Path, overwrite, asCopy);
             else
             {
                 created = await SharedFiles.CopyAcross(from, to, overwrite, http.RequestAborted);
@@ -1264,7 +1354,9 @@ public static partial class DavServer
                 bool there = PimStore.Object(destDb, dest.Coll.Id, dest.Name!) != null;
                 if (there && !overwrite) throw new PreconditionFailedException();
                 var e2 = PimStore.Put(destDb, dest.Coll, dest.Name!, obj.Data, ifNoneMatch: overwrite ? null : "*", zone: space.Zone);
+                Carry(space, t, dest, there, copy);
                 if (!copy) PimStore.Delete(srcDb, t.Coll, t.Name!);
+                Moved(space, t, dest, copy); // [feature:pimext]
                 http.Response.Headers.ETag = e2;
                 http.Response.StatusCode = there ? 204 : 201;
                 return;
@@ -1277,6 +1369,8 @@ public static partial class DavServer
             var etag = copy
                 ? PimStore.Put(srcDb, dest.Coll, dest.Name!, obj.Data, ifNoneMatch: overwrite ? null : "*", zone: space.Zone)
                 : PimStore.Move(srcDb, t.Coll, t.Name!, dest.Coll, dest.Name!, overwrite, space.Zone);
+            Carry(space, t, dest, existed, copy);
+            Moved(space, t, dest, copy); // [feature:pimext]
             http.Response.Headers.ETag = etag;
             http.Response.StatusCode = existed ? 204 : 201;
             return;

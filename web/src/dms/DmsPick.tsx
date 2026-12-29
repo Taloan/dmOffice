@@ -9,7 +9,7 @@ import { Doc, Entry, Kind } from './model'
 import { fmtIsoDay } from '../shell/hooks'
 
 /** Feld, das aus einem Rahmen im Dokument übernommen wird; „copy“ kopiert in die Zwischenablage (dmscopy), „f:…“ ist ein eigenes Feld (dmsfields). */
-export type PickField = 'title' | 'docDate' | 'correspondent' | 'doctype' | 'tag' | 'copy' | `f:${string}`
+export type PickField = 'title' | 'docDate' | 'correspondent' | 'doctype' | 'tag' | 'copy' | 'table' | `f:${string}`
 
 /** Text in die Zwischenablage; ohne sicheren Ursprung (http im Heimnetz) über ein verstecktes Textfeld */
 export async function copyText(text: string) {
@@ -29,7 +29,8 @@ const useStyles = makeStyles({
   value: { display: 'flex', flexDirection: 'column', minWidth: 0 },
   muted: { color: tokens.colorNeutralForeground3, overflowWrap: 'anywhere' },
   page: { position: 'relative', lineHeight: 0, '& img': { maxWidth: '100%', boxShadow: tokens.shadow8, backgroundColor: '#fff', userSelect: 'none' } },
-  picking: { cursor: 'crosshair' },
+  picking: { cursor: 'crosshair',
+  },
   rect: { position: 'absolute', border: `2px solid ${tokens.colorBrandStroke1}`, backgroundColor: 'rgba(15, 108, 189, 0.12)', pointerEvents: 'none' },
 })
 
@@ -63,7 +64,7 @@ const nameKey = (n: string) => n.replace(/\s+/g, '').toLowerCase()
  * Rahmen im Dokument ziehen und den Text darin lesen (Textschicht der PDF, sonst Texterkennung des Ausschnitts auf dem Server).
  * Für das DMS und für Belege in Finanzen. take bekommt Feld und Text und meldet, ob er übernommen wurde; sonst bleibt das Feld gewählt.
  */
-export function useRegionPick<F extends string>(docId: number, tresor: boolean, take: (field: F, text: string) => Promise<boolean> | boolean) {
+export function useRegionPick<F extends string>(docId: number, tresor: boolean, take: (field: F, text: string, at: { page: number; box: [number, number, number, number] }) => Promise<boolean> | boolean) {
   const s = useStyles()
   const { fail, notify } = useApp()
   const [field, setField] = useState<F | null>(null)
@@ -98,7 +99,7 @@ export function useRegionPick<F extends string>(docId: number, tresor: boolean, 
         { page: d.page, x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 })
       const text = r.text.replace(/\s+/g, ' ').trim()
       if (!text) notify(t('Im Rahmen wurde kein Text gefunden.'))
-      else if (await take(f, text)) setField(null)
+      else if (await take(f, text, { page: d.page, box: [Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.max(d.x0, d.x1), Math.max(d.y0, d.y1)] })) setField(null)
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
   const choose = (f: F | null) => { setField(field === f ? null : f); setDrag(null) }
@@ -107,7 +108,8 @@ export function useRegionPick<F extends string>(docId: number, tresor: boolean, 
   const pagesView = (pages: number[], src: (n: number, width: number) => string, width = 1600) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
       {pages.map(n => (
-        <div key={n} className={mergeClasses(s.page, !!field && s.picking)} onPointerDown={down(n)} onPointerMove={move} onPointerUp={up}>
+        <div key={n} className={mergeClasses(s.page, !!field && s.picking)} onPointerDown={down(n)} onPointerMove={move} onPointerUp={up}
+        >
           <img src={src(n, width)} alt={t('Seite {n}', { n: n + 1 })} loading="lazy" draggable={false} />
           {drag?.page === n && <div className={s.rect} style={{
             left: `${Math.min(drag.x0, drag.x1) * 100}%`, top: `${Math.min(drag.y0, drag.y1) * 100}%`,
@@ -142,7 +144,7 @@ export function usePick({ doc, tresor, entries, onChange, onEntriesChanged, onTe
     return created.id
   }
 
-  const take = async (f: PickField, text: string) => {
+  const take = async (f: PickField, text: string, at: { page: number; box: [number, number, number, number] }) => {
     // In die Zwischenablage: das Werkzeug bleibt gewählt, damit sich gleich der nächste Text kopieren lässt
     if (f === 'copy') {
       if (await copyText(text)) notify(t('In die Zwischenablage kopiert: „{text}“', { text: text.length > 80 ? text.slice(0, 80) + ' …' : text }))
@@ -189,21 +191,24 @@ export function PickButton({ pick, field }: { pick: Pick; field: PickField }) {
  * übernommen (Textschicht der PDF, sonst Texterkennung des Ausschnitts auf dem Server). Korrespondent, Dokumenttyp und Tag:
  * vorhandener Eintrag (Groß/klein und Leerzeichen egal), sonst neu angelegt.
  */
-export function PickPages({ doc, tresor, pages, src, entries, onChange, onEntriesChanged }: {
+export function PickPages({ doc, tresor, pages, src, entries, onChange, onEntriesChanged, readOnly,
+}: {
   doc: Doc; tresor: boolean; pages: number[]; src: (n: number, width: number) => string; entries: Entry[]
   onChange: (body: Record<string, unknown>) => Promise<unknown>; onEntriesChanged: () => void
+  /** Angaben nur ansehen: Text kopieren und in eine Tabelle übernehmen bleibt möglich */
+  readOnly?: boolean
 }) {
   const s = useStyles()
   const pick = usePick({ doc, tresor, entries, onChange, onEntriesChanged })
   const name = (id: string | null) => id ? entries.find(e => e.id === id)?.name ?? '' : ''
-  const fields: { key: PickField; label: string; icon: React.ReactNode; value: string }[] = [
+  const fields: { key: PickField; label: string; icon: React.ReactNode; value: string }[] = ([
     { key: 'title', label: t('Titel'), icon: <TextT20Regular />, value: doc.title },
     { key: 'docDate', label: t('Dokumentdatum'), icon: <Calendar20Regular />, value: fmtIsoDay(doc.docDate) },
     { key: 'correspondent', label: t('Korrespondent'), icon: <Person20Regular />, value: name(doc.correspondent) },
     { key: 'doctype', label: t('Dokumenttyp'), icon: <DocumentText20Regular />, value: name(doc.doctype) },
     { key: 'tag', label: t('Tag hinzufügen'), icon: <Tag20Regular />, value: doc.tags.map(x => name(x.id)).filter(Boolean).join(', ') },
     ...(featureOn('dmscopy') ? [{ key: 'copy' as const, label: t('In die Zwischenablage'), icon: <Copy20Regular />, value: t('Text kopieren, ohne ihn einzutragen') }] : []),
-  ]
+  ] as { key: PickField; label: string; icon: React.ReactNode; value: string }[]).filter(f => !readOnly || f.key === 'copy' || f.key === 'table')
   return (
     <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
       <div style={{ flex: 1, minWidth: 0 }}>{pick.pagesView(pages, src)}</div>

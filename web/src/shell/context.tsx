@@ -256,9 +256,11 @@ export function askChoice<T extends string>(title: string, text: string, first: 
 }
 
 /** Tippt der Benutzer gerade (Feld, Editor)? Dann gelten die Tastenkuerzel der Liste nicht. */
-export function isTyping(e: { target: EventTarget | null }): boolean {
+export function isTyping(e: { target: EventTarget | null; ctrlKey?: boolean; metaKey?: boolean }): boolean {
   const el = e.target as HTMLElement | null
   if (!el) return false
+  // Ein Kästchen ist kein Textfeld: Kürzel mit Strg gelten auch dort. Leertaste, Enter, Entf und Pfeile bleiben beim Kästchen
+  if ((e.ctrlKey || e.metaKey) && (el as HTMLInputElement).type === 'checkbox') return !!el.closest('[role=dialog],[role=menu],[role=listbox]')
   return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || !!el.closest?.('[role=dialog],[role=menu],[role=listbox]')
 }
 

@@ -32,11 +32,10 @@ public static class MailQueue
         message.WriteTo(ms);
         var recipients = string.Join(", ", message.To.Mailboxes.Concat(message.Cc.Mailboxes).Concat(message.Bcc.Mailboxes)
             .Select(m => string.IsNullOrEmpty(m.Name) ? m.Address : m.Name));
-        db.Exec(@"INSERT INTO mail_queue(account, source, draft, raw, send_at, created, subject, recipients)
-                  VALUES($a, $s, $d, $r, $t, $c, $su, $re)",
+        return Convert.ToInt64(db.Scalar(@"INSERT INTO mail_queue(account, source, draft, raw, send_at, created, subject, recipients)
+                  VALUES($a, $s, $d, $r, $t, $c, $su, $re) RETURNING id",
             ("$a", account), ("$s", source), ("$d", JsonSerializer.Serialize(draft, Json)), ("$r", ms.ToArray()),
-            ("$t", Ms(sendAtUtc)), ("$c", Ms(DateTime.UtcNow)), ("$su", message.Subject ?? ""), ("$re", recipients));
-        return Convert.ToInt64(db.Scalar("SELECT last_insert_rowid()"));
+            ("$t", Ms(sendAtUtc)), ("$c", Ms(DateTime.UtcNow)), ("$su", message.Subject ?? ""), ("$re", recipients)));
     }
 
     public static List<Row> List(UserDb db)

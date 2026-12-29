@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { indexAt, offsetsOf, rangeOf, scrollToShow } from '../src/mail/virtualList.ts'
+import { covers, indexAt, offsetsOf, rangeOf, scrollToShow } from '../src/mail/virtualList.ts'
 
 describe('virtualList', () => {
   // Kopf 30, dann Zeilen 70
@@ -8,6 +8,17 @@ describe('virtualList', () => {
   it('Anfänge und Gesamthöhe', () => {
     assert.deepEqual(o.slice(0, 4), [0, 30, 100, 170])
     assert.equal(o[101], 30 + 100 * 70)
+  })
+  it('Neu zeichnen erst, wenn der Rand knapp wird', () => {
+    const [first, last] = rangeOf(o, 3000, 700, 800)
+    assert.equal(covers(o, first, last, 3000, 700, 400), true)
+    assert.equal(covers(o, first, last, 3390, 700, 400), true)
+    assert.equal(covers(o, first, last, 3500, 700, 400), false)
+    assert.equal(covers(o, first, last, 2500, 700, 400), false)
+    // Am Anfang und Ende gibt es keinen Rand mehr
+    assert.equal(covers(o, 0, 25, 0, 700, 400), true)
+    assert.equal(covers(o, 80, 101, 6330, 700, 400), true)
+    assert.equal(covers([0], 0, 0, 0, 700, 400), true)
   })
   it('Zeile an einer Höhe', () => {
     assert.equal(indexAt(o, 0), 0)

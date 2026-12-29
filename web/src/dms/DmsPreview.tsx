@@ -8,6 +8,7 @@ import { lang, t } from '../i18n'
 import { fmtIsoDay, fmtStamp } from '../shell/hooks'
 import { DmsField, fieldText } from './DmsFields'
 import { areaQ, contentUrl, Doc, Entry, fullName, ownStore } from './model'
+import { shownPath } from './model' // [feature:dmsinternal]
 import { OPEN_COLOR } from '../tresor/tresor'
 
 const useStyles = makeStyles({
@@ -62,7 +63,11 @@ export function DmsPreview({ doc, picked, tresor, entries, fieldDefs, width, onO
   add(t('Ort'), doc.path && <>
     <span style={{ fontWeight: 600, color: !doc.mount && tresor ? OPEN_COLOR : undefined }}>{doc.mount ? t('Externer Ordner') : tresor ? t('Tresor') : ownStore(t('Meine Dateien')) /* [feature:desktop] */}</span>
     {' › ' + (doc.mount ? doc.path :
-      doc.path
+      // [feature:dmsinternal]
+      shownPath(doc.path, tresor)
+      // [feature:dmsinternal:else]
+      // doc.path
+      // [/feature:dmsinternal]
     ).split('/').join(' › ')}</>)
   return (
     <aside className={s.pane} style={{ width }} aria-label={t('Vorschau')}>

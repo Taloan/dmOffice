@@ -127,6 +127,7 @@ public class AnonThrottleTests
         });
         AnonThrottle.Use(app, new AnonThrottle(new AnonThrottle.Settings { Burst = 5, PerSecond = 0.001 }));
         app.MapGet("/api/ping", () => "ok");
+        app.MapPost("/api/auth/login", () => "ok");
         await app.StartAsync();
         try
         {
@@ -144,6 +145,10 @@ public class AnonThrottleTests
             var blocked = await client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/ping") { Headers = { { "X-Test-IP", "203.0.113.7" } } });
             Assert.Equal((HttpStatusCode)429, blocked.StatusCode);
             Assert.True(blocked.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+            // Anmelden von der gesperrten Adresse bleibt möglich (eigene Sperre nach Fehlversuchen in Auth)
+            var login = await client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/api/auth/login") { Headers = { { "X-Test-IP", "203.0.113.7" } } });
+            Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+            Assert.Equal((HttpStatusCode)429, await Get("203.0.113.7"));
             // Angemeldet von derselben Adresse: durch
             Assert.Equal(HttpStatusCode.OK, await Get("203.0.113.7", user: true));
             // Andere Adresse: unberuehrt

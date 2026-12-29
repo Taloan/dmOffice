@@ -32,7 +32,8 @@ public static class DiskSpace
 }
 
 /// <summary>Die Datenbank eines Benutzers wird (noch) nicht geoeffnet: ihre Datenaenderung wartet auf Platz, auf die
-/// Freigabe der Verwaltung oder ist gescheitert. Die Anwendung laeuft weiter, nur dieser Benutzer kommt noch nicht an seine Daten.</summary>
+/// Freigabe der Verwaltung oder ist gescheitert, oder die Datei wird gerade repariert oder ersetzt (<see cref="DbDoor"/>).
+/// Die Anwendung laeuft weiter, nur dieser Benutzer kommt noch nicht an seine Daten.</summary>
 public sealed class UpdatePendingException(string message, string reason) : InvalidOperationException(message)
 {
     /// <summary>space, consent, backup-space, backup-failed, error</summary>
@@ -135,6 +136,13 @@ public sealed class UpdateCenter
         _file = Path.Combine(paths.Root, "update.json");
         try { _consent = File.Exists(_file) ? JsonSerializer.Deserialize<Consent>(File.ReadAllText(_file)) ?? new() : new(); }
         catch { _consent = new(); }
+    }
+
+    /// <summary>Alle, die eine eigene Datenbank haben: Benutzer und Teams (Login = Name des Teams, für Anzeige und Protokoll).</summary>
+    public List<UserRecord> Owners()
+    {
+        var all = _users.All().ToList();
+        return all;
     }
 
     // ---------------- Freigaben ----------------
@@ -369,7 +377,7 @@ public sealed class UpdateCenter
     /// <summary>Alte Sicherungen wegraeumen, solange keine Datenbank auf ihren Umbau wartet.</summary>
     public int CleanupBackups()
     {
-        if (_users.All().Any(u => Plan(u).Pending)) return 0;
+        if (Owners().Any(u => Plan(u).Pending)) return 0;
         return PreUpdateBackup.Cleanup(_paths, KeepDays, Now());
     }
 
@@ -378,7 +386,7 @@ public sealed class UpdateCenter
     /// <summary>Alles fuer die Verwaltung: Plaene, Auslagerung, Sicherungen, Platz.</summary>
     public object Describe()
     {
-        var users = _users.All();
+        var users = Owners();
         var plans = users.Select(Plan).ToList();
         var backups = PreUpdateBackup.List(_paths);
         return new
@@ -418,5 +426,5 @@ public sealed class UpdateCenter
     /// <summary>Kurzfassung fuer den angemeldeten Benutzer: steht seine Datenaenderung noch aus?</summary>
     public (UserPlan Plan, BlobReport? Blobs) Mine(UserRecord u) => (Plan(u), _blobs.GetValueOrDefault(u.Id));
 
-    public bool AnyAttention() => Attention(_users.All()) || _users.All().Any(u => Plan(u) is { Pending: true, State: not "running" });
+    public bool AnyAttention() => Attention(Owners()) || Owners().Any(u => Plan(u) is { Pending: true, State: not "running" });
 }

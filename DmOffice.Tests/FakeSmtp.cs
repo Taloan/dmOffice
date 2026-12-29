@@ -20,6 +20,13 @@ public sealed class FakeSmtp : IDisposable
 
     public int Port { get; }
 
+    /// <summary>Nimmt die Mail an, legt aber vor der Antwort auf - der Absender erfährt nicht, ob sie angekommen ist.</summary>
+    public volatile bool HangUp;
+    /// <summary>Lehnt jeden Absender ab.</summary>
+    public volatile bool Refuse;
+    /// <summary>Antwortet nach dem Annehmen der Mail erst, wenn diese Aufgabe fertig ist.</summary>
+    public volatile Task? Hold;
+
     public FakeSmtp()
     {
         _listener.Start();
@@ -69,6 +76,9 @@ public sealed class FakeSmtp : IDisposable
                     case "NOOP":
                         await writer.WriteLineAsync("250 OK");
                         break;
+                    case "MAIL" when Refuse:
+                        await writer.WriteLineAsync("550 Abgelehnt");
+                        break;
                     case "MAIL":
                     case "RSET":
                         to.Clear();
@@ -88,6 +98,8 @@ public sealed class FakeSmtp : IDisposable
                         var message = MimeMessage.Load(new MemoryStream(Encoding.Latin1.GetBytes(data.ToString())));
                         _mails.Enqueue(new Received(to.ToList(), message));
                         to.Clear();
+                        if (HangUp) return;
+                        if (Hold is { } hold) await hold;
                         await writer.WriteLineAsync("250 Angenommen");
                         break;
                     case "QUIT":

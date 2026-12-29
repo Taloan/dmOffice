@@ -41,23 +41,28 @@ public sealed class DbHealth(DataPaths paths, UserStore users, IServiceProvider 
     /// </summary>
     public static (bool Ok, string? Problem, bool Repaired) Check(string connectionString)
     {
-        try
-        {
-            using var conn = new SqliteConnection(connectionString);
-            conn.Open();
-            UserDb.Exec(conn, "PRAGMA busy_timeout=30000");
-            var found = IntegrityCheck(conn);
-            if (found.Count == 0) return (true, null, false);
-            if (found.All(IndexOnly))
-            {
-                UserDb.Exec(conn, "REINDEX");
-                var again = IntegrityCheck(conn);
-                if (again.Count == 0) return (true, Summary(found), true);
-                found = again;
-            }
-            return (false, Summary(found), false);
-        }
+        try { return Inspect(connectionString); }
         catch (Exception e) { return (false, e.Message, false); }
+    }
+
+    /// <summary>
+    /// Wie <see cref="Check"/>, aber nur mit dem, was die Prüfung in der Datenbank selbst findet: Lässt sie sich nicht öffnen oder
+    /// nicht lesen (gesperrt, Platte voll, Lesefehler), kommt die Ausnahme zurück. Wer daraus Folgen zieht, kann so einen Schaden
+    /// an der Datenbank von einer Störung drumherum unterscheiden.
+    /// </summary>
+    internal static (bool Ok, string? Problem, bool Repaired) Inspect(string connectionString)
+    {
+        using var conn = UserDb.Open(connectionString, DbDoor.Of(UserDb.PathOf(connectionString)), "PRAGMA busy_timeout=30000", patient: true);
+        var found = IntegrityCheck(conn);
+        if (found.Count == 0) return (true, null, false);
+        if (found.All(IndexOnly))
+        {
+            UserDb.Exec(conn, "REINDEX");
+            var again = IntegrityCheck(conn);
+            if (again.Count == 0) return (true, Summary(found), true);
+            found = again;
+        }
+        return (false, Summary(found), false);
     }
 
     private static List<string> IntegrityCheck(SqliteConnection conn)
@@ -105,6 +110,7 @@ public sealed class DbHealth(DataPaths paths, UserStore users, IServiceProvider 
         }
         finally { Running = false; }
     }
+
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {

@@ -8,7 +8,7 @@ import { ArrowUndo20Regular, ChevronDown16Regular, ChevronRight16Regular, Play20
 import { useCallback, useEffect, useState } from 'react'
 import { api, fmtSize, featureOn } from '../api'
 import { useApp } from '../App'
-import { lang, locale, t } from '../i18n'
+import { lang, locale, t, tError } from '../i18n'
 import { plugins } from '../plugins/registry'
 import { SchedulePicker } from './SchedulePicker'
 import { Hint, Section, SectionTabs } from './parts'
@@ -36,6 +36,7 @@ const useStyles = makeStyles({
 // Bereiche von Plugins: „p:<Kennung>“ (W5)
 type Area = 'files' | 'gallery' | 'calendar' | 'tasks' | 'contacts' | 'notes' | 'dms' | `p:${string}`
   | 'journal' // [feature:journal]
+  | 'chat' | 'settings' // [feature:exportfull]
   // [feature:exportmore]
   | 'audio'
   | 'household' // [feature:household]
@@ -82,6 +83,10 @@ const AREAS: { key: Area; label: () => string; hint: () => string; pick?: boolea
   { key: 'headlines', label: () => t('Schlagzeilen'), hint: () => t('Abonnierte Quellen als .opml-Datei') },
   // [/feature:headlines]
   // [/feature:exportmore]
+  // [feature:exportfull]
+  { key: 'chat', label: () => t('Chat'), hint: () => t('eine .md-Datei je Unterhaltung, ab deinem Beitritt; Anhänge nur mit Namen') },
+  { key: 'settings', label: () => t('Einstellungen'), hint: () => t('Mail-Signaturen, Textbausteine, Mail-Regeln und Fotofilter als .json') },
+  // [/feature:exportfull]
 ]
 const TRASH = [7, 30, 90, 0]
 /** Erklärung zu einem Bereich aus einem Plugin (exportHints seines Web-Teils), sonst leer. */
@@ -228,7 +233,7 @@ export function PlainBackupSettings() {
           </div>
         )}
         {/* Fehler des letzten Laufs nur, solange kein neuer läuft */}
-        {st.lastError && !run && !view.queued && <MessageBar intent={st.lastError === 'Angehalten.' ? 'info' : 'error'}><MessageBarBody>{t(st.lastError)}</MessageBarBody></MessageBar>}
+        {st.lastError && !run && !view.queued && <MessageBar intent={st.lastError === 'Angehalten.' ? 'info' : 'error'}><MessageBarBody>{tError(st.lastError)}</MessageBarBody></MessageBar>}
         {dirty && view.ready && !auto && <Text size={200} className={s.muted}>{t('Erst speichern.')}</Text>}
       </Section>
 

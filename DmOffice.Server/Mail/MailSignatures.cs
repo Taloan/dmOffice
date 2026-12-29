@@ -48,6 +48,16 @@ public static class MailSignatures
     private static List<string> Lower(IEnumerable<string>? list) =>
         (list ?? []).Select(x => x.Trim().TrimStart('@').ToLowerInvariant()).Where(x => x.Length > 0).Distinct().ToList();
 
+    // [feature:mailsigdefault]
+    /// <summary>Signatur neuer Mailkonten, im Konto frei änderbar. Gleicher Text in web/src/settings/AccountsSettings.tsx (defaultSignature).</summary>
+    public const string DefaultHtml = "<div>---</div><div>created with/erstellt mit <a href=\"https://dmoffice.de\">dmoffice.de</a></div>";
+
+    /// <summary>Für Konten, die ohne das Kontoformular entstehen (Verwaltung, verwaltetes Postfach): leere Signatur durch die Standardsignatur ersetzen.</summary>
+    public static void ApplyDefault(MailAccount a)
+    {
+        if (Features.On(Features.MailSignatureDefault) && string.IsNullOrWhiteSpace(a.Signature)) a.Signature = Clean(DefaultHtml);
+    }
+    // [/feature:mailsigdefault]
 
     /// <summary>HTML einer Signatur bereinigen (benannte Signaturen, Signatur eines Mailkontos, auch aus dem Desktop-Abgleich).</summary>
     public static string Clean(string? html) =>

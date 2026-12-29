@@ -54,4 +54,33 @@ public class FileStoreIfMatchTests
         FileStore.PutBlob(db, "a/x.txt", db.Blobs.Write(B("zwei")), null);
         Assert.Equal(B("zwei"), FileStore.Data(db, "a/x.txt"));
     }
+
+    /// <summary>Verschieben nach Sanctum: Gelöscht wird nur, was der Browser kennt. Neues, Geändertes und neue Ordner halten den ganzen Eintrag auf.</summary>
+    [Fact]
+    public void Loeschen_mit_bekanntem_Inhalt_laesst_Neues_stehen()
+    {
+        var db = NewDb();
+        FileStore.EnsureDir(db, "o"); FileStore.EnsureDir(db, "o/u");
+        var (one, _) = FileStore.Put(db, "o/1.txt", B("eins"), null);
+        var (two, _) = FileStore.Put(db, "o/u/2.txt", B("zwei"), null);
+        var known = new Dictionary<string, string?> { ["o"] = null, ["o/u"] = null, ["o/1.txt"] = one, ["o/u/2.txt"] = two };
+        void Kept()
+        {
+            Assert.Throws<DmOffice.Pim.PreconditionFailedException>(() => FileStore.Delete(db, "o", out _, expected: known));
+            Assert.Equal(B("zwei"), FileStore.Data(db, "o/u/2.txt"));
+            Assert.Empty(FileStore.Trash(db));
+        }
+        FileStore.Put(db, "o/u/spaet.txt", B("neu"), null);
+        Kept();
+        Assert.Equal(B("neu"), FileStore.Data(db, "o/u/spaet.txt"));
+        FileStore.Delete(db, "o/u/spaet.txt", out var t); FileStore.PurgeTrash(db, [t]);
+        FileStore.EnsureDir(db, "o/leer");
+        Kept();
+        FileStore.Delete(db, "o/leer", out t); FileStore.PurgeTrash(db, [t]);
+        var (changed, _) = FileStore.Put(db, "o/1.txt", B("anders"), null);
+        Kept();
+        known["o/1.txt"] = changed;
+        Assert.True(FileStore.Delete(db, "o", out _, expected: known));
+        Assert.Null(FileStore.Get(db, "o"));
+    }
 }

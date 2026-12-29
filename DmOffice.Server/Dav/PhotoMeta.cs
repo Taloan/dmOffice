@@ -385,7 +385,7 @@ public static class PhotoMeta
             {
                 var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreWhitespace = false };
                 using var reader = XmlReader.Create(new StringReader(text), settings);
-                doc = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+                doc = DmOffice.Core.XmlDepth.Checked(XDocument.Load(reader, LoadOptions.PreserveWhitespace));
             }
             catch (XmlException e) { throw new InvalidDataException("Die vorhandenen XMP-Daten sind nicht lesbar - sie werden nicht überschrieben (" + e.Message + ")."); }
         }

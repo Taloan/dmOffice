@@ -40,6 +40,7 @@ import { PluginsAdmin } from './PluginsAdmin'
 import { GateKeeperAdmin } from '../gatekeeper/GateKeeperAdmin' // [feature:gatekeeper]
 import { AdminDraftHost, AdminDraftProvider, AdminSaveButtons, useAdminDraft, useAdminSave } from './draft' // [feature:savemode]
 import { ContextMenu, askConfirm, askText, useContextMenu } from '../shell/context'
+import { tightenedKeep } from './keepLimits'
 // [feature:adminclean]
 import { Suspense, lazy } from 'react'
 import { ArrowDownload20Regular, PlugConnected20Regular, Power20Regular, Save20Regular } from '@fluentui/react-icons'
@@ -49,7 +50,7 @@ import { useSetupOpen } from './SetupHints'
 import { LinkedText } from '../shell/LinkedText'
 const LensAdmin = lazy(() => import('./LensAdmin').then(m => ({ default: m.LensAdmin }))) // [feature:lenslib]
 import { AppHead, PhotoEngineAdmin, PluginInfo, useAdminApps } from './AppsAdmin' // [feature:adminapps]
-import { MOD_GROUPS, ModuleBadges, ModuleCards, modGroupOf } from './ModuleGroups' // [feature:modgroups]
+import { MOD_GROUPS, ModuleBadges, ModuleCard, ModuleCards, modGroupOf } from './ModuleGroups' // [feature:modgroups]
 import { ADMIN_INDEX, adminWords, searchText } from './adminSearch' // [feature:adminapps]
 import { SearchBox } from '@fluentui/react-components' // [feature:adminapps]
 // [/feature:adminclean]
@@ -267,7 +268,7 @@ export default function AdminView() {
   // Sperren als Vorstufe zum Löschen (Kennung userlock)
   const lockOn = featureOn('userlock')
   const lock = async (u: User, asked = false) => {
-    if (!asked && !await askConfirm(t('Benutzer {login} sperren', { login: u.login }), t('{login} kann sich danach nicht mehr anmelden. Alle Sitzungen enden, App-Passwörter werden gelöscht, Mailabruf und Abgleich ruhen. Die Daten bleiben; Entsperren ist jederzeit möglich.', { login: u.login }), t('Sperren'))) return
+    if (!asked && !await askConfirm(t('Benutzer {login} sperren', { login: u.login }), t('{login} kann sich danach nicht mehr anmelden. Alle Sitzungen enden, App-Passwörter werden gelöscht, Mailabruf und Abgleich ruhen, ebenso Links und öffentlich gezeigte Alben. Die Daten bleiben; Entsperren ist jederzeit möglich.', { login: u.login }), t('Sperren'))) return
     try { await api.post(`/api/admin/users/${u.id}/lock`); setRemoveUser(null); load(); notify(t('Benutzer gesperrt')) } catch (e) { fail(e) }
   }
   const unlock = async (u: User) => {
@@ -535,6 +536,9 @@ export default function AdminView() {
     // [feature:modgroups:else]
     // const areas: { key: string; label: string; pages: { key: string; label: string; dot?: string }[] }[] = [
     // [/feature:modgroups]
+      // Zuerst, sonst verschwindet die Gruppe unter der langen Liste der Module
+      { key: 'system', label: t('System'), pages: [...(tabsOf('ext').length ? [{ key: 'ext', label: t('Erweiterungen') }] : []),
+        ...(featureOn('securitycenter') ? [{ key: 'security', label: t('Sicherheit'), dot: setupOpen.includes('twofactor') ? t('Einrichtung offen') : undefined }] : []), { key: 'server', label: t('Server') }] },
       { key: 'people', label: t('users|Benutzer'), pages: [...(featureOn('usermgmt') ? [{ key: 'users', label: t('users|Benutzer') }] : []), ...(featureOn('oidc') ? [{ key: 'sso', label: t('Anmeldung (OIDC)') }] : [])] },
       { key: 'space', label: t('Speicher'), pages: [...(featureOn('usermgmt') ? [{ key: 'quota', label: t('Kontingente') }] : []), ...(featureOn('extender') ? [{ key: 'storage', label: t('Storage Extender') }] : []),
         ...(featureOn('backup') ? [{ key: 'backup', label: t('Backup'), dot: setupOpen.some(k => k === 'backup' || k === 'masterkey') || status?.oldKeyFile ? t('Einrichtung offen') : undefined }] : []), ...(featureOn('servermounts') ? [{ key: 'mounts', label: t('Mounts') }] : [])] },
@@ -554,20 +558,42 @@ export default function AdminView() {
       // ...(appsOn && appList.apps?.length ? [{ key: 'apps', label: t('Apps'), pages: appList.apps.map(a => ({ key: a.key, label: a.label })) }] : []),
       // [/feature:modgroups]
       // [/feature:adminapps]
-      { key: 'system', label: t('System'), pages: [...(tabsOf('ext').length ? [{ key: 'ext', label: t('Erweiterungen') }] : []),
-        ...(featureOn('securitycenter') ? [{ key: 'security', label: t('Sicherheit'), dot: setupOpen.includes('twofactor') ? t('Einrichtung offen') : undefined }] : []), { key: 'server', label: t('Server') }] },
     ].filter(a => a.pages.length)
     const FORMER: Record<string, [string, string?]> = {
       files: ['quota', 'quota'], plainbackup: ['backup', 'export'], serverfolders: ['mounts', 'server'], external: ['mounts', 'users'],
-      office: ['apps', 'office'], coach: ['apps', 'coach'], banking: ['apps', 'finance'], plugins: ['ext', 'plugins'], modules: ['ext', 'modules'],
+      office: ['apps', 'office'], banking: ['apps', 'finance'], plugins: ['ext', 'plugins'], modules: ['ext', 'modules'],
       address: ['server', 'address'], log: ['server', 'log'], updates: ['server', 'updates'], db: ['server', 'db'],
       household: ['apps', 'household'], // [feature:hhaiadmin]
       emergency: ['apps', 'emergency'],
     }
-    const former = FORMER[tab]
+    const pluginPage = undefined as [string, string] | undefined
     // [feature:adminapps]
-    // Solange die Liste der Apps lädt, bleibt die Seite einer App gewählt
-    const [page, forced] = former ?? [areas.some(a => a.pages.some(p => p.key === tab)) || (appsOn && tab.startsWith('app-') && !appList.apps) ? tab : featureOn('usermgmt') ? 'users' : areas[0]?.pages[0]?.key ?? 'users']
+    // Mit adminapps führen frühere Verweise auf Verwaltung → Dienste → Apps auf die Seite der jeweiligen App
+    const formerOld = FORMER[tab] ?? pluginPage
+      ?? (appsOn && tab === 'apps' ? ['apps', subs.apps ?? (() => { try { return localStorage.getItem('dmoffice.admin.sub.apps') ?? undefined } catch { return undefined } })()] as [string, string?] : undefined)
+    const toApp = (f: [string, string?] | undefined): [string, string?] | undefined => {
+      // [feature:modgroups]
+      // Frühere Seiten Erweiterungen → Module/Plugins führen auf die Kartenseiten
+      if (groupsOn && (tab === 'ext' || f?.[0] === 'ext')) return [(f?.[1] ?? subs.ext) === 'plugins' ? 'mods-business' : 'mods-standard']
+      // [/feature:modgroups]
+      if (!appsOn || f?.[0] !== 'apps') return f
+      const old = f[1] ?? ''
+      if (old.startsWith('p:')) return ['app-' + old.split(':')[1], old]
+      const id = ({ banking: 'finance' } as Record<string, string>)[old] ?? old
+      return id ? ['app-' + id, id === 'helpdesk' ? undefined : 'settings'] : undefined
+    }
+    // [feature:modgroups]
+    const former = toApp(formerOld ?? (groupsOn && tab === 'ext' ? ['ext'] : undefined))
+    // [feature:modgroups:else]
+    // const former = toApp(formerOld)
+    // [/feature:modgroups]
+    // [feature:adminapps:else]
+    // const former = FORMER[tab] ?? pluginPage
+    // [/feature:adminapps]
+    // [feature:adminapps]
+    // Solange die Liste der Apps lädt, bleibt die Seite einer App oder der Module gewählt
+    const known = (key: string) => areas.some(a => a.pages.some(p => p.key === key)) || (appsOn && /^(app|mods)-/.test(key) && !appList.apps)
+    const [page, forced] = former && known(former[0]) ? former : [known(tab) ? tab : featureOn('usermgmt') ? 'users' : areas[0]?.pages[0]?.key ?? 'users']
     // [feature:adminapps:else]
     // const [page, forced] = former ?? [areas.some(a => a.pages.some(p => p.key === tab)) ? tab : 'users']
     // [/feature:adminapps]
@@ -694,6 +720,11 @@ export default function AdminView() {
         </>}
         {curApp.id === 'office' && sub === 'settings' && <OfficeSettings />}
         {curApp.id === 'emergency' && sub === 'settings' && <EmergencyAdmin />}
+        {/* [feature:modgroups] */}
+        {/* Modul ohne eigene Einstellungen: Beschreibung und Schalter statt einer leeren Seite; danach zur Kartenseite der Gruppe */}
+        {groupsOn && !tabs.length && !curApp.fixed && <ModuleCard key={curApp.key} app={curApp} version="" plugins={appList.plugins}
+          onChanged={() => { appList.reload(); show(MOD_GROUPS.find(g => g.key === modGroupOf(curApp))!.page) }} />}
+        {/* [/feature:modgroups] */}
         {curApp.plugin && sub === 'info' && <PluginInfo plugin={curApp.plugin} plugins={appList.plugins} />}
       </>}
       {/* [/feature:adminapps] */}
@@ -861,13 +892,23 @@ function FileLimitsSettings({ initial }: { initial?: Limits }) {
     versionsDays: 0, versionsMb: 0, trashDays: 0, trashMb: 0, linkMaxDownloads: 0, linkDays: 0, zipMb: 5120,
     linkUploadMb: 0, // [feature:uploadlimit]
   })
+  // Strengere Höchstwerte für Versionen oder Papierkorb löschen bei allen Benutzern endgültig, was darüber liegt: vorher nachfragen
+  const confirmKeep = async (from: Limits, to: Limits) => {
+    const areas = tightenedKeep(from, to)
+    if (!areas.length) return true
+    const list = areas.map(a => a === 'versions' ? t('Frühere Versionen') : t('Papierkorb')).join(', ')
+    return askConfirm(t('Aufbewahrung verkürzen?'),
+      t('Strenger begrenzt wird: {list}. Was über der neuen Grenze liegt, wird beim nächsten stündlichen Aufräumen endgültig gelöscht, bei allen Benutzern. Aktuelle Dateien bleiben. Ein späteres Zurückstellen holt nichts zurück.', { list }),
+      t('Verkürzen und speichern'))
+  }
   const save = async (p: Partial<Limits>) => {
     const next = { ...l, ...p }
+    if (!await confirmKeep(l, next)) return
     setL(next)
     try { setL(await api.put<Limits>('/api/admin/file-limits', next)); notify(t('Vorgabe gespeichert')) } catch (e) { fail(e) }
   }
   // [feature:savemode]
-  const draft = useAdminDraft(l, async v => { try { setL(await api.put<Limits>('/api/admin/file-limits', v)); notify(t('Vorgabe gespeichert')); return true } catch (e) { fail(e); return false } })
+  const draft = useAdminDraft(l, async v => { try { setL(await api.put<Limits>('/api/admin/file-limits', v)); notify(t('Vorgabe gespeichert')); return true } catch (e) { fail(e); return false } }, confirmKeep)
   const shown = draft.on ? draft.value : l
   const change = (p: Partial<Limits>) => draft.on ? draft.set({ ...draft.value, ...p }) : save(p)
   // [feature:savemode:else]

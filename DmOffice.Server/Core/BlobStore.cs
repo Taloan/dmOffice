@@ -155,6 +155,7 @@ public sealed class BlobStore
 
     public bool Exists(string id) => File.Exists(PathOf(id));
 
+
     /// <summary>Platz fuer einen schon verschluesselten Blob von aussen (S3-Kopie), vor <see cref="Adopt"/>.</summary>
     public string RawTemp()
     {

@@ -235,6 +235,20 @@ public class MicrosoftOAuthTests
         Assert.Null(target.GraphRefreshToken);
     }
 
+    // [feature:mailsigdefault]
+    [Fact]
+    public void Standardsignatur_nur_fuer_leere_Signatur()
+    {
+        var a = new MailAccount { Email = "anna@live.de" };
+        MailSignatures.ApplyDefault(a);
+        Assert.Contains("created with/erstellt mit", a.Signature);
+        Assert.Contains("href=\"https://dmoffice.de", a.Signature);
+        Assert.Equal(a.Signature, MailSignatures.Clean(a.Signature));
+        a.Signature = "<p>Gruß</p>";
+        MailSignatures.ApplyDefault(a);
+        Assert.Equal("<p>Gruß</p>", a.Signature);
+    }
+    // [/feature:mailsigdefault]
 
     [Fact]
     public void Speichern_bereinigt_die_Signatur_des_Kontos()

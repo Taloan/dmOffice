@@ -40,6 +40,8 @@ public static class Features
     public const string NoteImages = "noteimg"; // [feature:noteimg]
     public const string MailAvatarFilter = "mailavatarfilter"; // [feature:mailavatarfilter]
     public const string MailThreads = "mailthreads"; // [feature:mailthreads]
+    /// <summary>Antworten mit den Anhängen der Ursprungsmail (2.4): die Mail gilt als beantwortet, nicht als weitergeleitet (Mail/MailApi.cs, web/src/mail/Compose.tsx).</summary>
+    public const string MailReplyAtt = "mailreplyatt"; // [feature:mailreplyatt]
     public const string MailPrefetch = "mailprefetch"; // [feature:mailprefetch]
     public const string MailPush = "mailpush"; // [feature:mailpush]
     public const string MasterKeyRequired = "masterkeyreq"; // [feature:masterkeyreq]
@@ -47,10 +49,26 @@ public static class Features
     public const string ConfigSeal = "cfgseal"; // [feature:cfgseal]
     public const string MailAiReply = "mailaireply"; // [feature:mailaireply]
     public const string DmsTresorPlace = "dmstresorplace"; // [feature:dmstresorplace]
+    /// <summary>Notiz-Ordner per Ziehen umsortieren: oberer oder unterer Rand eines Ordners ordnet davor oder danach ein, die Mitte macht ihn zum Unterordner.</summary>
+    public const string NoteFolderOrder = "notefolderorder"; // [feature:notefolderorder]
+    /// <summary>Sanctum wie die Ablage bedienen (gelbe Ordner, Einzelklick) und Bereichsschloss in Tresor und Sanctum; DMS-Hinweis ohne Schloss.</summary>
+    public const string FilesAlign = "filesalign"; // [feature:filesalign]
     public const string Journal = "journal"; // [feature:journal]
     /// <summary>Kalender und Aufgaben für Plugins (IPim, Ereignisse, Liste beanspruchen, ISharing, Meldungen, Abwesenheit).</summary>
     public const string PimExt = "pimext"; // [feature:pimext]
     public const string Household = "household"; // [feature:household]
+    /// <summary>Beim Schließen des Tresors festhalten, ob er leer ist (2.4, TresorEmpty.cs): Gesperrt lässt es sich später nicht mehr feststellen.</summary>
+    public const string TresorEmpty = "tresorempty"; // [feature:tresorempty]
+    public const string Retouch = "retouch"; // [feature:retouch]
+    public const string PhotoProcess = "photoprocess"; // [feature:photoprocess]
+    public const string CropFocal = "cropfocal"; // [feature:cropfocal]
+    public const string HhSeries = "hhseries"; // [feature:hhseries]
+    /// <summary>Stapel aus JPG und RAW: Bearbeiten öffnet das RAW (Photo-Engine mit RAW), ein bearbeitetes RAW bestimmt Vorschau und Kennzeichen des Stapels.</summary>
+    public const string RawStack = "rawstack"; // [feature:rawstack]
+    /// <summary>Galerie: Im Stapel aus JPG und RAW steht das RAW vorn (Name, Details, Bild); Teilen, Chat und Alben nehmen weiter das JPG.</summary>
+    public const string RawFront = "rawfront"; // [feature:rawfront]
+    /// <summary>DMS: interne Ablageprofile als geschützter Bereich .dms/<Id>, nach außen „[DMS] Profilname“, nur lesbar (docs/dms-ablage-konzept.md).</summary>
+    public const string DmsInternal = "dmsinternal"; // [feature:dmsinternal]
     public const string HouseholdDouble = "hhdouble"; // [feature:hhdouble]
     public const string HouseholdItems = "hhitems"; // [feature:hhitems]
     /// <summary>Haushalt-Ordner: Belege unter Household/Receipts (statt Receipts), Ordner Household unter Dateien ausblendbar.</summary>
@@ -60,6 +78,15 @@ public static class Features
     public const string EmergencyGrant = "emergrant"; // [feature:emergrant]
     public const string EmergencyAlarm = "emeralarm"; // [feature:emeralarm]
     public const string JunkLock = "junklock"; // [feature:junklock]
+    public const string JunkSource = "junksource"; // [feature:junksource]
+    // [feature:maildiscard]
+    /// <summary>Beim Schreiben: Knopf „Verwerfen“ löscht den gespeicherten Entwurf und schließt (Mail/MailApi.cs, web/src/mail/Compose.tsx).</summary>
+    public const string MailDiscard = "maildiscard";
+    // [/feature:maildiscard]
+    // [feature:mailsigdefault]
+    /// <summary>Neue Mailkonten beginnen mit einer Standardsignatur (Mail/MailSignatures.cs, web/src/settings/AccountsSettings.tsx).</summary>
+    public const string MailSignatureDefault = "mailsigdefault";
+    // [/feature:mailsigdefault]
     // [feature:phish23]
     /// <summary>Betrugsprüfung 2.3: Behörde oder Marke im Absendernamen, Kurzlinks, Lockangebot mit Frist, versteckter Fülltext (Mail/PhishCheck.cs).</summary>
     public const string Phish23 = "phish23";
@@ -76,20 +103,53 @@ public static class Features
     /// <summary>Kennung notefolderlabel (2.3.2): Ordner der Notiz auf der Karte in ordnerübergreifenden Ansichten und im Editorkopf; ein Klick öffnet ihn (web/src/notes/NotesView.tsx).</summary>
     public const string NoteFolderLabel = "notefolderlabel";
     // [/feature:notefolderlabel]
+    // [feature:smarthold]
+    /// <summary>Kennung smarthold (2.4): kein automatischer Kalendereintrag aus Mails, die als unsicher eingestuft sind (Mail/SmartMail.cs).</summary>
+    public const string SmartHold = "smarthold";
+    // [/feature:smarthold]
+    // [feature:mailtoself]
+    /// <summary>Kennung mailtoself (2.4): Hinweis, wenn eine Mail in „An“ nur an die Absenderadresse selbst gerichtet ist (Mail/PhishCheck.cs).</summary>
+    public const string MailToSelf = "mailtoself";
+    // [/feature:mailtoself]
+    // [feature:fraudshare]
+    /// <summary>Kennung fraudshare (2.4): „dmOffice Fraud &amp; Junk Prevention“, freiwilliges gemeinsames Wissen über Junk und Phishing aller Installationen (Mail/FraudShare.cs).</summary>
+    public const string FraudShare = "fraudshare";
+    // [/feature:fraudshare]
+    // [feature:fraudpairs]
+    /// <summary>Kennung fraudpairs (2.4): Positivliste dazu: bestätigte Verbindungen von Absenderdomain und Linkziel lösen keinen Betrugshinweis mehr aus (Mail/FraudPairs.cs).</summary>
+    public const string FraudPairs = "fraudpairs";
+    // [/feature:fraudpairs]
+    // [feature:fraudbox]
+    /// <summary>Kennung fraudbox (2.4): Kasten über der Mail, wie viele andere dmOffice-Benutzer Mails mit gleichen Merkmalen gemeldet haben (Mail/FraudShare.List.cs).</summary>
+    public const string FraudBox = "fraudbox";
+    // [/feature:fraudbox]
+    // [feature:ribbongroups]
+    /// <summary>Kennung ribbongroups (2.4): Menüband mit benannten Gruppen, großen und kleinen Befehlen und Anpassung je Bereich (web/src/shell/RibbonGroups.tsx).</summary>
+    public const string RibbonGroups = "ribbongroups";
+    // [/feature:ribbongroups]
     public const string PukkiEnglish = "pukkien"; // [feature:pukkien]
     public const string DmsReclass = "dmsreclass"; // [feature:dmsreclass]
     public const string TresorReset = "tresorreset"; // [feature:tresorreset]
     public const string JournalBookFull = "journalbookfull"; // [feature:journalbookfull]
+    public const string PlaceSearch = "placesearch"; // [feature:placesearch]
     // [feature:journalnav]
     /// <summary>Tagebuch: linke Spalte mit Tagebüchern, Schlagwörtern, Stimmung, Orten und gespeicherten Suchen (/api/journal/facets, Filter „place“).</summary>
     public const string JournalNav = "journalnav";
     // [/feature:journalnav]
+    // [feature:journalswipe]
+    /// <summary>App: im Eintrag unterhalb der Fotos zum älteren oder neueren Eintrag wischen.</summary>
+    public const string JournalSwipe = "journalswipe";
+    // [/feature:journalswipe]
     public const string MailSource = "mailsource"; // [feature:mailsource]
     public const string AttPreview = "attpreview"; // [feature:attpreview]
     public const string MailDarkText = "maildarktext"; // [feature:maildarktext]
     public const string ExportMore = "exportmore"; // [feature:exportmore]
     public const string GateKeeper = "gatekeeper"; // [feature:gatekeeper]
     public const string Headlines = "headlines"; // [feature:headlines]
+    // [feature:galexclctx]
+    /// <summary>Kennung galexclctx (2.4): Ordner per Rechtsklick aus der Galerie ausschließen, auch Unterordner von Galerie-Ordnern („ext:Quelle/Pfad“ in den Foto-Ausnahmen).</summary>
+    public const string GalleryExcludeContext = "galexclctx";
+    // [/feature:galexclctx]
     // [feature:headviews]
     /// <summary>Kennung headviews (2.3): Schlagzeilen zusätzlich als Kacheln, Große Zeilen und Nach Themen (web/src/headlines/HeadlineViews.tsx), Rubrik aus dem Feed.</summary>
     public const string HeadViews = "headviews";
@@ -124,6 +184,47 @@ public static class Features
     public const string Extender = "extender", Backup = "backup", UserAdmin = "usermgmt", Sharing = "sharing", SecurityCenter = "securitycenter",
         PublicLinks = "publiclinks", ServerMounts = "servermounts", Chat = "chat", MobileApp = "mobileapp",
         FileArea = "filearea", ServerUpdates = "serverupdates";
+    // [feature:helplinks]
+    /// <summary>Kennung helplinks (2.4): Menü „Hilfe“ und F1 führen zu hilfe.dmoffice.de bzw. help.dmoffice.de, dazu der Eintrag „Support“ (web/src/shell/Help.tsx).</summary>
+    public const string HelpLinks = "helplinks";
+    // [/feature:helplinks]
+    // [feature:dmsfieldsexport]
+    /// <summary>Kennung dmsfieldsexport (2.4): eigene Felder der DMS-Dokumente im Datenexport (DMS/Dokumente.csv und .json, Storage/PlainBackupAreas.cs); setzt dmsfields voraus.</summary>
+    public const string DmsFieldsExport = "dmsfieldsexport";
+    // [/feature:dmsfieldsexport]
+    // [feature:exportfull]
+    /// <summary>Kennung exportfull (2.4): der Datenexport enthält alle Benutzerdaten der Module (Storage/PlainBackupFull.cs, docs/datenexport-bestand.md).</summary>
+    public const string ExportFull = "exportfull";
+    // [/feature:exportfull]
+    // [feature:contactsearch]
+    /// <summary>Kennung contactsearch (2.3.2): Die Kontaktsuche findet auch Notiz, Spitzname, Position, Abteilung und Anschrift (contacts/ContactsView.tsx).</summary>
+    public const string ContactSearch = "contactsearch";
+    // [/feature:contactsearch]
+    // [feature:contacttags]
+    /// <summary>Kennung contacttags (2.4): Tags (vCard CATEGORIES) für Kontakte bearbeiten, anzeigen und durchsuchen (contacts/ContactsView.tsx).</summary>
+    public const string ContactTags = "contacttags";
+    // [/feature:contacttags]
+    // [feature:notecards]
+    /// <summary>Kennung notecards (2.4): Kartenansicht im Notizen-Modul (notes/NotesView.tsx, Vorschau über NotesApi.CardPreview).</summary>
+    public const string NoteCards = "notecards";
+    // [/feature:notecards]
+    // [feature:notetables]
+    /// <summary>Kennung notetables (2.4): Tabellen im Notizeditor der Weboberfläche einfügen und bearbeiten, Tags-Knopf in der Leiste (Notes/NotesApi.cs, web/src/notes/NotesView.tsx).</summary>
+    public const string NoteTables = "notetables";
+    // [/feature:notetables]
+    // [feature:noteparity]
+    /// <summary>Kennung noteparity (2.4): Notizeditor der Weboberfläche mit denselben Funktionen wie die Haftnotiz (Datumsmakro, Auto-Listen, Suchen, Kürzel; web/src/notes/noteParity.tsx).</summary>
+    public const string NoteParity = "noteparity";
+    // [/feature:noteparity]
+    // [feature:contacttree]
+    /// <summary>Kennung contacttree (2.4): Strukturbaum unter den Adressbüchern, gliedert die Kontakte nach Tags, Ort, Firma, Land und Anfangsbuchstabe (contacts/ContactTree.tsx).</summary>
+    public const string ContactTree = "contacttree";
+    // [/feature:contacttree]
+    // [feature:editpreview]
+    /// <summary>Kennung editpreview (2.4): der Foto-Editor zeigt ein unbearbeitetes Foto sofort mit dem Bild aus dem Betrachter, bis seine
+    /// eigene Vorschau geladen ist (web/src/files/PhotoEditor.tsx).</summary>
+    public const string EditPreview = "editpreview";
+    // [/feature:editpreview]
     public const string GalleryNav = "gallerynav"; // [feature:gallerynav]
     // [feature:extbigpreview]
     /// <summary>Kennung extbigpreview (2.3.2): Große Vorschau für Bilder in eingebundenen Ordnern; liegt das Bild in einem Galerie-Ordner,
@@ -134,6 +235,28 @@ public static class Features
     /// <summary>Kennung galextfav (2.3.2): Favoriten auch für Fotos und Videos aus Galerie-Ordnern (Gallery/ExtFavorites.cs).</summary>
     public const string GalExtFav = "galextfav";
     // [/feature:galextfav]
+    // [feature:searchbots]
+    /// <summary>Kennung searchbots (2.4): Suchmaschinen sperrt das Security Center nicht von selbst (Core/SearchBots.cs).</summary>
+    public const string SearchBots = "searchbots";
+    // [/feature:searchbots]
+    // [feature:trapplus]
+    /// <summary>Kennung trapplus (2.4): Falle auch für POST auf Seiten der Oberfläche und für Zugangsdateien unter /p/… (Core/SecurityCenter.cs).</summary>
+    public const string TrapPlus = "trapplus";
+    // [/feature:trapplus]
+    // [feature:proxyalert]
+    /// <summary>Kennung proxyalert (2.4): Hinweis an die Administratoren auf einen nicht bestätigten Reverse-Proxy (Core/ProxyAlert.cs).</summary>
+    public const string ProxyAlert = "proxyalert";
+    // [/feature:proxyalert]
+    // [feature:proxystrict]
+    /// <summary>Kennung proxystrict (2.4): ohne DMOFFICE_TRUSTED_PROXIES gelten nur diese Maschine und das Standard-Gateway als Proxy;
+    /// bestätigte Reverse-Proxys (Verwaltung → Sicherheit) gelten zusätzlich zu DMOFFICE_TRUSTED_PROXIES (Core/ProxyTrust.cs, Core/ProxyConfirm.cs).</summary>
+    public const string ProxyStrict = "proxystrict";
+    // [/feature:proxystrict]
+    // [feature:filecmds]
+    /// <summary>Kennung filecmds (2.4): gemeinsame Datei- und Ordnerbefehle in „Meine Dateien“ und externen Ordnern; Eigenschaften und ZIP
+    /// für externe Ordner (Storage/ExternalFolderExtras.cs).</summary>
+    public const string FileCmds = "filecmds";
+    // [/feature:filecmds]
 
 
     // [feature:modgroups]
@@ -141,7 +264,8 @@ public static class Features
     public const string ModGroups = "modgroups";
     /// <summary>Hauptschalter, die es in dieser Version gibt (der Notfallzugang nur mit modgroups). Mit modgroups sind
     /// Audiothek und Tagebuch immer aktiv (nichts einzustellen, kein Grund zum Abschalten).</summary>
-    public static bool Switchable(string id) => Modules.Contains(id) && (InRelease(ModGroups)
+    public static bool Switchable(string id) => Modules.Contains(id)
+        && (InRelease(ModGroups)
         ? id is not (Audio or Journal)
         : id != Emergency);
     // [/feature:modgroups]
@@ -172,7 +296,7 @@ public static class Features
     /// sie in <see cref="Off"/> stehen - darum meldet der Server sie immer als aus. Auf v2 leer; tools/release-strip.mjs trägt
     /// beim Release-Schnitt die entfernten Kennungen ein.
     /// </summary>
-    internal static readonly string[] NotIncluded = ["faces", "helpdesk", "pluginreq", "license", "vereinpdf", "finbook", "vereinkasse", "coach", "finance", "finfiling", "zugferd", "finaccounts", "finassets", "einvoice", "finbankimport", "finbooking", "fints", "mailnudge", "fintsdebit", "webrich", "webimg", "webfetch", "webwp", "webpreview", "webmenu", "webblog", "webredirect", "webnav", "websearch", "webseo", "weblang", "webfonts", "webform", "webstats", "webhero", "webanchor", "websearchicon", "webdblclick", "webcode", "webpreviewkeep", "webpreviewtoggle", "webaddsort", "webtagsplit", "webimguse", "webmenulang", "webleaveask", "webconsent", "webstage", "webhosts", "webdownload", "webhuman", "webupdate", "hdnoticket", "hdlook", "hdembed", "hdsuggest", "hdlayout", "hdeditlayout", "webhelpdesk", "hdnavbadge", "mailownaccounts", "mailserver", "projects", "mailpw", "mailadminadd", "webspace", "webstyle", "fixedsender", "sanctum", "sanctumweblock", "dmdrive", "drivegallery", "driveshots", "drivevaultopen", "drivewebedit", "dmsinternal", "galexclset", "galexclctx", "folderbm", "drivejournal", "driveprefetch", "retouch", "filtercompact", "cropfocal", "hhseries", "navareas", "navaccordion", "placesearch", "editpreview", "galexplorer", "rawstack", "junksource", "galleryzoombar", "proxystrict", "ribbonfolder", "filecmds", "mailsigdefault", "journalswipe", "helpdeskoauth", "hdinline", "hdlist", "hdformlang", "eurexport", "fincustomers", "finetag", "finiban", "finrecfrom"];
+    internal static readonly string[] NotIncluded = ["faces", "helpdesk", "pluginreq", "license", "vereinpdf", "finbook", "vereinkasse", "coach", "finance", "finfiling", "zugferd", "finaccounts", "finassets", "einvoice", "finbankimport", "finbooking", "fints", "mailnudge", "fintsdebit", "webrich", "webimg", "webfetch", "webwp", "webpreview", "webmenu", "webblog", "webredirect", "webnav", "websearch", "webseo", "weblang", "webfonts", "webform", "webstats", "webhero", "webanchor", "websearchicon", "webdblclick", "webcode", "webpreviewkeep", "webpreviewtoggle", "webaddsort", "webtagsplit", "webimguse", "webmenulang", "webleaveask", "webconsent", "webstage", "webhosts", "webdownload", "webhuman", "webstatsext", "webgsc", "webtree", "webdrill", "webmultisel", "webupdfold", "webdash", "webbars", "webdaycmp", "webstatsconsent", "hdnoticket", "hdlook", "hdembed", "hdsuggest", "hdlayout", "hdeditlayout", "webhelpdesk", "hdnavbadge", "hdaddress", "mailownaccounts", "mailserver", "projects", "mailpw", "mailadminadd", "webspace", "webstyle", "fixedsender", "sanctum", "sanctumweblock", "sanctumarea", "tresorarea", "tresormigrate", "notresor", "sanctumintro", "dmdrive", "drivegallery", "driveshots", "passwords", "passwordssync", "passwordsext", "passwordssettings", "passwordsmodule", "loginalias", "drivewebedit", "drivejournal", "driveprefetch", "drivefolders", "driveopen", "driveteams", "dmtable", "dmdoc", "dmfiletypes", "shotopenwith", "drivenotes", "notedetach", "drivefolderpairs", "drivenavbottom", "driveofficeopen", "drivepdfopen", "drivepptxopen", "drivedefaultapp", "drivetakeover", "notedbmove", "tablelinks", "tablecellmove", "tablepivot", "xlsxkeep", "xlsxprint", "pdfedit", "pptx", "odf", "officepw", "officeprint", "pdfview", "pdfannot2", "pdfpages2", "pdfprotect", "pdfarchive", "pdfconvert", "drivetray", "driveareabuttons", "drivedeleteguard", "newlook", "taskboard", "mailboard", "teams", "teamfiles", "teamboards", "teamjoin", "pluginadmin", "teamacl", "teamshare", "teamactivity", "teamtemplates", "teamabsence", "teamprojects", "tasklinks", "tasktables", "taskcomments", "apptaskcomments", "catchalltidy", "sessionmaxage", "seclogplus", "apppwdevices", "tablecharts", "tablesmartart", "dochead", "docpage", "doctoc", "docfootnote", "doccomments", "doclevels", "docchart", "doctrack", "docfields", "dockeep", "docpara", "docfonts", "docstyles", "doctables", "dochead2", "docnumbers", "docshapes", "docnotes", "docsection", "drivedrag", "mailsnippetsel", "mailblock", "recentfiles", "backupalerts", "cellformat", "tableformat", "dmslides", "officeribbon", "topdf", "tablexl", "textedit", "officewait", "officelocal", "lanhttp", "textlook", "textcomplete", "sitehtml", "helpdeskoauth", "hdinline", "hdlist", "hdformlang", "eurexport", "fincustomers", "finetag", "finiban", "finrecfrom"];
 
     /// <summary>Die nicht freigeschalteten, ausgeschalteten oder nicht enthaltenen Kennungen (für Web und App).</summary>
     public static IReadOnlyCollection<string> Off => _off.Union(_modulesOff).Union(NotIncluded).ToList();
@@ -182,10 +306,17 @@ public static class Features
 
     /// <summary>Nur für Tests: Liste neu festlegen.</summary>
     internal static void Set(IEnumerable<string> off) => _off = off.ToHashSet();
+    /// <summary>Nur für Tests: Kennungen als bekannt eintragen (z. B. ein Schalter, der in einem anderen Zweig angelegt wird).</summary>
+    internal static void SetKnown(IEnumerable<string> ids) => _known = ids.ToHashSet();
+    internal static IReadOnlyCollection<string> KnownIds => _known;
 
     /// <summary>Vom Admin ausgeschaltete Module übernehmen (unbekannte Kennungen zählen nicht).</summary>
     // [feature:modgroups]
-    internal static void SetModulesOff(IEnumerable<string>? ids) => _modulesOff = (ids ?? []).Where(Switchable).ToHashSet();
+    internal static void SetModulesOff(IEnumerable<string>? ids)
+    {
+        var off = (ids ?? []).Where(Switchable).ToHashSet();
+        _modulesOff = off;
+    }
     // [feature:modgroups:else]
     // internal static void SetModulesOff(IEnumerable<string>? ids) => _modulesOff = (ids ?? []).Where(Modules.Contains).ToHashSet();
     // [/feature:modgroups]
@@ -299,6 +430,7 @@ public static class Features
         (new(@"^/api/(gallery(?!/info$)|public-album)(/|$)", RegexOptions.IgnoreCase), Gallery),
         (new(@"^/api/notes(/|$)", RegexOptions.IgnoreCase), Notes),
         (new(@"^/api/pim/(tasks|lists|list-people)(/|$)", RegexOptions.IgnoreCase), Tasks),
+        // Eigene Schalter innerhalb von Teams: vor der allgemeinen Regel (gesperrt wird, sobald eine der zutreffenden Regeln aus ist)
         // Aufgaben: gelöschte direkt danach wiederherstellen („Rückgängig“)
         (new(@"^/api/pim/tasks/\d+/[^/]+/restore$", RegexOptions.IgnoreCase), TaskClip),
         // Office: nur die Editor-Anbindung - Öffnen und Herunterladen in den Dateien bleibt

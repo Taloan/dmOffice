@@ -37,6 +37,12 @@ export function remember(item: Pick<MailItem, 'account' | 'folder' | 'uid'>, mes
  */
 export function clearAll() { cache.clear(); pending.clear(); generation++ }
 
+/** Karten einer gemerkten Mail nachführen: eine Antwort auf die Einladung oder „In Kalender“ gilt auch beim nächsten Öffnen. */
+export function patchCards(item: Pick<MailItem, 'account' | 'folder' | 'uid'>, change: Partial<NonNullable<Message['cards']>>) {
+  const hit = cache.get(keyOf(item))
+  if (hit?.message.cards) hit.message = { ...hit.message, cards: { ...hit.message.cards, ...change } }
+}
+
 export function forget(item: Pick<MailItem, 'account' | 'folder' | 'uid'>) { cache.delete(keyOf(item)) }
 
 /** Im Hintergrund laden, immer nur wenige zugleich und nach der Reihe. Erfüllt, wenn alle da (oder gescheitert) sind. */

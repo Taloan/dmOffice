@@ -87,6 +87,14 @@ public static partial class FilesApi
         db.Set(SessionPrefix + s.Id, null);
     }
 
+    /// <summary>Inhalte, die als Teile noch nicht fertiger Uploads liegen (Uploads in Stücken der Weboberfläche und über WebDAV).</summary>
+    public static HashSet<string> UploadParts(UserDb db)
+    {
+        var parts = OpenSessions(db).SelectMany(s => s.Chunks).Select(c => c.Blob).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        parts.UnionWith(DavServer.UploadParts(db));
+        return parts;
+    }
+
     /// <summary>Verfallene Sitzungen dieses Benutzers wegraeumen (auch einmal am Tag im Hintergrund).</summary>
     public static void SweepSessions(UserDb db)
     {
@@ -136,8 +144,9 @@ public static partial class FilesApi
 
     private static readonly IResult SessionGone = Results.NotFound(new { error = "Diesen Upload gibt es nicht (mehr)." });
 
-    /// <summary>Neue Sitzung - angemeldet oder ueber einen Upload-Link (link: dessen Kennung, hoechstens 50 offene je Link).</summary>
-    public static IResult StartSession(UserDb db, string? name, long size, string? mime, string? link = null)
+    /// <summary>Neue Sitzung - angemeldet oder ueber einen Upload-Link (link: dessen Kennung, hoechstens 50 offene je Link).
+    /// idPrefix: vor die Kennung in der Antwort, wenn der Aufrufer daran die Ablage erkennt.</summary>
+    public static IResult StartSession(UserDb db, string? name, long size, string? mime, string? link = null, string idPrefix = "")
     {
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Dateiname fehlt.");
         if (size < 0) throw new ArgumentException("Ungültige Größe.");
@@ -169,7 +178,7 @@ public static partial class FilesApi
             return Results.Json(new { error = new QuotaExceededException(quota).Message }, statusCode: 507);
         var s = new UploadSession { Id = Guid.NewGuid().ToString("N"), Name = name, Size = size, Mime = mime, Created = DateTime.UtcNow, Touched = DateTime.UtcNow, Link = link };
         SaveSession(db, s);
-        return Results.Ok(new { id = s.Id, chunkSize = ChunkSize });
+        return Results.Ok(new { id = idPrefix + s.Id, chunkSize = ChunkSize });
     }
 
     private static IEnumerable<UploadSession> OpenSessions(UserDb db) =>
@@ -298,7 +307,7 @@ public sealed class UploadJanitor(IServiceProvider services, ILogger<UploadJanit
         try { await Task.Delay(TimeSpan.FromMinutes(2), stop); } catch (OperationCanceledException) { return; }
         while (!stop.IsCancellationRequested)
         {
-            foreach (var space in services.GetRequiredService<Spaces>().All())
+            foreach (var space in services.GetRequiredService<Spaces>().Owners())
                 try { FilesApi.SweepSessions(space.Db); DavServer.SweepUploads(space.Db); }
                 catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "Uploads aufräumen für {User}", space.User.Login); }
             try { await Task.Delay(TimeSpan.FromHours(24), stop); } catch (OperationCanceledException) { return; }

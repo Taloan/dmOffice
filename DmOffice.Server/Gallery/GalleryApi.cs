@@ -47,6 +47,8 @@ public static class GalleryApi
         {
             var space = http.Space();
             var path = StoragePath.Clean(body.Path);
+            var src = new GallerySource { Mount = body.Mount, Path = path, Watch = body.Watch, Sidecars = body.Sidecars, Proxies = body.Proxies };
+            NoGrowth(http, src);
             // Gibt es den Ordner, und darf ich ihn sehen?
             var (driver, _) = ExternalFolders.Open(space, config, body.Mount);
             using (driver)
@@ -54,7 +56,6 @@ public static class GalleryApi
                     return Results.BadRequest(new { error = "Diesen Ordner gibt es nicht." });
             var list = GalleryFolders.Of(space.Db);
             if (list.Any(s => s.Mount == body.Mount && s.Path == path)) return Results.BadRequest(new { error = "Dieser Ordner ist schon in der Galerie." });
-            var src = new GallerySource { Mount = body.Mount, Path = path, Watch = body.Watch, Sidecars = body.Sidecars, Proxies = body.Proxies };
             list.Add(src);
             GalleryFolders.Save(space.Db, list);
             GalleryScanJob.Request(space.User.Id, src.Id);
@@ -80,8 +81,11 @@ public static class GalleryApi
             var db = http.Space().Db;
             var list = GalleryFolders.Of(db);
             if (list.FirstOrDefault(s => s.Id == id) is not { } src) return Results.NotFound();
-            if (body.Watch is bool w) src.Watch = w;
             var rescan = body.Sidecars is bool sc && sc != src.Sidecars;
+            if (body.Watch == true && !src.Watch) NoGrowth(http, src);
+            // Das Neueinlesen nimmt bei einem nicht überwachten Ordner auch auf, was seit dem letzten Mal dazukam (wie /scan)
+            if (rescan) NoGrowth(http, src, info: src.Watch);
+            if (body.Watch is bool w) src.Watch = w;
             if (body.Sidecars is bool sc2) src.Sidecars = sc2;
             // Große Vorschauen: an - gleich anfangen; aus - den Platz wieder freigeben
             if (body.Proxies is bool px && px != src.Proxies)
@@ -124,7 +128,8 @@ public static class GalleryApi
         {
             if (!Features.On(Features.Relink)) return Results.NotFound();
             var space = http.Space();
-            if (!GalleryFolders.Of(space.Db).Any(s => s.Id == id)) return Results.NotFound();
+            if (GalleryFolders.Of(space.Db).FirstOrDefault(s => s.Id == id) is not { } src) return Results.NotFound();
+            NoGrowth(http, src);
             return GalleryRelink.Apply(space, config, albums, id, body.Mount, StoragePath.Clean(body.Path)) is { } error
                 ? Results.BadRequest(new { error }) : Results.Ok();
         });
@@ -132,7 +137,9 @@ public static class GalleryApi
         api.MapPost("/sources/{id}/scan", (string id, HttpContext http) =>
         {
             var space = http.Space();
-            if (!GalleryFolders.Of(space.Db).Any(s => s.Id == id)) return Results.NotFound();
+            if (GalleryFolders.Of(space.Db).FirstOrDefault(s => s.Id == id) is not { } src) return Results.NotFound();
+            // Ein überwachter Ordner liest sich auch von selbst neu ein
+            if (!src.Watch) NoGrowth(http, src);
             GalleryScanJob.Request(space.User.Id, id);
             return Results.Ok();
         });
@@ -168,8 +175,8 @@ public static class GalleryApi
             catch (KeyNotFoundException) { return Results.NotFound(new { error = "Nicht gefunden." }); }
         });
         // Titel, Beschreibung und Bewertung in eigene Fotos und Fotos der Galerie-Ordner schreiben (GalleryInfo) - Fehler je Foto
-        api.MapPost("/info", async (GalleryInfo.Body body, HttpContext http, ServerConfig config, CancellationToken ct) =>
-            Results.Ok(new { failed = await GalleryInfo.WriteAsync(http.Space(), config, body, ct) }));
+        api.MapPost("/info", async (GalleryInfo.Body body, HttpContext http, ServerConfig config, AlbumStore albums, CancellationToken ct) =>
+            Results.Ok(new { failed = await GalleryInfo.WriteAsync(http.Space(), config, body, ct, DmOffice.Emergency.EmergencyApi.InSession(http) ? albums : null) }));
         // Kompakte Form (Ordnerpfade und Texte nur einmal, Zeilen ohne Feldnamen) für die Web-Galerie
         api.MapGet("/external/compact", (HttpContext http, ServerConfig config) => GalleryList.SendAsync(http, config, "f3", GalleryList.Compact));
 
@@ -198,6 +205,7 @@ public static class GalleryApi
         {
             var q = GalleryTimeline.ParseQuery(sort, desc, stack, ext, filter, group);
             q = GalleryTimeline.WithNav(q, http); // [feature:gallerynav]
+            q = GalleryTimeline.WithFront(q, http); // [feature:rawfront]
             var v = await GalleryTimeline.ViewAsync(http, config, q);
             var body = GalleryTimeline.BucketsJson(v);
             return GalleryTimeline.Send(http, GalleryTimeline.EtagOf(body), () => body);
@@ -206,6 +214,7 @@ public static class GalleryApi
         {
             var q = GalleryTimeline.ParseQuery(sort, desc, stack, ext, filter, group);
             q = GalleryTimeline.WithNav(q, http); // [feature:gallerynav]
+            q = GalleryTimeline.WithFront(q, http); // [feature:rawfront]
             var v = await GalleryTimeline.ViewAsync(http, config, q);
             if (!v.ByKey.TryGetValue(k, out var b)) return Results.Ok(new { k, items = Array.Empty<object>() });
             return GalleryTimeline.Send(http, b.Hash, () => GalleryTimeline.BucketJson(b));
@@ -247,7 +256,9 @@ public static class GalleryApi
         api.MapGet("/timeline/search", async (string q, bool? stack, string? ext, HttpContext http, ServerConfig config) =>
         {
             if (string.IsNullOrWhiteSpace(q)) return Results.Ok(new { items = Array.Empty<object>() });
-            var v = await GalleryTimeline.ViewAsync(http, config, GalleryTimeline.ParseQuery("taken", true, stack, ext, null));
+            var view = GalleryTimeline.ParseQuery("taken", true, stack, ext, null);
+            view = GalleryTimeline.WithFront(view, http); // [feature:rawfront]
+            var v = await GalleryTimeline.ViewAsync(http, config, view);
             return Results.Bytes(GalleryTimeline.SearchJson(v, q.Trim(),
                 labelled: DmOffice.Dav.FileCategories.Matching(http.Space().Db, q.Trim())), "application/json");
         });
@@ -272,6 +283,7 @@ public static class GalleryApi
         {
             var q = GalleryTimeline.ParseQuery(null, null, stack, ext, filter);
             q = GalleryTimeline.WithNav(q, http); // [feature:gallerynav]
+            q = GalleryTimeline.WithFront(q, http); // [feature:rawfront]
             var v = await GalleryTimeline.ViewAsync(http, config, q);
             var body = GalleryTimeline.GeoJson(v);
             return GalleryTimeline.Send(http, GalleryTimeline.EtagOf(body), () => body);
@@ -323,6 +335,10 @@ public static class GalleryApi
         api.MapGet("/external/file", (string id, bool? inline, HttpContext http, ServerConfig config, CancellationToken ct) =>
             SendExternal(http, http.Space(), config, id, inline == true, ct));
     }
+
+    /// <summary>Notfallsitzung: Aus diesem Galerie-Ordner kommt nichts dazu, was ein Smart-Album zeigen könnte, das andere sehen.</summary>
+    private static void NoGrowth(HttpContext http, GallerySource src, bool info = false) =>
+        DmOffice.Emergency.EmergencyApi.NoneIntoShownAlbum(http, albums => AlbumApi.ShownCouldGrow(http.Space(), albums, "ext:" + src.Id, info));
 
     /// <summary>Abgleich eines Eintrags in der Form, die die Oberfläche kennt (Bildangaben wie bei /external).</summary>
     private static object SeenJson(GalleryFolders.Seen s) => new

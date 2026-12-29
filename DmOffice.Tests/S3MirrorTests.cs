@@ -14,9 +14,62 @@ public class S3MirrorTests : IClassFixture<ChatFixture>
     public S3MirrorTests(ChatFixture fx) => _fx = fx;
 
     /// <summary>Ein Ordner statt S3.</summary>
+    /// <summary>Als nirgends mehr vorhanden vermerkte Originale des DMS: kein Hindernis für den Zielwechsel, keine Meldung beim Zurückholen.</summary>
+    [Fact]
+    public async Task Verlorenes_Original_zaehlt_weder_beim_Zielwechsel_noch_beim_Zurueckholen()
+    {
+        var services = _fx.Factory.Services;
+        var config = services.GetRequiredService<ServerConfig>();
+        var paths = services.GetRequiredService<DataPaths>();
+        var mirror = new S3Mirror(services.GetRequiredService<Spaces>(), config, paths, NullLogger<S3Mirror>.Instance);
+        var files = new FilesBackup(services.GetRequiredService<Spaces>(), config, paths, mirror, NullLogger<FilesBackup>.Instance);
+        var db = _fx.Space("cleo").Db;
+        DmOffice.Dms.Dms.Ensure(db);
+        var lost = db.Blobs.Write(System.Text.Encoding.UTF8.GetBytes("Original " + Guid.NewGuid())).Id!;
+        db.Exec("INSERT INTO dms_docs(state, imported, original_name, sha256, original_blob) VALUES('done', 0, 'scan.jpg', $b, $b)", ("$b", lost));
+        var root = Directory.CreateTempSubdirectory("dms3lost").FullName;
+        using var remote = new FolderRemote(root);
+        var aside = Path.Combine(root, "aufgehoben");
+        var before = config.Current;
+        try
+        {
+            File.Copy(db.Blobs.PathOf(lost), aside);
+            var missing = await mirror.MissingAtAsync(remote, "px", CancellationToken.None);
+            db.Blobs.Delete(lost);
+            // Noch nicht vermerkt: das fehlt wirklich
+            Assert.Equal(missing + 1, await mirror.MissingAtAsync(remote, "px", CancellationToken.None));
+            DmOffice.Dms.DmsImport.MarkLost(db, [lost], add: true);
+            Assert.Equal(missing, await mirror.MissingAtAsync(remote, "px", CancellationToken.None));
+
+            config.Update(s => { s.S3Mirror = false; s.S3Prefix = "px"; s.FilesBackupOwnTarget = true; s.FilesBackupS3Prefix = "px"; });
+            await mirror.RestoreAsync(remote, CancellationToken.None);
+            Assert.Equal((missing, missing), (mirror.Status.Restore!.Missing, mirror.Status.Restore.NotThere));
+            await files.RestoreAsync(remote, CancellationToken.None);
+            Assert.Equal((missing, missing), (files.Restore!.Missing, files.Restore.NotThere));
+
+            // Liegt es doch am Ziel, kommt es zurück
+            await remote.UploadAsync(aside, $"px/{_fx.Id("cleo")}/{lost[..2]}/{lost}", CancellationToken.None);
+            await mirror.RestoreAsync(remote, CancellationToken.None);
+            Assert.Equal(1, mirror.Status.Restore!.Restored);
+            Assert.True(db.Blobs.Exists(lost));
+            db.Blobs.Delete(lost);
+            await files.RestoreAsync(remote, CancellationToken.None);
+            Assert.Equal(1, files.Restore!.Restored);
+            Assert.True(db.Blobs.Exists(lost));
+        }
+        finally
+        {
+            config.Update(s => { s.S3Mirror = before.S3Mirror; s.S3Prefix = before.S3Prefix; s.FilesBackupOwnTarget = before.FilesBackupOwnTarget; s.FilesBackupS3Prefix = before.FilesBackupS3Prefix; });
+            db.Exec("DELETE FROM dms_docs WHERE original_blob = $b", ("$b", lost));
+            DmOffice.Dms.DmsImport.MarkLost(db, []);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     internal sealed class FolderRemote(string root) : IBlobRemote
     {
         public List<string> Deleted { get; } = new();
+        public List<string> Downloads { get; } = new();
         private string PathOf(string key) => Path.Combine(root, key.Replace('/', Path.DirectorySeparatorChar));
         public async Task<List<(string Key, long Size)>> ListSizesAsync(string prefix, CancellationToken ct) =>
             (await ListAsync(prefix, ct)).Select(k => (k, new FileInfo(PathOf(k)).Length)).ToList();
@@ -31,7 +84,7 @@ public class S3MirrorTests : IClassFixture<ChatFixture>
         }
         public Task DeleteAsync(string key, CancellationToken ct) { File.Delete(PathOf(key)); Deleted.Add(key); return Task.CompletedTask; }
         public void Dispose() { }
-        public Task DownloadAsync(string key, string file, CancellationToken ct) { File.Copy(PathOf(key), file, overwrite: true); return Task.CompletedTask; }
+        public Task DownloadAsync(string key, string file, CancellationToken ct) { Downloads.Add(key); File.Copy(PathOf(key), file, overwrite: true); return Task.CompletedTask; }
         public int Ranges;
         public Task<long> SizeAsync(string key, CancellationToken ct) => Task.FromResult(File.Exists(PathOf(key)) ? new FileInfo(PathOf(key)).Length : -1);
         public Task<byte[]> ReadRangeAsync(string key, long offset, int count, CancellationToken ct)

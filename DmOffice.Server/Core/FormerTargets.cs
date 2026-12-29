@@ -92,13 +92,14 @@ public static class FormerTargets
     /// Nach dem Speichern eines Ziels: Hat sich der Ort geändert, das alte Ziel merken (einmal je Ort und Präfix) - aber nur, wenn dort
     /// etwas liegen kann: Der Zweck war eingeschaltet, oder ein kurzes Nachzählen (S3, WebDAV) findet Dateien. Ein nie erreichtes Ziel ist kein Altbestand.
     /// </summary>
-    public static void Track(ServerConfig config, string purpose, ServerSettings before)
+    /// <param name="held">Dort liegen Dateien von Konten, deren Datenbank sich nicht öffnen lässt: in jedem Fall merken.</param>
+    public static void Track(ServerConfig config, string purpose, ServerSettings before, bool held = false)
     {
         if (Snapshot(purpose, before) is not { } old) return;
         var now = Snapshot(purpose, config.Current);
         if (now != null && PlaceOf(now) == PlaceOf(old)) return;
         var wasActive = purpose switch { "storage" => before.S3Mirror, "backup" => before.S3Backup, "files" => before.FilesBackup, _ => true };
-        if (wasActive) { Remember(config, old); return; }
+        if (wasActive || held) { Remember(config, old); return; }
         // Ein lokaler Ordner, der nie in Gebrauch war, enthält nichts von dmOffice (Nachzählen fände dort fremde Dateien)
         if (old.Target == "folder") return;
         _ = Task.Run(async () =>
@@ -133,17 +134,79 @@ public static class FormerTargets
 
     // ---------------- Zählen und Löschen ----------------
 
-    public sealed record Run(bool Busy, long Done, long Total, string? Error, long? Count, long? Bytes);
+    public sealed record Run(bool Busy, long Done, long Total, string? Error, long? Count, long? Bytes, bool Kept = false);
     private static readonly ConcurrentDictionary<string, Run> Runs = new();
     public static Run? RunOf(string id) => Runs.TryGetValue(id, out var r) ? r : null;
 
-    /// <summary>Wie viel liegt dort (unter dem Präfix)?</summary>
+    /// <summary>Wie viel liegt dort (unter dem Präfix) und lässt sich löschen? Ohne die Dateien von <see cref="HeldAccounts"/>.</summary>
     public static async Task<(long Count, long Bytes)> CountAsync(ServerConfig config, FormerTarget f, CancellationToken ct)
     {
         using var remote = Remote(config, f);
-        var list = await remote.ListSizesAsync(S3Mirror.Prefix(f.Prefix), ct);
-        Runs[f.Id] = new Run(false, 0, list.Count, null, list.Count, list.Sum(x => x.Size));
+        var s = config.Current;
+        var all = await remote.ListSizesAsync(S3Mirror.Prefix(f.Prefix), ct);
+        var list = all.Where(x => !HeldAccounts.Covers(s, x.Key)).ToList();
+        Runs[f.Id] = new Run(false, 0, list.Count, null, list.Count, list.Sum(x => x.Size), list.Count < all.Count);
         return (list.Count, list.Sum(x => x.Size));
+    }
+
+    /// <summary>Die Ziele, die gerade eingestellt sind, mit ihrem Präfix - und ob der Zweck eingeschaltet ist.</summary>
+    private static List<(string Name, Func<IBlobRemote> Remote, string Prefix, bool On)> Active(ServerConfig config)
+    {
+        var s = config.Current;
+        var list = new List<(string, Func<IBlobRemote>, string, bool)>();
+        if (S3Mirror.Configured(s, config.S3SecretKey())) list.Add(("Storage Extender", () => S3Mirror.RemoteOf(config), S3Mirror.Prefix(s.S3Prefix), s.S3Mirror));
+        if (S3Backup.TargetConfigured(config)) list.Add(("Core-Backup", () => S3Backup.RemoteOf(config), S3Mirror.Prefix(S3Backup.PrefixOf(s)), s.S3Backup));
+        if (s.FilesBackupOwnTarget ? FilesBackup.Configured(config) : S3Mirror.Configured(s, config.S3SecretKey()))
+            list.Add(("Files-Backup", () => FilesBackup.RemoteOf(config), S3Mirror.Prefix(FilesBackup.PrefixOf(s)), s.FilesBackup));
+        return list;
+    }
+
+    /// <summary>
+    /// Ist das bisherige Ziel derselbe Ort wie ein eingestelltes, nur anders geschrieben (andere Adresse desselben Speichers, ein
+    /// Ordner, der im anderen liegt)? Das zeigt nur der Speicher selbst: In jedes eingestellte Ziel kommt eine Marke; taucht sie
+    /// unter dem zu löschenden Präfix auf, liegt dort, was noch gebraucht wird. Gibt den Grund zurück, null: getrennte Orte.
+    /// </summary>
+    internal static async Task<string?> SamePlaceAsync(ServerConfig config, IBlobRemote former, string prefix, CancellationToken ct)
+    {
+        var mark = ".dmoffice-ort-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+        var temp = Path.Combine(Path.GetTempPath(), mark);
+        var placed = new List<(IBlobRemote Remote, string Key, string Name)>();
+        try
+        {
+            await File.WriteAllTextAsync(temp, "dmOffice", ct);
+            foreach (var (name, open, at, on) in Active(config))
+            {
+                IBlobRemote? remote = null;
+                try
+                {
+                    remote = open();
+                    var key = at + mark + "-" + placed.Count;
+                    await remote.UploadAsync(temp, key, ct);
+                    placed.Add((remote, key, name));
+                    remote = null;
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    // Ausgeschaltet und nicht erreichbar: dort arbeitet dmOffice nicht. Eingeschaltet: ohne Prüfung wird nichts gelöscht.
+                    if (on) return $"Ob dieser Ort noch genutzt wird, ließ sich nicht prüfen: Das Ziel für {name} ist nicht erreichbar ({S3Remote.Describe(e)}). Nichts gelöscht.";
+                }
+                finally { remote?.Dispose(); }
+            }
+            if (placed.Count == 0) return null;
+            var there = await former.ListAsync(prefix, ct);
+            var hit = placed.FirstOrDefault(p => there.Any(k => k.EndsWith(p.Key[p.Key.LastIndexOf(mark, StringComparison.Ordinal)..], StringComparison.Ordinal)));
+            return hit.Remote == null ? null
+                : $"Dieser Ort ist derselbe wie das eingestellte Ziel für {hit.Name}, nur anders angegeben. Dort liegen die aktuellen Daten – nichts gelöscht. Mit „Behalten“ vergisst dmOffice das bisherige Ziel.";
+        }
+        finally
+        {
+            foreach (var (remote, key, _) in placed)
+            {
+                try { await remote.DeleteAsync(key, CancellationToken.None); } catch (Exception) { /* die Marke stört nicht */ }
+                remote.Dispose();
+            }
+            try { File.Delete(temp); } catch (IOException) { }
+        }
     }
 
     /// <summary>Im Hintergrund löschen; danach vergisst dmOffice das Ziel. Fortschritt unter „Aktivität“ der Person, die es angestoßen hat.</summary>
@@ -159,7 +222,11 @@ public static class FormerTargets
             {
                 using var remote = Remote(config, f);
                 var prefix = S3Mirror.Prefix(f.Prefix);
-                var keys = (await remote.ListSizesAsync(prefix, CancellationToken.None)).Select(x => x.Key).ToList();
+                var all = (await remote.ListSizesAsync(prefix, CancellationToken.None)).Select(x => x.Key).ToList();
+                // Konten, deren Datenbank sich nicht öffnen lässt: Ihre Dateien bleiben, und mit ihnen das Ziel samt Zugangsdaten
+                var now = config.Current;
+                var keys = all.Where(k => !HeldAccounts.Covers(now, k)).ToList();
+                var kept = keys.Count < all.Count;
                 long done = 0;
                 Runs[f.Id] = new Run(true, 0, keys.Count, null, keys.Count, null);
                 job.Progress(0, keys.Count);
@@ -171,9 +238,10 @@ public static class FormerTargets
                 });
                 // Nochmals prüfen: inzwischen könnte der Ort wieder eingestellt worden sein
                 if (StillUsed(f, config.Current)) throw new InvalidOperationException("Dieser Ort wird inzwischen wieder genutzt – nichts gelöscht.");
+                if (await SamePlaceAsync(config, remote, prefix, CancellationToken.None) is { } why) throw new InvalidOperationException(why);
                 await remote.DeleteManyAsync(prefix, keys, progress, CancellationToken.None);
-                config.Update(s => s.FormerTargets.RemoveAll(x => x.Id == f.Id));
-                Runs[f.Id] = new Run(false, keys.Count, keys.Count, null, 0, 0);
+                if (!kept) config.Update(s => s.FormerTargets.RemoveAll(x => x.Id == f.Id));
+                Runs[f.Id] = new Run(false, keys.Count, keys.Count, null, 0, 0, kept);
                 log.LogInformation("Altes Ziel geleert: {Where}, {Count} Objekte", Describe(f), keys.Count);
             }
             catch (Exception e)

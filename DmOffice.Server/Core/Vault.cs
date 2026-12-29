@@ -93,8 +93,8 @@ public sealed class Vault
         var file = Path.Combine(paths.Root, "users.json");
         if (!File.Exists(file)) return false;
         try { return JsonNode.Parse(File.ReadAllText(file)) is not JsonArray { Count: 0 }; }
-        // Unlesbar: lieber als bestehende Installation behandeln
-        catch (JsonException) { return true; }
+        // Unlesbar (auch gesperrt oder ohne Zugriff): lieber als bestehende Installation behandeln
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return true; }
     }
     // [/feature:masterkeyreq]
 

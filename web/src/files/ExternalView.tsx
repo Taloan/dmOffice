@@ -34,6 +34,11 @@ import { MicrosoftSignIn } from '../settings/AccountsSettings'
 import { useExtFolderOps } from './extFolderOps'
 import type { Choice } from './Dialogs'
 import { TableFrame } from '../shell/Table'
+// [feature:filecmds]
+import { type Avail, type CmdEntry, type CmdId, keyAction, layout } from './fileCmds'
+import { useExtCmds } from './extCmds'
+import { CmdItems } from './useFileCmds'
+// [/feature:filecmds]
 
 /** available: gerade erreichbar (der Server prüft es beim Laden der Liste) */
 export interface ExternalMount { id: string; name: string; kind: 'folder' | 'webdav' | 'onedrive' | 'pcloud'; readOnly: boolean; search?: boolean; available?: boolean; account?: string | null; access?: string | null; path?: string | null; /** WebDAV-Ziel mit sftp://-Adresse */ sftp?: boolean; /** Warum nicht erreichbar (letzte Prüfung) */ why?: string | null }
@@ -113,7 +118,7 @@ export async function putIntoExt(c: FileClip, mount: string, target: string, io:
   return r.done > 0
 }
 
-export type ConflictAsk = { start: () => void; resolve: (name: string, folder: boolean, more: boolean) => Promise<Choice | null> }
+export type ConflictAsk = { start: () => void; resolve: (name: string, folder: boolean, more: boolean, noBin?: boolean) => Promise<Choice | null> }
 
 /**
  * Verschieben bzw. Kopieren innerhalb eines externen Ordners, Eintrag für Eintrag. Gibt es den Namen am Ziel schon, fragt conflict
@@ -137,7 +142,7 @@ export async function extMoveCopy(mount: string, paths: string[], target: string
         break
       } catch (e) {
         if (!conflict || mode || !(e instanceof ApiError && e.status === 409 && e.data?.conflict)) throw e
-        const c = await conflict.resolve(name, !!e.data?.folder, paths.length > 1)
+        const c = await conflict.resolve(name, !!e.data?.folder, paths.length > 1, true)
         if (!c) return { moves, done, skipped }
         mode = c
       }
@@ -164,10 +169,15 @@ export interface ExtRibbon {
   cut: () => void; copy: () => void; paste: () => void; moveTo: () => void; refresh: () => void
   /** Nichts markiert, geöffneter Ordner (nicht die Wurzel) änderbar: die Befehle wirken auf ihn (Kennung ribbonfolder) */
   folder?: boolean
+  // [feature:filecmds]
+  /** Gemeinsame Befehle (Kennung filecmds): Menüband aus fileCmds.ts; onKey: Taste, die auf der Seite selbst ankam (Fokus nach Dialogen) */
+  cmds?: { avail: Avail; run: (c: CmdId) => void; onKey: (e: KeyboardEvent) => void }
+  // [/feature:filecmds]
 }
 
 export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, look, onLook, paneKey, focusReq, ribbon, onRibbonState, onListed,
   dragMark, otherMark, onChanged, reload,
+  undo, newTab, commander, typeAhead, // [feature:filecmds]
 }: {
   mount: ExternalMount; path: string; onPath: (p: string) => void
   /** Menüband des Dateibereichs: hier stehen alle Befehle (Hochladen, Neuer Ordner, Aktualisieren …), im Inhalt keine Knöpfe */
@@ -194,6 +204,14 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
   onChanged?: () => void
   /** Ändert sich der Wert, wird die Liste neu geladen (im anderen Fenster wurde etwas geändert) */
   reload?: number
+  // [feature:filecmds]
+  /** Rückgängig des Dateibereichs: Schritt anmelden, letzten zurücknehmen, gibt es einen */
+  undo?: { push: (label: string, run: () => Promise<void>) => void; run: () => void; any: boolean }
+  /** Ordnerreiter an: „In neuem Tab öffnen“ */
+  newTab?: (path: string) => void
+  /** Commander-Tasten und Tippen zum Springen (Bedienung) */
+  commander?: boolean; typeAhead?: boolean
+  // [/feature:filecmds]
 }) {
   const s = useStyles()
   const { fail, notify } = useApp()
@@ -227,6 +245,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     changed: () => { load(); onChanged?.() },
     // Neuer Ordner hier: danach markiert (wie in „Meine Dateien“)
     created: p => { if (parentOf(p) === path) { const n = p.slice(p.lastIndexOf('/') + 1); anchor.current = n; setSelected([n]) } },
+    undo: featureOn('filecmds') ? undo?.push : undefined, // [feature:filecmds]
   })
   const renameAsk = (i: Entry) => ops.rename(join(path, i.name))
   const cm = useContextMenu<Entry | null>()
@@ -507,6 +526,7 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     // Menüs und Dialoge (Kontextmenü, Ordnerwahl) haben ihre eigenen Tasten
     if (table && (e.target as HTMLElement).closest('[role="menu"], [role="dialog"]')) return
     if (paneKey?.(e)) return
+    if (featureOn('filecmds')) { cmdKey(e); return } // [feature:filecmds]
     if (table && tableKeys(e)) return
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && sel.length) { e.preventDefault(); toClip(sel, false); return }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && sel.length && !readOnly) { e.preventDefault(); toClip(sel, true); return }
@@ -516,7 +536,81 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     else if (e.key === 'Delete' && sel.length && !readOnly) remove(sel)
   }
   const parts = path ? path.split('/') : []
-  const curDir = false
+  // [feature:filecmds]
+  // Gemeinsame Befehle (fileCmds.ts): Kontextmenü, Menüband und Tasten aus einer Hand
+  const fc = featureOn('filecmds')
+  const ent = (i: Entry): CmdEntry => ({ path: join(path, i.name), name: i.name, isDir: i.isDir })
+  const cmds = useExtCmds(ops, {
+    mount, path, readOnly, table,
+    entries: shown.map(ent), selectedPaths: sel.map(i => join(path, i.name)),
+    select: ps => { const n = ps.filter(p => parentOf(p) === path).map(p => p.slice(p.lastIndexOf('/') + 1)); anchor.current = n[n.length - 1] ?? null; cursor.current = anchor.current; setSelected(n) },
+    openEntry: e => { const i = shown.find(x => x.name === e.name); if (i) open(i) },
+    openFolder: onPath, newTab, uploadFiles: () => file.current?.click(), uploadDir: table ? () => dirInput.current?.click() : undefined,
+    refresh: () => load(true), undo,
+    view: e => { const i = shown.find(x => x.name === e.name); return !!i && table && !!viewKind(asItem(i)) },
+  })
+  const typed = useRef({ text: '', at: 0 })
+  /** Tasten der Liste: Belegung aus fileCmds.ts (keyAction), Befehle nur, wo sie gerade gehen */
+  const cmdKey = (e: React.KeyboardEvent) => {
+    const ctrl = e.ctrlKey || e.metaKey
+    const hit = keyAction(e, { commander: !!commander, tiles, dual: false, props: cmds.caps.props, count: sel.length })
+    // Tippen springt zum ersten Eintrag, der so beginnt (wie in „Meine Dateien“)
+    if (typeAhead && !ctrl && !e.altKey && e.key.length === 1 && /\S| /.test(e.key) && (!hit || (e.key === ' ' && typed.current.text))) {
+      const now = Date.now()
+      typed.current = { text: (now - typed.current.at < 1000 ? typed.current.text : '') + e.key.toLowerCase(), at: now }
+      const tx = typed.current.text
+      const same = tx.length > 1 && [...tx].every(c => c === tx[0])
+      const at = shown.findIndex(x => x.name === anchor.current)
+      const order = same ? [...shown.slice(at + 1), ...shown.slice(0, at + 1)] : shown
+      const found = order.find(x => x.name.toLowerCase().startsWith(same ? tx[0] : tx))
+      if (found) {
+        e.preventDefault()
+        anchor.current = found.name; cursor.current = found.name; setSelected([found.name])
+        rootRef.current?.querySelector(`[data-name="${CSS.escape(found.name)}"]`)?.scrollIntoView({ block: 'nearest' })
+      }
+      return
+    }
+    if (!hit) return
+    const one = sel.length === 1 ? sel[0] : null
+    const cur = shown.find(x => x.name === (cursor.current ?? anchor.current)) ?? one
+    if ('move' in hit) {
+      const step = tiles ? columns() : 1
+      moveFocus(hit.move === 'down' ? step : hit.move === 'up' ? -step : hit.move === 'right' ? 1 : hit.move === 'left' ? -1 : hit.move === 'home' ? -shown.length : shown.length, hit.extend)
+    } else if ('act' in hit) {
+      switch (hit.act) {
+        case 'up': if (!path) return; onPath(parts.slice(0, -1).join('/')); break
+        case 'escape': if (!selected.length) return; setSelected([]); break
+        case 'toggle': {
+          if (!cur) break
+          toggle(cur)
+          const next = shown[Math.min(shown.length - 1, shown.indexOf(cur) + 1)]
+          anchor.current = next.name; cursor.current = next.name
+          break
+        }
+        case 'hidden': update({ fileHidden: !prefs.fileHidden }); break
+        case 'view': if (!one || one.isDir) return; open(one); break
+        case 'edit': if (cur && !cur.isDir) open(cur); break
+        case 'renameOne': if (cur && !readOnly) ops.rename(join(path, cur.name)); break
+        default: return
+      }
+    } else {
+      // F5/F6 (Commander) nehmen ohne Markierung den Eintrag unter dem Cursor
+      const list = sel.length ? sel : (hit.cmd === 'copyTo' || hit.cmd === 'moveTo') && cur ? [cur] : []
+      const targets = list.map(ent)
+      const a: Avail = { ...cmds.avail('item', targets), ...cmds.avail('empty', targets) }
+      if (cmds.caps.undo) a.undo = true
+      if (hit.cmd === 'props' && cmds.caps.props) a.props = true
+      if (a[hit.cmd]) cmds.run(hit.cmd, targets, path, hit.cmd === 'paste' ? 'empty' : 'item')
+    }
+    e.preventDefault()
+  }
+  // [/feature:filecmds]
+  // [feature:ribbonfolder]
+  // Nichts markiert: Umbenennen, Löschen, Ausschneiden, Kopieren, Verschieben nach wirken auf den geöffneten Ordner (nicht auf die Wurzel)
+  const curDir = featureOn('ribbonfolder') && !sel.length && !!path && !readOnly && !lock?.fixed(path)
+  // [feature:ribbonfolder:else]
+  // const curDir = false
+  // [/feature:ribbonfolder]
   // Befehle für das Menüband (bei jedem Zeichnen aktuell); neu gezeichnet wird es nur, wenn sich der Stand ändert
   ribbon.current = {
     count: sel.length, anyFile: sel.some(i => !i.isDir), one: sel.length === 1, readOnly, busy: busy || ops.busy, canPaste: !!clip && !readOnly, canUploadDir: table,
@@ -533,8 +627,15 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
     paste: () => paste(path),
     moveTo: () => { if (sel.length) pickFor(sel, 'move'); else if (curDir) ops.pick([path], 'move') },
     refresh: () => load(true),
+    // [feature:filecmds]
+    cmds: fc ? (() => {
+      const targets = curDir ? [{ path, name: parts[parts.length - 1], isDir: true }] : sel.map(ent)
+      return { avail: cmds.avail('ribbon', targets, curDir), run: (c: CmdId) => cmds.run(c, targets, path, 'ribbon'), onKey: (e: KeyboardEvent) => keys(e as unknown as React.KeyboardEvent) }
+    })() : undefined,
+    // [/feature:filecmds]
   }
   const ribbonKey = [sel.length, sel.some(i => !i.isDir), readOnly, busy || ops.busy, !!clip, curDir,
+    cmds.busy, sel.length === 1 && sel[0].name, // [feature:filecmds]
   ].join('|')
   useEffect(() => { onRibbonState?.(ribbonKey) }, [ribbonKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { ribbon.current = null; onRibbonState?.('') }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -704,6 +805,12 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
           const i = cm.ctx?.data ?? null
           const list = i ? (selected.includes(i.name) ? sel : [i]) : []
           const target = i?.isDir ? join(path, i.name) : path
+          // [feature:filecmds]
+          if (fc) {
+            const where = i ? 'item' : 'empty', targets = list.map(ent)
+            return <CmdItems rows={layout(where, cmds.avail(where, targets))} where={where} commander={!!commander} run={c => cmds.run(c, targets, path, where)} />
+          }
+          // [/feature:filecmds]
           return <>
             {i?.isDir && <MenuItem icon={<FolderOpen20Regular />} onClick={() => onPath(join(path, i.name))}>{t('Öffnen')}</MenuItem>}
             {table && i && !i.isDir && list.length === 1 && viewKind(asItem(i)) && <MenuItem icon={<FolderOpen20Regular />} onClick={() => open(i)}>{t('Öffnen')}</MenuItem>}
@@ -724,7 +831,11 @@ export function ExternalView({ mount, path, onPath, vaultPanel, onVaultOpen, loo
         })()}
       </ContextMenu>
       {up.bar}
-      {ops.ui}
+      {/* [feature:filecmds] */}
+      {fc ? cmds.ui : ops.ui}
+      {/* [feature:filecmds:else] */}
+      {/* {ops.ui} */}
+      {/* [/feature:filecmds] */}
     </div>
     {/* Außerhalb der Liste: die Tasten der Vorschau sollen nicht in der Liste ankommen */}
     {viewer && (

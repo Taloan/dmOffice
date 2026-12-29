@@ -102,7 +102,7 @@ public sealed class InviteFlowFixture : IDisposable
 
     public void Dispose()
     {
-        Factory.Dispose();
+        TestHost.Stop(Factory);
         Smtp.Dispose();
         InternalInvites.ViaMail = false;
         try { _data.Delete(true); } catch (IOException) { /* Datenbank noch offen */ }

@@ -77,6 +77,8 @@ public sealed record PlainLang
     public string DmsList { get; init; } = "";
     public string Profile { get; init; } = "";
     public string ReadMe { get; init; } = "";
+    public string[] DmsHeads { get; init; } = []; // [feature:dmsfieldsexport]
+    public string Yes { get; init; } = ""; // [feature:dmsfieldsexport]
     // [feature:exportmore]
     public string Household { get; init; } = ""; // [feature:household]
     public string Audio { get; init; } = "";
@@ -102,6 +104,8 @@ public sealed record PlainLang
         DmsList = "Dokumente",
         Profile = "Profil.json",
         ReadMe = "LIESMICH.txt",
+        DmsHeads = ["Pfad", "Externer Ordner", "Original", "Titel", "Dokumentdatum", "Korrespondent", "Dokumenttyp", "Tags", "Originalname", "Importiert", "Inbox", "Typ", "Rolle", "Frühere Version", "Ersetzt am"], // [feature:dmsfieldsexport]
+        Yes = "ja", // [feature:dmsfieldsexport]
         // [feature:exportmore]
         Household = "Haushalt", // [feature:household]
         Audio = "Audiothek",
@@ -127,6 +131,8 @@ public sealed record PlainLang
         DmsList = "Documents",
         Profile = "Profile.json",
         ReadMe = "README.txt",
+        DmsHeads = ["Path", "External folder", "Original", "Title", "Document date", "Correspondent", "Document type", "Tags", "Original name", "Imported", "Inbox", "Type", "Role", "Earlier version", "Replaced on"], // [feature:dmsfieldsexport]
+        Yes = "yes", // [feature:dmsfieldsexport]
         // [feature:exportmore]
         Household = "Household", // [feature:household]
         Audio = "Music library",
@@ -165,6 +171,12 @@ public sealed class PlainBackupState
 /// <param name="Modified">Änderungszeit des Originals - zum Wiedererkennen im Ziel nach einem Zielwechsel</param>
 public sealed record PlainItem(string Path, string? Stamp, long Size, Func<Stream>? Open, Func<Stream, Task>? Write, bool Collection = false, DateTime? Modified = null);
 
+/// <summary>Ein gewählter Bereich, der sich in diesem Lauf nicht lesen ließ. Seine Einträge fehlen, obwohl es sie in dmOffice noch gibt:
+/// Was unter seinem Ordner am Ziel liegt, bleibt deshalb, wie es ist.</summary>
+/// <param name="Area">Kennung des Bereichs</param>
+/// <param name="Folder">Ordner des Bereichs im Ziel</param>
+public sealed record PlainGap(string Area, string Folder);
+
 public sealed record PlainProgress(DateTime Started, int Done, int Total, long Bytes, string? Current);
 
 /// <summary>
@@ -176,7 +188,11 @@ public sealed record PlainProgress(DateTime Started, int Done, int Total, long B
 public static class PlainBackup
 {
     public const string Key = "plainbackup", StateKey = "plainbackup.state", TargetKey = "plainbackup.target";
+    /// <summary>Schlüssel je Ziel: Namen der LIESMICH-Dateien, die dmOffice dort geschrieben hat (je Zeile einer).</summary>
+    private static string ReadMeKey(string target) => "plainbackup.readme." + target;
     public const string Trash = ".trash", ReadMe = "LIESMICH.txt", Part = ".part";
+    /// <summary>Meldung des Laufs, wenn Bereiche nicht gelesen wurden; dahinter stehen ihre Ordner.</summary>
+    public const string GapText = "Nicht gelesen, die Kopie am Ziel bleibt unverändert";
     public const string WebDav = "webdav", External = "external", OneDrive = "onedrive";
     /// <summary>Vorgabe für den Ordner in OneDrive.</summary>
     public const string OneDriveFolder = "Datensicherung";
@@ -187,6 +203,8 @@ public static class PlainBackup
     public const string Audio = "audio";
     public const string Headlines = "headlines"; // [feature:headlines]
     // [/feature:exportmore]
+    public const string Chat = "chat"; // [feature:exportfull]
+    public const string Prefs = "settings"; // [feature:exportfull]
     /// <summary>Bereiche in der Reihenfolge der Oberfläche. Der Tresor braucht keinen eigenen: als Cryptomator-Ordner in der Dateiablage
     /// (docs/tresor-cryptomator-konzept.md) kommt er mit „Dateien“ so ins Ziel, wie er ist.</summary>
     public static readonly string[] AllAreas = [Files, Gallery, Calendar, Tasks, Contacts, Notes, Dms,
@@ -196,6 +214,8 @@ public static class PlainBackup
         Audio,
         Headlines, // [feature:headlines]
         // [/feature:exportmore]
+        Chat, // [feature:exportfull]
+        Prefs, // [feature:exportfull]
     ];
     // [feature:exportmore]
     /// <summary>Die Bereiche, die mit der Kennung exportmore dazugekommen sind.</summary>
@@ -203,6 +223,8 @@ public static class PlainBackup
         Household, // [feature:household]
         Audio,
         Headlines, // [feature:headlines]
+        Chat, // [feature:exportfull]
+        Prefs, // [feature:exportfull]
     ];
     // [/feature:exportmore]
     /// <summary>Kennung eines Bereichs aus einem Plugin: „p:“ und die Kennung des Bereichs.</summary>
@@ -249,6 +271,7 @@ public static class PlainBackup
     {
         Ensure(db);
         if (db.Get(TargetKey) == previous) db.Set(TargetKey, TargetOf(s));
+        if (db.Get(ReadMeKey(previous)) is { } names) db.Set(ReadMeKey(TargetOf(s)), names);
     }
 
     private static string TargetOf(PlainBackupSettings s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(TargetText(s))))[..16];
@@ -339,8 +362,9 @@ public static class PlainBackup
     private sealed record Known(string Stamp, long Size, string? Kept);
 
     /// <summary>Ein Lauf für eine Person gegen das Ziel. items: alles, was im Ziel liegen soll (ohne LIESMICH).</summary>
+    /// <param name="gaps">Bereiche, die sich nicht lesen ließen: Ihre Ordner am Ziel bleiben unberührt, der Lauf gilt als unvollständig.</param>
     public static async Task<Result> RunAsync(UserDb db, PlainBackupSettings s, IStorageDriver d, IReadOnlyList<PlainItem> items, string tmpDir,
-        Func<string> readMe, Action<PlainProgress>? progress, CancellationToken ct, Func<DateTime>? clock = null)
+        Func<string> readMe, Action<PlainProgress>? progress, CancellationToken ct, Func<DateTime>? clock = null, IReadOnlyList<PlainGap>? gaps = null)
     {
         var readMeName = PlainLang.For(s.Lang).ReadMe;
         var now = (clock ?? (() => DateTime.UtcNow))();
@@ -352,6 +376,8 @@ public static class PlainBackup
         {
             db.Exec("DELETE FROM plain_items; DELETE FROM plain_trash;");
             db.Set(TargetKey, target);
+            // Der Vermerk zur LIESMICH bleibt je Ziel; ohne ihn gilt eine vorhandene hier nicht als die eigene
+            if (db.Get(ReadMeKey(target)) == null) db.Set(ReadMeKey(target), "");
         }
         var known = db.Query("SELECT path, stamp, size, kept FROM plain_items", r => (r.GetString(0), new Known(r.GetString(1), r.GetInt64(2), r.IsDBNull(3) ? null : r.GetString(3))))
             .ToDictionary(x => x.Item1, x => x.Item2, StringComparer.Ordinal);
@@ -360,12 +386,14 @@ public static class PlainBackup
 
         var desired = new HashSet<string>(items.Select(i => i.Path), StringComparer.Ordinal);
         // Verschwundene mit gleichem Inhalt (Original umbenannt oder verschoben): im Ziel verschieben statt neu senden
-        var vanished = known.Where(k => !desired.Contains(k.Key)).ToDictionary(k => k.Key, k => k.Value, StringComparer.Ordinal);
+        // Nicht gelesene Bereiche liefern nichts - verschwunden ist dort deshalb nichts
+        var held = (gaps ?? []).Select(g => g.Folder + "/").Distinct(StringComparer.Ordinal).ToList();
+        var vanished = known.Where(k => !desired.Contains(k.Key) && !held.Any(h => k.Key.StartsWith(h, StringComparison.Ordinal))).ToDictionary(k => k.Key, k => k.Value, StringComparer.Ordinal);
         var byStamp = vanished.GroupBy(v => v.Value.Stamp).ToDictionary(g => g.Key, g => new Queue<string>(g.Select(x => x.Key)), StringComparer.Ordinal);
 
-        int files = 0, written = 0, moved = 0, trashed = 0, purged = 0, failed = 0, inRow = 0, done = 0;
+        int files = 0, written = 0, moved = 0, trashed = 0, purged = 0, failed = held.Count, inRow = 0, done = 0;
         long bytes = 0;
-        string? firstError = null;
+        string? firstError = held.Count > 0 ? GapText + ": " + string.Join(", ", held.Select(h => h[..^1])) : null;
         var at = now.ToString("o");
 
         foreach (var item in items)
@@ -502,13 +530,18 @@ public static class PlainBackup
             }
         }
 
-        // LIESMICH zuletzt, mit dem Stand dieses Laufs (nie nach .trash)
+        // LIESMICH zuletzt, mit dem Stand dieses Laufs (die eigene nie nach .trash)
         try
         {
             var text = readMe();
             using var ms = new MemoryStream(new UTF8Encoding(true).GetBytes(text.Replace("\n", "\r\n")));
             await d.WriteAsync(readMeName + Part, ms, ct);
-            await d.DeleteAsync(readMeName, ct);
+            // Eine Datei gleichen Namens, die nicht von dmOffice stammt, kommt nach .trash. Ohne Vermerk an einem schon benutzten
+            // Ziel stammt sie aus einem früheren Lauf.
+            var ours = db.Get(ReadMeKey(target))?.Split('\n', StringSplitOptions.RemoveEmptyEntries) ?? (known.Count > 0 ? [readMeName] : []);
+            if (ours.Contains(readMeName)) await d.DeleteAsync(readMeName, ct);
+            else if (await d.StatAsync(readMeName, ct) != null) await ToTrashAsync(db, d, readMeName, now, ct);
+            db.Set(ReadMeKey(target), string.Join('\n', ours.Union([readMeName])));
             // Wie bei den Dateien: findet das Ziel (pCloud) die .part-Datei nicht, LIESMICH direkt schreiben
             if (!await PlacePartAsync(d, readMeName, ct))
             {
@@ -538,10 +571,11 @@ public static class PlainBackup
         var leaf = target[dir.Length..];
         var ext = Path.GetExtension(leaf) is { Length: > 0 and <= 16 } e ? e : "";
         var stem = leaf[..^ext.Length];
-        bool Taken(string p) => db.Scalar("SELECT 1 FROM plain_trash WHERE path=$p", ("$p", p)) != null;
-        if (Taken(target)) target = dir + stem + " (" + now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ")" + ext;
-        if (Taken(target)) target = dir + stem + " (" + now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + ")" + ext;
-        for (var i = 2; Taken(target); i++) target = dir + stem + " (" + now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + " " + i + ")" + ext;
+        // Auch am Ziel nachsehen: Nach einem Zielwechsel liegt dort mehr, als plain_trash kennt
+        async Task<bool> Taken(string p) => db.Scalar("SELECT 1 FROM plain_trash WHERE path=$p", ("$p", p)) != null || await d.StatAsync(p, ct) != null;
+        if (await Taken(target)) target = dir + stem + " (" + now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ")" + ext;
+        if (await Taken(target)) target = dir + stem + " (" + now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + ")" + ext;
+        for (var i = 2; await Taken(target); i++) target = dir + stem + " (" + now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + " " + i + ")" + ext;
         try { await d.MoveAsync(path, target, ct); }
         catch (KeyNotFoundException) { return false; }
         db.Exec("INSERT OR REPLACE INTO plain_trash(path, at) VALUES($p, $a)", ("$p", target), ("$a", now.ToString("o")));

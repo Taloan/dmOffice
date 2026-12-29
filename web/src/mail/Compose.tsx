@@ -3,6 +3,7 @@ import {
 } from '@fluentui/react-components'
 import { Clock20Regular, Send20Regular, Attach20Regular, Dismiss20Regular, Save20Regular, Dismiss16Regular, Important20Regular, WindowNew20Regular, Link16Regular, Attach16Regular, Cloud20Regular, Desktop20Regular, ImageMultiple20Regular, DocumentBulletList20Regular } from '@fluentui/react-icons'
 import { StoredFilesDialog } from './StoredFilesDialog'
+import { LINK_FROM, keepAttachments, linkedAtStart, storedAtStart, type StoredAttachment } from './composeAttachments'
 import { DmsAttachDialog } from './DmsAttachDialog'
 import { PickPhotoDialog } from '../files/PickPhotoDialog'
 import { dropUpload, uploadChunked, uploadUsed } from '../files/chunked'
@@ -22,7 +23,7 @@ import { useSnippetShortcut } from './SnippetControls' // [feature:mailsnippets]
 import { AddressInput } from './AddressInput'
 import { t } from '../i18n'
 import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
-import { PgpEncryptButton, PgpEncryptStatus, PgpSignButton, usePgpEncrypt, usePgpSign } from './Pgp'
+import { PgpEncryptButton, PgpEncryptStatus, PgpReplyWarning, PgpSignButton, usePgpEncrypt, usePgpSign } from './Pgp'
 import { SignaturePicker, putSignature, resolveSignature, useSignatures, type SignatureChoice } from './Signatures' // [feature:mailsignatures]
 import { SenderPicker, SenderRejectedDialog, senderRejectedOf, type SenderRejected } from './SenderPicker' // [feature:catchalldomains]
 
@@ -43,6 +44,8 @@ export interface ComposeInit {
   forwardFolder?: string
   forwardUid?: number
   forwardAttachments?: Attachment[]
+  /** Konto der beantworteten oder weitergeleiteten Mail (replyUid, forwardUid), falls nicht das des Absenders */
+  originalAccount?: string // [feature:mailreplyatt]
   /** Die ganze Mail als .eml anhaengen; Name fuer die Anzeige */
   forwardAsAttachment?: string
   draftUid?: number
@@ -50,12 +53,17 @@ export interface ComposeInit {
   draftId?: string
   // Beim Auskoppeln in ein eigenes Fenster: alles, was schon da ist
   files?: File[]
+  /** Welche davon als Freigabelink gehen (fehlt: nach Größe) und die Dateien aus Ablage, Galerie und Dokumenten */
+  linked?: File[]
+  stored?: StoredAttachment[]
   important?: boolean
   receipt?: boolean
   /** OpenPGP-signieren; leer: Vorgabe des Kontos */
   sign?: boolean
   /** OpenPGP-verschlüsseln: aktiviert beim Antworten auf eine verschlüsselte Mail */
   encrypt?: boolean
+  /** Antwort auf eine entschlüsselte Mail, deren Klartext im Zitat steht: Adresse ihres Absenders (für die Warnung PgpReplyWarning) */
+  quotedEncryptedFrom?: string
   draftAccount?: string
   dirty?: boolean
   /** Antwort auf eine Mail an diesen Catchall-Alias (Mail/CatchallAliases.cs): darf sie als Absender nehmen; fromAlias: tut es gerade */
@@ -151,7 +159,9 @@ export function replyOf(m: Message, account: Account, all: boolean): ComposeInit
     subject: prefixed(m.subject, false, account),
     html: '<div><br></div>' + sig(account) + quote(m, account),
     encrypt: m.encrypted === 'ok', inReplyTo: m.messageId, references: [...m.references, ...(m.messageId ? [m.messageId] : [])],
+    ...(m.encrypted === 'ok' && m.from?.address ? { quotedEncryptedFrom: m.from.address } : {}),
     replyFolder: m.folder, replyUid: m.uid,
+    originalAccount: m.account, // [feature:mailreplyatt]
     ...(m.replyAccount && m.replyAccount !== account.id ? { account: m.replyAccount } : {}), // [feature:catchalldomains]
   }
 }
@@ -164,6 +174,7 @@ export function forwardAsAttachmentOf(m: Message, account: Account): ComposeInit
     subject: prefixed(m.subject, true, account),
     html: '<div><br></div>' + sig(account),
     encrypt: m.encrypted === 'ok', forwardFolder: m.folder, forwardUid: m.uid, forwardAsAttachment: (m.subject || 'Nachricht') + '.eml',
+    originalAccount: m.account, // [feature:mailreplyatt]
   }
 }
 
@@ -173,11 +184,19 @@ export function forwardOf(m: Message, account: Account): ComposeInit {
     subject: prefixed(m.subject, true, account),
     html: '<div><br></div>' + sig(account) + quote(m, account),
     encrypt: m.encrypted === 'ok', forwardFolder: m.folder, forwardUid: m.uid, forwardAttachments: m.attachments,
+    originalAccount: m.account, // [feature:mailreplyatt]
   }
 }
 
-/** Ab dieser Groesse geht ein Anhang von selbst als Freigabelink (laesst sich je Anhang umstellen). */
-const LINK_FROM = 10 * 1024 * 1024
+// [feature:mailreplyatt]
+/** Anhänge, die sich mitschicken lassen: ohne die eingebetteten Bilder (die stehen schon im Zitat) */
+export const realAttachments = (atts: Attachment[]) => atts.filter(a => !a.inline)
+
+/** Mit Anhängen antworten: die Antwort, dazu die Anhänge der Ursprungsmail wie beim Weiterleiten (einzeln entfernbar) */
+export function replyWithAttachmentsOf(m: Message, account: Account, all: boolean): ComposeInit {
+  return { ...replyOf(m, account, all), forwardFolder: m.folder, forwardUid: m.uid, forwardAttachments: realAttachments(m.attachments) }
+}
+// [/feature:mailreplyatt]
 
 const useStyles = makeStyles({
   root: { flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 },
@@ -222,9 +241,9 @@ export const Compose = forwardRef<ComposeHandle, {
   const [subject, setSubject] = useState(init.subject)
   const [files, setFiles] = useState<File[]>(init.files ?? [])
   // Als Freigabelink statt in der Mail (Vorgaben unter Freigabelinks); grosse Dateien stehen von selbst darauf
-  const [linked, setLinked] = useState<File[]>(() => (init.files ?? []).filter(f => f.size >= LINK_FROM))
+  const [linked, setLinked] = useState<File[]>(() => linkedAtStart(init))
   // Aus der eigenen Dateiablage: der Server haengt sie an oder legt den Link an
-  const [stored, setStored] = useState<{ path: string; name: string; size: number; link: boolean }[]>([])
+  const [stored, setStored] = useState<StoredAttachment[]>(() => storedAtStart(init))
   // Auswahl aus Dateien oder Galerie: als Anhang, als Link oder als Bild in den Text
   const [pickStored, setPickStored] = useState<false | AttachAs>(false)
   const [pickGallery, setPickGallery] = useState<false | AttachAs>(false)
@@ -265,6 +284,10 @@ export const Compose = forwardRef<ComposeHandle, {
   // Stand fuer die naechste Anfrage, ohne auf das Neuzeichnen zu warten
   const draftRef = useRef({ uid: init.draftUid, account: init.draftAccount ?? init.account })
   // Kennung des Entwurfs: schon beim ersten Speichern fest, damit auch zwei gleichzeitige Anfragen denselben Entwurf meinen
+  // [feature:maildiscard]
+  // Schon einmal als Entwurf gespeichert
+  const savedOnce = useRef(init.draftUid != null)
+  // [/feature:maildiscard]
   const draftId = useRef(init.draftId || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''))
   const [dirty, setDirty] = useState(init.dirty ?? false)
   const sending = useRef(false)
@@ -323,6 +346,12 @@ export const Compose = forwardRef<ComposeHandle, {
     // die Bezuege auf die Ursprungsmail passen dann nicht mehr und bleiben weg.
     const { uid: draftUid, account: draftAccount } = draftRef.current
     const moved = draftUid != null && draftAccount !== init.account
+    // Mit bekanntem Konto der Ursprungsmail gehen Bezug und Anhänge auch nach dem Wechsel des Postfachs mit - sonst fielen sie still weg
+    // [feature:mailreplyatt]
+    const dropOriginal = moved && !(featureOn('mailreplyatt') && !!init.originalAccount)
+    // [feature:mailreplyatt:else]
+    // const dropOriginal = moved
+    // [/feature:mailreplyatt]
     // Namen eindeutig machen - der Server erkennt die Link-Anhaenge an ihnen
     const seen = new Set<string>()
     const names = files.map(file => {
@@ -341,10 +370,11 @@ export const Compose = forwardRef<ComposeHandle, {
       html: `<div style="font-family:${font.fontFamily.replace(/"/g, "'")};font-size:${font.fontSize}">${editor.current?.html() ?? ''}</div>`,
       inReplyTo: init.inReplyTo, references: init.references ?? [],
       replyTo: init.replyTo,
-      replyFolder: moved ? undefined : init.replyFolder, replyUid: moved ? undefined : init.replyUid,
-      forwardFolder: moved ? undefined : init.forwardFolder, forwardUid: moved ? undefined : init.forwardUid,
-      forwardAttachments: moved ? [] : fwd.map(a => a.index),
-      forwardAsAttachment: !moved && !!asAttachment,
+      replyFolder: dropOriginal ? undefined : init.replyFolder, replyUid: dropOriginal ? undefined : init.replyUid,
+      forwardFolder: dropOriginal ? undefined : init.forwardFolder, forwardUid: dropOriginal ? undefined : init.forwardUid,
+      forwardAttachments: dropOriginal ? [] : fwd.map(a => a.index),
+      forwardAsAttachment: !dropOriginal && !!asAttachment,
+      originalAccount: init.originalAccount, // [feature:mailreplyatt]
       draftUid, draftId: draftId.current, highPriority: important, readReceipt: receipt, from: fromAddr, sign: pgp.available ? pgp.sign : undefined, encrypt: enc.value,
       sendAt: when?.sendAt, delaySeconds: when?.delaySeconds,
       filePaths: stored.filter(x => !x.link).map(x => x.path), linkPaths: stored.filter(x => x.link).map(x => x.path),
@@ -384,7 +414,7 @@ export const Compose = forwardRef<ComposeHandle, {
       if (inFlight.current) await inFlight.current.catch(() => undefined)
       const snapshot: ComposeInit = {
         ...init, account, to, cc, bcc, subject, html: editor.current?.html() ?? '',
-        forwardAttachments: fwd, forwardAsAttachment: asAttachment, files, important, receipt, sign: pgp.choice, encrypt: enc.value, draftUid: draftRef.current.uid, draftAccount: draftRef.current.account, draftId: draftId.current, dirty: true,
+        forwardAttachments: fwd, forwardAsAttachment: asAttachment, ...keepAttachments(files, linked, stored), important, receipt, sign: pgp.choice, encrypt: enc.value, draftUid: draftRef.current.uid, draftAccount: draftRef.current.account, draftId: draftId.current, dirty: true,
         ...(featureOn('catchalldomains') ? { alias: catchFrom, fromAlias: !!catchFrom } : {}), // [feature:catchalldomains]
       }
       const delay = at ? undefined : Math.max(0, Math.min(30, prefs.sendDelay ?? 10))
@@ -422,6 +452,7 @@ export const Compose = forwardRef<ComposeHandle, {
     const target = account
     const r = await post(`/api/mail/${target}/draft`)
     draftRef.current = { uid: r.uid ?? undefined, account: target }
+    savedOnce.current = true // [feature:maildiscard]
     if (r.draftId) draftId.current = r.draftId
     setDraftUid(r.uid ?? undefined)
     setDraftAccount(target)
@@ -465,7 +496,7 @@ export const Compose = forwardRef<ComposeHandle, {
     },
     snapshot: () => ({
       ...init, account, to, cc, bcc, subject, html: editor.current?.html() ?? '',
-      forwardAttachments: fwd, forwardAsAttachment: asAttachment, files, important, receipt, sign: pgp.choice, encrypt: enc.value, draftUid, draftAccount, draftId: draftId.current, dirty, fromAlias,
+      forwardAttachments: fwd, forwardAsAttachment: asAttachment, ...keepAttachments(files, linked, stored), important, receipt, sign: pgp.choice, encrypt: enc.value, draftUid, draftAccount, draftId: draftId.current, dirty, fromAlias,
       ...(featureOn('catchalldomains') ? { alias: catchFrom, fromAlias: !!catchFrom } : {}), // [feature:catchalldomains]
     }),
     // [feature:attpreview]
@@ -507,6 +538,20 @@ export const Compose = forwardRef<ComposeHandle, {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
+  // [feature:maildiscard]
+  // Verwerfen: nach Rückfrage den gespeicherten Entwurf löschen und schließen
+  const discard = async () => {
+    const saved = draftRef.current.uid != null || savedOnce.current
+    if ((saved || dirty) && !await askConfirm('', saved ? t('Entwurf verwerfen? Der gespeicherte Entwurf wird endgültig gelöscht.') : t('Verwerfen? Ungesicherte Änderungen gehen verloren.'))) return
+    if (inFlight.current) await inFlight.current.catch(() => undefined)
+    const { uid, account: acc } = draftRef.current
+    if (saved) {
+      try { await api.post(`/api/mail/${acc}/draft/discard`, { draftUid: uid ?? null, draftId: draftId.current ?? null }) } catch (e) { fail(e); return }
+    }
+    setDirty(false)
+    onClose(false)
+  }
+  // [/feature:maildiscard]
   const close = async () => {
     if (dirty && !await askConfirm('', t('Verwerfen? Ungesicherte Änderungen gehen verloren.'))) return
     onClose(false)
@@ -701,6 +746,7 @@ export const Compose = forwardRef<ComposeHandle, {
         setDirty(true)
       }} areaStyle={font} toolbar={!inRibbon}
         lang={accounts.find(x => x.id === account)?.language === 'en' ? 'en' : 'de'} />
+      <PgpReplyWarning from={init.quotedEncryptedFrom} recipients={[...to, ...cc, ...bcc]} />
       <PgpEncryptStatus state={enc} />
       {snippetPopup} {/* [feature:mailsnippets] */}
       {ribbonSlot && createPortal(<MessageRibbon editor={editor} active={inText} onChange={() => setDirty(true)}
@@ -719,7 +765,9 @@ export const Compose = forwardRef<ComposeHandle, {
         encrypt={enc.shown ? { on: enc.on, onChange: v => { enc.set(v); setDirty(true) } } : undefined}
         options={<>
         </>}
-        onSave={() => save()} />, ribbonSlot)}
+        onSave={() => save()}
+        onDiscard={featureOn('maildiscard') ? discard : undefined} // [feature:maildiscard]
+      />, ribbonSlot)}
     </div>
   )
 })

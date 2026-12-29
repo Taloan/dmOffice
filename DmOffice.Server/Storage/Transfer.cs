@@ -7,7 +7,8 @@ namespace DmOffice.Storage;
 /// <summary>
 /// Kopieren und Verschieben zwischen der eigenen Ablage und externen Ordnern (Server-Ordner, WebDAV, OneDrive, pCloud) und
 /// zwischen zwei externen Ordnern. Läuft im Hintergrund mit Fortschritt (Aktivität „Dateien übertragen“) - ein Fotoordner kann
-/// viele Gigabyte haben. Verschieben löscht erst, wenn alles angekommen ist: in der Ablage in den Papierkorb, extern endgültig.
+/// viele Gigabyte haben. Verschieben löscht erst, wenn alles angekommen ist, und nur, was an der Quelle noch die übertragene
+/// Fassung ist: Was dort inzwischen geändert wurde, bleibt und wird genannt.
 /// </summary>
 public static class Transfer
 {
@@ -18,7 +19,8 @@ public static class Transfer
     public sealed record Body(string? FromMount, List<string> Paths, string? ToMount, string To, bool Move, string? Conflict = null);
 
     /// <param name="Modified">Änderungszeit an der Quelle - das Ziel bekommt sie auch (wie beim Kopieren im Explorer oder mit Syncthing).</param>
-    private sealed record Item(string Rel, bool IsDir, long Size, DateTime? Modified = null);
+    /// <param name="Etag">Stand der Datei in der Ablage beim Auflisten; extern stehen dafür Größe und Änderungszeit.</param>
+    private sealed record Item(string Rel, bool IsDir, long Size, DateTime? Modified = null, string? Etag = null);
 
     private static readonly ConcurrentDictionary<string, bool> Running = new();
 
@@ -109,8 +111,15 @@ public static class Transfer
         }
         var total = plan.Sum(x => x.Item.Size);
         long done = 0;
-        int skipped = 0;
-        var moved = new List<string>();
+        int skipped = 0, changed = 0;
+        var moved = new List<(string Src, Item Item)>();
+        // Verschieben: an der Quelle nur löschen, was dort noch die übertragene Fassung ist. Seither Geändertes bleibt, sonst wäre die
+        // neue Fassung weg und im Ziel läge die alte
+        async Task RemoveMovedAsync()
+        {
+            foreach (var (m, item) in moved)
+                if (!await src.DeleteMovedAsync(m, item, ct)) changed++;
+        }
         job.Progress(0, total, $"{plan.Count(x => !x.Item.IsDir)} Dateien");
         foreach (var (s, d, i) in plan)
         {
@@ -119,7 +128,7 @@ public static class Transfer
             try { await JobControl.CheckAsync(space.User.Id, Activity.FilesTransfer, ct); }
             catch (JobControl.Stopped) when (body.Move)
             {
-                foreach (var m in moved) await src.DeleteAsync(m, ct, permanent: true);
+                await RemoveMovedAsync();
                 throw;
             }
             var there = await dst.StatAsync(d, ct);
@@ -153,8 +162,12 @@ public static class Transfer
                 await using (var stream = await src.OpenReadAsync(s, ct)) await dst.WriteAsync(dest, stream, ct, i.Modified);
             // Angekommen? Beim Verschieben wird die Quelle endgültig gelöscht - nur, wenn das Ziel die ganze Datei hat
             if (body.Move && (await dst.StatAsync(dest, ct) is not { IsDir: false, Size: var size } || size != i.Size))
+            {
+                // Andere Größe, weil die Quelle seit dem Auflisten geändert wurde: Dann fehlt im Ziel nichts - sie bleibt an der Quelle
+                if (!await src.UnchangedAsync(s, i, ct)) { changed++; done += i.Size; continue; }
                 throw new IOException($"„{Path.GetFileName(d)}“ ist im Ziel nicht vollständig angekommen – an der Quelle bleibt sie.");
-            moved.Add(s);
+            }
+            moved.Add((s, i));
             done += i.Size;
             job.Progress(done, total, Path.GetFileName(d));
             // Galerie-Ordner im Ziel: alle 25 Dateien neu einlesen lassen - die Vorschauen entstehen so während der Übertragung
@@ -165,7 +178,9 @@ public static class Transfer
         if (!body.Move) return;
         // Verschieben: nur, was angekommen ist, an der Quelle löschen - Übersprungenes bleibt dort; danach leere Ordner (tiefste zuerst).
         // Endgültig, nicht in den Papierkorb: die Dateien sind ja nicht weg, sondern liegen im Ziel (wie beim Verschieben im Explorer)
-        foreach (var s in moved) await src.DeleteAsync(s, ct, permanent: true);
+        await RemoveMovedAsync();
+        if (changed > 0)
+            job.Progress(done, total, (skipped > 0 ? $"{skipped} übersprungen (gab es schon) · " : "") + $"{changed} an der Quelle geändert, dort belassen");
         foreach (var (s, _, _) in plan.Where(x => x.Item.IsDir).OrderByDescending(x => x.Src.Length))
             if (await src.IsEmptyDirAsync(s, ct)) await src.DeleteAsync(s, ct, permanent: true);
         src.Touched(src.Clean(body.Paths[0]));
@@ -240,7 +255,7 @@ public static class Transfer
         {
             var list = new List<Item>();
             var top = await StatAsync(path, ct) ?? throw new KeyNotFoundException("„" + path + "“ gibt es nicht mehr.");
-            list.Add(new Item("", top.IsDir, top.IsDir ? 0 : top.Size, top.Modified));
+            list.Add(new Item("", top.IsDir, top.IsDir ? 0 : top.Size, top.Modified, _driver == null ? FileStore.Get(_space.Db, path)?.Etag : null));
             if (!top.IsDir) return list;
             var queue = new Queue<string>([""]);
             while (queue.Count > 0)
@@ -258,7 +273,7 @@ public static class Transfer
                     foreach (var f in FileStore.Children(_space.Db, full))
                     {
                         if (FileStore.IsSystem(_space.Db, f.Path)) continue;
-                        list.Add(new Item(Join(rel, f.Name), f.IsDir, f.IsDir ? 0 : f.Size, f.Modified));
+                        list.Add(new Item(Join(rel, f.Name), f.IsDir, f.IsDir ? 0 : f.Size, f.Modified, f.Etag));
                         if (f.IsDir) queue.Enqueue(Join(rel, f.Name));
                     }
             }
@@ -303,6 +318,30 @@ public static class Transfer
             if (_driver != null) return _driver.DeleteAsync(path, ct);
             if (FileStore.Delete(_space.Db, path, out var trashId) && permanent && trashId > 0) FileStore.PurgeTrash(_space.Db, [trashId]);
             return Task.CompletedTask;
+        }
+
+        /// <summary>Ist die Datei noch die aus der Auflistung? Ablage: derselbe Stand (ETag); extern: gleiche Größe und Änderungszeit.</summary>
+        public async Task<bool> UnchangedAsync(string path, Item listed, CancellationToken ct)
+        {
+            if (_driver != null) return await _driver.StatAsync(path, ct) is { IsDir: false } e && e.Size == listed.Size && e.Modified == listed.Modified;
+            return FileStore.Get(_space.Db, path) is { IsDir: false } f && f.Etag == listed.Etag;
+        }
+
+        /// <summary>Löscht eine übertragene Datei an der Quelle endgültig (ihr Inhalt liegt im Ziel) - aber nur, wenn sie dort noch die
+        /// übertragene Fassung ist. false: Sie wurde seither geändert und bleibt, wo sie ist. Schon weg zählt als gelöscht.</summary>
+        public async Task<bool> DeleteMovedAsync(string path, Item listed, CancellationToken ct)
+        {
+            if (_driver != null)
+            {
+                if (await _driver.StatAsync(path, ct) == null) return true;
+                if (!await UnchangedAsync(path, listed, ct)) return false;
+                await _driver.DeleteAsync(path, ct);
+                return true;
+            }
+            // Der Vergleich gehört zum Löschen selbst (ein Schreibvorgang) - dazwischen kann niemand speichern
+            try { if (FileStore.Delete(_space.Db, path, out var trashId, listed.Etag ?? "") && trashId > 0) FileStore.PurgeTrash(_space.Db, [trashId]); }
+            catch (DmOffice.Pim.PreconditionFailedException) { return false; }
+            return true;
         }
 
         /// <summary>Galerie-Ordner, in dem dieser Pfad liegt (mit dem Pfad relativ zu ihm) - nur für Fotos und Videos.</summary>

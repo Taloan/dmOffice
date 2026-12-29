@@ -98,6 +98,14 @@ export const household: Record<string, string> = {
   'Fällige Buchungen bucht dmOffice automatisch, sobald jemand den Haushalt öffnet – auch rückwirkend ab dem Start.':
     'dmOffice books due bookings automatically as soon as someone opens the household – retroactively from the start, too.',
   'Nächste Buchung': 'Next booking',
+  // [feature:hhseries]
+  'Änderung gilt für': 'Change applies to',
+  'Bitte ein Datum wählen.': 'Please choose a date.',
+  'Nur künftige Buchungen': 'Future bookings only',
+  'Buchungen ab einem Datum': 'Bookings from a date',
+  'Alle Buchungen, auch bereits gebuchte': 'All bookings, including those already booked',
+  'Bereits gebuchte Buchungen der Serie werden nach den neuen Angaben neu erzeugt. Von Hand geänderte und mit einem Bankumsatz verknüpfte Buchungen bleiben unverändert.': 'Bookings already made by this series are recreated with the new details. Bookings changed by hand or linked to a bank transaction stay unchanged.',
+  // [/feature:hhseries]
   'Wiederkehrende Buchung löschen': 'Delete recurring booking',
   'Löschen? Schon gebuchte Buchungen bleiben.': 'Delete? Bookings already made are kept.',
   'Keine wiederkehrenden Buchungen. Miete, Strom oder eine monatliche Einzahlung lassen sich so automatisch buchen.':
@@ -154,7 +162,7 @@ export const household: Record<string, string> = {
 
   // Buchungsliste und Bon
   'Bon übernehmen': 'Import receipt',
-  'Auf dem Bon wurden keine Positionen erkannt. Betrag, Empfänger und Kategorie reichen für die Buchung.': 'No items were recognised on the receipt. Amount, payee and category are enough for the booking.',
+  'Auf dem Bon wurden keine Positionen erkannt. Betrag, Empfänger und Kategorie reichen für die Buchung.': 'No items were recognized on the receipt. Amount, payee and category are enough for the booking.',
   'Händler oder Quelle': 'Merchant or source',
   'Keine Texterkennung auf diesem Server.': 'No text recognition on this server.',
   'Bild oder PDF hochladen …': 'Upload image or PDF …',
@@ -323,7 +331,7 @@ export const household: Record<string, string> = {
   'Im Haushalt ist noch kein Bankkonto. Bankkonten fügt jedes Mitglied unter „Bankkonten“ aus Finanzen hinzu.': 'The household has no bank account yet. Each member adds bank accounts from Finances under “Bank accounts”.',
   'Suchtext in Name oder Verwendungszweck': 'Search text in name or reference',
   'Leer: Name des Empfängers': 'Empty: name of the payee',
-  'Mit Gläubiger-ID oder Mandatsreferenz wird die Lastschrift sicher erkannt, auch wenn der Betrag sich ändert. Mit Suchtext darf der Betrag höchstens um ein Viertel abweichen. Eine Abweichung wird beim Buchen gemeldet.': 'With a creditor ID or mandate reference the direct debit is recognised reliably, even if the amount changes. With a search text the amount may differ by at most a quarter. A difference is reported when booking.',
+  'Mit Gläubiger-ID oder Mandatsreferenz wird die Lastschrift sicher erkannt, auch wenn der Betrag sich ändert. Mit Suchtext darf der Betrag höchstens um ein Viertel abweichen. Eine Abweichung wird beim Buchen gemeldet.': 'With a creditor ID or mandate reference the direct debit is recognized reliably, even if the amount changes. With a search text the amount may differ by at most a quarter. A difference is reported when booking.',
   'Letzte Lastschrift: {date}, {amount}': 'Last direct debit: {date}, {amount}',
   'Lastschrift': 'Direct debit',
   'fehlt seit {date}': 'missing since {date}',

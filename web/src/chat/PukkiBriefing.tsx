@@ -4,6 +4,7 @@ import { api, q } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { Hint, Section } from '../settings/parts'
+import { FieldGroup } from '../shell/FieldGroup'
 
 interface BriefingSettings {
   news: boolean; sources: string[]; count: number; prefer: string | null; exclude: string | null
@@ -66,12 +67,12 @@ export function PukkiBriefingSection() {
       <Switch label={t('Die wichtigsten Schlagzeilen')} checked={s.news} onChange={(_, d) => save({ news: d.checked })} />
       {s.news && <>
         <Field label={t('Quellen')}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 12px' }}>
+          <FieldGroup style={{ display: 'flex', flexWrap: 'wrap', gap: '0 12px' }}>
             {presets.map(p => (
               <Checkbox key={p.id} label={p.name} checked={presetIds.includes(p.id)}
                 onChange={(_, d) => save({ sources: [...(d.checked ? [...presetIds, p.id] : presetIds.filter(x => x !== p.id)), ...ownList(own)] })} />
             ))}
-          </div>
+          </FieldGroup>
         </Field>
         <Field label={t('Eigene Feeds (RSS oder Atom, eine Adresse je Zeile)')}>
           <Textarea value={own} rows={2} onChange={(_, d) => setOwn(d.value)} onBlur={() => save({ sources: [...presetIds, ...ownList(own)] })}

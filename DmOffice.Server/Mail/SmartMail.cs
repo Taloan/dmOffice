@@ -390,13 +390,136 @@ public static class SmartMail
     /// <summary>Neue Mails im Posteingang und in den Ordnern der Catchall-Aliase (letzte 14 Tage) einmal pruefen - nach jedem Sync-Lauf.</summary>
     public static int Scan(UserSpace space, MailAccount account)
     {
+        // Der Mail-Abgleich und eine Bestätigung („Kein Betrug“) können gleichzeitig hier ankommen
+        lock (Gates.GetValue(space.Db, _ => new object())) return ScanCore(space, account);
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UserDb, object> Gates = new();
+
+    // [feature:smarthold]
+    private static void EnsureHeld(UserDb db) =>
+        db.Exec(@"CREATE TABLE IF NOT EXISTS smart_held (account TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY(account, message_id)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS smart_release (account TEXT NOT NULL, message_id TEXT NOT NULL, uid TEXT NOT NULL DEFAULT '', etag TEXT NULL, before TEXT NULL,
+                at INTEGER NOT NULL, PRIMARY KEY(account, message_id, uid)) WITHOUT ROWID");
+
+    /// <summary>
+    /// Mail als unsicher eingestuft und nicht bestätigt: Virenfund, Junk oder „unsicher“ (Spamfilter, gemeinsame Liste) oder ein Hinweis der
+    /// Betrugsprüfung. Lässt sie sich nicht prüfen, gilt sie als unsicher. „Kein Betrug“ hebt alles auf außer Virenfund und Junk.
+    /// </summary>
+    internal static bool Unsafe(UserSpace space, MailAccount account, string folder, uint uid, MimeMessage m)
+    {
+        var key = MailVirus.KeyOf(m, account.Id, folder, uid);
+        if (MailVirus.Of(space.Db, key) != null) return true;
+        var spam = space.Settings.Spam;
+        // Noch nicht bewertet (etwa in den Ordnern der Catchall-Aliase): feste Regeln
+        double? score = spam.Enabled ? MailStore.Row(space.Db, account.Id, folder, uid)?.Spam ?? SpamSignals.Judge(space, account, m, null).Score : null;
+        if (score >= spam.SpamCutoff) return true;
+        // [feature:phishtrust]
+        if (Features.On(Features.PhishTrust) && PhishDismissed.Of(space.Db, key)) return false;
+        // [/feature:phishtrust]
+        return score >= spam.HamCutoff || !PhishCheck.Clean(space, account, m);
+    }
+
+    /// <summary>
+    /// Nach „Kein Betrug“, „Kein Junk“ oder einem neuen sicheren Absender: zurückgehaltene Mails noch einmal prüfen. Was jetzt nicht mehr
+    /// als unsicher gilt, kommt in den Kalender. Gibt die Zahl der Einträge zurück.
+    /// </summary>
+    public static int Confirmed(UserSpace space)
+    {
+        if (!Features.On(Features.SmartHold)) return 0;
+        var db = space.Db;
+        EnsureHeld(db);
+        if (db.Scalar("SELECT 1 FROM smart_held LIMIT 1") == null) return 0;
+        db.Exec("INSERT OR IGNORE INTO smart_release(account,message_id,at) SELECT account, message_id, $t FROM smart_held", ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        db.Exec("DELETE FROM smart_done WHERE EXISTS (SELECT 1 FROM smart_held h WHERE h.account=smart_done.account AND h.message_id=smart_done.message_id)");
+        db.Exec("DELETE FROM smart_held");
+        return space.Settings.ActiveMailAccounts().Sum(a => Scan(space, a));
+    }
+
+    /// <summary>Aus dem Junk-Ordner bestätigt: Der Eintrag entsteht erst, wenn die Mail im Posteingang ankommt.</summary>
+    internal static void Release(UserSpace space, string account, string? messageId)
+    {
+        if (!Features.On(Features.SmartHold) || string.IsNullOrEmpty(messageId)) return;
+        EnsureHeld(space.Db);
+        space.Db.Exec("INSERT OR IGNORE INTO smart_release(account,message_id,at) VALUES($a,$m,$t)",
+            ("$a", account), ("$m", messageId), ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+    }
+
+    /// <summary>Einträge einer bestätigten Mail anlegen und festhalten, was dabei entstand.</summary>
+    private static int Released(UserSpace space, MailAccount account, string mid, List<SmartItem> items, string link, DateTimeOffset date)
+    {
+        var db = space.Db;
+        var coll = CalendarFor(db);
+        foreach (var item in items)
+        {
+            var uid = Uid(item.Key);
+            // Nach „Rückgängig“ stehen geblieben (vom Benutzer geändert oder gelöscht): dabei bleibt es
+            if (db.Scalar("SELECT 1 FROM smart_release WHERE account=$a AND message_id=$m AND uid=$u", ("$a", account.Id), ("$m", mid), ("$u", uid)) != null) continue;
+            var before = PimStore.ByUid(db, coll.Id, uid);
+            Upsert(space, item, link, date);
+            if (PimStore.ByUid(db, coll.Id, uid) is not { } now || now.Etag == before?.Etag) continue;
+            db.Exec(@"INSERT INTO smart_release(account,message_id,uid,etag,before,at) VALUES($a,$m,$u,$e,$b,$t)", ("$a", account.Id), ("$m", mid), ("$u", uid), ("$e", now.Etag), ("$b", before?.Data),
+                ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        }
+        return items.Count;
+    }
+
+    // smart_release: bestätigte Mails (uid leer) und je Eintrag, der dadurch entstand, sein ETag und der Stand davor (null: neu angelegt)
+
+    /// <summary>
+    /// „Rückgängig“ nach der Bestätigung: Einträge, die dadurch aus diesen Mails entstanden sind, wieder entfernen bzw. auf den Stand davor bringen,
+    /// und die Mails wieder zurückhalten. Seitdem geänderte Einträge bleiben. Gibt die Zahl der zurückgenommenen zurück.
+    /// </summary>
+    public static int Unconfirmed(UserSpace space, string account, IEnumerable<string> messageIds)
+    {
+        if (!Features.On(Features.SmartHold)) return 0;
+        var db = space.Db;
+        lock (Gates.GetValue(db, _ => new object()))
+        {
+            EnsureHeld(db);
+            int undone = 0;
+            foreach (var id in messageIds)
+            {
+                (string, object?)[] mail = [("$a", account), ("$m", id), ("$b", "<" + id + ">")];
+                const string own = "account=$a AND message_id IN ($m,$b)";
+                var made = db.Query($"SELECT message_id, uid, etag, before FROM smart_release WHERE {own}",
+                    r => (Mid: r.GetString(0), Uid: r.GetString(1), Etag: r.IsDBNull(2) ? null : r.GetString(2), Before: r.IsDBNull(3) ? null : r.GetString(3)), mail);
+                if (made.Count == 0) continue;
+                int back = 0;
+                var coll = long.TryParse(db.Get(CalendarKey), out var cal) ? PimStore.Find(db, cal) : null;
+                foreach (var e in made.Where(e => e.Uid.Length > 0))
+                {
+                    if (coll == null || PimStore.ByUid(db, coll.Id, e.Uid) is not { } now || now.Etag != e.Etag) continue;
+                    try
+                    {
+                        if (e.Before != null) PimStore.Put(db, coll, now.Uri, e.Before, ifMatch: e.Etag, zone: space.Zone);
+                        else PimStore.Delete(db, coll, now.Uri, e.Etag);
+                        back++;
+                    }
+                    catch (PreconditionFailedException) { continue; }
+                    db.Exec($"DELETE FROM smart_release WHERE {own} AND uid=$u", [.. mail, ("$u", e.Uid)]);
+                }
+                undone += back;
+                // Hat der Benutzer einen Eintrag geändert oder gelöscht, bleibt es dabei - auch bei einer weiteren Bestätigung: Seine Zeile bleibt stehen (Released)
+                if (back > 0) db.Exec("INSERT OR IGNORE INTO smart_held(account,message_id) VALUES($a,$m)", ("$a", account), ("$m", made[0].Mid));
+                db.Exec($"DELETE FROM smart_release WHERE {own} AND uid=''", mail);
+            }
+            return undone;
+        }
+    }
+
+    // [/feature:smarthold]
+    private static int ScanCore(UserSpace space, MailAccount account)
+    {
         var db = space.Db;
         RenameOld(db);
         if (!space.Settings.CalendarOn(account)) return 0;
         Dedupe(db);
         db.Exec("CREATE TABLE IF NOT EXISTS smart_done (account TEXT NOT NULL, message_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(account, message_id)) WITHOUT ROWID");
+        EnsureHeld(db); // [feature:smarthold]
         var since = DateTimeOffset.UtcNow.AddDays(-Days).ToUnixTimeMilliseconds();
         db.Exec("DELETE FROM smart_done WHERE at < $s", ("$s", since - 30L * 86400000));
+        db.Exec("DELETE FROM smart_release WHERE at < $s", ("$s", since)); // [feature:smarthold]
         // Posteingang und - im Postfach der Catchall-Aliase - die Ordner der Aliase und Domains: dort landen deren Mails direkt
         var extra = new List<string>();
         var aliases = CatchallAliases.Load(db);
@@ -425,7 +548,21 @@ public static class SmartMail
                     var m = MimeMessage.Load(new MemoryStream(raw));
                     // Ohne Anfrage kein Hostname: interner Link, den der Termin-Dialog als „Mail öffnen“ anbietet
                     var link = $"#/mail/open/{Uri.EscapeDataString(account.Id)}/{Uri.EscapeDataString(mid)}";
-                    foreach (var item in Extract(m, space.Zone, DateTime.UtcNow)) { Upsert(space, item, link, m.Date); added++; }
+                    var items = Extract(m, space.Zone, DateTime.UtcNow);
+                    // [feature:smarthold]
+                    // Als unsicher eingestuft: kein Eintrag, bis die Mail bestätigt ist (Confirmed). Geprüft wird nur, was etwas einträgt
+                    if (items.Count > 0 && Features.On(Features.SmartHold) && Unsafe(space, account, folder, uid, m))
+                    {
+                        db.Exec("INSERT OR IGNORE INTO smart_held(account,message_id) VALUES($a,$m)", ("$a", account.Id), ("$m", mid));
+                        items.Clear();
+                    }
+                    if (items.Count > 0 && db.Scalar("SELECT 1 FROM smart_release WHERE account=$a AND message_id=$m LIMIT 1", ("$a", account.Id), ("$m", mid)) != null)
+                    {
+                        added += Released(space, account, mid, items, link, m.Date);
+                        items.Clear();
+                    }
+                    // [/feature:smarthold]
+                    foreach (var item in items) { Upsert(space, item, link, m.Date); added++; }
                 }
             }
             catch { /* eine kaputte Mail haelt die anderen nicht auf */ }

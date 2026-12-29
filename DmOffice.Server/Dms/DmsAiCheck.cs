@@ -103,9 +103,8 @@ public static partial class DmsAiCheck
         if (Runs(db).Any(r => r.State == "running")) throw new ArgumentException("Es läuft schon eine KI-Prüfung. Bitte warten oder abbrechen.");
         var docs = Candidates(db, kind, field, entry);
         if (docs.Count == 0) throw new ArgumentException("Keine Dokumente zum Prüfen.");
-        db.Exec("INSERT INTO dms_ai_runs(kind, field, entry, mode, state, total, created) VALUES($k, $f, $e, $m, 'running', $t, $c)",
-            ("$k", kind), ("$f", field), ("$e", entry), ("$m", mode == AllowNew && kind == Assign ? AllowNew : Existing), ("$t", docs.Count), ("$c", Now));
-        var id = Convert.ToInt64(db.Scalar("SELECT last_insert_rowid()"));
+        var id = Convert.ToInt64(db.Scalar("INSERT INTO dms_ai_runs(kind, field, entry, mode, state, total, created) VALUES($k, $f, $e, $m, 'running', $t, $c) RETURNING id",
+            ("$k", kind), ("$f", field), ("$e", entry), ("$m", mode == AllowNew && kind == Assign ? AllowNew : Existing), ("$t", docs.Count), ("$c", Now)));
         var cts = new CancellationTokenSource();
         var key = (space.User.Id, id);
         Running[key] = cts;

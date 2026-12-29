@@ -3,18 +3,21 @@ import {
 } from '@fluentui/react-components'
 import { Add16Regular, ChevronLeft20Regular, ChevronRight20Regular, Book16Regular, Book20Regular, Delete16Regular, Cart20Regular, Copy20Regular, Cut20Regular, ClipboardPaste20Regular, Open20Regular, Add20Regular, Delete20Regular } from '@fluentui/react-icons'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { api, CalEvent, Collection, featureOn, q } from '../api'
+import { api, CalEvent, Collection, featureOn, may, q } from '../api'
 import { ContextMenu, askConfirm, isTyping, useContextMenu } from '../shell/context'
 import { clearEventClip, placeEvent, setEventClip, useEventClip } from './eventClip'
 import { composeItem, guessSection, parseItem } from '../tasks/shopParse'
 import { useApp } from '../App'
 import { locale, t } from '../i18n'
 import type { PlanProps } from './kinds'
+import { isTeams } from './graph'
 import { FilterSelect } from '../shell/FilterSelect'
 import { RibbonButton, RibbonSlot } from '../shell/Ribbon'
+import { RibbonSection } from '../shell/Ribbon' // [feature:ribbongroups]
 import { createPortal } from 'react-dom'
 import { undoAllOn } from '../shell/undo'
-import { EVENT_RESTORED, restoreEvent } from './EventDialog'
+import { EVENT_RESTORED, askScope, restoreEvent } from './EventDialog'
+import { deletePath, deleteTarget, mealBody } from './series'
 import { fmtDay } from '../shell/hooks'
 
 /** Mahlzeiten: der Schluessel steht als Kategorie im Termin (sprachunabhaengig), die Uhrzeit nur fuer andere Kalenderprogramme. */
@@ -60,7 +63,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
   const ribbonSlot = useContext(RibbonSlot)
   const cals = calendars
   const ids = cals.map(c => c.id).join(',')
-  const writable = cals.filter(c => c.canWrite !== false)
+  const writable = cals.filter(c => may(c, 'create'))
   const canWrite = writable.length > 0
   const calOf = (id: number) => cals.find(c => c.id === id)
   const [week, setWeek] = useState(() => mondayOf(new Date()))
@@ -99,35 +102,38 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
   // Rezepte aus einer anderen Datenbank haben hier keine Notiz zum Oeffnen (id 0)
   const noteId = (e: CalEvent) => { const r = recipes.find(x => x.syncId === e.recipe); return r && r.id > 0 ? r.id : undefined }
   const colorOf = (id: number) => calOf(id)?.color || '#0F6CBD'
-  const movable = (e: CalEvent) => calOf(e.calendar)?.canWrite !== false
+  const movable = (e: CalEvent) => may(calOf(e.calendar), 'write')
+  const removable = (e: CalEvent) => may(calOf(e.calendar), 'delete')
+  /** false: abgebrochen */
   const moveTo = async (e: CalEvent, day: Date, meal: (typeof MEALS)[number]) => {
-    if (sameDay(new Date(e.start), day) && mealOf(e)?.key === meal.key) return
+    if (sameDay(new Date(e.start), day) && mealOf(e)?.key === meal.key) return true
+    // Wiederkehrend: nur dieses Essen oder alle
+    const scope = e.recurring ? await askScope(t('Termin verschieben')) : 'series'
+    if (!scope) return false
     const at = (h: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h).toISOString()
     try {
-      await api.post('/api/pim/events', {
-        calendar: e.calendar, uri: e.uri, etag: e.etag, title: e.title, start: at(meal.hour), end: at(meal.hour + 1), allDay: false, busy: false,
-        categories: [meal.key], reminder: null, recipe: e.recipe ?? '', scope: 'series',
-      })
+      await api.post('/api/pim/events', mealBody(e, MEALS.map(m => m.key), { meal: meal.key, start: at(meal.hour), end: at(meal.hour + 1) }, scope))
       load()
     } catch (err) { fail(err); load() }
+    return true
   }
 
   /** Eintrag in ein Feld: ausgeschnitten = verschieben, kopiert = neuer Eintrag (im Kalender des Eintrags, wenn beschreibbar) */
   const pasteInto = async (day: Date, meal: (typeof MEALS)[number]) => {
     if (!clip || !canWrite) return
     const e = clip.ev
-    if (clip.cut && movable(e) && mealOf(e)) { clearEventClip(); await moveTo(e, day, meal); return }
+    if (clip.cut && movable(e) && mealOf(e)) { if (await moveTo(e, day, meal)) clearEventClip(); return }
     const at = (h: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h)
     const target = writable.find(c => c.id === e.calendar) ?? writable.find(c => c.id === Number(localStorage.getItem(CAL_KEY))) ?? writable[0]
     try {
-      await placeEvent({ ...e, location: undefined as unknown as string, reminder: null as unknown as CalEvent['reminder'], busy: false }, { start: at(meal.hour), end: at(meal.hour + 1), allDay: false, calendar: target.id, categories: [meal.key], move: false })
+      await placeEvent({ ...e, location: undefined as unknown as string, reminder: null as unknown as CalEvent['reminder'], busy: false }, { start: at(meal.hour), end: at(meal.hour + 1), allDay: false, calendar: target.id, categories: [meal.key] })
       if (clip.cut) clearEventClip()
       load()
     } catch (err) { fail(err) }
   }
   const copyEntry = async (e: CalEvent, day: Date, meal: (typeof MEALS)[number]) => {
     const at = (h: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h)
-    try { await placeEvent(e, { start: at(meal.hour), end: at(meal.hour + 1), allDay: false, calendar: movable(e) ? e.calendar : writable[0].id, categories: [meal.key] }); load() } catch (err) { fail(err) }
+    try { await placeEvent(e, { start: at(meal.hour), end: at(meal.hour + 1), allDay: false, calendar: may(calOf(e.calendar), 'create') ? e.calendar : writable[0].id, categories: [meal.key] }); load() } catch (err) { fail(err) }
   }
   // Einheitliches Rückgängig (Kennung undoall): den Stand von vorher liefert der Server schon beim Löschen
   const offerUndo = (e: CalEvent, data?: string | null) => {
@@ -139,8 +145,10 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
     return () => window.removeEventListener(EVENT_RESTORED, load)
   }, [load])
   const removeEntry = async (e: CalEvent) => {
-    if (!await askConfirm('', t('„{name}“ löschen?', { name: e.title }))) return
-    try { const r = await api.del<{ undo?: string | null }>(`/api/pim/events/${e.calendar}/${encodeURIComponent(e.uri)}`); load(); offerUndo(e, r?.undo) } catch (err) { fail(err) }
+    // Wiederkehrend: nur dieses Essen oder alle
+    const scope = e.recurring ? await askScope(t('Termin löschen')) : await askConfirm('', t('„{name}“ löschen?', { name: e.title })) ? 'instance' : null
+    if (!scope) return
+    try { const r = await api.del<{ undo?: string | null }>(deletePath(e.calendar, e.uri, deleteTarget(e, scope))); load(); offerUndo(e, r?.undo) } catch (err) { fail(err) }
   }
   useEffect(() => {
     if (!clipOn) return
@@ -178,7 +186,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
       {clipOn && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => setEventClip(x.e, false)}>{t('Kopieren')}</MenuItem>}
       {clipOn && w && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => setEventClip(x.e, true)}>{t('Ausschneiden')}</MenuItem>}
       {paste}
-      {w && <><MenuDivider /><MenuItem icon={<Delete20Regular />} onClick={() => removeEntry(x.e)}>{t('Löschen')}</MenuItem></>}
+      {removable(x.e) && <><MenuDivider /><MenuItem icon={<Delete20Regular />} onClick={() => removeEntry(x.e)}>{t('Löschen')}</MenuItem></>}
     </>
   }
 
@@ -192,7 +200,13 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
           {week.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} – {addDays(week, 6).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}
         </Text>
       </div>
-      {ribbonSlot && createPortal(<RibbonButton icon={<Cart20Regular />} label={t('Zutaten auf die Einkaufsliste')} disabled={!events.some(e => e.recipe)} onClick={() => setShopping(events.filter(e => e.recipe))} />, ribbonSlot)}
+      {ribbonSlot && createPortal(
+        // [feature:ribbongroups]
+        <RibbonSection slot={ribbonSlot}><RibbonButton icon={<Cart20Regular />} label={t('Zutaten auf die Einkaufsliste')} disabled={!events.some(e => e.recipe)} onClick={() => setShopping(events.filter(e => e.recipe))} /></RibbonSection>
+        // [feature:ribbongroups:else]
+        // <RibbonButton icon={<Cart20Regular />} label={t('Zutaten auf die Einkaufsliste')} disabled={!events.some(e => e.recipe)} onClick={() => setShopping(events.filter(e => e.recipe))} />
+        // [/feature:ribbongroups]
+        , ribbonSlot)}
       {total === 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
           <Text className={s.hint}>{t('Es gibt noch keinen Kalender der Art „Essensplan“. Lege einen an und teile ihn mit deiner Familie – oder stelle bei einem vorhandenen Kalender die Art auf „Essensplan“.')}</Text>
@@ -233,7 +247,7 @@ export function MealPlan({ calendars, total, onCreate }: PlanProps) {
               }),
             ])}
           </div>
-          {!canWrite && <Text className={s.hint}>{cals.length > 1 ? t('Die Besitzer haben diese Kalender nur zum Lesen mit dir geteilt.') : t('Der Besitzer hat diesen Kalender nur zum Lesen mit dir geteilt.')}</Text>}
+          {!canWrite && !cals.some(isTeams) && <Text className={s.hint}>{cals.length > 1 ? t('Die Besitzer haben diese Kalender nur zum Lesen mit dir geteilt.') : t('Der Besitzer hat diesen Kalender nur zum Lesen mit dir geteilt.')}</Text>}
           {recipes.length === 0 && <Text className={s.hint}>{t('Rezepte kommen aus deinen Notizen mit der Rezeptvorlage von notizi. Es wurde noch keine gefunden.')}</Text>}
         </>
       )}
@@ -259,7 +273,7 @@ function MealDialog({ slot, cal, targets, recipes, noteId, onClose }: {
   // Neuer Eintrag: Kalender waehlen (Vorgabe: zuletzt benutzt, sonst der erste beschreibbare); bestehender bleibt in seinem
   const [target, setTarget] = useState<Collection | undefined>(() =>
     cal ?? targets.find(c => c.id === Number(localStorage.getItem(CAL_KEY))) ?? targets[0])
-  const ro = !target || target.canWrite === false
+  const ro = !may(target, slot.ev ? 'write' : 'create')
   // Geändert: Esc oder Klick daneben fragen nach, statt die Eingabe zu verwerfen
   const dirty = !ro && (title !== (slot.ev?.title ?? '') || recipe !== (slot.ev?.recipe ?? ''))
   const askClose = async () => { if (!dirty || await askConfirm('', t('Eingaben verwerfen?'), t('Verwerfen'))) onClose(false) }
@@ -268,12 +282,14 @@ function MealDialog({ slot, cal, targets, recipes, noteId, onClose }: {
   const save = async () => {
     if (!title.trim() || saving.current) return
     saving.current = true
+    // Wiederkehrend: nur dieses Essen oder alle
+    const scope = slot.ev?.recurring ? await askScope(t('Termin speichern')) : 'series'
+    if (!scope) { saving.current = false; return }
     setBusy(true)
     try {
       const at = (h: number) => new Date(slot.day.getFullYear(), slot.day.getMonth(), slot.day.getDate(), h).toISOString()
-      await api.post('/api/pim/events', {
-        calendar: target!.id, uri: slot.ev?.uri, etag: slot.ev?.etag, title: title.trim(),
-        start: slot.ev ? slot.ev.start : at(meal.hour), end: slot.ev ? slot.ev.end : at(meal.hour + 1), allDay: false, busy: false,
+      await api.post('/api/pim/events', slot.ev ? mealBody(slot.ev, MEALS.map(m => m.key), { meal: meal.key, title: title.trim(), recipe }, scope) : {
+        calendar: target!.id, title: title.trim(), start: at(meal.hour), end: at(meal.hour + 1), allDay: false, busy: false,
         categories: [meal.key], reminder: null, recipe, scope: 'series',
       })
       if (!slot.ev) try { localStorage.setItem(CAL_KEY, String(target!.id)) } catch { /* egal */ }
@@ -282,9 +298,11 @@ function MealDialog({ slot, cal, targets, recipes, noteId, onClose }: {
   }
   const remove = async () => {
     if (!slot.ev) return
+    const ev = slot.ev
+    const scope = ev.recurring ? await askScope(t('Termin löschen')) : 'instance'
+    if (!scope) return
     try {
-      const ev = slot.ev
-      const r = await api.del<{ undo?: string | null }>(`/api/pim/events/${ev.calendar}/${encodeURIComponent(ev.uri)}`); onClose(true)
+      const r = await api.del<{ undo?: string | null }>(deletePath(ev.calendar, ev.uri, deleteTarget(ev, scope))); onClose(true)
       // Einheitliches Rückgängig (Kennung undoall)
       if (undoAllOn() && r?.undo) { const data = r.undo; undoable(t('„{name}“ gelöscht', { name: ev.title }), () => restoreEvent(ev.calendar, ev.uri, data)) }
     } catch (e) { fail(e) }
@@ -321,7 +339,7 @@ function MealDialog({ slot, cal, targets, recipes, noteId, onClose }: {
             {noteId != null && <Button appearance="transparent" icon={<Book16Regular />} style={{ alignSelf: 'flex-start' }} onClick={() => { location.hash = `#/notes/${noteId}` }}>{t('Rezept öffnen')}</Button>}
           </DialogContent>
           <DialogActions>
-            {slot.ev && !ro && <Button icon={<Delete16Regular />} onClick={remove} style={{ marginRight: 'auto' }}>{t('Löschen')}</Button>}
+            {slot.ev && may(target, 'delete') && <Button icon={<Delete16Regular />} onClick={remove} style={{ marginRight: 'auto' }}>{t('Löschen')}</Button>}
             <Button onClick={() => onClose(false)}>{ro ? t('Schließen') : t('Abbrechen')}</Button>
             {!ro && <Button appearance="primary" disabled={busy || !title.trim()} onClick={save}>{t('Speichern')}</Button>}
           </DialogActions>
@@ -342,7 +360,7 @@ function ShoppingDialog({ events, onClose }: { events: CalEvent[]; onClose: () =
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     api.get<Collection[]>('/api/pim/collections/calendars').then(all => {
-      const shop = all.filter(c => c.listType === 'shop' && c.canWrite !== false)
+      const shop = all.filter(c => c.listType === 'shop' && may(c, 'create'))
       setLists(shop)
       setListId(shop[0]?.id ?? null)
     }).catch(fail)
@@ -362,11 +380,13 @@ function ShoppingDialog({ events, onClose }: { events: CalEvent[]; onClose: () =
     setBusy(true)
     try {
       const meta = await api.get<{ sections: string[] }>(`/api/pim/lists/${listId}`).catch(() => ({ sections: [] as string[] }))
-      for (const text of chosen) {
+      // Gleiche Zutaten zählt der Server zusammen; klappt das nicht, kommen sie einzeln auf die Liste
+      const items = await api.post<{ items: string[] }>('/api/notes/ingredients/merge', { items: chosen }).then(r => r.items).catch(() => chosen)
+      for (const text of items) {
         const x = parseItem(text)
         await api.post('/api/pim/tasks', { list: listId, title: composeItem(x), ...x, section: guessSection(x.item, meta.sections), dueAllDay: true })
       }
-      notify(chosen.length === 1 ? t('1 Eintrag auf die Liste gesetzt') : t('{n} Einträge auf die Liste gesetzt', { n: chosen.length }))
+      notify(items.length === 1 ? t('1 Eintrag auf die Liste gesetzt') : t('{n} Einträge auf die Liste gesetzt', { n: items.length }))
       onClose()
     } catch (e) { fail(e) } finally { setBusy(false) }
   }

@@ -21,15 +21,20 @@ public static partial class Pukki
     internal static List<ReminderTask> ReminderTasks(UserSpace space)
     {
         var result = new List<ReminderTask>();
-        foreach (var coll in PimStore.Collections(space.Db, PimStore.Calendar)
-                     .Where(c => c.Components.Contains("VTODO") && Lists.TypeOf(space.Db, c.Id) == Lists.Tasks && !Subscriptions.IsSubscribed(space.Db, c.Id)))
-            foreach (var t in CalendarModel.Tasks(space, [coll.Id]))
-            {
-                if (t.Completed || t.DueAllDay || t.Due == null || !t.Categories.Any(x => x.Equals(ReminderCategory, StringComparison.OrdinalIgnoreCase))) continue;
-                result.Add(new ReminderTask(space, coll, t, CalendarModel.ParseIso(t.Due, out _).ToUniversalTime()));
-            }
+        foreach (var coll in PimStore.Collections(space.Db, PimStore.Calendar)) RemindersIn(space, coll, result);
         return result.OrderBy(r => r.AtUtc).ToList();
     }
+
+    private static void RemindersIn(UserSpace owner, Collection coll, List<ReminderTask> result)
+    {
+        if (!coll.Components.Contains("VTODO") || Lists.TypeOf(owner.Db, coll.Id) != Lists.Tasks || Subscriptions.IsSubscribed(owner.Db, coll.Id)) return;
+        foreach (var t in CalendarModel.Tasks(owner, [coll.Id]))
+        {
+            if (t.Completed || t.DueAllDay || t.Due == null || !t.Categories.Any(x => x.Equals(ReminderCategory, StringComparison.OrdinalIgnoreCase))) continue;
+            result.Add(new ReminderTask(owner, coll, t, CalendarModel.ParseIso(t.Due, out _).ToUniversalTime()));
+        }
+    }
+
 
     /// <summary>Erinnerungen, deren Zeit in (from, to] fällt.</summary>
     internal static List<ReminderTask> DueReminderTasks(UserSpace space, DateTime fromUtc, DateTime toUtc) =>
@@ -57,7 +62,7 @@ public static partial class Pukki
         var title = CleanTitle(w.Title);
         if (title.Length == 0) return "Woran soll ich dich erinnern? Zum Beispiel: Erinnere mich morgen um 9 an den Müll.";
         var at = TimeZoneInfo.ConvertTimeToUtc((w.Date ?? c.Today).ToDateTime(time), c.Space.Zone);
-        if (at <= DateTime.UtcNow) return "Die Zeit ist schon vorbei – sag mir eine spätere, zum Beispiel: in 20 Minuten.";
+        if (at <= UtcNow) return "Die Zeit ist schon vorbei – sag mir eine spätere, zum Beispiel: in 20 Minuten.";
         var list = ReminderList(c.Space) ?? throw new InvalidOperationException("Ich finde keine Aufgabenliste.");
         var id = CalendarModel.SaveTask(c.Space, new TaskInput { List = list.Id, Title = Cap(title), Due = Iso(at), DueAllDay = false, Categories = [ReminderCategory] });
         var made = new List<Created> { new("task", c.Space.User.Id, list.Id, id[(id.IndexOf('/') + 1)..], 0, $"Erinnerung „{Cap(title)}“") };
@@ -77,7 +82,7 @@ public static partial class Pukki
     private static Reply? ReminderReply(Ctx c, string t)
     {
         if (!ReminderWordRx.IsMatch(t) || RemindRx.IsMatch(t)) return null;
-        var all = ReminderTasks(c.Space).Where(r => r.AtUtc > DateTime.UtcNow).ToList();
+        var all = ReminderTasks(c.Space).Where(r => r.AtUtc > UtcNow).ToList();
         var cancel = ReminderCancelRx.IsMatch(t);
         var move = !cancel && ReminderMoveRx.IsMatch(t);
         // „Erinnerung morgen 9 Uhr Crusader Kings“: mit Uhrzeit eine neue Erinnerung, keine Liste
@@ -134,7 +139,7 @@ public static partial class Pukki
                 // Ohne Tag: derselbe Tag wie bisher
                 at = TimeZoneInfo.ConvertTimeToUtc((w.Date ?? DateOnly.FromDateTime(local)).ToDateTime(time), c.Space.Zone);
             }
-            if (at <= DateTime.UtcNow) return "Die Zeit ist schon vorbei – sag mir eine spätere.";
+            if (at <= UtcNow) return "Die Zeit ist schon vorbei – sag mir eine spätere.";
             var task = one.Task;
             CalendarModel.SaveTask(one.Owner, new TaskInput
             {

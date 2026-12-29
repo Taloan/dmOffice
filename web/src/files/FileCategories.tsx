@@ -6,6 +6,7 @@ import {
   Add16Regular, Checkmark16Regular, ChevronDown16Regular, ChevronRight16Regular, Delete16Regular, Dismiss16Regular, Edit16Regular, Settings16Regular,
   Sparkle16Regular, Tag20Regular,
 } from '@fluentui/react-icons'
+import { TagMultiple20Regular } from '@fluentui/react-icons' // [feature:navareas]
 import { useEffect, useMemo, useState } from 'react'
 import { useOnce } from '../shell/hooks'
 import { api, q } from '../api'
@@ -120,10 +121,12 @@ export interface NavClasses { nav: string; active: string; target: string; twist
 
 /** Linke Leiste: Kategorien als Baum (virtuelle Ordner) und Tags. Dateien lassen sich auf eine Kategorie ziehen. */
 export function CategoryNav({ cls, current, currentTag, onOpen, onOpenTag, onDrop, accepts, onManage,
+  asRow, // [feature:navareas]
 }: {
   cls: NavClasses; current: string | null; currentTag: string | null; onOpen: (id: string) => void; onOpenTag: (tag: string) => void
   onDrop: (e: React.DragEvent, id: string) => void; accepts: (e: React.DragEvent) => boolean; onManage: () => void
   /** Als Zeile im Bereich Ablage (Seitenleiste nach Bereichen) statt als eigener Abschnitt; Inhalt eine Stufe eingerückt */
+  asRow?: boolean // [feature:navareas]
 }) {
   const s = useStyles()
   const nv = useNavStyles()
@@ -138,8 +141,16 @@ export function CategoryNav({ cls, current, currentTag, onOpen, onOpenTag, onDro
   // Den Weg zur geöffneten Kategorie aufklappen
   useEffect(() => { if (current) setOpen(o => { const n = { ...o }; above(cats, current).forEach(p => { n[p] = true }); return n }) }, [current, cats])
   let row = false
+  row = !!asRow // [feature:navareas]
   const indent = row ? 14 : 0
   return <>
+    {/* [feature:navareas] */}
+    {asRow && <div className={cls.nav} onClick={fold} title={folded ? t('Aufklappen') : t('Zuklappen')}>
+      <span className={cls.twisty}>{folded ? <ChevronRight16Regular /> : <ChevronDown16Regular />}</span><TagMultiple20Regular />
+      <span className={cls.navName} style={{ flex: 1 }}>{t('Kategorien')}</span>
+      <Button size="small" appearance="subtle" icon={<Settings16Regular />} aria-label={t('Kategorien verwalten')} title={t('Kategorien verwalten')} onClick={e => { e.stopPropagation(); onManage() }} />
+    </div>}
+    {/* [/feature:navareas] */}
     {!row && <div className={mergeClasses(nv.section, s.head)} onClick={fold} title={folded ? t('Aufklappen') : t('Zuklappen')}>
       {folded ? <ChevronRight16Regular /> : <ChevronDown16Regular />}
       <span style={{ flex: 1, marginLeft: 4 }}>{t('Kategorien')}</span>

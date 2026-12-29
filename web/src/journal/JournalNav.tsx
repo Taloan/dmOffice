@@ -60,7 +60,7 @@ export function JournalNav({ open, onClose, className, journals, tresor, filter,
   filter: NavFilter
   facets: Facets | null
   onJournal: (id: number | null) => void
-  onOpenTresor: () => void; onNewInTresor: () => void
+  onOpenTresor: () => void; onNewInTresor?: () => void
   /** Kontextmenü eines Tagebuchs: dieselben Aktionen wie im Menüband */
   journalMenu: (j: Journal) => React.ReactNode
   onTag: (tag: string) => void; onMood: (mood: number) => void; onPlace: (place: string) => void
@@ -108,7 +108,7 @@ export function JournalNav({ open, onClose, className, journals, tresor, filter,
               () => onJournal(j.id), e => jMenu.open(e, j)))
           : <>
             {row('open-tresor', false, <LockClosed20Regular />, t('Tresor entsperren …'), null, onOpenTresor)}
-            {row('new-tresor', false, <Add20Regular />, t('Neuer Eintrag im Tresor …'), null, onNewInTresor)}
+            {onNewInTresor && row('new-tresor', false, <Add20Regular />, t('Neuer Eintrag im Tresor …'), null, onNewInTresor)}
           </>}
       </>}
 

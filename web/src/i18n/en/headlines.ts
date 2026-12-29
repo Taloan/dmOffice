@@ -42,6 +42,7 @@ export const headlines: Record<string, string> = {
   'Die Quelle antwortet nicht.': 'The source does not respond.',
   'Der Inhalt ist zu groß.': 'The content is too large.',
   'Diese Adresse ist keine Webseite und lässt sich nur im Original öffnen.': 'This address is not a web page and can only be opened as the original.',
+  'Diese Seite ist zu umfangreich aufgebaut und lässt sich nur im Original öffnen.': 'The layout of this page is too complex. It can only be opened as the original.',
   'Diese Adresse ist nicht erlaubt.': 'This address is not allowed.',
   'Die Quelle ist nicht erreichbar.': 'The source cannot be reached.',
   'Die Adresse ist nicht abrufbar, Statuscode': 'The address cannot be retrieved, status code',

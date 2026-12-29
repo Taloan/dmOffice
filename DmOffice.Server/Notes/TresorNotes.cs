@@ -50,6 +50,7 @@ public static class TresorNotizi
                 ("$p", Encoding.UTF8.GetString(payload, 0, zero)), ("$d", payload[(zero + 1)..]));
         };
         Tresor.Absorbers[KindDelete] = (db, payload) => DeleteContent(db, Encoding.UTF8.GetString(payload));
+        Tresor.Closed -= TresorNotes.Release; // einmal je Prozess, auch wenn Tests viele Server starten
         Tresor.Closed += TresorNotes.Release;
         Tresor.NotesBackup = TresorNotes.Backup;
     }
@@ -100,6 +101,7 @@ public static class TresorNotizi
     {
         var db = Content(space);
         if (Get(space, rel) is not { IsDir: false }) throw new KeyNotFoundException();
+        // Wartet noch ein neuerer Stand, gäbe es sonst den alten Inhalt unter dem neuen ETag
         return db.Scalar("SELECT data FROM notizi_files WHERE path=$p", ("$p", rel)) as byte[] ?? throw new KeyNotFoundException();
     }
 
@@ -123,7 +125,8 @@ public static class TresorNotizi
             if (ifMatch == "*" ? e == null : ifMatch != null && e?.Etag != ifMatch) throw new PreconditionFailedException();
             if (Parent(rel) is { Length: > 0 } parent && Get(space, parent) is not { IsDir: true }) throw new DavConflictException("Den Ordner darüber gibt es nicht.");
             var etag = NewEtag();
-            if (Tresor.DbOf(space.User.Id) is { } db)
+            if (Tresor.DbOf(space.User.Id) is { } db
+            )
                 db.Exec("INSERT OR REPLACE INTO notizi_files (path, data) VALUES ($p, $d)", ("$p", rel), ("$d", data));
             else
                 Tresor.Drop(space.User.Id, KindPut, [.. Encoding.UTF8.GetBytes(rel), 0, .. data]);
@@ -155,7 +158,8 @@ public static class TresorNotizi
             var e = Get(space, rel);
             if (e == null) return false;
             if (ifMatch != null && ifMatch != "*" && e.Etag != ifMatch) throw new PreconditionFailedException();
-            if (Tresor.DbOf(space.User.Id) is { } db) DeleteContent(db, rel);
+            if (Tresor.DbOf(space.User.Id) is { } db
+            ) DeleteContent(db, rel);
             else Tresor.Drop(space.User.Id, KindDelete, Encoding.UTF8.GetBytes(rel));
             space.Db.Exec("DELETE FROM tresor_notizi WHERE path=$p OR path GLOB $g", ("$p", rel), ("$g", Glob(rel) + "/*"));
             return true;
@@ -356,6 +360,7 @@ CREATE TRIGGER notes_au AFTER UPDATE OF title, plain ON notes BEGIN
 END;
 """;
 
+
     public SqliteConnection Open()
     {
         var conn = new SqliteConnection(_connectionString);
@@ -419,6 +424,7 @@ public static class TresorNotes
     /// <summary>
     /// Sicherung (Tresor.Backup): je Datenbank die Notizen samt noch nicht Abgeglichenem. Offene Dateien als stimmige Kopie,
     /// die anderen so, wie sie auf der Platte liegen (dann schreibt niemand daran). Beides bleibt verschlüsselt.
+    /// Eine beschädigte offene Datei kommt ebenfalls so mit; gemeldet wird sie, wenn alle durch sind.
     /// </summary>
     public static void Backup(string userId, string target)
     {
@@ -426,14 +432,18 @@ public static class TresorNotes
         if (!Directory.Exists(dir)) return;
         Directory.CreateDirectory(target);
         var open = Open.Where(o => o.Key.User == userId).ToDictionary(o => Path.GetFileName(FileOf(userId, o.Key.Folder)), o => o.Value.File);
+        SqliteException? damaged = null;
         foreach (var f in Directory.EnumerateFiles(dir, "*.db"))
         {
             var name = Path.GetFileName(f);
-            if (open.TryGetValue(name, out var file)) { file.SnapshotTo(Path.Combine(target, name)); continue; }
-            foreach (var side in new[] { "", "-wal" })
-                if (File.Exists(f + side)) File.Copy(f + side, Path.Combine(target, name + side), overwrite: true);
+            if (open.TryGetValue(name, out var file))
+                try { file.SnapshotTo(Path.Combine(target, name)); continue; }
+                catch (SqliteException e) when (Tresor.IsDamaged(e)) { damaged ??= e; }
+            Tresor.CopyDb(f, Path.Combine(target, name));
         }
+        if (damaged != null) throw damaged;
     }
+
 
     /// <summary>Tresor überall geschlossen: Verbindungen lösen.</summary>
     public static void Release(string userId)

@@ -9,21 +9,33 @@ namespace DmOffice.Dav;
 public static partial class FilesApi
 {
     public record PathBody(string Path);
-    public record PathsBody(string? Path, string[]? Paths);
+    /// <param name="Expect">Nur /delete: bekannter Inhalt der Einträge. Was inzwischen anders aussieht, bleibt stehen (Antwort: kept).</param>
+    /// <param name="Purge">Nur /delete: endgültig statt in den Papierkorb. Die Antwort nennt unter trash, was trotzdem noch dort liegt.</param>
+    public record PathsBody(string? Path, string[]? Paths, ExpectedEntry[]? Expect = null, bool Purge = false);
+    /// <param name="Etag">null: Ordner</param>
+    public record ExpectedEntry(string Path, string? Etag);
     public record MoveBody(string From, string To, bool Copy, string? Conflict);
     public record VaultUnlockBody(string Path, string Password);
     public record IdsBody(long[] Ids);
     public record FavoriteBody(string Path, bool On);
     public record DavHiddenBody(string Path, bool Hidden);
-    public record SaveBody(string Path, string Text, string? Etag, bool Create);
+    public record SaveBody(string Path, string Text, string? Etag, bool Create)
+    {
+    }
     /// <summary>Foto drehen (0/90/180/270) und zuschneiden; Overwrite: ersetzen (in der Ablage bleibt die vorige Fassung als Version), sonst Kopie „…_bearbeitet.jpg“.</summary>
     // [feature:lenscorr]
     public record PhotoEditBody(string Path, int Rotate, PhotoEdit.Crop? Crop, bool Overwrite, PhotoAdjust.Values? Adjust = null, DmOffice.Gallery.LensSettings? Lens = null);
-    public record PhotoAdjustBody(string Path, PhotoAdjust.Values? Adjust, DmOffice.Gallery.LensSettings? Lens = null);
+    public record PhotoAdjustBody(string Path, PhotoAdjust.Values? Adjust, DmOffice.Gallery.LensSettings? Lens = null)
     // [feature:lenscorr:else]
     // public record PhotoEditBody(string Path, int Rotate, PhotoEdit.Crop? Crop, bool Overwrite, PhotoAdjust.Values? Adjust = null);
-    // public record PhotoAdjustBody(string Path, PhotoAdjust.Values? Adjust);
+    // public record PhotoAdjustBody(string Path, PhotoAdjust.Values? Adjust)
     // [/feature:lenscorr]
+    {
+        // [feature:photoprocess]
+        /// <summary>Beim Vorschlag der Engine: Fassung der Entwicklung, mit der die Oberfläche umgehen kann (fehlt = 1).</summary>
+        public int Process { get; init; }
+        // [/feature:photoprocess]
+    }
 
     /// <summary>Inhalt eines Fotos: eigene Ablage oder Galerie-Ordner („ext:…“).</summary>
     internal static async Task<byte[]> PhotoBytesAsync(HttpContext http, ServerConfig config, string path, CancellationToken ct)
@@ -71,7 +83,7 @@ public static partial class FilesApi
     {
         // [feature:lenscorr]
         // Objektivkorrektur rechnet die Engine (Brennweite und Blende aus dem Original)
-        var lens = body.Lens is { Off: false } ? DmOffice.Gallery.LensProfiles.Block(body.Lens, DmOffice.Gallery.LensProfiles.MetaOf(data), lensUser) : null;
+        var lens = body.Lens != null ? DmOffice.Gallery.LensProfiles.Block(body.Lens, DmOffice.Gallery.LensProfiles.MetaOf(data), lensUser) : null;
         if (raw)
             return PhotoEdit.Apply(await PhotoEngine.DevelopAsync(data, (body.Adjust ?? Neutral).Clamped(), null, PhotoEdit.Quality, log, ct, lens)
                 ?? throw new InvalidOperationException(RawNeedsEngine), body.Rotate, body.Crop);
@@ -89,15 +101,23 @@ public static partial class FilesApi
     }
 
     private static readonly PhotoAdjust.Values Neutral = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    private const string RawUnreadable = "Die Photo-Engine kann dieses RAW-Format nicht lesen."; // [feature:rawstack]
     private const string RawNeedsEngine = "RAW-Dateien lassen sich nur mit der Photo-Engine bearbeiten - sie antwortet gerade nicht.";
     /// <summary>RAW (.raf, .arw …): entwickelt die Engine; gespeichert wird immer als neues JPG daneben.</summary>
     private static bool IsRaw(string path) => Thumbs.IsRaw(path);
     private static long MaxPhoto(string path) => PhotoWork.MaxPhotoBytes(path);
 
     /// <summary>Vorschlag der Photo-Engine: RAW ganz (sie liest die Aufnahmedaten selbst), sonst verkleinert mit den Aufnahmedaten.</summary>
-    private static async Task<(PhotoAdjust.Values Values, string? Analysis)?> EngineValuesAsync(byte[] bytes, string path, TimeZoneInfo zone, ILogger log, CancellationToken ct)
+    // [feature:photoprocess]
+    /// <param name="process">Fassung der Entwicklung, für die der Vorschlag gelten soll</param>
+    private static async Task<(PhotoAdjust.Values Values, string? Analysis)?> EngineValuesAsync(byte[] bytes, string path, TimeZoneInfo zone, ILogger log, CancellationToken ct, int process)
     {
-        if (IsRaw(path)) return await PhotoEngine.AnalyzeAsync(bytes, null, log, ct);
+        if (IsRaw(path)) return await PhotoEngine.AnalyzeAsync(bytes, null, log, ct, process);
+    // [feature:photoprocess:else]
+    // private static async Task<(PhotoAdjust.Values Values, string? Analysis)?> EngineValuesAsync(byte[] bytes, string path, TimeZoneInfo zone, ILogger log, CancellationToken ct)
+    // {
+    //     if (IsRaw(path)) return await PhotoEngine.AnalyzeAsync(bytes, null, log, ct);
+    // [/feature:photoprocess]
         using var small = PhotoAdjust.Small(bytes, 1600);
         var meta = FileMeta.Read(path, new MemoryStream(bytes), zone);
         var exif = meta == null ? null : System.Text.Json.JsonSerializer.Serialize(new
@@ -106,7 +126,11 @@ public static partial class FilesApi
             // Ortszeit der Aufnahme (Abendlicht: die Engine lässt dann die Wärme)
             datetime = meta.Taken is long ms ? TimeZoneInfo.ConvertTimeFromUtc(DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime, zone).ToString("yyyy:MM:dd HH:mm:ss") : null,
         });
-        return await PhotoEngine.AnalyzeAsync(PhotoAdjust.Jpeg(small, 92), exif, log, ct);
+        // [feature:photoprocess]
+        return await PhotoEngine.AnalyzeAsync(PhotoAdjust.Jpeg(small, 92), exif, log, ct, process);
+        // [feature:photoprocess:else]
+        // return await PhotoEngine.AnalyzeAsync(PhotoAdjust.Jpeg(small, 92), exif, log, ct);
+        // [/feature:photoprocess]
     }
 
     /// <summary>Vorschlag der KI: Vorschau, Aufnahmedaten und Kennzahlen hin, Reglerwerte zurück (RAW: die neutrale Entwicklung der Engine als Bild).</summary>
@@ -132,7 +156,9 @@ public static partial class FilesApi
         return (values, analysis);
     }
 
-    public record PhotoAutoBody(List<string> Paths, string Source);
+    public record PhotoAutoBody(List<string> Paths, string Source
+        , Dictionary<string, string>? Fallback = null // Stapel: RAW → JPG, falls die Engine das RAW nicht lesen kann // [feature:rawfront]
+        );
     // [feature:lenscorr]
     public record PhotoEditsBody(string Path, int Rotate, PhotoEdit.Crop? Crop, PhotoAdjust.Values? Adjust, string? Origin, DmOffice.Gallery.LensSettings? Lens = null);
     // [feature:lenscorr:else]
@@ -184,20 +210,28 @@ public static partial class FilesApi
     /// Der Auftrag zu „automatisch verbessern“: je Foto Vorschlag holen und als Entwicklungseinstellungen merken (PhotoEdits) - das Original
     /// bleibt, rückgängig jederzeit. Ein Fehler bei einem Foto hält die anderen nicht auf.
     /// </summary>
-    private static async Task AutoAsync(UserSpace space, ServerConfig config, List<(string Path, FileLoc? Loc)> jobs, string source, ILogger log)
+    private static async Task AutoAsync(UserSpace space, ServerConfig config, List<(string Path, FileLoc? Loc)> jobs, string source, ILogger log
+        , Dictionary<string, (string Path, FileLoc? Loc)>? instead = null // [feature:rawfront]
+        )
     {
         using var job = Activity.Start(space.User.Id, Activity.PhotoAuto, source == "ai" ? "KI" : "Engine", jobs.Count);
         int done = 0, changed = 0, failed = 0;
         string? lastError = null;
-        foreach (var (path, loc) in jobs)
+        foreach (var (first, firstLoc) in jobs)
         {
+            var (path, loc) = (first, firstLoc);
+        again: // [feature:rawfront]
             try
             {
                 var bytes = loc == null ? await PhotoWork.GetAsync(space, config, path, CancellationToken.None)
                     : FileStore.Data(loc.Db, loc.Path) ?? throw new KeyNotFoundException("Datei nicht gefunden.");
                 if (bytes.Length > MaxPhoto(path)) throw new ArgumentException("Das Foto ist zu groß.");
                 var values = source == "ai" ? (await AiValuesAsync(config, bytes, path, space.Zone, log, CancellationToken.None)).Values
-                    : (await EngineValuesAsync(bytes, path, space.Zone, log, CancellationToken.None) ?? throw new InvalidOperationException("Die Photo-Engine antwortet gerade nicht.")).Values;
+                    // [feature:photoprocess]
+                    : (await EngineValuesAsync(bytes, path, space.Zone, log, CancellationToken.None, process: 2) ?? throw new InvalidOperationException("Die Photo-Engine antwortet gerade nicht.")).Values;
+                    // [feature:photoprocess:else]
+                    // : (await EngineValuesAsync(bytes, path, space.Zone, log, CancellationToken.None) ?? throw new InvalidOperationException("Die Photo-Engine antwortet gerade nicht.")).Values;
+                    // [/feature:photoprocess]
                 // Nur Einstellungen (nicht-destruktiv): Drehen und Ausschnitt einer früheren Bearbeitung bleiben, die Regler kommen neu
                 var (db, key) = loc == null ? (space.Db, PhotoEdits.KeyOfExt(path[4..]))
                     : (loc.Db, PhotoEdits.KeyOf(FileStore.Get(loc.Db, loc.Path) ?? throw new KeyNotFoundException("Datei nicht gefunden.")));
@@ -213,6 +247,14 @@ public static partial class FilesApi
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or KeyNotFoundException or ArgumentException or InvalidOperationException
                 or HttpRequestException or QuotaExceededException or System.Text.Json.JsonException)
             {
+                // [feature:rawfront]
+                if (path == first && instead?.TryGetValue(path, out var jpg) == true)
+                {
+                    log.LogInformation("Automatisch verbessern {Path}: {Error} Weiter mit dem JPG.", path, e.Message);
+                    (path, loc) = jpg;
+                    goto again;
+                }
+                // [/feature:rawfront]
                 failed++; lastError = path.Split('/').Last() + ": " + e.Message;
                 log.LogWarning("Automatisch verbessern {Path}: {Error}", path, e.Message);
             }
@@ -250,7 +292,7 @@ public static partial class FilesApi
     public record HashesBody(HashItem[] Items, string? Dir = null);
     public record TrashSettings(int Days);
     /// <summary>Hoechstwerte der Verwaltung: Ablauf spaetestens nach so vielen Tagen, hoechstens so viele Abrufe.</summary>
-    private static (DateTime? Expires, int? MaxDownloads) LinkLimits(LinkBody body)
+    internal static (DateTime? Expires, int? MaxDownloads) LinkLimits(LinkBody body)
     {
         var l = FileRetention.LimitsOf();
         var expires = body.Expires;
@@ -285,7 +327,8 @@ public static partial class FilesApi
         {
             if (TresorPaths.Is(p)) n += TresorPaths.SizeOf(http, p);
             else if (CryptomatorPaths.Is(p)) n += CryptomatorPaths.SizeOf(http, p);
-            else if (Loc(http, p) is { Virtual: false } l && FileStore.Get(l.Db, l.Path) is { } f) n += FileStore.TreeSize(l.Db, f);
+            else if (Loc(http, p) is { Virtual: false } l && FileStore.Get(l.Db, l.Path) is { } f)
+                n += FileStore.TreeSize(l.Db, f);
         }
         return n;
     }
@@ -308,7 +351,7 @@ public static partial class FilesApi
 
     /// <summary>Datei oder Ordner am Ort, sonst 404.</summary>
     private static FileEntry Entry(HttpContext http, FileLoc loc) =>
-        loc.Virtual ? SharedFiles.RootEntry(SharedFiles.Mounts(http)) : FileStore.Get(loc.Db, loc.Path) ?? throw new KeyNotFoundException("Nicht gefunden.");
+        loc.Virtual ? SharedFiles.RootEntry(http, loc.Path) : FileStore.Get(loc.Db, loc.Path) ?? throw new KeyNotFoundException("Nicht gefunden.");
 
     /// <summary>Kennzeichen fuer die Oberflaeche: Favoriten, Links, Personenfreigaben - nur in der eigenen Ablage.</summary>
     /// <param name="Edits">Bearbeitete Fotos (PhotoEdits): Schlüssel → Fingerabdruck - hängt an den Etag, damit die Vorschaubilder neu kommen</param>
@@ -334,7 +377,11 @@ public static partial class FilesApi
     public static Func<UserSpace, HashSet<long>?>? DmsFileIds { get; set; }
 
     /// <summary>Was die Oberflaeche fuer eine Datei braucht. f: wie der Benutzer sie sieht (Pfad und fileid umgerechnet).</summary>
-    internal static object Item(FileEntry f, Marks? marks = null, FileMount? mount = null, string? snippet = null) => new
+    // [feature:dmsinternal]
+    internal static object Item(FileEntry f, Marks? marks = null, FileMount? mount = null, string? snippet = null, bool locked = false, string[]? perms = null) => new
+    // [feature:dmsinternal:else]
+    // internal static object Item(FileEntry f, Marks? marks = null, FileMount? mount = null, string? snippet = null, string[]? perms = null) => new
+    // [/feature:dmsinternal]
     {
         f.Path, f.Name, f.IsDir, f.Size, f.Mime, f.Modified, f.Created, f.FileId, Etag = PhotoEdits.Tag(f.Etag, marks?.Edits?.GetValueOrDefault(PhotoEdits.KeyOf(f))),
         favorite = marks?.Favorites.Contains(f.FileId) == true,
@@ -346,8 +393,16 @@ public static partial class FilesApi
         // Dokument im DMS
         dms = !f.IsDir && marks?.DmsDocs?.Contains(f.FileId) == true ? true : (bool?)null,
         owner = mount?.Owner.User.DisplayName,
-        canWrite = mount?.CanWrite,
+        // [feature:dmsinternal]
+        canWrite = locked ? false : mount?.CanWrite,
+        // [feature:dmsinternal:else]
+        // canWrite = mount?.CanWrite,
+        // [/feature:dmsinternal]
         showOnly = mount?.ShowOnly == true ? true : (bool?)null,
+        // [feature:dmsinternal]
+        // Ablagebereich des DMS: nur das DMS ändert darin (Schloss in der Liste)
+        locked = locked ? true : (bool?)null,
+        // [/feature:dmsinternal]
         // Suche: im Inhalt gefunden (Volltextsuche), Ausschnitt mit U+E000/U+E001 um die Treffer
         snippet,
     };
@@ -357,6 +412,7 @@ public static partial class FilesApi
     /// Nur ausgeblendet: Der Ordner selbst bleibt für seinen Bereich über die Ablage erreichbar.</summary>
     public static ConcurrentDictionary<string, Func<UserSpace, IReadOnlyCollection<string>>> HiddenFolders { get; } = new();
 
+    public static bool GalleryShowsOwn(UserSpace _) => true;
 
     // [feature:hhfolder]
     /// <summary>Liegt der Pfad in einem ausgeblendeten Ordner eines Bereichs, der auch in Suche und „Zuletzt verwendet“ fehlt (Haushalt: Ordner Household)?</summary>
@@ -373,15 +429,31 @@ public static partial class FilesApi
 
     private static IEnumerable<object> List(HttpContext http, FileLoc loc)
     {
-        if (loc.Virtual) return SharedFiles.Mounts(http).Select(m => Item(SharedFiles.MountEntry(m), null, m));
+        if (loc.Virtual) return SharedFiles.MountsIn(http, loc.Path).Select(m => Item(SharedFiles.MountEntry(m), null, m
+            ));
         var marks = MarksOf(http, loc);
         var hidden = loc.Shared ? [] : HiddenFolders.Values.SelectMany(f => f(http.Space())).ToList();
         var items = FileStore.Children(loc.Db, loc.Path).Where(f => !loc.Protected(f.Path) && !(!loc.Shared && SharedFiles.Hidden(http, f.Path))
                 && !(f.IsDir && hidden.Contains(f.Path, StringComparer.OrdinalIgnoreCase)))
-            .Select(f => Item(loc.Show(f), marks));
+            // [feature:dmsinternal]
+            .Select(f => Item(loc.Show(f), marks, locked: loc.Area != null
+            // [feature:dmsinternal:else]
+            // .Select(f => Item(loc.Show(f), marks
+            // [/feature:dmsinternal]
+            // [feature:dmsinternal]
+            ));
+            // [feature:dmsinternal:else]
+            // ));
+            // [/feature:dmsinternal]
+        // [feature:dmsinternal]
+        // In der Wurzel stehen die Ablagebereiche des DMS als „[DMS] Profilname“, nur lesbar
+        if (!loc.Shared && loc.Area == null && loc.Path.Length == 0)
+            foreach (var a in DmsAreas.Of(http, "files"))
+                if (FileStore.Get(loc.Db, a.Dir) is { IsDir: true } dir) items = items.Append(Item(dir with { Path = a.Name }, marks, locked: true));
+        // [/feature:dmsinternal]
         // In der Wurzel steht "Mit mir geteilt" wie ein Ordner (Programme und die Handy-App zeigen es so ohne Aenderung), solange jemand etwas teilt
-        if (!loc.Shared && loc.Path.Length == 0 && SharedFiles.Mounts(http) is { Count: > 0 } mounts)
-            items = items.Append(Item(SharedFiles.RootEntry(mounts)));
+        if (!loc.Shared && loc.Path.Length == 0)
+            foreach (var r in SharedFiles.Roots(http)) items = items.Append(Item(SharedFiles.RootEntry(http, r)));
         return items;
     }
 
@@ -402,7 +474,31 @@ public static partial class FilesApi
     // /// <summary>In der eigenen Ablage unsichtbar: der notizi-Ordner, der reservierte Systemordner und ein eigener Eintrag, den „Mit mir geteilt“ verdeckt.</summary>
     // [/feature:journal]
     private static bool Protected(HttpContext http, string path) =>
-        FileStore.InRoot(path, http.Space().Settings.Notizi.Root) || FileStore.InRoot(path, FileStore.ReservedRoot) || FileStore.InRoot(path, FileStore.SystemVault) || SharedFiles.Under(http, path);
+        // [feature:dmsinternal]
+        FileStore.InRoot(path, http.Space().Settings.Notizi.Root) || FileStore.InRoot(path, FileStore.ReservedRoot) || FileStore.InRoot(path, FileStore.SystemVault) || SharedFiles.Covered(http, path)
+        || DmsAreas.Raw(path);
+        // [feature:dmsinternal:else]
+        // FileStore.InRoot(path, http.Space().Settings.Notizi.Root) || FileStore.InRoot(path, FileStore.ReservedRoot) || FileStore.InRoot(path, FileStore.SystemVault) || SharedFiles.Covered(http, path);
+        // [/feature:dmsinternal]
+
+    /// <summary>Pfad eines Eintrags im Papierkorb, wie der Benutzer ihn sieht: Dokumente des DMS als „[DMS] Profilname/…“ (gibt es das
+    /// Profil nicht mehr, „[DMS]/…“). Null: geschützt, wird nicht gezeigt.</summary>
+    private static string? TrashPath(HttpContext http, string path)
+    {
+        // [feature:dmsinternal]
+        if (DmsAreas.Raw(path))
+        {
+            if (DmsAreas.ByDir(DmsAreas.Of(http, "files"), path) is { } area) return DmsAreas.Show(area, path);
+            var parts = path.Split('/', 3);
+            return DmsAreas.Prefix.Trim() + (parts.Length > 2 ? "/" + parts[2] : "");
+        }
+        // [/feature:dmsinternal]
+        return Protected(http, path) ? null : path;
+    }
+
+    /// <summary>Trifft die Suche im Papierkorb? Gesucht wird, was der Benutzer sieht - bei Dokumenten des DMS nicht der interne Pfad.</summary>
+    private static bool TrashHit(Dictionary<long, List<string>> hits, TrashEntry t, string shown, string q) =>
+        hits.TryGetValue(t.Id, out var inside) && (shown == t.Path || inside.Count > 0) || (shown != t.Path && shown.Contains(q, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Mit wem ein eigener Ordner geteilt ist.</summary>
     private static IEnumerable<object> People(HttpContext http, long folder) =>
@@ -461,7 +557,12 @@ public static partial class FilesApi
     /// Nur gezeigt (Version 2): ausliefern nur, was der Browser selbst anzeigt (Bild, PDF, Ton, Video) oder Text -
     /// alles andere kaeme als Datei zum Speichern heraus. "Nur zeigen" ist kein Kopierschutz, aber kein Download-Knopf.
     /// </summary>
-    public static bool Viewable(FileEntry f) { var m = MimeKey(MimeOf(f)); return Inline(m) || (m.StartsWith("text/") && m != "text/html"); }
+    public static bool Viewable(FileEntry f)
+    {
+        var m = MimeKey(MimeOf(f));
+        // Eigene Dokumente und Tabellen zeigt die Oberfläche selbst an
+        return Inline(m) || (m.StartsWith("text/") && m != "text/html");
+    }
 
     /// <summary>Datei ausliefern: aus der Datenbank gestreamt, mit Bereichen (Video spulen), ETag und Aenderungszeit.</summary>
     public static IResult Send(HttpContext http, UserDb db, FileEntry f, bool inline)
@@ -513,6 +614,8 @@ public static partial class FilesApi
             if (existing.IsDir || conflict == "rename") full = FileStore.FreeName(db, full);
             else if (conflict == "skip") return (new { path = loc.Show(full), skipped = true, sha256 = FileHashes.Of(db, full) }, null);
             else if (conflict == "fail") return (null, Results.Conflict(new { error = "Gibt es schon.", conflict = true, path = loc.Show(full) }));
+            // Eine andere Datei an der Stelle der vorhandenen
+            if (!existing.IsDir && conflict != "rename") FileStore.GuardPlacing(db, () => [FileStore.NewAt(full, contentType, modified, existing)]);
         }
         try { await FileStore.PutAsync(db, full, body, string.IsNullOrEmpty(contentType) || contentType == "application/octet-stream" ? DavServer.Mime(full) : contentType, mtime: modified, ct: ct); }
         catch (QuotaExceededException ex) { return (null, Results.Json(new { error = loc.Shared ? $"Beim Besitzer ist kein Platz mehr frei. {ex.Message}" : ex.Message }, statusCode: 507)); }
@@ -556,6 +659,7 @@ public static partial class FilesApi
                 owner = loc.Mount?.Owner.User.DisplayName,
                 mount = loc.Mount?.Path,
                 showOnly = loc.ShowOnly,
+                locked = loc.Area != null ? true : (bool?)null, // [feature:dmsinternal]
                 items = List(http, loc),
                 // Eigene Cryptomator-Tresore (Ordner mit vault.cryptomator): darunter und ob dieser Ordner selbst einer ist
                 vaults = !cmv || loc.Shared || loc.Virtual ? [] : FileStore.Children(loc.Db, loc.Path).Where(f => f.IsDir && CryptomatorPaths.IsVault(loc.Db, f.Path)).Select(f => f.Path).ToArray(),
@@ -563,7 +667,8 @@ public static partial class FilesApi
                 openVaults = !cmv || loc.Shared || loc.Virtual ? [] : FileStore.Children(loc.Db, loc.Path)
                     .Where(f => f.IsDir && CryptomatorPaths.IsVault(loc.Db, f.Path) && CryptomatorPaths.IsUnlocked(http, f.Path)).Select(f => f.Path).ToArray(),
                 vault = cmv && !loc.Shared && !loc.Virtual && loc.Path.Length > 0 && CryptomatorPaths.IsVault(loc.Db, loc.Path)
-                    ? new { unlocked = CryptomatorPaths.IsUnlocked(http, loc.Path) } : null,
+                    ? new { unlocked = CryptomatorPaths.IsUnlocked(http, loc.Path)
+                    } : null,
             };
         });
 
@@ -581,14 +686,19 @@ public static partial class FilesApi
                     db.Scalar("SELECT MAX(modified) FROM files") is string m ? DateTime.Parse(m, null, System.Globalization.DateTimeStyles.RoundtripKind) : DateTime.UtcNow)
                 : throw new KeyNotFoundException("Nicht gefunden."));
             var inside = loc.Virtual
-                ? SharedFiles.Mounts(http).SelectMany(x => new[] { x.Dir }.Concat(FileStore.Descendants(x.Owner.Db, x.Dir.Path))).ToList()
+                ? SharedFiles.MountsIn(http, loc.Path).SelectMany(x => new[] { x.Dir }.Concat(FileStore.Descendants(x.Owner.Db, x.Dir.Path)
+                    )).ToList()
                 : f.IsDir ? FileStore.Descendants(db, loc.Path).Where(x => !loc.Protected(x.Path) && !(!loc.Shared && SharedFiles.Under(http, x.Path))).ToList() : [];
             var own = !loc.Shared && !loc.Virtual;
             return new
             {
-                item = Item(loc.Show(f), MarksOf(http, loc), loc.IsMountRoot ? loc.Mount : null),
+                // [feature:dmsinternal]
+                item = Item(loc.Show(f), MarksOf(http, loc), loc.IsMountRoot ? loc.Mount : null, locked: loc.Area != null),
+                // [feature:dmsinternal:else]
+                // item = Item(loc.Show(f), MarksOf(http, loc), loc.IsMountRoot ? loc.Mount : null),
+                // [/feature:dmsinternal]
                 sha256 = f.IsDir || loc.Virtual ? null : FileHashes.Of(db, loc.Path),
-                size = f.IsDir ? inside.Sum(x => x.Size) : f.Size,
+                size = f.IsDir ? inside.Sum(x => x.Size) : loc.Show(f).Size,
                 files = inside.Count(x => !x.IsDir),
                 folders = inside.Count(x => x.IsDir),
                 versions = f.IsDir || loc.Virtual ? [] : FileStore.Versions(db, f.FileId),
@@ -723,6 +833,8 @@ public static partial class FilesApi
         });
 
         // Eigene Cryptomator-Tresore (Stufe 3b): entsperren mit dem Passwort, sperren
+        // Kennung dieses Browsers als Cookie: der Umschlag lässt Set-Cookie weg, deshalb vorab und ohne Passwort
+        api.MapPost("/vault/device", (HttpContext http) => { CryptomatorPaths.Device(http); return Results.Ok(); });
         api.MapPost("/vault/unlock", (VaultUnlockBody body, HttpContext http) => CryptomatorPaths.Unlock(http, body.Path, body.Password));
         api.MapPost("/vault/lock", (PathBody body, HttpContext http) => { CryptomatorPaths.Lock(http, body.Path); return Results.Ok(); });
 
@@ -765,6 +877,8 @@ public static partial class FilesApi
                     var result = await EditAsync(data, body, log, ct, raw, space.User.Id);
                     // RAW: immer als neues JPG daneben („DSCF1513_bearbeitet.jpg“)
                     var target = body.Overwrite && !raw ? rel : await FreeNameAsync(raw ? Path.ChangeExtension(rel, ".jpg") : rel, async p => await driver.StatAsync(p, ct) != null);
+                    // Notfallsitzung: kein weiteres Foto daneben, das ein geteiltes Smart-Album zeigen würde
+                    if (target != rel) DmOffice.Emergency.EmergencyApi.NoneIntoShownAlbum(http, src.Id, rel, target);
                     // Sofort in der Galerie, auf den Speicher im Hintergrund - das Warten auf den Tunnel entfällt
                     if (PhotoWork.Ready)
                     {
@@ -813,6 +927,15 @@ public static partial class FilesApi
             var (db, key) = EditKey(http, config, path, write: false);
             return Results.Ok(new { edit = PhotoEdits.Get(db, key) });
         });
+        // [feature:cropfocal]
+        // Brennweite und Kleinbild-Gegenwert für die Brennweiten-Rahmen beim Zuschneiden
+        api.MapGet("/photo-focal", async (string path, HttpContext http, ServerConfig config, CancellationToken ct) =>
+        {
+            if (!Features.On(Features.CropFocal)) return Results.NotFound();
+            var info = await PhotoFocal.GetAsync(http.Space().User.Id + "|" + path, () => PhotoBytesAsync(http, config, path, ct));
+            return Results.Ok(new { focal = info.Focal, focal35 = info.Focal35, crop = info.Crop });
+        });
+        // [/feature:cropfocal]
         api.MapPut("/photo-edits", (PhotoEditsBody body, HttpContext http, ServerConfig config) =>
         {
             var (db, key) = EditKey(http, config, body.Path, write: true);
@@ -846,12 +969,24 @@ public static partial class FilesApi
             // Objektivkorrektur: Brennweite und Blende aus dem Original (gemerkt, nicht bei jedem Schieben gelesen)
             var lensUser = http.Space().User.Id;
             lensUser = EditOwner(http, config, body.Path); // [feature:lenslib]
-            var lens = body.Lens is { Off: false } && PhotoEngine.Configured
+            var lens = body.Lens != null && PhotoEngine.Configured
                 ? DmOffice.Gallery.LensProfiles.Block(body.Lens, await DmOffice.Gallery.LensProfiles.MetaAsync(http.Space().User.Id + "|" + body.Path, () => PhotoBytesAsync(http, config, body.Path, ct)), lensUser)
                 : null;
+            // [feature:rawstack]
+            // 422: die Engine kann dieses RAW nicht lesen (z. B. Nikon „High Efficiency“) - der Editor bietet es dann nicht zum Bearbeiten an
             if (IsRaw(body.Path))
-                return await PhotoEngine.DevelopAsync(await PhotoBytesAsync(http, config, body.Path, ct), (body.Adjust ?? Neutral).Clamped(), 1400, 85, log, ct, lens) is { } rawDev
-                    ? Results.File(rawDev, "image/jpeg") : Results.Json(new { error = RawNeedsEngine }, statusCode: 503);
+            {
+                var engineStatus = 0;
+                return await PhotoEngine.DevelopAsync(await PhotoBytesAsync(http, config, body.Path, ct), (body.Adjust ?? Neutral).Clamped(), 1400, 85, log, ct, lens, st => engineStatus = st) is { } rawDev
+                    ? Results.File(rawDev, "image/jpeg")
+                    : engineStatus == 400 ? Results.Json(new { error = RawUnreadable, unreadable = true }, statusCode: 422)
+                    : Results.Json(new { error = RawNeedsEngine }, statusCode: 503);
+            }
+            // [feature:rawstack:else]
+            // if (IsRaw(body.Path))
+            //     return await PhotoEngine.DevelopAsync(await PhotoBytesAsync(http, config, body.Path, ct), (body.Adjust ?? Neutral).Clamped(), 1400, 85, log, ct, lens) is { } rawDev
+            //         ? Results.File(rawDev, "image/jpeg") : Results.Json(new { error = RawNeedsEngine }, statusCode: 503);
+            // [/feature:rawstack]
             using var src = await PreviewSourceAsync(http, config, body.Path, ct);
             if ((body.Adjust is { IsNeutral: false } || lens != null) && PhotoEngine.Configured
                 && await PhotoEngine.DevelopAsync(PhotoAdjust.Jpeg(src, 95), (body.Adjust ?? Neutral).Clamped(), 1400, 85, log, ct, lens) is { } dev)
@@ -877,7 +1012,11 @@ public static partial class FilesApi
         api.MapPost("/photo-adjust/engine", async (PhotoAdjustBody body, HttpContext http, ServerConfig config, ILogger<PhotoAdjustBody> log, CancellationToken ct) =>
         {
             if (!PhotoEngine.Configured) return Results.NotFound(new { error = "Die Photo-Engine ist nicht eingerichtet." });
-            var r = await EngineValuesAsync(await PhotoBytesAsync(http, config, body.Path, ct), body.Path, http.Space().Zone, log, ct);
+            // [feature:photoprocess]
+            var r = await EngineValuesAsync(await PhotoBytesAsync(http, config, body.Path, ct), body.Path, http.Space().Zone, log, ct, body.Process);
+            // [feature:photoprocess:else]
+            // var r = await EngineValuesAsync(await PhotoBytesAsync(http, config, body.Path, ct), body.Path, http.Space().Zone, log, ct);
+            // [/feature:photoprocess]
             return r is { } ok ? Results.Ok(new { values = ok.Values, analysis = ok.Analysis })
                 : Results.Json(new { error = "Die Photo-Engine antwortet gerade nicht." }, statusCode: 503);
         });
@@ -906,8 +1045,18 @@ public static partial class FilesApi
                 if (IsRaw(path) && !PhotoEngine.Configured) continue;
                 jobs.Add(path.StartsWith("ext:", StringComparison.Ordinal) ? (path, null) : (path, Loc(http, path).Creatable()));
             }
+            // [feature:rawfront]
+            var instead = new Dictionary<string, (string Path, FileLoc? Loc)>();
+            foreach (var (path, _) in jobs)
+                if (IsRaw(path) && body.Fallback?.GetValueOrDefault(path) is { } jpg && System.Text.RegularExpressions.Regex.IsMatch(jpg, @"\.jpe?g$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    instead[path] = jpg.StartsWith("ext:", StringComparison.Ordinal) ? (jpg, null) : (jpg, Loc(http, jpg).Creatable());
+            // [/feature:rawfront]
             if (jobs.Count == 0) return Results.BadRequest(new { error = "Keine bearbeitbaren Fotos (JPG, RAW mit der Photo-Engine) markiert." });
-            _ = Task.Run(() => AutoAsync(space, config, jobs, body.Source, log));
+            // [feature:rawfront]
+            _ = Task.Run(() => AutoAsync(space, config, jobs, body.Source, log, instead));
+            // [feature:rawfront:else]
+            // _ = Task.Run(() => AutoAsync(space, config, jobs, body.Source, log));
+            // [/feature:rawfront]
             return Results.Ok(new { started = jobs.Count });
         });
 
@@ -923,7 +1072,8 @@ public static partial class FilesApi
             var db = loc.Db;
             try
             {
-                var (etag, _) = FileStore.Put(db, loc.Path, data, DavServer.Mime(loc.Path), ifMatch: body.Create ? null : body.Etag, ifNoneMatch: body.Create ? "*" : null);
+                string etag;
+                    etag = FileStore.Put(db, loc.Path, data, DavServer.Mime(loc.Path), ifMatch: body.Create ? null : body.Etag, ifNoneMatch: body.Create ? "*" : null).Etag;
                 if (!loc.Shared) FileStore.Used(db, FileStore.Get(db, loc.Path)?.FileId ?? 0);
                 return Results.Ok(new { path = loc.Show(loc.Path), etag });
             }
@@ -932,21 +1082,43 @@ public static partial class FilesApi
                 return Results.Conflict(new { error = body.Create ? "Gibt es schon." : "Die Datei wurde inzwischen geändert.", conflict = true });
             }
             catch (QuotaExceededException ex) { return Results.Json(new { error = ex.Message }, statusCode: 507); }
-        });
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(96L * 1024 * 1024)); // Text bis 20 MB, als JSON und mit dem Stand ohne interne Spalten: nicht erst 512 MB einlesen
 
         // In den Papierkorb (in einem geteilten Ordner: in den des Besitzers); Antwort: die eigenen Eintraege dort (fuer Rueckgaengig)
         api.MapPost("/delete", (PathsBody body, HttpContext http) =>
         {
             var all = body.Paths ?? (body.Path != null ? [body.Path] : []);
+            // Sidecar-Dateien zuletzt: Ihre Fotos in der Auswahl sind dann schon weg
+            var locs = all.Where(p => !TresorPaths.Is(p) && !CryptomatorPaths.Is(p)).Select(p => LocTree(http, p).Changeable()).OrderBy(l => DmOffice.Gallery.Sidecar.Is(l.Path)).ToList();
+            // Notfallsitzung: die ganze Auswahl prüfen, bevor das Erste weg ist
+            foreach (var g in locs.GroupBy(l => l.Db)) FileStore.GuardGone(g.Key, g.Select(l => l.Path).ToList());
             // Im Tresor endgültig (kein Papierkorb)
             if (all.Any(TresorPaths.Is)) TresorPaths.Delete(http, all.Where(TresorPaths.Is));
             // Im entsperrten Cryptomator-Tresor ebenso endgültig
             if (all.Any(CryptomatorPaths.Is)) CryptomatorPaths.Delete(http, all.Where(CryptomatorPaths.Is));
-            var locs = all.Where(p => !TresorPaths.Is(p) && !CryptomatorPaths.Is(p)).Select(p => LocTree(http, p).Changeable()).ToList();
             var trash = new List<long>();
+            // Verschieben nach Sanctum: Der Browser nennt, was er übertragen hat. Kam seitdem etwas dazu, darf es nicht mit verschwinden.
+            var expected = body.Expect?.ToDictionary(e => FileStore.Normalize(e.Path), e => e.Etag?.Split("~e")[0]); // bearbeitete Fotos: ohne den Zusatz aus PhotoEdits.Tag
+            // Angezeigte Pfade → Pfade in der Datenbank (Dokumente-Bereich und Freigaben heißen dort anders)
+            Dictionary<string, string?>? Known(FileLoc loc)
+            {
+                if (expected == null) return null;
+                var shown = loc.Show(loc.Path);
+                return expected.Where(e => (e.Key == shown || e.Key.StartsWith(shown + "/", StringComparison.Ordinal))).ToDictionary(e => loc.Path + e.Key[shown.Length..], e => e.Value);
+            }
+            var kept = new List<string>();
             foreach (var loc in locs)
-                if (FileStore.Delete(loc.Db, loc.Path, out var id) && id > 0 && !loc.Shared) trash.Add(id);
-            return Results.Ok(new { trash });
+                try
+                {
+                    if (!FileStore.Delete(loc.Db, loc.Path, out var id, expected: Known(loc)) || id <= 0 || loc.Shared) continue;
+                    // Endgültig in derselben Anfrage: Geht die Antwort verloren, kennt das Gerät die Nummer im Papierkorb sonst nie
+                    if (body.Purge)
+                        try { FileStore.PurgeTrash(loc.Db, [id]); continue; }
+                        catch (Exception e) { http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Files").LogWarning(e, "Endgültiges Löschen: Eintrag bleibt im Papierkorb"); }
+                    trash.Add(id);
+                }
+                catch (Pim.PreconditionFailedException) when (expected != null) { kept.Add(loc.Show(loc.Path)); }
+            return Results.Ok(new { trash, kept });
         });
 
         // conflict: fail (Vorgabe, 409), replace (Ziel in den Papierkorb), rename (Nummer anhaengen), skip.
@@ -954,6 +1126,9 @@ public static partial class FilesApi
         // Eigenes in einen geteilten Ordner verschieben: es wird dorthin kopiert und verschwindet bei mir.
         api.MapPost("/move", async (MoveBody body, HttpContext http) =>
         {
+            // Notfallsitzung: auch aus dem Tresor nichts in einen geteilten Ordner
+            if ((CryptomatorPaths.Is(body.From) || TresorPaths.Is(body.From)) && !CryptomatorPaths.Is(body.To) && !TresorPaths.Is(body.To))
+                DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, Loc(http, body.To));
             // Mindestens eine Seite im Tresor (auch zwischen Tresor und „Meine Dateien“)
             if (CryptomatorPaths.Is(body.From) || CryptomatorPaths.Is(body.To))
                 return await CryptomatorPaths.Move(http, body.From, body.To, body.Copy, body.Conflict, http.RequestAborted);
@@ -961,7 +1136,7 @@ public static partial class FilesApi
                 return await TresorPaths.Move(http, body.From, body.To, body.Copy, body.Conflict, http.RequestAborted);
             var from = LocTree(http, body.From);
             var to = Loc(http, body.To).Creatable();
-            if (from.Virtual) throw new UnauthorizedAccessException("„Mit mir geteilt“ bleibt, wo es ist.");
+            if (from.Virtual) throw new UnauthorizedAccessException($"„{from.Path}“ bleibt, wo es ist.");
             bool sameArea = from.Db == to.Db && from.Mount?.Share.Id == to.Mount?.Share.Id;
             bool copy = body.Copy || (from.Shared && !sameArea);
             // Aus einem nur gezeigten Ordner laesst sich nichts herauskopieren
@@ -975,13 +1150,17 @@ public static partial class FilesApi
                     case "rename": to = to with { Path = FileStore.FreeName(to.Db, to.Path) }; break;
                     case "skip": return Results.Ok(new { path = to.Show(to.Path), skipped = true });
                     case "replace": LocTree(http, body.To).Changeable(); overwrite = true; break;
-                    default: return Results.Conflict(new { error = "Am Ziel gibt es das schon.", conflict = true, path = to.Show(to.Path) });
+                    default: return Results.Conflict(new { error = "Am Ziel gibt es das schon.", conflict = true, folder = FileStore.Get(to.Db, to.Path) is { IsDir: true }, path = to.Show(to.Path) });
                 }
             }
+            // Notfallsitzung: nichts aus der übrigen Ablage in einen geteilten Ordner, weder verschoben noch kopiert
+            DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, from, to);
             try
             {
                 long replaced = 0;
-                if (from.Db == to.Db) FileStore.MoveOrCopy(to.Db, from.Path, to.Path, overwrite, copy, out replaced);
+                bool across = from.Db != to.Db;
+                // Wer die Quelle nur ansehen darf, kopiert auch innerhalb derselben Ablage nur, was er sehen darf
+                if (!across) FileStore.MoveOrCopy(to.Db, from.Path, to.Path, overwrite, copy, out replaced);
                 else
                 {
                     await SharedFiles.CopyAcross(from, to, overwrite, http.RequestAborted);
@@ -998,6 +1177,7 @@ public static partial class FilesApi
         // Mehrere Dateien/Ordner als ZIP. POST als Formular (lange Auswahl), GET fuer einzelne Ordner.
         // Grenze für ZIP-Downloads (Verwaltung → Dateien; 0 = keine) - die Oberfläche zeigt sie vorher an
         api.MapGet("/zip-limit", (ServerConfig config) => new { limit = ZipLimit(config) });
+
 
         api.MapMethods("/zip", ["GET", "POST"], async (HttpContext http, ServerConfig config) =>
         {
@@ -1019,7 +1199,7 @@ public static partial class FilesApi
             }
             var locs = src.TryGetValue("paths", out var ps) ? ps.Select(p => Loc(http, p)).ToList() : [];
             if (locs.Count == 0) throw new ArgumentException("Nichts ausgewählt.");
-            if (locs.Any(l => l.Virtual)) throw new ArgumentException("„Mit mir geteilt“ lässt sich nicht als Ganzes herunterladen.");
+            if (locs.Any(l => l.Virtual)) throw new ArgumentException($"„{locs.First(l => l.Virtual).Path}“ lässt sich nicht als Ganzes herunterladen.");
             foreach (var l in locs) l.NotShowOnly();
             if (locs.Select(l => l.Db).Distinct().Count() > 1) throw new ArgumentException("Bitte nur aus einem Ordner zugleich herunterladen.");
             var first = locs[0];
@@ -1042,7 +1222,7 @@ public static partial class FilesApi
             // var excluded = photos == true ? http.Space().Settings.PhotoExcludes : [];
             // [/feature:hhfolder]
             var areas = under.Virtual || under.Path.Length == 0 && !under.Shared
-                ? SharedFiles.Mounts(http).Select(m => new FileLoc(m.Owner, m.Dir.Path, m)).ToList() : [];
+                ? SharedFiles.Mounts(http).Where(m => !under.Virtual || m.Root == under.Path).Select(m => new FileLoc(m.Owner, m.Dir.Path, m)).ToList() : [];
             if (!under.Virtual) areas.Insert(0, under);
             // Nach Art (Ansicht Fotos): alle Bilder bis zu einer grossen Grenze, sonst die ersten Treffer
             var limit = string.IsNullOrEmpty(type) ? 500 : 5000;
@@ -1091,7 +1271,8 @@ public static partial class FilesApi
                         if (!a.Shared && sysHidden(h.Path)) continue; // [feature:hhfolder]
                         if (FileStore.Get(a.Db, h.Path) is not { IsDir: false } f || !OfType(f)) continue;
                         var shown = a.Show(f);
-                        if (seen.Add(shown.Path)) items.Add(Item(shown, marks, snippet: h.Snippet));
+                        if (seen.Add(shown.Path)) items.Add(Item(shown, marks, snippet: h.Snippet
+                            ));
                     }
                 }
             }
@@ -1131,7 +1312,14 @@ public static partial class FilesApi
         api.MapPut("/photo-excludes", (PhotoExcludesBody body, HttpContext http) =>
         {
             var list = body.Folders.Select(FileStore.Normalize).Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+            // Notfallsitzung: kein Ordner kommt wieder dazu, dessen Fotos ein geteiltes Smart-Album zeigen könnte
+            DmOffice.Emergency.EmergencyApi.NoneIntoShownAlbum(http, albums => DmOffice.Gallery.AlbumApi.ShownCouldGrow(http.Space(), albums, list));
             http.Space().UpdateSettings(s => s.PhotoExcludes = list);
+            // [feature:galexclctx]
+            // Galerie gleich neu aufbauen statt nach der Schonfrist: sonst zeigt sie den eben ausgeschlossenen Ordner noch
+            DmOffice.Gallery.GalleryTimeline.Forget(http.Space().User.Id);
+            DmOffice.Gallery.GalleryList.Forget(http.Space().User.Id);
+            // [/feature:galexclctx]
             return Results.Ok(list);
         });
 
@@ -1140,11 +1328,12 @@ public static partial class FilesApi
             var db = http.Space().Db;
             var marks = MarksOf(http, new FileLoc(http.Space(), "", null));
             var since = Features.On(Features.RecentClear) ? http.Space().Settings.RecentClearedAt : null;
+            var recent = FileStore.Recent(db, since: since);
             // [feature:hhfolder]
             var sysHidden = SystemHidden(http.Space());
-            return new { items = FileStore.Recent(db, since: since).Where(x => !Protected(http, x.File.Path) && !sysHidden(x.File.Path)).Select(x => new { item = Item(x.File, marks), used = x.Used }) };
+            return new { items = recent.Where(x => !Protected(http, x.File.Path) && !sysHidden(x.File.Path)).Select(x => new { item = Item(x.File, marks), used = x.Used }) };
             // [feature:hhfolder:else]
-            // return new { items = FileStore.Recent(db, since: since).Where(x => !Protected(http, x.File.Path)).Select(x => new { item = Item(x.File, marks), used = x.Used }) };
+            // return new { items = recent.Where(x => !Protected(http, x.File.Path)).Select(x => new { item = Item(x.File, marks), used = x.Used }) };
             // [/feature:hhfolder]
         });
         // „Zuletzt verwendet“ leeren (Rechtsklick auf den Eintrag)
@@ -1169,7 +1358,7 @@ public static partial class FilesApi
                 "FROM files WHERE path <> '' AND path LIKE $l ESCAPE '\\'",
                 x => new { files = x.GetInt64(0), folders = x.GetInt64(1), bytes = x.GetInt64(2), modified = x.IsDBNull(3) ? null : x.GetString(3) }, ("$l", like)).Single();
             var self = p.Length == 0 ? null : FileStore.Get(loc.Db, p);
-            return Results.Ok(new { path = p, r.files, r.folders, r.bytes, r.modified, created = self?.Created, changed = self?.Modified });
+            return Results.Ok(new { path = loc.Show(p), r.files, r.folders, r.bytes, r.modified, created = self?.Created, changed = self?.Modified });
         });
 
         api.MapGet("/favorites", (HttpContext http) =>
@@ -1230,8 +1419,10 @@ public static partial class FilesApi
             {
                 days = TrashDays(db),
                 usage = FileStore.TrashUsage(db),
-                items = FileStore.Trash(db).Where(t => !Protected(http, t.Path) && (hits == null || hits.ContainsKey(t.Id)))
-                    .Select(t => new { t.Id, t.Path, t.Name, t.IsDir, t.Size, t.Deleted, t.Mime, matches = hits?.GetValueOrDefault(t.Id) })
+                items = FileStore.Trash(db).Select(t => (Entry: t, Path: TrashPath(http, t.Path)))
+                    .Where(x => x.Path != null && (hits == null || TrashHit(hits, x.Entry, x.Path, q!.Trim())))
+                    .Select(x => (t: x.Entry, Path: x.Path!))
+                    .Select(x => new { x.t.Id, x.Path, Name = x.Path[(x.Path.LastIndexOf('/') + 1)..], x.t.IsDir, x.t.Size, x.t.Deleted, x.t.Mime, matches = hits?.GetValueOrDefault(x.t.Id) })
             };
         });
 
@@ -1240,7 +1431,7 @@ public static partial class FilesApi
         {
             var db = http.Space().Db;
             var t = FileStore.Trash(db).FirstOrDefault(x => x.Id == id);
-            if (t == null || t.IsDir || Protected(http, t.Path)) return Results.NotFound();
+            if (t == null || t.IsDir || TrashPath(http, t.Path) == null) return Results.NotFound();
             var fileId = db.Scalar("SELECT fileid FROM file_trash_items WHERE trash_id=$t AND rel=''", ("$t", id)) is long f ? f : 0;
             if (fileId <= 0 || Thumbs.Stored(db, fileId, size ?? Thumbs.Small) is not { } data) return Results.NotFound();
             http.Response.Headers.CacheControl = "private, max-age=86400";
@@ -1253,7 +1444,12 @@ public static partial class FilesApi
             var restored = new List<string>();
             foreach (var id in body.Ids)
             {
-                try { restored.Add(FileStore.Restore(db, id)); }
+                try
+                {
+                    var path = FileStore.Restore(db, id);
+                    path = DmOffice.Dms.DmsInternal.Restored(http.Space(), path); // [feature:dmsinternal]
+                    restored.Add(TrashPath(http, path) ?? path);
+                }
                 catch (QuotaExceededException ex) { return Results.Json(new { error = ex.Message, restored }, statusCode: 507); }
             }
             // „Rückgängig“ nach dem Löschen in der Galerie: das Foto gleich wieder zeigen, nicht erst nach der Wartezeit der Zeitleiste
@@ -1407,6 +1603,7 @@ public static partial class FilesApi
             items = SharedFiles.Mounts(http).Select(m => new
             {
                 m.Share.Id, m.Path, m.Name, folder = m.Dir.Name, owner = m.Owner.User.DisplayName, m.CanWrite, m.ShowOnly, fileId = m.Id(m.Dir.FileId), m.Dir.IsDir,
+                // Teamspeicher: darf ich dort teilen und Rechte setzen? Regeln je Ordner stehen in perms
             })
         });
 

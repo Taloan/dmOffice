@@ -413,6 +413,14 @@ public static class ImportProfiles
         s.Mount == mount && (folder == s.Path || subfolders && (s.Path.Length == 0 || FileStore.InRoot(folder, s.Path)));
     // [/feature:importsub]
 
+    /// <summary>Holt dieses Profil Dateien ab, die in diesem Ordner der eigenen Ablage liegen?</summary>
+    internal static bool TakesFrom(ImportProfile p, string folder) =>
+        // [feature:importsub]
+        p.Sources.Any(s => InSource(s, "", folder, Deep(p)));
+        // [feature:importsub:else]
+        // p.Sources.Any(s => s.Mount.Length == 0 && (folder == s.Path || FileStore.InRoot(folder, s.Path)));
+        // [/feature:importsub]
+
     public static List<Group> Groups(IEnumerable<Item> files, string mount = "")
     {
         var map = new Dictionary<string, Group>(StringComparer.OrdinalIgnoreCase);
@@ -785,7 +793,10 @@ public static class ImportProfiles
         });
         if (duplicate)
         {
-            if (!copy) foreach (var f in g.All) await from.DeleteAsync(f.Path, ct);
+            if (copy) return false;
+            // Das Foto liegt schon am Ziel, die Sidecar-Datei womöglich mit anderem Inhalt: erst ablegen, dann die Quelle löschen
+            foreach (var f in g.All.Where(f => Sidecar.Is(f.Name))) await KeepSidecarAsync(f, TargetName(f, g.Stem, final));
+            foreach (var f in g.All) await from.DeleteAsync(f.Path, ct);
             return false;
         }
         await to.MkdirAsync(folder, ct);
@@ -816,6 +827,24 @@ public static class ImportProfiles
                 await ext.Driver.MoveAsync(f.Path, dest, ct);
                 continue;
             }
+            await TransferAsync(f, dest, data);
+            done.Add(f);
+            if (placed != null && !isSidecar) await placed(f, dest, data);
+        }
+        if (fields != null && raws.Count > 0 && g.Sidecars.Count == 0)
+        {
+            var target = TargetName(raws[0], g.Stem, final) + ".xmp";
+            if (!listing.ContainsKey(target))
+                await to.WriteAsync(StoragePath.Join(folder, target), new MemoryStream(Encoding.UTF8.GetBytes(PhotoMeta.WriteXmp(null, fields))),
+                    raws[0] with { Path = target, Mime = "application/rdf+xml" }, ct);
+        }
+        // Erst wenn alles am Ziel liegt: die Quelle löschen
+        if (!copy) foreach (var f in done) await from.DeleteAsync(f.Path, ct);
+        return true;
+
+        // Eine Datei ans Ziel schreiben und dort prüfen; data: geänderter Inhalt, sonst der aus der Quelle
+        async Task TransferAsync(Item f, string dest, byte[]? data)
+        {
             string hash;
             long expected;
             if (data != null)
@@ -833,19 +862,20 @@ public static class ImportProfiles
             if (await to.SizeAsync(dest, ct) != expected) throw new InvalidOperationException("Die Datei kam nicht vollständig am Ziel an.");
             // Endgültig gelöscht wird nur, was am Ziel nachweislich gleich angekommen ist
             if (!copy && await to.ShaAsync(dest, ct) != hash) throw new InvalidOperationException("Die Datei kam nicht unverändert am Ziel an.");
-            done.Add(f);
-            if (placed != null && !isSidecar) await placed(f, dest, data);
         }
-        if (fields != null && raws.Count > 0 && g.Sidecars.Count == 0)
+
+        // Sidecar-Datei zu einem Foto, das schon am Ziel liegt: gleicher Inhalt ist dort schon da, sonst unter freiem Namen dazulegen
+        async Task KeepSidecarAsync(Item f, string target)
         {
-            var target = TargetName(raws[0], g.Stem, final) + ".xmp";
-            if (!listing.ContainsKey(target))
-                await to.WriteAsync(StoragePath.Join(folder, target), new MemoryStream(Encoding.UTF8.GetBytes(PhotoMeta.WriteXmp(null, fields))),
-                    raws[0] with { Path = target, Mime = "application/rdf+xml" }, ct);
+            var data = fields != null && f.Size <= Sidecar.MaxBytes
+                ? Encoding.UTF8.GetBytes(PhotoMeta.WriteXmp(Encoding.UTF8.GetString(await ReadAllAsync(from, f.Path, ct)), fields)) : null;
+            var hash = data != null ? FileStore.Hex(SHA256.HashData(data)) : await Sha(from, f.Path);
+            var size = data?.Length ?? f.Size;
+            var name = target;
+            for (var n = 2; listing.TryGetValue(name, out var e); name = $"{target[..^4]} ({n++}).xmp")
+                if (e.Size == size && hash != null && await Sha(to, e.Path) == hash) return;
+            await TransferAsync(f, StoragePath.Join(folder, name), data);
         }
-        // Erst wenn alles am Ziel liegt: die Quelle löschen
-        if (!copy) foreach (var f in done) await from.DeleteAsync(f.Path, ct);
-        return true;
     }
 
     private static string FreeSidecar(Dictionary<string, Item> listing, string name)
@@ -924,7 +954,7 @@ public sealed class ImportProfileJob(Spaces spaces, ServerConfig config, ILogger
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        JobControl.Resumed += (_, kind) => { if (kind == Activity.GalleryImport) Kick.Release(); };
+        JobControl.OnResumed((_, kind) => { if (kind == Activity.GalleryImport) Kick.Release(); }, ct);
         WatchFolders();
         try { await Task.Delay(TimeSpan.FromSeconds(70), ct); } catch (OperationCanceledException) { return; }
         while (!ct.IsCancellationRequested)

@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { askConfirm, askPassword } from '../shell/context'
-import { copyText, saveText } from '../shell/browser'
+import { copySecret, onCopySecret, saveText } from '../shell/browser'
 import { t, tError } from '../i18n'
 import { PersonDelete20Regular, SignOut20Regular } from '@fluentui/react-icons'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
@@ -15,7 +15,8 @@ import { Section, usePageTab } from './parts'
 import { fmtStamp, fmtDayTime } from '../shell/hooks'
 import { AdminTable } from '../admin/AdminTable'
 
-interface Session { id: string; created: string; seen: string; browser: string; address: string; current: boolean }
+interface Session { id: string; created: string; seen: string; browser: string; address: string; current: boolean
+}
 interface LogEntry { at: string; what: string; by: string | null }
 
 const useStyles = makeStyles({
@@ -147,8 +148,8 @@ export function SecuritySettings() {
       <Text>{t('Browser, in denen du angemeldet bist. Einzelne lassen sich abmelden. Programme mit App-Passwort stehen unter Geräte & Sync.')}</Text>
       <AdminTable<Session> id="account.sessions" rows={sessions ?? []} rowKey={x => x.id}
         cols={[
-          { key: 'browser', label: () => t('Browser'), width: 260, sort: x => browserText(x.browser), render: x =>
-            <Text weight={x.current ? 'semibold' : 'regular'}>{browserText(x.browser)}{x.current ? ' – ' + t('dieser Browser') : ''}</Text> },
+          { key: 'browser', label: () => t('Browser'), width: 260, sort: x => sessionName(x), render: x =>
+            <Text weight={x.current ? 'semibold' : 'regular'}>{sessionName(x)}{x.current ? ' – ' + t('dieser Browser') : ''}</Text> },
           { key: 'seen', label: () => t('Zuletzt aktiv'), width: 160, sort: x => x.seen, render: x => fmtStamp(x.seen) },
           { key: 'address', label: () => t('Adresse'), width: 0, sort: x => x.address, render: x => x.address },
           { key: 'actions', label: () => t('Aktionen'), width: 110, fixed: true, render: x => x.current ? null : <Button size="small" onClick={() => endSession(x.id)}>{t('Abmelden')}</Button> },
@@ -201,7 +202,7 @@ export function SecuritySettings() {
           <img src={setup.qr} width={220} height={220} alt={t('QR-Code')} style={{ background: '#fff', borderRadius: 8 }} />
           <form className={s.form} onSubmit={e => { e.preventDefault(); confirm2fa() }}>
             <Text>{t('1. Den QR-Code mit der Authenticator-App scannen – oder den Schlüssel eintippen:')}</Text>
-            <Text font="monospace" style={{ wordBreak: 'break-all' }}>{setup.secret.match(/.{1,4}/g)?.join(' ')}</Text>
+            <Text font="monospace" onCopy={onCopySecret} style={{ wordBreak: 'break-all' }}>{setup.secret.match(/.{1,4}/g)?.join(' ')}</Text>
             <Field label={t('2. Den angezeigten Code eingeben')}><Input value={code} onChange={(_, d) => setCode(d.value)} inputMode="numeric" autoFocus /></Field>
             <div style={{ display: 'flex', gap: 8 }}><Button appearance="primary" type="submit">{t('Bestätigen')}</Button><Button onClick={() => setSetup(null)}>{t('Abbrechen')}</Button></div>
           </form>
@@ -215,15 +216,15 @@ export function SecuritySettings() {
             <DialogBody>
               <DialogTitle>{t('Wiederherstellungscodes')}</DialogTitle>
               <DialogContent>
-                <Text block style={{ marginBottom: 12 }}>{t('Jeder Code gilt einmal, falls das Handy fehlt. Die Codes werden nicht noch einmal angezeigt.')}</Text>
-                <div className={s.codes}>{codes.map(c => <span key={c}>{c}</span>)}</div>
+                <Text block style={{ marginBottom: 12 }}>{t('Jeder Code kann einmal anstelle des Codes aus der Authenticator-App verwendet werden. Die Codes werden nur jetzt angezeigt.')}</Text>
+                <div className={s.codes} onCopy={onCopySecret}>{codes.map(c => <span key={c}>{c}</span>)}</div>
               </DialogContent>
               <DialogActions>
                 <Button onClick={() => saveText(t('dmOffice-Wiederherstellungscodes-{login}.txt', { login: me.login }),
                   t('dmOffice – Wiederherstellungscodes für {login}', { login: me.login }) + '\n' + t('Erstellt {time}', { time: fmtDayTime(new Date()) }) + '\n' + t('Jeder Code gilt einmal.') + `\n\n${codes.join('\n')}\n`)}>
                   {t('Als Datei speichern')}
                 </Button>
-                <Button onClick={async () => (await copyText(codes.join('\n')))
+                <Button onClick={async () => (await copySecret(codes.join('\n')))
                   ? notify(t('Kopiert'))
                   : notify(t('Kopieren ging nicht'), t('Bitte markieren und mit Strg+C kopieren.'), 'warning')}>{t('Kopieren')}</Button>
                 <Button appearance="primary" onClick={() => setCodes(null)}>{t('Erledigt')}</Button>
@@ -270,6 +271,11 @@ function DisableDialog({ onClose }: { onClose: (done: boolean) => void }) {
 }
 
 /** Name des Browsers, wie ihn der Server meldet („Edge unter Windows“). */
+/** Fenster von dmOffice Drive (Dokument, Foto, Notizen) als solche zeigen, nicht als „Edge unter Windows“. */
+function sessionName(x: Session) {
+  return browserText(x.browser)
+}
+
 function browserText(name: string) {
   const m = /^(.+) unter (.+)$/.exec(name)
   return m ? t('{browser} unter {os}', { browser: m[1], os: m[2] }) : name

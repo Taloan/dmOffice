@@ -45,15 +45,18 @@ let report: { done: (label: string) => void; fail: (e: unknown) => void } = { do
 
 export const undoAllOn = () => featureOn('undoall')
 
-/** Aktion anmelden: erscheint als Leiste, Strg+Z oder „Rückgängig“ ruft run. */
-export function pushUndo(label: string, run: () => Promise<void>) {
-  const step = { id: nextId++, label, run, at: Date.now(), area: areaNow() }
+/** Aktion anmelden: erscheint als Leiste, Strg+Z oder „Rückgängig“ ruft run. area: wenn die Aktion nicht im offenen Bereich geschah. */
+export function pushUndo(label: string, run: () => Promise<void>, area = areaNow()) {
+  const step = { id: nextId++, label, run, at: Date.now(), area }
   const same = steps.filter(s => s.area === step.area)
   const drop = new Set(same.slice(0, Math.max(0, same.length - (UNDO_MAX - 1))))
   steps = [...steps.filter(s => !drop.has(s)), step]
-  shown = step
-  clearTimeout(timer)
-  timer = window.setTimeout(() => { shown = null; emit() }, SHOW_MS)
+  // Ein Schritt aus einem anderen Bereich verdrängt die Leiste nicht, die gerade zu sehen ist
+  if (area === areaNow() || !snapshot.shown) {
+    shown = step
+    clearTimeout(timer)
+    timer = window.setTimeout(() => { shown = null; emit() }, SHOW_MS)
+  }
   emit()
 }
 
@@ -114,7 +117,7 @@ export function UndoHost({ notify, fail }: { notify: (title: string) => void; fa
   const time = (at: number) => fmtTime(new Date(at))
   return (
     <Portal>
-      <div className={s.bar} role="status" onMouseEnter={() => hold(true)} onMouseLeave={() => hold(false)} style={{ bottom: mobile ? 'calc(env(safe-area-inset-bottom, 0px) + 76px)' : 'calc(env(safe-area-inset-bottom, 0px) + 16px)' }}>
+      <div className={s.bar} role="status" onMouseEnter={() => hold(true)} onMouseLeave={() => hold(false)} style={{ bottom: mobile ? 'calc(env(safe-area-inset-bottom, 0px) + var(--dm-undo-lift, 0px) + 76px)' : 'calc(env(safe-area-inset-bottom, 0px) + var(--dm-undo-lift, 0px) + 16px)' }}>
         <span className={s.label}>{shownStep.label}</span>
         <Button appearance="transparent" className={s.btn} icon={<ArrowCounterclockwise20Regular />} onClick={() => undoStep(shownStep.id)}>{t('Rückgängig')}</Button>
         {list.length > 1 && (

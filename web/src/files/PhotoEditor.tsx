@@ -6,7 +6,7 @@ import { Button, Slider, Spinner, Switch, Text, ToggleButton, Tooltip } from '@f
 import { ArrowReset20Regular, ArrowRotateClockwise20Regular, ArrowRotateCounterclockwise20Regular, ArrowUndo16Regular, ChevronDown16Regular, ChevronRight16Regular, Copy20Regular, Save20Regular, Sparkle20Regular, Wand20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn } from '../api'
-import { t } from '../i18n'
+import { t, tError } from '../i18n'
 import { ColorMixer, bandWeights, hueOf, mixKey, type MixPart } from './ColorMixer'
 // [feature:lenscorr]
 // [feature:lenslib]
@@ -24,6 +24,14 @@ export interface Adjust {
   exposure: number; contrast: number; highlights: number; shadows: number; whites: number; blacks: number; temperature: number; tint: number; vibrance: number; saturation: number; dehaze: number; clarity: number
   /** Farbmischer: hsl_h_red, hsl_s_blue … (−100 … +100) */
   [mixer: `hsl_${string}`]: number
+  // [feature:retouch]
+  /** Porträt-Retusche (nur Photo-Engine): rt_undereye, rt_blemish, rt_smooth (0 … 100) */
+  [retouch: `rt_${string}`]: number
+  // [/feature:retouch]
+  // [feature:photoprocess]
+  /** Fassung der Entwicklung, für die die Werte gelten (2 = örtliche Tonwerte; fehlt = 1). Kein Regler: bleibt beim Skalieren, zählt nicht als Änderung. */
+  proc?: number
+  // [/feature:photoprocess]
 }
 const NONE: Adjust = { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temperature: 0, tint: 0, vibrance: 0, saturation: 0, dehaze: 0, clarity: 0 }
 
@@ -40,15 +48,23 @@ export interface PhotoSettings { rotate: number; crop: CropRect | null; adjust: 
 // [feature:lenscorr:else]
 // export interface PhotoSettings { rotate: number; crop: CropRect | null; adjust: Adjust | null; origin?: string }
 // [/feature:lenscorr]
-type Slide = [keyof Adjust, string, number, number]
+type Slide = [Exclude<keyof Adjust, 'proc'>, string, number, number]
 // Regler in Gruppen wie in Lightroom: Weißabgleich, Tonwert, Präsenz
 const WHITE: Slide[] = [['temperature', 'Temperatur', -50, 50], ['tint', 'Tönung', -50, 50]]
 const TONE: Slide[] = [['exposure', 'Belichtung', -2, 2], ['contrast', 'Kontrast', -60, 60], ['highlights', 'Lichter', -60, 60], ['shadows', 'Tiefen', -60, 60],
   ['whites', 'Weiß', -50, 50], ['blacks', 'Schwarz', -50, 50]]
 // Klarheit und Dunst entfernen rechnet die Photo-Engine (−100 … +100 wie Lightroom); ohne sie wirkt Dunst grob, Klarheit nicht
 const PRESENCE: Slide[] = [['clarity', 'Klarheit', -100, 100], ['dehaze', 'Dunst entfernen', -100, 100], ['vibrance', 'Dynamik', -50, 50], ['saturation', 'Sättigung', -50, 50]]
+// [feature:retouch]
+// Porträt: wirkt nur auf Gesichter, die die Photo-Engine findet
+const PORTRAIT: Slide[] = [['rt_undereye', 'Augenringe', 0, 100], ['rt_blemish', 'Makel entfernen', 0, 100], ['rt_smooth', 'Haut glätten', 0, 100]]
+// [/feature:retouch]
 // [feature:lenscorr]
-type Section = 'crop' | 'auto' | 'white' | 'tone' | 'presence' | 'mixer' | 'lens'
+// [feature:retouch]
+type Section = 'crop' | 'auto' | 'white' | 'tone' | 'presence' | 'mixer' | 'lens' | 'portrait'
+// [feature:retouch:else]
+// type Section = 'crop' | 'auto' | 'white' | 'tone' | 'presence' | 'mixer' | 'lens'
+// [/feature:retouch]
 // [feature:lenscorr:else]
 // type Section = 'crop' | 'auto' | 'white' | 'tone' | 'presence' | 'mixer'
 // [/feature:lenscorr]
@@ -56,7 +72,18 @@ type Section = 'crop' | 'auto' | 'white' | 'tone' | 'presence' | 'mixer' | 'lens
 const OPEN_KEY = 'dmoffice.photoEditor.open'
 // Zuschneiden ist nie offen beim Start und wird nicht gemerkt: der Editor beginnt immer im Farbmodus ohne Raster
 const openAtStart = (): Set<Section> => { try { const v = localStorage.getItem(OPEN_KEY); if (v) { const n = new Set<Section>(JSON.parse(v)); n.delete('crop'); return n } } catch { /* egal */ } return new Set<Section>(['auto', 'white', 'tone', 'presence']) }
-const neutral = (a: Adjust) => Object.values(a).every(v => Math.abs(v) < 0.005)
+const neutral = (a: Adjust) => Object.entries(a).every(([k, v]) => k === 'proc' || Math.abs(v as number) < 0.005)
+// [feature:photoprocess]
+// Neue Bearbeitungen beginnen in Fassung 2; geladene behalten, was bei ihnen steht (sonst sähen schon bearbeitete Fotos anders aus)
+const fresh = (): Adjust => featureOn('photoprocess') ? { ...NONE, proc: 2 } : NONE
+// Fassung, mit der die Oberfläche beim Vorschlag der Engine umgehen kann
+const suggestProcess = () => featureOn('photoprocess') ? 2 : 1
+// Ein Vorschlag bringt seine Fassung mit (KI: keine, also 1) - sie gilt für die ganzen Werte, auch beim Ändern der Stärke
+const withProcessOf = (a: Adjust, from: Partial<Adjust>): Adjust => { const { proc: _, ...rest } = a; return (from.proc != null ? { ...rest, proc: from.proc } : rest) as Adjust }
+// [feature:photoprocess:else]
+// const fresh = (): Adjust => NONE
+// const withProcessOf = (a: Adjust, _from: Partial<Adjust>): Adjust => a
+// [/feature:photoprocess]
 
 /** RAW-Dateien (entwickelt die Photo-Engine; gespeichert wird als neues JPG daneben). */
 export const RAW = /\.(raf|arw|srf|sr2|cr2|cr3|crw|nef|nrw|dng|orf|rw2|raw|pef|srw|3fr|iiq|x3f)$/i
@@ -71,6 +98,12 @@ export const useEnhanceMissing = (): boolean => false
 const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 }
 // 0: wie das ganze Foto („Original“), -1: Hochkant 3:4
 const RATIOS: [string, number | null][] = [['Frei', null], ['Original', 0], ['1:1', 1], ['4:3', 4 / 3], ['3:2', 3 / 2], ['16:9', 16 / 9], ['Hochkant', -1]]
+// [feature:cropfocal]
+// Brennweiten-Rahmen: klassische Kleinbild-Brennweiten; Cropfaktor zur Auswahl, wenn das Foto ihn nicht verrät
+const FOCALS = [35, 40, 50, 75, 80, 105, 135, 200]
+const SENSORS: [string, number][] = [['Kleinbild', 1], ['APS-C', 1.5], ['APS-C Canon', 1.6], ['MFT', 2]]
+type FocalInfo = { focal: number | null; focal35: number | null; crop: number | null }
+// [/feature:cropfocal]
 
 // Vorschlag-Knöpfe auf dunklem Grund: deutlich als bedienbar (die Standardknöpfe wirken dort wie gesperrt)
 const ACTION: React.CSSProperties = { justifyContent: 'flex-start', color: '#fff', backgroundColor: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.45)' }
@@ -82,6 +115,8 @@ const ACTION: React.CSSProperties = { justifyContent: 'flex-start', color: '#fff
  * Gitter, sonst nur den Ausschnitt. Speichern rechnet der Server aus dem Original (Metadaten bleiben) - als Kopie oder überschreibend.
  */
 export function PhotoEditor({ src, path, onApply, onExport, onCancel,
+  variant, // [feature:rawstack]
+  preview, // [feature:editpreview]
 }: {
   /** src: Vorschau des Originals (orig=1) - der Editor arbeitet immer darauf */
   src: string; path: string
@@ -89,9 +124,18 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   onApply: (s: PhotoSettings | null) => Promise<void>
   /** Als JPG exportieren: eine neue Datei mit der Bearbeitung („…_bearbeitet.jpg“) */
   onExport: (s: PhotoSettings) => Promise<void>; onCancel: () => void
+  // [feature:rawstack]
+  /** Stapel aus RAW und JPG: welche der beiden Dateien bearbeitet wird, und der Wechsel */
+  /** onUnreadable: die Photo-Engine kann das RAW nicht lesen - im Stapel weiter mit dem JPG */
+  variant?: { raw: boolean; onSwitch: (raw: boolean) => void; onUnreadable?: () => void }
+  // [/feature:rawstack]
+  // [feature:editpreview]
+  /** Schon geladenes Bild des unbearbeiteten Fotos: steht sofort da, bis die Vorschau des Editors geladen ist */
+  preview?: HTMLImageElement | null
+  // [/feature:editpreview]
 }) {
   // Regler: die Vorschau rechnet der Server (wie beim Speichern), kurz nach dem letzten Schieben
-  const [adjust, setAdjust] = useState<Adjust>(NONE)
+  const [adjust, setAdjust] = useState<Adjust>(fresh)
   const [shown, setShown] = useState(src)
   const [ai, setAi] = useState(false)
   const [engine, setEngine] = useState(false)
@@ -105,8 +149,8 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   const [suggested, setSuggested] = useState<Partial<Adjust> | null>(null)
   const [strength, setStrength] = useState(100)
   const scaled = (v: Partial<Adjust>, pct: number) =>
-    Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'number').map(([k, x]) => [k, Math.round((x as number) * pct) / 100])) as Partial<Adjust>
-  const applyStrength = (pct: number) => { setStrength(pct); if (suggested) setAdjust(a => ({ ...a, ...scaled(suggested, pct) }) as Adjust) }
+    Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'number').map(([k, x]) => [k, k === 'proc' ? x : Math.round((x as number) * pct) / 100])) as Partial<Adjust>
+  const applyStrength = (pct: number) => { setStrength(pct); if (suggested) setAdjust(a => withProcessOf({ ...a, ...scaled(suggested, pct) } as Adjust, suggested)) }
   // Im Tresor (Pfad „tresor:…“) gibt es keinen Vorschlag der KI - sie hat dort grundsätzlich keinen Zugriff
   useEffect(() => { photoCaps().then(r => { setAi(r.available && !path.startsWith('tresor:')); setEngine(!!r.engine) }) }, [path])
   // Das Original schon holen (Galerie-Ordner über den Tunnel) - Vorschläge und Speichern warten dann nicht darauf
@@ -128,10 +172,22 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   // const lensAuto = !!lensInfo?.rule
   // [/feature:lenslib]
   useEffect(() => { if (editsLoaded && lensAuto) setLens(l => l ?? LENS_DEF) }, [editsLoaded, lensInfo]) // eslint-disable-line react-hooks/exhaustive-deps
-  const lensOn = lens != null && !lens.off
+  // [feature:photoprocess]
+  // RAW in Fassung 2: ohne eigenes Profil korrigiert die Engine Verzeichnung und Ränder wie im Kamerabild, auch ohne gemerkte Einstellung
+  const camLens = raw && featureOn('photoprocess') && (adjust.proc ?? 1) >= 2
+  const lensOn = lens != null ? !lens.off : camLens
+  const lensSent = lensOn || camLens ? lens : null
+  // [feature:photoprocess:else]
+  // const lensOn = lens != null && !lens.off
+  // const lensSent = lensOn ? lens : null
+  // [/feature:photoprocess]
   // [/feature:lenscorr]
   // Während der Server rechnet: kleiner Kringel im Bild
   const [pending, setPending] = useState(false)
+  // [feature:rawstack]
+  // RAW, das die Photo-Engine nicht lesen kann (z. B. Nikon „High Efficiency“): keine Regler, die nichts bewirken
+  const [unreadable, setUnreadable] = useState(false)
+  // [/feature:rawstack]
   useEffect(() => {
     // [feature:lenscorr]
     if (neutral(adjust) && !raw && !lensOn) { setShown(src); setPending(false); return }
@@ -145,11 +201,14 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
     const timer = setTimeout(async () => {
       try {
         // [feature:lenscorr]
-        const r = await fetch('/api/files/photo-adjust/preview', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, adjust, lens: lensOn ? lens : null }), signal: ctl.signal })
+        const r = await fetch('/api/files/photo-adjust/preview', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, adjust, lens: lensSent }), signal: ctl.signal })
         // [feature:lenscorr:else]
         // const r = await fetch('/api/files/photo-adjust/preview', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, adjust }), signal: ctl.signal })
         // [/feature:lenscorr]
         if (r.ok) { const b = await r.blob(); if (!ctl.signal.aborted) { url = URL.createObjectURL(b); setShown(url) } }
+        // [feature:rawstack]
+        else if (r.status === 422 && raw && featureOn('rawstack') && !ctl.signal.aborted) { if (variant?.onUnreadable) variant.onUnreadable(); else setUnreadable(true) }
+        // [/feature:rawstack]
       } catch { /* Vorschau bleibt */ }
       finally { if (!ctl.signal.aborted) setPending(false) }
     }, 250)
@@ -162,12 +221,22 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   // Vorschlag von der KI (Claude) oder der Photo-Engine (ohne KI) - beide belegen nur die Regler vor
   const suggest = async (from: 'suggest' | 'engine') => {
     setAsking(from)
-    try { const r = await api.post<{ values: Adjust; analysis: string | null }>('/api/files/photo-adjust/' + from, { path })
+    // [feature:photoprocess]
+    // process: Die Engine darf Werte für Fassung 2 vorschlagen - sie stehen dann mit „proc“ an den Werten
+    const ask = { path, process: suggestProcess() }
+    // [feature:photoprocess:else]
+    // const ask = { path }
+    // [/feature:photoprocess]
+    try { const r = await api.post<{ values: Adjust; analysis: string | null }>('/api/files/photo-adjust/' + from, ask)
       setSuggested(r.values); setAdjust({ ...NONE, ...scaled(r.values, strength) } as Adjust); setAnalysis(r.analysis) }
-    catch (e) { setAnalysis(e instanceof Error ? e.message : String(e)) }
+    catch (e) { setAnalysis(tError(e instanceof Error ? e.message : String(e))) }
     finally { setAsking(null) }
   }
-  const [img, setImg] = useState<HTMLImageElement | null>(null)
+  // [feature:editpreview]
+  const [img, setImg] = useState<HTMLImageElement | null>(preview ?? null)
+  // [feature:editpreview:else]
+  // const [img, setImg] = useState<HTMLImageElement | null>(null)
+  // [/feature:editpreview]
   // Vergleich mit dem Original: Alt gedrückt halten, ins Bild drücken oder über „Zurücksetzen“ fahren
   const [orig, setOrig] = useState<HTMLImageElement | null>(null)
   const [peek, setPeek] = useState(false)
@@ -183,6 +252,18 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   const [rotate, setRotate] = useState(0)
   const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, w: 1, h: 1 })
   const [ratio, setRatio] = useState<number | null>(null)
+  // [feature:cropfocal]
+  const [focal, setFocal] = useState<FocalInfo | null>(null)
+  const [sensor, setSensor] = useState<number | null>(null)
+  const [frame, setFrame] = useState<number | null>(null)
+  useEffect(() => {
+    setFocal(null); setSensor(null); setFrame(null)
+    if (!featureOn('cropfocal')) return
+    api.get<FocalInfo>('/api/files/photo-focal?path=' + encodeURIComponent(path)).then(setFocal).catch(() => { })
+  }, [path])
+  // Kleinbild-Gegenwert der Aufnahme: aus dem Foto, sonst Brennweite mal gewähltem Cropfaktor
+  const base35 = focal?.focal35 ?? (focal?.focal && sensor ? focal.focal * sensor : null)
+  // [/feature:cropfocal]
   // Welcher Speichern-Knopf gerade läuft - nur der zeigt den Kringel, gesperrt sind beide
   const [saving, setSaving] = useState<'apply' | 'export' | 'remove' | null>(null)
   // Schon bearbeitet: die gemerkten Einstellungen laden
@@ -190,7 +271,7 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   useEffect(() => {
     api.get<{ edit: PhotoSettings | null }>('/api/files/photo-edits?path=' + encodeURIComponent(path)).then(r => {
       if (!r.edit) return
-      setHadEdit(true); setRotate(r.edit.rotate ?? 0); setCrop(r.edit.crop ?? FULL); setAdjust({ ...NONE, ...(r.edit.adjust ?? {}) })
+      setHadEdit(true); setRotate(r.edit.rotate ?? 0); setCrop(r.edit.crop ?? FULL); setAdjust(r.edit.adjust ? { ...NONE, ...r.edit.adjust } : fresh())
       if (r.edit.lens) setLens({ ...LENS_DEF, ...r.edit.lens }) // [feature:lenscorr]
     }).catch(() => { })
       .finally(() => setEditsLoaded(true)) // [feature:lenscorr]
@@ -265,18 +346,31 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   const aspect = (rot: number) => !img ? 1 : rot % 180 ? img.height / img.width : img.width / img.height
   const applyRatio = (r: number | null) => {
     setRatio(r)
+    setFrame(null) // [feature:cropfocal]
     if (r != null) setCrop(fitRatio(r, aspect(rotate)))
   }
   // Drehen: Ausschnitt neu, ein gewähltes Seitenverhältnis bleibt
   const turn = (d: number) => {
     const n = (rotate + d + 360) % 360; setRotate(n)
+    setFrame(null) // [feature:cropfocal]
     setCrop(fitRatio(ratio, aspect(n)))
   }
+  // [feature:cropfocal]
+  // Brennweiten-Rahmen: Bildwinkel wie mit der Ziel-Brennweite, Seitenverhältnis des Fotos, um die Mitte des bisherigen Ausschnitts
+  const applyFocal = (target: number) => {
+    if (!base35) return
+    const k = Math.min(1, base35 / target)
+    const cx = crop.x + crop.w / 2, cy = crop.y + crop.h / 2
+    const clamp = (c: number) => Math.min(1 - k, Math.max(0, c - k / 2))
+    setRatio(0); setFrame(target); setCrop({ x: clamp(cx), y: clamp(cy), w: k, h: k })
+  }
+  // [/feature:cropfocal]
 
   // Ziehen: Ecke (nw, ne, sw, se) oder ganze Fläche (move); bei festem Verhältnis bleibt es erhalten
   const drag = (e: React.PointerEvent, mode: string) => {
     e.preventDefault(); e.stopPropagation()
     const start = { x: e.clientX, y: e.clientY, c: crop }
+    if (mode !== 'move') setFrame(null) // [feature:cropfocal]
     // Verhältnis in Anteilen (Breite/Höhe); aus den Bildmaßen, nicht den gerundeten Pixeln der Leinwand
     const r = ratio == null ? null : (ratio === -1 ? 3 / 4 : ratio === 0 ? aspect(rotate) : ratio) / aspect(rotate)
     const move = (ev: PointerEvent) => {
@@ -371,8 +465,9 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   const colorChanged = !neutral(adjust) || !!analysis
   const resetCrop = () => {
     setRotate(0); setCrop(FULL); setRatio(null)
+    setFrame(null) // [feature:cropfocal]
   }
-  const resetColor = () => { setPeek(false); setAdjust(NONE); setAnalysis(null) }
+  const resetColor = () => { setPeek(false); setAdjust(fresh()); setAnalysis(null) }
   const handle = (pos: string, style: React.CSSProperties) => <div onPointerDown={e => drag(e, pos)}
     style={{ position: 'absolute', width: 18, height: 18, background: '#fff', borderRadius: 4, boxShadow: '0 0 3px rgba(0,0,0,.7)', cursor: `${pos}-resize`, ...style }} />
   return (
@@ -401,7 +496,23 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
       </div>
       {/* Leiste rechts: aufklappbare Bereiche, unten fest Zurücksetzen, Abbrechen und Speichern */}
       <div style={{ width: 280, flexShrink: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid rgba(255,255,255,.12)', minHeight: 0 }}>
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        {/* [feature:rawstack] */}
+        {/* Stapel: RAW oder JPG bearbeiten */}
+        {variant && <div role="group" aria-label={t('Bearbeitete Datei')} style={{ display: 'flex', gap: 6, padding: '10px 12px', borderBottom: '1px solid rgba(255,255,255,.12)' }}>
+          {([[true, 'RAW'], [false, 'JPG']] as const).map(([r, l]) => <ToggleButton key={l} size="small" shape="circular" style={{ flex: 1 }} checked={variant.raw === r}
+            appearance={variant.raw === r ? 'primary' : undefined} disabled={!!saving} onClick={() => { if (variant.raw !== r) variant.onSwitch(r) }}>{l}</ToggleButton>)}
+        </div>}
+        {/* [/feature:rawstack] */}
+        {/* [feature:rawstack] */}
+        {unreadable && <div style={{ flex: 1, padding: 12 }}>
+          <Text size={200} block>{t('Die Photo-Engine kann dieses RAW-Format nicht lesen. Deshalb lässt sich das Foto nicht bearbeiten.')}</Text>
+        </div>}
+        {/* [/feature:rawstack] */}
+        {/* [feature:rawstack] */}
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: unreadable ? 'none' : undefined }}>
+        {/* [feature:rawstack:else] */}
+        {/* <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}> */}
+        {/* [/feature:rawstack] */}
           <Part k="crop" label={t('Zuschneiden')} open={open} toggle={toggle} changed={cropChanged} onReset={resetCrop}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <Text size={200} style={{ opacity: 0.8, flex: 1 }}>{t('Drehen')}</Text>
@@ -414,6 +525,30 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
               {RATIOS.map(([l, r]) => <ToggleButton key={l} size="small" shape="circular" checked={ratio === r} appearance={ratio === r ? 'primary' : undefined}
                 onClick={() => applyRatio(r)}>{l === 'Frei' || l === 'Hochkant' || l === 'Original' ? t(l) : l}</ToggleButton>)}
             </div>
+            {/* [feature:cropfocal] */}
+            {featureOn('cropfocal') && focal?.focal && <>
+              <Text size={200} style={{ opacity: 0.8 }}>{t('Brennweite (Kleinbild)')}</Text>
+              {focal.focal35 == null && <>
+                <Text size={200} style={{ opacity: 0.65 }}>{t('Sensorgröße nicht im Foto gespeichert. Kamera wählen:')}</Text>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {SENSORS.map(([l, c]) => <ToggleButton key={l} size="small" shape="circular" checked={sensor === c} appearance={sensor === c ? 'primary' : undefined}
+                    onClick={() => { setSensor(c); setFrame(null) }}>{l === 'Kleinbild' ? t(l) : l}</ToggleButton>)}
+                </div>
+              </>}
+              {base35 != null && <>
+                <Text size={200} style={{ opacity: 0.65 }}>{Math.abs(base35 - focal.focal) < 1
+                  ? t('Aufgenommen mit {f} mm Kleinbild', { f: String(Math.round(focal.focal)) })
+                  : t('Aufgenommen mit {f} mm, entspricht {e} mm Kleinbild', { f: String(Math.round(focal.focal * 10) / 10).replace('.', ','), e: String(Math.round(base35)) })}</Text>
+                {FOCALS.some(f => f > base35 * 1.02)
+                  ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {FOCALS.filter(f => f > base35 * 1.02).map(f => <Tooltip key={f} content={t('Bildausschnitt wie mit {f} mm Kleinbild', { f: String(f) })} relationship="description">
+                      <ToggleButton size="small" shape="circular" checked={frame === f} appearance={frame === f ? 'primary' : undefined} onClick={() => applyFocal(f)}>{f}</ToggleButton>
+                    </Tooltip>)}
+                  </div>
+                  : <Text size={200} style={{ opacity: 0.65 }}>{t('Keine längere Brennweite verfügbar.')}</Text>}
+              </>}
+            </>}
+            {/* [/feature:cropfocal] */}
           </Part>
           {(ai || engine) && <Part k="auto" label={featureOn('enhancebtn') ? t('Verbessern') : t('Automatisch')} open={open} toggle={toggle}>
             <div style={{ display: 'flex', gap: 6 }}>
@@ -429,6 +564,9 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
             {analysis && <Text size={200} style={{ opacity: 0.8 }}>{analysis}</Text>}
           </Part>}
           {([['white', t('Weißabgleich'), WHITE], ['tone', t('Tonwert'), TONE], ['presence', t('Präsenz'), PRESENCE],
+            // [feature:retouch]
+            ...(engine && featureOn('retouch') ? [['portrait', t('Porträt'), PORTRAIT]] : []),
+            // [/feature:retouch]
             ] as [Section, string, Slide[]][]).map(([k, label, list]) =>
             <Part key={k} k={k} label={label} open={open} toggle={toggle} changed={list.some(([x]) => Math.abs(adjust[x] ?? 0) >= 0.005)}
               onReset={() => setAdjust(a => ({ ...a, ...Object.fromEntries(list.map(([x]) => [x, 0])) }))}>
@@ -441,6 +579,7 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
                 <span style={{ textAlign: 'right', opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
                   {x === 'exposure' ? (adjust[x] > 0 ? '+' : '') + adjust[x].toFixed(2) : (min < 0 && adjust[x] > 0 ? '+' : '') + Math.round(adjust[x] ?? 0)}</span>
               </div>)}
+              {k === 'portrait' && <Text size={200} style={{ opacity: 0.8 }}>{t('Wirkt auf die Gesichter, die dmOffice im Foto erkennt.')}</Text>} {/* [feature:retouch] */}
             </Part>)}
           <Part k="mixer" label={t('Farbmischer')} open={open} toggle={toggle} changed={mixChanged}
             onReset={() => { setTarget(false); setAdjust(a => Object.fromEntries(Object.entries(a).filter(([k]) => !k.startsWith('hsl_'))) as unknown as Adjust) }}>
@@ -455,12 +594,19 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
               {[lensInfo.lens || lensInfo.camera || t('Ohne Objektivangabe'), lensInfo.focal ? Math.round(lensInfo.focal) + ' mm' : null,
                 lensInfo.aperture ? 'f/' + lensInfo.aperture : null].filter(Boolean).join(' · ')}</Text>
             {!lensInfo.engine && <Text size={200} style={{ opacity: 0.8 }}>{t('Die Objektivkorrektur rechnet die Photo-Engine; sie ist gerade nicht eingeschaltet.')}</Text>}
+            {/* [feature:photoprocess] */}
+            {!lens && camLens && <>
+              <Text size={200} style={{ opacity: 0.8 }}>{t('Grund: automatisch nach dem Kamerabild')}</Text>
+              <Button size="small" onClick={() => setLens(LENS_DEF)}>{t('Anpassen')}</Button>
+            </>}
+            {/* [/feature:photoprocess] */}
             {lens && lensOn && <>
               <Text size={200} style={{ opacity: 0.8 }}>{t('Profil')}</Text>
               {/* [feature:lenslib] */}
               <LensProfilePick size="small" value={lens.profile ?? ''} onChange={id => setL({ profile: id || null })} listWidth={320} hint={lensInfo.lens}
                 none={lensInfo.rule ? t('Nach Regel: {name}', { name: lensInfo.rule.name ?? '' })
                   : lensInfo.library ? t('Automatisch nach dem Objektiv: {name}', { name: [lensInfo.library.name, kindOf(lensInfo.library.raw)].filter(Boolean).join(' · ') })
+                  : camLens ? t('Automatisch nach dem Kamerabild') // [feature:photoprocess]
                   : t('Automatisch (Regel oder nach dem Objektiv)')}
                 valueName={lens.profile === '-' ? t('Ohne Profil') : lens.profile ? lensInfo.profiles.find(x => x.id === lens.profile)?.name : null}
                 extra={[{ id: '-', label: t('Ohne Profil') }]} />
@@ -468,6 +614,7 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
                 {lensInfo.rule ? ((lensInfo.rule as { own?: boolean }).own ? t('Grund: eigene Regel') : t('Grund: Regel vom Admin'))
                   : lensInfo.library ? t('Grund: automatisch nach dem Objektiv, {why}', { why: (libWhy[lensInfo.library.why] ?? libWhy.lens)() })
                     + (lensInfo.library.origin === 'admin' ? ' · ' + t('Profil vom Admin') : ' · ' + t('eigenes Profil'))
+                  : camLens ? t('Grund: automatisch nach dem Kamerabild') // [feature:photoprocess]
                   : t('Für dieses Objektiv wählst du das Profil hier oder legst eine Regel an.')}
               </Text>}
               {/* [feature:lenslib:else] */}
@@ -502,8 +649,10 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
           </div>
           {/* Fertig merkt nur die Einstellungen - das Original bleibt; eine Datei gibt es mit „Als JPG exportieren“ */}
           <Button appearance="primary" icon={saving === 'apply' ? <Spinner size="tiny" /> : <Save20Regular />} disabled={busy || unchanged && !hadEdit
+            || unreadable // [feature:rawstack]
           } onClick={apply}>{t('Fertig')}</Button>
           <Button icon={saving === 'export' ? <Spinner size="tiny" /> : <Copy20Regular />} disabled={busy || unchanged
+            || unreadable // [feature:rawstack]
           } onClick={exportJpg}>{t('Als JPG exportieren')}</Button>
           {hadEdit && <Button size="small" appearance="subtle" style={{ color: 'inherit' }} icon={saving === 'remove' ? <Spinner size="tiny" /> : <ArrowReset20Regular />} disabled={busy}
             onClick={remove}>{t('Bearbeitung entfernen')}</Button>}

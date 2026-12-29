@@ -124,6 +124,7 @@ export function useHistoryClose(open: boolean, close: () => boolean | void | Pro
   }, [open])
 }
 
+
 export function useBackClose(open: boolean, close: () => void) {
   const mobile = useIsMobile()
   const closeRef = useRef(close)

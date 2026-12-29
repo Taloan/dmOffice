@@ -9,7 +9,7 @@ using Org.BouncyCastle.Security;
 
 namespace DmOffice.Tests;
 
-/// <summary>Verschlüsselte Mails lesen: wie andere Programme sie schicken (PGP/MIME, Signatur im verschlüsselten Teil), Inline, Fehlerfälle.</summary>
+/// <summary>Verschlüsselte Mails lesen: wie Proton sie schickt (PGP/MIME, Signatur im verschlüsselten Teil), Inline, Fehlerfälle.</summary>
 public class OpenPgpDecryptTests
 {
     private static UserDb Db() => new(Path.Combine(Directory.CreateTempSubdirectory("dmpgp").FullName, "u.db"), new byte[32], "t");
@@ -83,7 +83,7 @@ public class OpenPgpDecryptTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Antwort_mit_Signatur_wird_entschluesselt_und_die_Signatur_geprueft(bool compress)
+    public void Antwort_wie_von_Proton_wird_entschluesselt_und_die_Signatur_geprueft(bool compress)
     {
         var db = Db();
         var own = OpenPgpKeys.Generate(db, Me.Id, Me.DisplayName, Me.Email);

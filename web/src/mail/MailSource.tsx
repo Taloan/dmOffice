@@ -4,15 +4,24 @@ import { useState } from 'react'
 import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
 import { FolderPicker } from '../files/FilesView'
-import { t } from '../i18n'
+import { t, tError } from '../i18n'
 import { saveUrl } from '../shell/browser'
 import { useAttachSettings } from './AttachSave'
 import { MailSourceView } from './MailSourceView' // [feature:mailsource]
 
-type Source = { account: string; folder: string; uid: number }
+// [feature:junksource]
+type Source = { account: string; folder: string; uid: number; junk?: boolean }
+// [feature:junksource:else]
+// type Source = { account: string; folder: string; uid: number }
+// [/feature:junksource]
 type Target = 'ablage' | 'browser'
 
 const url = (m: Source) => `/api/mail/${encodeURIComponent(m.account)}/source?` + q({ folder: m.folder, uid: m.uid })
+// [feature:junksource]
+/** Quelltext einer Junk-Mail lässt sich ansehen und kopieren, aber nicht speichern. */
+export const junkSourceOn = () => featureOn('junksource') && featureOn('mailsource')
+const viewUrl = (m: Source) => m.junk ? url(m) + '&view=1' : url(m)
+// [/feature:junksource]
 
 export function useMailSource() {
   const { fail, notify } = useApp()
@@ -30,7 +39,7 @@ export function useMailSource() {
   // [/feature:mailsource]
   // Bei offenem Fenster stehen Meldungen darin (die Meldungen unten rechts lägen dahinter)
   const say = (text: string) => { if (viewed) setInfo({ text }); else notify(text) }
-  const failed = (e: unknown) => { if (viewed) setInfo({ text: (e as Error).message, error: true }); else fail(e) }
+  const failed = (e: unknown) => { if (viewed) setInfo({ text: tError((e as Error).message), error: true }); else fail(e) }
 
   const toAblage = async (m: Source, dir: string) => {
     try {
@@ -42,20 +51,32 @@ export function useMailSource() {
     if (target === 'browser') {
       saveUrl(url(m))
       say(t('„{name}“ ist im Download-Ordner gespeichert.', { name: `mail-${m.uid}.eml` }))
-    } else if (!settings.attachSaveFolder || settings.attachSaveAsk) setPick(m)
+    } else if (!settings.attachSaveFolder || settings.attachSaveAsk
+    ) setPick(m)
     else toAblage(m, settings.attachSaveFolder)
   }
   const target: Target = featureOn('attsave') && featureOn('filearea') ? settings.attachSaveTarget : 'browser'
 
   // [feature:mailsource]
-  const open = (m: Source) => { if (featureOn('mailsource')) { setInfo(null); setViewed(m) } else store(m, target) }
+  // [feature:junksource]
+  const open = (m: Source, junk = false) => {
+    if (junk && !junkSourceOn()) return
+    if (featureOn('mailsource')) { setInfo(null); setViewed({ ...m, junk }) } else store(m, target)
+  }
+  // [feature:junksource:else]
+  // const open = (m: Source) => { if (featureOn('mailsource')) { setInfo(null); setViewed(m) } else store(m, target) }
+  // [/feature:junksource]
   // [feature:mailsource:else]
   // const open = (m: Source) => store(m, target)
   // [/feature:mailsource]
 
   const element = <>
     {/* [feature:mailsource] */}
-    {viewed && <MailSourceView url={url(viewed)} onError={fail} info={info} target={target} say={say} failed={failed} onStore={t => store(viewed, t)} onClose={() => setViewed(null)} />}
+    {/* [feature:junksource] */}
+    {viewed && <MailSourceView url={viewUrl(viewed)} viewOnly={!!viewed.junk} onError={fail} info={info} target={target} say={say} failed={failed} onStore={t => store(viewed, t)} onClose={() => setViewed(null)} />}
+    {/* [feature:junksource:else] */}
+    {/* {viewed && <MailSourceView url={url(viewed)} onError={fail} info={info} target={target} say={say} failed={failed} onStore={t => store(viewed, t)} onClose={() => setViewed(null)} />} */}
+    {/* [/feature:junksource] */}
     {/* [/feature:mailsource] */}
     {pick && <FolderPicker title={t('Quelltext in der Ablage speichern')} exclude={[]} start={settings.attachSaveFolder ?? ''}
       onPick={dir => {

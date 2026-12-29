@@ -6,7 +6,7 @@ import { Mail20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { FluentProvider } from '@fluentui/react-components'
-import { Account, api, Attendee, Collection, defaultAccount, featureOn, RemindRule } from '../api'
+import { Account, api, Attendee, Collection, defaultAccount, featureOn, may, RemindRule } from '../api'
 import { defaultText, ReminderList, RemindHints, remindText } from './ReminderEditor'
 import { AddressInput } from '../mail/AddressInput'
 import { useApp } from '../App'
@@ -18,6 +18,9 @@ import { artName, artOf, arts, suggestArt, withArt } from './arts'
 import { askConfirm } from '../shell/context'
 import { FilterSelect } from '../shell/FilterSelect'
 import { MAIL_LINE } from './links'
+import { isTeams } from './graph'
+import { dayRules, deletePath, deleteTarget, ruleAt, ruleChange } from './series'
+import { FieldGroup } from '../shell/FieldGroup'
 
 export interface EventDraft {
   calendar?: number
@@ -87,17 +90,17 @@ const lastDay = (start: Date, end: Date) =>
   end.getHours() === 0 && end.getMinutes() === 0 && localDate(end) > localDate(start)
     ? new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1) : end
 const dayNumber = (x: Date) => Math.round(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()) / 86400000)
-const weekday = (d: Date) => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][d.getDay()]
 
 function repeatOptions(start: Date) {
   const day = start.toLocaleDateString(locale, { weekday: 'long' })
+  const [weekly, biweekly, monthly] = dayRules(start)
   return [
     { value: '', label: t('Keine Wiederholung') },
     { value: 'FREQ=DAILY', label: t('Täglich') },
     { value: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', label: t('Jeden Werktag (Mo–Fr)') },
-    { value: `FREQ=WEEKLY;BYDAY=${weekday(start)}`, label: t('Wöchentlich am {day}', { day }) },
-    { value: `FREQ=WEEKLY;INTERVAL=2;BYDAY=${weekday(start)}`, label: t('Alle zwei Wochen am {day}', { day }) },
-    { value: `FREQ=MONTHLY;BYMONTHDAY=${start.getDate()}`, label: t('Monatlich am {n}.', { n: start.getDate() }) },
+    { value: weekly, label: t('Wöchentlich am {day}', { day }) },
+    { value: biweekly, label: t('Alle zwei Wochen am {day}', { day }) },
+    { value: monthly, label: t('Monatlich am {n}.', { n: start.getDate() }) },
     { value: 'FREQ=YEARLY', label: t('Jährlich am {date}', { date: start.toLocaleDateString(locale, { day: 'numeric', month: 'long' }) }) },
   ]
 }
@@ -130,7 +133,10 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
   const [busy, setBusy] = useState(false)
   // Termin aus einem abonnierten Kalender: nur ansehen
   const home = calendars.find(c => c.id === draft.calendar)
-  const sharedRO = home?.canWrite === false && !!draft.uri
+  const sharedRO = !!home && !may(home, 'write') && !!draft.uri
+  const mayDrop = !!home && !home.subscription && may(home, 'delete')
+  /** Wählbare Kalender: in andere verschieben nur, wer den Termin im bisherigen löschen darf */
+  const homes = calendars.filter(c => c.id === draft.calendar && !!draft.uri || may(c, 'create') && (!draft.uri || mayDrop))
   const readOnly = (!!home?.subscription && !!draft.uri) || sharedRO
   const set = (p: Partial<EventDraft>) => setD(x => ({ ...x, ...p }))
   // Mehrere Erinnerungen (calremind); Standard des Kalenders (calremdefault) gilt, solange der Termin keine eigenen hat
@@ -213,7 +219,7 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
       const r = await api.post('/api/pim/events', {
         calendar: draft.calendar ?? d.calendar, uri: d.uri, etag: d.etag, title: nl && !nlOff && !d.uri ? nl.title : d.title, location: d.location, description: d.description,
         start: iso(d.start), end: d.allDay ? iso(endDay, true) : iso(d.end), allDay: d.allDay,
-        rRule: scope === 'instance' ? null : custom ? null : d.rRule, busy: d.busy,
+        ...ruleChange(scope, draft.rRule, d.rRule), busy: d.busy,
         // Mit calremind die ganze Liste (das alte Feld bleibt für ältere Server lesbar: die erste Benachrichtigung davor)
         ...(remindOn ? {
           reminders: useDefault ? null : rems, remindDefault: useDefault,
@@ -234,16 +240,16 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
 
   const remove = async () => {
     if (!d.uri || draft.calendar == null) return
-    let instance: string | undefined
+    let scope: 'series' | 'instance' = 'series'
     if (d.recurring) {
       const r = await askScope(t('Termin löschen'))
       if (!r) return
-      if (r === 'instance') instance = d.instance
+      scope = r
     // Ohne Teilnehmer keine Rückfrage: danach gibt es „Rückgängig“
     } else if (hadPeople && !foreign && !await askConfirm('', t('Termin löschen? Die Teilnehmer bekommen eine Absage.'), t('Löschen'))) return
     try {
       const uri = d.uri, calendar = draft.calendar
-      const r = await api.del(`/api/pim/events/${calendar}/${encodeURIComponent(uri)}` + (instance ? `?instance=${encodeURIComponent(instance)}` : '')) as { cancelled?: number; undo?: string } | undefined
+      const r = await api.del(deletePath(calendar, uri, deleteTarget({ recurring: d.recurring, recurrenceId: d.instance }, scope))) as { cancelled?: number; undo?: string } | undefined
       if (r?.cancelled) notify(t('Absage an {n} Teilnehmer im Postausgang', { n: r.cancelled }))
       else if (r?.undo) undoable(t('Termin gelöscht'), () => restoreEvent(calendar, uri, r.undo!))
       onClose(true)
@@ -253,14 +259,15 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
   const setStart = (v: string) => {
     const start = d.allDay ? new Date(v + 'T00:00') : new Date(v)
     if (isNaN(start.getTime())) return
+    const rRule = d.uri && d.recurring ? ruleAt(d.rRule, d.start, start) : d.rRule
     if (d.allDay) {
       // Dauer in Kalendertagen mitnehmen
       const days = Math.max(dayNumber(d.end) - dayNumber(d.start), 0)
-      set({ start, end: new Date(start.getFullYear(), start.getMonth(), start.getDate() + days) })
+      set({ start, rRule, end: new Date(start.getFullYear(), start.getMonth(), start.getDate() + days) })
       return
     }
     const len = d.end.getTime() - d.start.getTime()
-    set({ start, end: new Date(start.getTime() + Math.max(len, 0)) })
+    set({ start, rRule, end: new Date(start.getTime() + Math.max(len, 0)) })
   }
   const setEnd = (v: string) => {
     const day = new Date(v + 'T00:00')
@@ -392,22 +399,22 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
               </>}
               {remindOn && (!tabs || tab === 'remind') && <Field label={t('Erinnerungen')} className={s.full}
                 hint={personal ? t('Gelten nur für dich; der Termin selbst bleibt unverändert.') : remindOnly ? t('Ersetzen die Erinnerungen des Anbieters; der Termin selbst bleibt unverändert.') : undefined}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <FieldGroup style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {personal && <Switch checked={useDefault} onChange={(_, v) => setUseDefault(v.checked)}
                     label={t('Wie beim Besitzer: {what}', { what: ownerText })} />}
                   {calDefault && !personal && <Switch checked={useDefault} disabled={readOnly && !remindOnly} onChange={(_, v) => setUseDefault(v.checked)}
                     label={t('Standard des Kalenders: {what}', { what: defaultText(calDefault, d.title, d.allDay, ownLists) })} />}
                   {useDefault && calDefault && !personal && d.allDay && <RemindHints lists={[calDefault.reminders, ...calDefault.rules.map(r => r.reminders)]} allDay />}
                   {!useDefault && <ReminderList value={rems} onChange={setRems} allDay={d.allDay} taskLists={ownLists} disabled={readOnly && !remindOnly} />}
-                </div>
+                </FieldGroup>
               </Field>}
               {shows('main') && <Field label={t('Kalender')} className={s.full}>
                 {featureOn('filterpick') ? <FilterSelect value={String(moveTo)} style={{ minWidth: 0, maxWidth: '100%' }} onChange={v => setMoveTo(Number(v))}
-                  items={calendars.filter(c => c.canWrite !== false || c.id === moveTo).map(c => ({ id: String(c.id), label: c.owner ? t('{name} (von {owner})', { name: c.name, owner: c.owner }) : c.name }))} /> :
+                  items={homes.map(c => ({ id: String(c.id), label: c.owner ? t('{name} (von {owner})', { name: c.name, owner: c.owner }) : c.name }))} /> :
                 <Dropdown value={calLabel} selectedOptions={[String(moveTo)]} title={calLabel} style={{ minWidth: 0, maxWidth: '100%' }}
                   button={{ children: <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{calLabel}</span> }}
                   onOptionSelect={(_, v) => setMoveTo(Number(v.optionValue))}>
-                  {calendars.filter(c => c.canWrite !== false || c.id === moveTo).map(c => <Option key={c.id} value={String(c.id)}>{c.owner ? t('{name} (von {owner})', { name: c.name, owner: c.owner }) : c.name}</Option>)}
+                  {homes.map(c => <Option key={c.id} value={String(c.id)}>{c.owner ? t('{name} (von {owner})', { name: c.name, owner: c.owner }) : c.name}</Option>)}
                 </Dropdown>}
               </Field>}
               {shows('more') && <Field label={t('Beschreibung')} className={s.full}>
@@ -417,8 +424,8 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
             </form>
           </DialogContent>
           <DialogActions>
-            {readOnly && !remindOnly && <span style={{ marginRight: 'auto', color: 'var(--colorNeutralForeground3)' }}>{sharedRO ? t('Der Besitzer hat diesen Kalender nur zum Lesen mit dir geteilt.') : t('Aus einem abonnierten Kalender – nur lesbar.')}</span>}
-            {d.uri && !readOnly && <Button onClick={remove} style={{ marginRight: 'auto' }}>{t('Löschen')}</Button>}
+            {readOnly && !remindOnly && <span style={{ marginRight: 'auto', color: 'var(--colorNeutralForeground3)' }}>{sharedRO ? home && isTeams(home) ? t('Du kannst diesen Termin nur ansehen.') : t('Der Besitzer hat diesen Kalender nur zum Lesen mit dir geteilt.') : t('Aus einem abonnierten Kalender – nur lesbar.')}</span>}
+            {d.uri && mayDrop && <Button onClick={remove} style={{ marginRight: 'auto' }}>{t('Löschen')}</Button>}
             <Button onClick={() => onClose(false)}>{readOnly && !remindOnly ? t('Schließen') : t('Abbrechen')}</Button>
             {/* disabledFocusable: der Fokus bleibt im Dialog, Esc wirkt auch nach einem gescheiterten Speichern */}
             {(!readOnly || remindOnly) && <Button appearance="primary" onClick={() => { if (!busy && !endBefore) save() }} disabledFocusable={busy || endBefore}>{t('Speichern')}</Button>}

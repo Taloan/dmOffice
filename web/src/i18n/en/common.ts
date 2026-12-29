@@ -1,10 +1,17 @@
 // Allgemeines, das ueberall vorkommt
 export const common: Record<string, string> = {
   'Speichern': 'Save',
+  'Neue Gruppe': 'New group',
+  'Ticket': 'Ticket',
+  'Wunsch': 'Feature request',
+  'Niemand': 'Nobody',
   // „Position“ hat mehrere Bedeutungen: Rechnungs-/Bonposition, Abspielposition (die Berufsbezeichnung im Kontakt bleibt „Position“ in pim.ts)
   'item|Position': 'Item',
   'seek|Position': 'Position',
+  'Einträge': 'Entries',
+  'Version': 'Version',
   'Abbrechen': 'Cancel',
+  'Beenden': 'End',
   'Aus der dmOffice-Galerie': 'From the dmOffice gallery',
   'Betrag': 'Amount',
   'Fixiert': 'Locked',
@@ -48,4 +55,18 @@ export const common: Record<string, string> = {
   'Foto': 'Photo',
   'Von Hand': 'Manual',
   'Noch keine App-Passwörter.': 'No app passwords yet.',
+  // Auch in Finanzen, Helpdesk und Board übersetzt; hier für Bereiche, die ohne diese Module ausgeliefert werden
+  'Das hat nicht geklappt.': 'That did not work.',
+  'Der Server ist nicht erreichbar.': 'The server cannot be reached.',
+  'Duplizieren': 'Duplicate',
+  'Fußzeile': 'Footer',
+  'Für alle erledigt': 'Completed for everyone',
+  'Kopfzeile': 'Header',
+  'Links': 'Left',
+  'Mitte': 'Centre',
+  'Nächste Seite': 'Next page',
+  'Platzhalter': 'Placeholders',
+  'Schrift': 'Font',
+  'Seite {page} von {pages}': 'Page {page} of {pages}',
+  'Zusammengeführt': 'Merged',
 }

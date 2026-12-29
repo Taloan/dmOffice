@@ -474,7 +474,7 @@ public static class PhotoPending
     private static Outcome Own(UserSpace space, string path, List<Row> rows, Func<string, object?> note, List<string> report)
     {
         var db = space.Db;
-        if (path == SharedFiles.Folder || path.StartsWith(SharedFiles.Folder + "/", StringComparison.Ordinal)) { DropAll(db, path); return Outcome.Gone; }
+        if (SharedFiles.Foreign(db, path)) { DropAll(db, path); return Outcome.Gone; }
         if (FileStore.Get(db, path) is not { IsDir: false } f) { DropAll(db, path); return Outcome.Gone; }
         var fileWins = new List<string>();
         if (PhotoMeta.IsJpeg(f.Name))
@@ -501,6 +501,7 @@ public static class PhotoPending
             {
                 var dir = FileStore.Parent(f.Path) ?? "";
                 var target = sc ?? (dir.Length == 0 ? "" : dir + "/") + Path.GetFileNameWithoutExtension(f.Name) + ".xmp";
+                using var _ = FileStore.WithoutPlacingCheck(); // beim Vermerken schon geprüft
                 FileStore.Put(db, target, Encoding.UTF8.GetBytes(PhotoMeta.WriteXmp(text, FieldsOf(write, note, values), packet: text == null)), "application/rdf+xml",
                     ifMatch: old?.Etag, ifNoneMatch: old == null ? "*" : null);
             }

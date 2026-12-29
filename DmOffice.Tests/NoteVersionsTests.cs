@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using DmOffice.Core;
 using DmOffice.Notes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DmOffice.Tests;
 
@@ -186,6 +187,45 @@ public class NoteVersionsApiTests : IClassFixture<SharedCalendarFixture>
         var annas = await Json(await anna.GetAsync($"/api/notes/{id}/versions"));
         Assert.Equal(2, annas.GetArrayLength());
         Assert.Equal("Cleo", annas[0].GetProperty("author").GetString());
+    }
+
+    /// <summary>Wiederherstellen lässt geschützte Blöcke stehen wie das Speichern im Web-Editor: Fehlt in der Version einer, ist er dort
+    /// anders oder kommt einer dazu, bleibt die Notiz unverändert.</summary>
+    [Fact]
+    public async Task Wiederherstellen_prueft_geschuetzte_Bloecke()
+    {
+        var anna = _fx.As("anna");
+        var notes = NotesDb.Of(_fx.Factory.Services.GetRequiredService<Spaces>().Get(_fx.Users["anna"].Id));
+        static string Html(string text, string block) => $"<div data-notizi=\"1\"><p>{text}</p>{block}</div>";
+        const string section = "<div data-block=\"section\"><p>Abschnitt vom PC</p></div>";
+        var pc = 0;
+        // Jeder Stand kommt von einem anderen Gerät, damit der vorige als Version bleibt
+        void Write(long id, string html, string plain) => notes.SaveNote(id, html, plain, new NoteVersions.Source("notizi", "PC " + ++pc));
+        async Task<HttpResponseMessage> Restore(long id, string html) =>
+            await anna.PostAsync($"/api/notes/{id}/versions/{notes.Versions(id).Single(v => notes.Version(id, v.Id)!.Html == html).Id}/restore", null);
+
+        var id = notes.CreateNote(null);
+        Write(id, Html("Eins", ""), "Eins");
+        Write(id, Html("Zwei", section.Replace("vom PC", "alt")), "Zwei");
+        Write(id, Html("Drei", section), "Drei");
+        Write(id, Html("Vier", section), "Vier");
+        var (now, count) = (notes.GetNote(id)!.Html, notes.Versions(id).Count);
+        foreach (var other in new[] { Html("Eins", ""), Html("Zwei", section.Replace("vom PC", "alt")) })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await Restore(id, other)).StatusCode);
+            Assert.Equal(now, notes.GetNote(id)!.Html);
+            Assert.Equal(count, notes.Versions(id).Count);
+        }
+        // Gleiche geschützte Blöcke: geht
+        await Json(await Restore(id, Html("Drei", section)));
+        Assert.Equal(Html("Drei", section), notes.GetNote(id)!.Html);
+
+        // Ein geschützter Block, den die Notiz jetzt nicht hat, kommt auf diesem Weg nicht dazu
+        var plain = notes.CreateNote(null);
+        Write(plain, Html("Eins", section), "Eins");
+        Write(plain, Html("Zwei", ""), "Zwei");
+        Assert.Equal(HttpStatusCode.BadRequest, (await Restore(plain, Html("Eins", section))).StatusCode);
+        Assert.Equal(Html("Zwei", ""), notes.GetNote(plain)!.Html);
     }
 
     [Fact]

@@ -19,10 +19,10 @@ public sealed record TrashEntry(long Id, string Path, bool IsDir, long Size, Dat
 /// <summary>Eine fruehere Version einer Datei (vor dem Ueberschreiben gesichert).</summary>
 public sealed record FileVersion(long Id, long Size, string Etag, DateTime Modified, DateTime Saved);
 
-public sealed class DavConflictException : Exception { public DavConflictException(string m) : base(m) { } }
+public sealed class DavConflictException : Exception { public DavConflictException(string m, Exception? inner = null) : base(m, inner) { } }
 
 /// <summary>Nicht erlaubt (403), etwa Verschieben auf sich selbst.</summary>
-public sealed class DavForbiddenException : Exception { public DavForbiddenException(string m) : base(m) { } }
+public sealed class DavForbiddenException : Exception { public DavForbiddenException(string m, Exception? inner = null) : base(m, inner) { } }
 
 /// <summary>Speicher voll - DAV antwortet mit 507 (RFC 4918 11.5).</summary>
 public sealed class QuotaExceededException : Exception
@@ -134,6 +134,12 @@ public static partial class FileStore
         if (db.Get(VaultInternalKey) != json) db.Set(VaultInternalKey, json);
     }
 
+    // [feature:tresorempty]
+    /// <summary>Gemerkte Einträge der internen Tresor-Daten; leer: noch keine.</summary>
+    internal static string[] VaultInternal(UserDb db) =>
+        db.Get(VaultInternalKey) is { } json ? System.Text.Json.JsonSerializer.Deserialize<string[]>(json) ?? [] : [];
+    // [/feature:tresorempty]
+
     /// <summary>
     /// Die internen Daten des Tresors schreibt nur dmOffice selbst (docs/tresor-cryptomator-konzept.md, 3.3): Der Server behält seinen Stand
     /// und antwortet 403. Bei tree auch, wenn sie unter dem Pfad liegen (Ordner löschen oder verschieben).
@@ -146,6 +152,7 @@ public static partial class FileStore
             if (InRoot(path, node) || (tree && Contains(path, node)))
                 throw new DavForbiddenException("Die internen Daten des Tresors lassen sich nicht ändern.");
     }
+
 
     /// <summary>Liegt der Pfad im System-Tresor oder im Abgleichordner von notizi? Das geht nie aus der Hand, auch nicht als einzelne Datei.</summary>
     public static bool IsVaultOrSync(UserDb db, string path) =>
@@ -276,6 +283,12 @@ public static partial class FileStore
         ? db.Query($"SELECT {Columns} FROM files WHERE path<>'' ORDER BY path", Read)
         : db.Query($"SELECT {Columns} FROM files WHERE path GLOB $p ORDER BY path", Read, ("$p", Glob(path) + "/*"));
 
+    // [feature:tresorempty]
+    /// <summary>Höchstens so viele Einträge darunter, nach Pfad.</summary>
+    internal static List<FileEntry> Descendants(UserDb db, string path, int max) =>
+        db.Query($"SELECT {Columns} FROM files WHERE path GLOB $p ORDER BY path LIMIT $n", Read, ("$p", Glob(path) + "/*"), ("$n", max));
+    // [/feature:tresorempty]
+
     /// <summary>Groesse eines Ordners samt allem darunter (oc:size), einer Datei ihre Groesse.</summary>
     public static long TreeSize(UserDb db, FileEntry f) => !f.IsDir ? f.Size : f.Path.Length == 0 ? Usage(db)
         : Convert.ToInt64(db.Scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE path GLOB $p", ("$p", Glob(f.Path) + "/*")) ?? 0L);
@@ -358,6 +371,7 @@ public static partial class FileStore
 
     private static string Etag(byte[] sha256) => "\"" + Convert.ToHexString(sha256)[..24].ToLowerInvariant() + "\"";
 
+
     /// <summary>Pruefsumme als Text, wie in der Spalte sha256: 64 Zeichen hex, klein.</summary>
     public static string Hex(byte[] sha256) => Convert.ToHexString(sha256).ToLowerInvariant();
 
@@ -368,6 +382,7 @@ public static partial class FileStore
     /// <param name="mtime">Aenderungszeit vom Programm (X-OC-Mtime der Nextcloud-Clients), sonst jetzt.</param>
     public static (string Etag, bool Created) Put(UserDb db, string path, byte[] data, string? mime, string? ifMatch = null, string? ifNoneMatch = null, DateTime? mtime = null)
     {
+        GuardNew(db, path, mime, mtime);
         var replaced = Precheck(db, path, ifMatch, ifNoneMatch);
         BlobInfo blob;
         using (var w = db.Blobs.Create(Room(db, replaced), () => TooLarge(db, replaced)))
@@ -383,10 +398,18 @@ public static partial class FileStore
     public static async Task<(string Etag, bool Created)> PutAsync(UserDb db, string path, Stream data, string? mime, string? ifMatch = null,
         string? ifNoneMatch = null, DateTime? mtime = null, CancellationToken ct = default)
     {
+        GuardNew(db, path, mime, mtime);
         // Vorab pruefen, was sich ohne Inhalt pruefen laesst - sonst kaeme ein 409 erst nach dem ganzen Upload
         var replaced = Precheck(db, path, ifMatch, ifNoneMatch);
         var blob = await db.Blobs.WriteAsync(data, Room(db, replaced), () => TooLarge(db, replaced), ct);
         return Commit(db, path, blob, mime, ifMatch, ifNoneMatch, mtime);
+    }
+
+    /// <summary>Wie <see cref="PutAsync"/> für eine neue Datei: Gibt es dort inzwischen eine, bleibt sie (<see cref="DavConflictException"/>). Gibt den ETag zurück.</summary>
+    internal static async Task<string> PutFreshAsync(UserDb db, string path, Stream data, string? mime, CancellationToken ct = default)
+    {
+        try { return (await PutAsync(db, path, data, mime, ifNoneMatch: "*", ct: ct)).Etag; }
+        catch (Pim.PreconditionFailedException e) { throw new DavConflictException("Am Ziel ist inzwischen eine Datei mit diesem Namen entstanden.", e); }
     }
 
     /// <summary>Einen schon geschriebenen Blob (UserDb.Blobs) als Inhalt eintragen - etwa erst herunterladen, dann den Ort waehlen.
@@ -395,13 +418,17 @@ public static partial class FileStore
     /// <param name="ifMatch">Erwarteter ETag der Datei; geprüft in derselben Schreibtransaktion wie das Eintragen.</param>
     public static (string Etag, bool Created) PutBlob(UserDb db, string path, BlobInfo blob, string? mime, string? ifMatch = null)
     {
+        try { GuardNew(db, path, mime); }
+        catch { if (blob.Id != null) db.Blobs.Delete(blob.Id); throw; }
         return Commit(db, path, blob, mime, ifMatch, null, null, keepBlobOnConflict: ifMatch != null);
     }
+
 
     /// <summary>Neue Datei unter freiem Namen (Hochladen ueber Freigabelink): ist der Name inzwischen belegt, kommt eine Nummer dran.
     /// Gibt den Pfad zurueck, unter dem sie liegt.</summary>
     public static async Task<string> PutNewAsync(UserDb db, string path, Stream data, string? mime, CancellationToken ct = default)
     {
+        GuardPlacing(db, () => [NewAt(path, mime)]);
         path = FreeName(db, path);
         Precheck(db, path, null, "*");
         var blob = await db.Blobs.WriteAsync(data, Room(db, 0), () => TooLarge(db, 0), ct);
@@ -445,7 +472,7 @@ public static partial class FileStore
             if (blob.Id != null) db.Blobs.Delete(blob.Id);
             throw;
         }
-        CollectBlobs(db);
+        CollectAfterWrite(db);
         FolderWatch.Saved(db, path);
         return result;
     }
@@ -566,12 +593,15 @@ public static partial class FileStore
 
     /// <summary>Loescht in den Papierkorb - im notizi-Ordner endgueltig.</summary>
     /// <param name="trashId">Eintrag im Papierkorb, 0 wenn endgueltig geloescht oder nicht gefunden.</param>
-    public static bool Delete(UserDb db, string path, out long trashId, string? expectedEtag = null)
+    /// <param name="expected">Bekannter Inhalt (Pfad → ETag, Ordner null). Liegt inzwischen etwas anderes darin, bleibt alles stehen
+    /// (<see cref="Pim.PreconditionFailedException"/>) - geprüft in derselben Schreibsperre wie das Löschen.</param>
+    public static bool Delete(UserDb db, string path, out long trashId, string? expectedEtag = null, IReadOnlyDictionary<string, string?>? expected = null)
     {
         if (path.Length == 0) throw new ArgumentException("Die Wurzel bleibt.");
         GuardSystem(path, "löschen");
         GuardVaultInternal(db, path, true);
         GuardFixed(db, path, true);
+        GuardGone(db, path);
         var root = ProtectedRoot(db);
         trashId = 0;
         using var w = db.BeginWrite();
@@ -579,12 +609,50 @@ public static partial class FileStore
         var tx = w.Tx;
         if (!Exists(conn, path)) return false;
         CheckMutationEtag(conn, path, expectedEtag);
+        CheckExpected(conn, path, expected);
         if (!InRoot(path, root) && !InRoot(path, SystemVault)) trashId = ToTrash(conn, path, root);
         UserDb.Exec(conn, "DELETE FROM files WHERE path=$p OR path GLOB $l", ("$p", path), ("$l", Glob(path) + "/*"));
         Touch(conn, Parent(path)!);
         tx.Commit();
         CollectBlobs(db);
         return true;
+    }
+
+    /// <summary>
+    /// Nach dem Kopieren die Quelle endgültig löschen (nicht in den Papierkorb): nur, was noch so daliegt, wie es kopiert wurde. Geändertes
+    /// und neu Hinzugekommenes bleibt samt seinen Ordnern - geprüft in derselben Schreibsperre wie das Löschen.
+    /// </summary>
+    /// <param name="copied">Was kopiert wurde (Pfad → ETag vor dem Lesen, Ordner null), <paramref name="path"/> eingeschlossen</param>
+    /// <returns>Dateien, die geblieben sind (nur Ordner: der Ordner selbst); leer, wenn alles gelöscht ist</returns>
+    internal static List<string> DeleteCopied(UserDb db, string path, IReadOnlyDictionary<string, string?> copied)
+    {
+        bool Purge(string p, IReadOnlyDictionary<string, string?> known)
+        {
+            try
+            {
+                if (Delete(db, p, out var trash, expected: known) && trash > 0) PurgeTrash(db, [trash]);
+                return true;
+            }
+            catch (Pim.PreconditionFailedException) { return false; }
+        }
+        if (Purge(path, copied)) return [];
+        foreach (var (p, etag) in copied)
+            if (etag != null) Purge(p, new Dictionary<string, string?> { [p] = etag });
+        foreach (var dir in copied.Where(c => c.Value == null).Select(c => c.Key).OrderByDescending(p => p.Length))
+            Purge(dir, new Dictionary<string, string?> { [dir] = null });
+        if (Get(db, path) is not { } left) return [];
+        if (!left.IsDir) return [path];
+        var files = Descendants(db, path).Where(f => !f.IsDir).Select(f => f.Path).ToList();
+        return files.Count > 0 ? files : [path];
+    }
+
+    private static void CheckExpected(SqliteConnection conn, string path, IReadOnlyDictionary<string, string?>? expected)
+    {
+        if (expected == null) return;
+        foreach (var (p, dir, etag) in UserDb.Query(conn, "SELECT path, is_dir, etag FROM files WHERE path=$p OR path GLOB $l",
+                     r => (r.GetString(0), r.GetInt64(1) != 0, r.IsDBNull(2) ? "" : r.GetString(2)), ("$p", path), ("$l", Glob(path) + "/*")))
+            if (!expected.TryGetValue(p, out var known) || dir != (known == null) || !dir && etag.Trim('"') != known!.Trim('"'))
+                throw new Pim.PreconditionFailedException();
     }
 
     private static void CheckMutationEtag(SqliteConnection conn, string path, string? expectedEtag)
@@ -626,6 +694,7 @@ public static partial class FileStore
     public static string Restore(UserDb db, long id)
     {
         var root = ProtectedRoot(db);
+        GuardRestore(db, id);
         using var w = db.BeginWrite();
         var conn = w.Conn;
         var tx = w.Tx;
@@ -658,6 +727,9 @@ public static partial class FileStore
                 ("$p", path), ("$par", Parent(path)), ("$i", id), ("$r", rel));
         }
         UserDb.Exec(conn, "DELETE FROM file_trash WHERE id=$i", ("$i", id));
+        // Der Papierkorb-Eintrag hat seine Blobs vorgemerkt (Trigger); sie hängen jetzt wieder an den Dateien. Ohne diese
+        // Bereinigung (Team-Speicher räumt nicht sofort auf) scheitert das nächste Überschreiben an blob_gone.
+        UserDb.Exec(conn, "DELETE FROM blob_gone WHERE id IN (SELECT blob FROM files WHERE blob IS NOT NULL)");
         Touch(conn, Parent(target)!);
         tx.Commit();
         FolderWatch.Saved(db, target);
@@ -711,12 +783,22 @@ public static partial class FileStore
         UserDb.Query(conn, string.Join(" UNION ALL ", UserDb.BlobTables.Select(t => $"SELECT 1 FROM {t} WHERE blob=$b")) + " LIMIT 1",
             r => 1, ("$b", blob)).Count > 0;
 
+    /// <summary>Nach dem Eintragen einer Datei: Sie liegt schon da, ein Fehler beim Aufräumen darf das Schreiben nicht scheitern lassen.
+    /// Die Vormerkungen bleiben und kommen beim nächsten Mal dran.</summary>
+    private static void CollectAfterWrite(UserDb db)
+    {
+        try { CollectBlobs(db); }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>Blobs loeschen, auf die nichts mehr zeigt: vorgemerkt in blob_gone (Trigger beim Loeschen oder Ersetzen
     /// eines Verweises). Versionen, Papierkorb und Kopien teilen sich Blobs - weg ist er erst mit dem letzten Verweis.
     /// Gibt die Zahl der geloeschten Blobs zurueck.</summary>
     public static int CollectBlobs(UserDb db)
     {
         int n = 0;
+        // Angehalten: Die Vormerkungen bleiben stehen und kommen nach der Frist dran
+        if (BlobsHeld(db)) return 0;
         using var conn = db.Open();
         while (true)
         {
@@ -724,9 +806,11 @@ public static partial class FileStore
             using var tx = conn.BeginTransaction();
             var ids = UserDb.Query(conn, "SELECT id FROM blob_gone LIMIT 500", r => r.GetString(0));
             if (ids.Count == 0) return n;
+            // Ein Inhalt kann zugleich einer Datei und einem Dokument im DMS gehören
+            var held = Dms.DmsImport.HeldBlobs(conn);
             foreach (var id in ids)
             {
-                if (BlobStore.ValidId(id) && !Referenced(conn, id)) { db.Blobs.Delete(id); n++; }
+                if (BlobStore.ValidId(id) && !held.Contains(id) && !Referenced(conn, id)) { db.Blobs.Delete(id); n++; }
                 UserDb.Exec(conn, "DELETE FROM blob_gone WHERE id=$i", ("$i", id));
             }
             tx.Commit();
@@ -738,16 +822,88 @@ public static partial class FileStore
     public static int SweepBlobs(UserDb db, TimeSpan grace)
     {
         int n = db.Blobs.CleanTemp(grace);
-        var cut = DateTime.UtcNow - grace;
+        var now = DateTime.UtcNow;
+        var cut = now - grace;
+        var holdUntil = BlobsHeldUntil(db);
+        if (holdUntil > now || RescueSince(db) != null) return n;
         using var conn = db.Open();
-        foreach (var (id, modified) in db.Blobs.List().ToList())
+        var all = db.Blobs.List().ToList();
+        var needed = S3Mirror.Referenced(conn);
+        var orphans = all.Where(b => b.Modified <= cut && !needed.Contains(b.Id)).Select(b => b.Id).ToList();
+        // Teile abgebrochener Uploads und nach dem Ersetzen der Datenbank Gerettetes sind kein Zeichen für fehlende Einträge: Sie zählen
+        // bei der Menge nicht mit
+        var parts = FilesApi.UploadParts(db);
+        parts.UnionWith(Rescued(db));
+        var unexplained = orphans.Count(id => !parts.Contains(id));
+        // Ungewöhnlich viel ohne Verweis: Dann fehlen eher Einträge in der Datenbank (beschädigt, unvollständig repariert, alter
+        // Stand eingespielt), als dass so viel liegen geblieben ist. Die Inhalte bleiben eine Frist lang liegen, in der sich die
+        // Datenbank ersetzen lässt; danach wird wie üblich aufgeräumt.
+        if (holdUntil == null && unexplained > MassOrphans && unexplained * 10L > all.Count)
         {
-            if (modified > cut) continue;
+            HoldBlobs(db, MassOrphanHold);
+            SystemLog.Add(Microsoft.Extensions.Logging.LogLevel.Warning, "Dateien",
+                $"{unexplained} von {all.Count} Dateiinhalten haben keinen Eintrag in der Datenbank. Sie bleiben {(int)MassOrphanHold.TotalDays} Tage liegen und werden erst danach gelöscht. Fehlen Dateien, in dieser Zeit die Datenbank aus der Sicherung ersetzen.");
+            return n;
+        }
+        foreach (var batch in orphans.Chunk(200))
+        {
+            // Schreibsperre: zwischen Pruefen und Loeschen kommt kein neuer Verweis dazu
             using var tx = conn.BeginTransaction();
-            if (!Referenced(conn, id)) { db.Blobs.Delete(id); n++; }
+            var held = Dms.DmsImport.HeldBlobs(conn);
+            // Teile laufender Uploads gehören zu ihrer Sitzung, sie räumt sie mit weg
+            held.UnionWith(FilesApi.UploadParts(db));
+            foreach (var id in batch)
+                if (!held.Contains(id) && !Referenced(conn, id)) { db.Blobs.Delete(id); n++; }
             tx.Commit();
         }
+        if (holdUntil != null) { db.Set(BlobsHoldKey, null); db.Set(BlobsRescuedKey, null); }
         return n;
+    }
+
+    /// <summary>Ab so vielen Inhalten ohne Verweis (und mehr als einem Zehntel aller) wird nicht sofort gelöscht.</summary>
+    internal const int MassOrphans = 20;
+    internal static readonly TimeSpan MassOrphanHold = TimeSpan.FromDays(14);
+    private const string BlobsHoldKey = "blobs_hold";
+
+    /// <summary>Bis wann Inhalte ohne Verweis liegen bleiben - null: kein Aufschub.</summary>
+    public static DateTime? BlobsHeldUntil(UserDb db) =>
+        DateTime.TryParse(db.Get(BlobsHoldKey), null, DateTimeStyles.RoundtripKind, out var until) ? until.ToUniversalTime() : null;
+
+    /// <summary>Inhalte ohne Verweis bleiben gerade liegen: Die Frist läuft, oder das Retten nach dem Ersetzen der Datenbank ist noch nicht fertig.</summary>
+    public static bool BlobsHeld(UserDb db) => BlobsHeldUntil(db) > DateTime.UtcNow || RescueSince(db) != null;
+
+    /// <summary>Inhalte ohne Verweis für eine Frist liegen lassen (hier und an Storage Extender und Files-Backup) - etwa wenn der
+    /// Datenbank Einträge fehlen können und sie noch aus der Sicherung ersetzt werden soll.</summary>
+    public static void HoldBlobs(UserDb db, TimeSpan time) => db.Set(BlobsHoldKey, (DateTime.UtcNow + time).ToString("o"));
+
+    /// <summary>Wie <see cref="HoldBlobs(UserDb, TimeSpan)"/> für eine Datenbank, die noch nicht an ihrem Platz liegt.</summary>
+    internal static void HoldBlobs(SqliteConnection conn, TimeSpan time) =>
+        UserDb.Exec(conn, "INSERT INTO kv(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=$v", ("$k", BlobsHoldKey), ("$v", (DateTime.UtcNow + time).ToString("o")));
+
+    private const string BlobsRescuingKey = "blobs_rescuing";
+
+    /// <summary>Vor dem Einsetzen einer Datenbank aus der Sicherung: Was sie nicht kennt, ist noch zu retten (DbRescue). Steht in der neuen
+    /// Datenbank selbst, übersteht also auch einen Neustart mittendrin.</summary>
+    internal static void BeginRescue(SqliteConnection conn) =>
+        UserDb.Exec(conn, "INSERT INTO kv(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=$v", ("$k", BlobsRescuingKey), ("$v", DateTime.UtcNow.ToString("o")));
+
+    internal static void EndRescue(UserDb db) => db.Set(BlobsRescuingKey, null);
+
+    /// <summary>Wann die Datenbank ersetzt wurde, solange das Retten danach nicht durchgelaufen ist - sonst null.</summary>
+    internal static DateTime? RescueSince(UserDb db) =>
+        db.Get(BlobsRescuingKey) is not { } at ? null
+        : DateTime.TryParse(at, null, DateTimeStyles.RoundtripKind, out var since) ? since.ToUniversalTime() : DateTime.MaxValue;
+
+    private const string BlobsRescuedKey = "blobs_rescued";
+
+    /// <summary>Inhalte ohne Verweis, die schon als eigene Datei gerettet oder als Vorschaubild erkannt sind (DbRescue).</summary>
+    internal static void NoteRescued(UserDb db, IReadOnlyCollection<string> ids) =>
+        db.Set(BlobsRescuedKey, ids.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(ids));
+
+    private static IEnumerable<string> Rescued(UserDb db)
+    {
+        try { return db.Get(BlobsRescuedKey) is { } ids ? System.Text.Json.JsonSerializer.Deserialize<List<string>>(ids) ?? [] : []; }
+        catch (System.Text.Json.JsonException) { return []; }
     }
 
     /// <summary>Wie viele Inhalte noch in der Datenbank liegen (Spalte data) statt im BlobStore.</summary>
@@ -841,6 +997,8 @@ public static partial class FileStore
             r => (Blob: r.IsDBNull(0) ? null : r.GetString(0), Size: r.GetInt64(1), Etag: r.GetString(2), Sha256: r.IsDBNull(3) ? null : r.GetString(3)),
             ("$f", f.FileId), ("$i", id));
         if (v.Count == 0) throw new KeyNotFoundException("Version nicht gefunden.");
+        GuardVersion(db, f, id);
+        using var _ = WithoutPlacingCheck(); // gerade geprüft
         if (v[0].Blob is { } blob)
         {
             var etag = Commit(db, path, blob, v[0].Size, v[0].Etag, v[0].Sha256, f.Mime, null, null, null).Etag;
@@ -875,6 +1033,7 @@ public static partial class FileStore
         var root = ProtectedRoot(db);
         // Kopie eines Ordners, in dem der notizi-Ordner liegt: ihn auslassen - sonst laege eine sichtbare Kopie daneben
         var skip = copy && Contains(from, root) ? root : null;
+        GuardMove(db, from, to, copy, skip);
         using var w = db.BeginWrite();
         var conn = w.Conn;
         var tx = w.Tx;
@@ -1021,6 +1180,7 @@ public static partial class FileStore
         return opened.Concat(changed).Where(x => since == null || x.Item2 > since).GroupBy(x => x.Item1.Path).Select(g => g.MaxBy(x => x.Item2))
             .OrderByDescending(x => x.Item2).Take(limit).Select(x => (x.Item1, x.Item2)).ToList();
     }
+
 
     public static void Favorite(UserDb db, long fileId, bool on)
     {

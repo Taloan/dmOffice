@@ -30,7 +30,7 @@ const useStyles = makeStyles({
   },
   at: { color: tokens.colorBrandForeground1, flexShrink: 0 },
   text: { flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  empty: { color: tokens.colorNeutralForeground3, padding: '8px 12px', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  empty: { display: 'block', color: tokens.colorNeutralForeground3, padding: '8px 12px', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   add: { display: 'flex', alignItems: 'flex-end', gap: '8px', flexWrap: 'wrap', padding: '8px' },
   last: { borderBottom: 'none' },
 })

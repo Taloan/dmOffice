@@ -59,6 +59,11 @@ public class NotesPlainDivTests : IClassFixture<SharedCalendarFixture>
     [Fact]
     public async Task Gesperrte_Tabelle_bleibt_geschuetzt()
     {
+        // Ohne bearbeitbare Tabellen ist jede Tabelle im Web-Editor gesperrt
+        var offBefore = DmOffice.Core.Features.InReleaseOff.ToList();
+        DmOffice.Core.Features.Set(offBefore.Append(DmOffice.Core.Features.NoteTables)); // [feature:notetables]
+        try
+        {
         var c = _fx.As("anna");
         var id = await NewNote(c);
         Assert.Equal(HttpStatusCode.OK, (await Put(c, id, [new { html = "<p>Eins</p>" }], "Eins")).StatusCode);
@@ -75,5 +80,7 @@ public class NotesPlainDivTests : IClassFixture<SharedCalendarFixture>
         Assert.Equal(HttpStatusCode.BadRequest, (await Put(c, id, [new { i = 0 }, new { html = "<table><tr><td>neu</td></tr></table>" }], "x")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Put(c, id, [new { i = 0 }, new { html = "<div><table><tr><td>neu</td></tr></table></div>" }], "x")).StatusCode);
         Assert.Contains("<td>alt</td>", Db().GetNote(id)!.Html);
+        }
+        finally { DmOffice.Core.Features.Set(offBefore); }
     }
 }

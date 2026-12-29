@@ -672,7 +672,7 @@ public sealed class ExternalIndexer(ExternalIndex index, ServerConfig config, IL
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        JobControl.Resumed += (_, kind) => { if (kind == DmOffice.Core.Activity.MountIndex) { Wake(_wakeScan); Wake(_wakeRead); } };
+        JobControl.OnResumed((_, kind) => { if (kind == DmOffice.Core.Activity.MountIndex) { Wake(_wakeScan); Wake(_wakeRead); } }, stop);
         try { await Task.Delay(TimeSpan.FromSeconds(45), stop); } catch (OperationCanceledException) { return; }
         await Task.WhenAll(Loop(CheckAsync, _wakeScan, TimeSpan.FromMinutes(1), stop), Loop(ReadAsync, _wakeRead, TimeSpan.FromMinutes(1), stop), RefreshAsync(stop));
     }

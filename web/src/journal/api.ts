@@ -49,6 +49,7 @@ export interface Facets { tags: { tag: string; count: number }[]; moods: { mood:
 /** Gespeicherte Suche (je Benutzer in den Oberflächen-Einstellungen, prefs.journalSearches): die Filter, nicht die Treffer */
 export interface SavedSearch { id: string; name: string; journal?: number | null; q?: string; tag?: string; mood?: number; place?: string }
 // [/feature:journalnav]
+export interface PlaceMatch { name: string; detail: string | null; lat: number; lon: number; own: boolean } // [feature:placesearch]
 export interface PlaceHit { id: string; journal: number; uri: string; date: string; title: string | null; place: Place; photo: Media | null }
 
 /** Stimmung 1–5 */
@@ -107,6 +108,10 @@ export const journalApi = {
   settings: () => api.get<Settings>('/api/journal/settings'),
   saveSettings: (s: { imageSize?: number; lookup?: boolean; ask?: string }) => api.put<Settings>('/api/journal/settings', s),
   lookup: (lat: number, lon: number, date: string) => api.get<{ weather: string | null; place: string | null }>('/api/journal/lookup?' + q({ lat, lon, date, lang })),
+  // [feature:placesearch]
+  /** Orte zum Namen: frühere Einträge (own), dann OpenStreetMap, wenn Wetter und Ortsnamen eingeschaltet sind */
+  geocode: (text: string) => api.get<PlaceMatch[]>('/api/journal/geocode?' + q({ q: text, lang })),
+  // [/feature:placesearch]
   events: (day: string) => api.get<DayEvent[]>('/api/journal/events?' + q({ date: day })),
   suggest: (day: string) => api.get<{ html: string; events: number; tasks: number }>('/api/journal/suggest?' + q({ date: day })),
   fromFiles: (paths: string[], journal?: number) => api.post<Found[]>('/api/journal/media/files', { paths, journal }),

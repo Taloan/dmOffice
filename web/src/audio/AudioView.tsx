@@ -127,11 +127,14 @@ function Mosaic({ covers, className, icon }: { covers: string[]; className: stri
   )
 }
 
-/** Scrollbereich: Stand und Größe, neu bei jedem Scrollen und jeder Größenänderung */
-function useScrollBox() {
+/** Scrollbereich: Stand und Größe, neu bei jeder Größenänderung und beim Scrollen alle step Pixel. Der Rand der Aufrufer muss größer sein als step. */
+function useScrollBox(step = 60) {
   const ref = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState({ top: 0, height: 600, width: 800 })
-  const read = (el: HTMLDivElement) => setBox({ top: el.scrollTop, height: el.clientHeight, width: el.clientWidth })
+  const read = (el: HTMLDivElement) => {
+    const top = Math.floor(el.scrollTop / step) * step, height = el.clientHeight, width = el.clientWidth
+    setBox(b => b.top === top && b.height === height && b.width === width ? b : { top, height, width })
+  }
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -144,7 +147,7 @@ function useScrollBox() {
 
 /** Feste Zeilenhöhe, nur die sichtbaren Zeilen im DOM. */
 function useVirtual(count: number, rowHeight: number) {
-  const { ref, box, onScroll } = useScrollBox()
+  const { ref, box, onScroll } = useScrollBox(rowHeight * 4)
   const first = Math.max(0, Math.floor(box.top / rowHeight) - 8)
   const last = Math.min(count, Math.ceil((box.top + box.height) / rowHeight) + 8)
   return { ref, first, last, total: count * rowHeight, onScroll }

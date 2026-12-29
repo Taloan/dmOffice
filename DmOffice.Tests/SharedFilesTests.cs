@@ -54,6 +54,46 @@ public class SharedFilesTests : IClassFixture<SharedCalendarFixture>
     private UserDb DbOf(string login) => _fx.Factory.Services.GetRequiredService<Spaces>().Get(_fx.Users[login].Id).Db;
 
     [Fact]
+    public async Task Eigenschaften_nennen_den_Pfad_aus_eigener_Sicht()
+    {
+        var area = Unique("Bereich");
+        await Mkdir("anna", area);
+        await Mkdir("anna", $"{area}/Belege");
+        await Mkdir("anna", $"{area}/Belege/2026");
+        await Upload("anna", $"{area}/Belege/2026", "a.txt", "abc");
+        await Share($"{area}/Belege", ["ben"]);
+        foreach (var path in new[] { Von("Belege"), Von("Belege") + "/2026" })
+        {
+            var r = await _fx.As("ben").GetAsync($"/api/files/props?path={Q(path)}");
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            var props = await Json(r);
+            Assert.Equal(path, props.GetProperty("path").GetString());
+            Assert.Equal(1, props.GetProperty("files").GetInt64());
+        }
+        Assert.Equal(area, (await Json(await _fx.As("anna").GetAsync($"/api/files/props?path={Q(area)}"))).GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public async Task Aus_geteiltem_Ordner_in_den_Tresor_wird_kopiert_das_Original_bleibt()
+    {
+        var f = Unique("Belege");
+        await Mkdir("anna", f);
+        await Upload("anna", f, "Vertrag.txt", "Vertrag von Anna");
+        await Share(f, ["ben"]);
+        var ben = _fx.As("ben");
+        await ben.PostAsJsonAsync("/api/tresor/setup", new { password = "tresor-pass-1", name = "Test" });
+        await ben.PostAsJsonAsync("/api/tresor/unlock", new { password = "tresor-pass-1" });
+        var name = Unique("Vertrag") + ".txt";
+
+        var moved = await ben.PostAsJsonAsync("/api/files/move", new { from = $"{Von(f)}/Vertrag.txt", to = $"tresor:/{name}", copy = false });
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        Assert.True((await Json(moved)).GetProperty("copied").GetBoolean());
+        Assert.Equal("Vertrag von Anna", await (await ben.GetAsync($"/api/files/download?path={Q("tresor:/" + name)}")).Content.ReadAsStringAsync());
+        // Bei Anna liegt die Datei weiter, nicht im Papierkorb und nicht endgültig gelöscht
+        Assert.Equal("Vertrag von Anna", Encoding.UTF8.GetString(FileStore.Data(DbOf("anna"), f + "/Vertrag.txt")!));
+    }
+
+    [Fact]
     public async Task Einzelne_Datei_teilen()
     {
         var f = Unique("Akten");

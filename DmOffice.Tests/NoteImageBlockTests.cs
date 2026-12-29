@@ -33,7 +33,11 @@ public class NoteImageBlockTests : IClassFixture<SharedCalendarFixture>
     public async Task Bild_frei_Tabelle_gesperrt()
     {
         var before = Features.InReleaseOff.ToList();
-        Features.Set(before.Where(x => x != Features.NoteImages));
+        // [feature:notetables]
+        Features.Set(before.Where(x => x != Features.NoteImages).Append(Features.NoteTables));
+        // [feature:notetables:else]
+        // Features.Set(before.Where(x => x != Features.NoteImages));
+        // [/feature:notetables]
         try
         {
             var anna = _fx.As("anna");

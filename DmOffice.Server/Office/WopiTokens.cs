@@ -41,6 +41,12 @@ public static class WopiTokens
     /// einen Art gilt bei der anderen nicht - sonst liesse sich etwa ein WOPI-Token beim ONLYOFFICE-Callback
     /// einsetzen oder ein mitgeloggtes WOPI-Token ueber /onlyoffice/file ohne Proof-Pruefung verwenden.</summary>
     public const string OnlyOfficePurpose = "dmoffice.onlyoffice.token";
+    /// <summary>Zweck der Tokens für den Callback von ONLYOFFICE: gelten nur dort, nicht zum Holen der Datei.</summary>
+    public const string OnlyOfficeCallbackPurpose = "dmoffice.onlyoffice.callback";
+    /// <summary>So lange nimmt der Callback Gespeichertes an. Der Document Server behält die Adresse vom Öffnen bis zum Schließen des
+    /// letzten Fensters und bekommt keine neue - ein Dokument kann über Tage offen stehen. Benutzer, Freigabe und Rechte werden bei
+    /// jedem Aufruf neu geprüft.</summary>
+    public static readonly TimeSpan CallbackLifetime = TimeSpan.FromDays(14);
 
     private static ITimeLimitedDataProtector Protector(IServiceProvider services, string purpose) =>
         services.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose).ToTimeLimitedDataProtector();

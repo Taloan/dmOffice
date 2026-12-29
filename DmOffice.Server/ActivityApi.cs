@@ -315,7 +315,17 @@ public static class ActivityApi
                     JobControl.Pause(owner, kind);
                     if (kind == JobControl.DataExport) DmOffice.Storage.PlainBackupService.Stop(owner);
                     break;
-                case "resume": JobControl.Resume(owner, kind); break;
+                case "resume":
+                    // Notfallsitzung: Was der Besitzer angehalten hat, füllt kein geteiltes Smart-Album weiter
+                    if (JobControl.Blocked(owner, kind))
+                        DmOffice.Emergency.EmergencyApi.NoneIntoShownAlbum(http, albums => kind switch
+                        {
+                            Activity.GalleryImport => DmOffice.Gallery.ImportProfiles.Of(space.Db).Any(p => p.Active && DmOffice.Gallery.AlbumApi.ShownCouldGrow(space, albums, p)),
+                            Activity.GalleryScan => DmOffice.Gallery.GalleryFolders.Of(space.Db).Any(s => DmOffice.Gallery.AlbumApi.ShownCouldGrow(space, albums, "ext:" + s.Id)),
+                            _ => false,
+                        });
+                    JobControl.Resume(owner, kind);
+                    break;
                 case "skip":
                     JobControl.Skip(owner, kind, NextTerm(space, kind, config));
                     if (kind == JobControl.DataExport) DmOffice.Storage.PlainBackupService.Stop(owner);

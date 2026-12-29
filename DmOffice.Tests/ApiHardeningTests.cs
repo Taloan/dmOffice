@@ -69,6 +69,10 @@ public class ApiHardeningTests : IClassFixture<FilesServerFixture>
         zip.Headers.Add("Sec-Fetch-Site", "same-origin");
         zip.Headers.Add("Sec-Fetch-Mode", "navigate");
         Assert.NotEqual(HttpStatusCode.Forbidden, (await c.SendAsync(zip)).StatusCode);
+        var external = new HttpRequestMessage(HttpMethod.Post, "/api/files/external/zip") { Content = new FormUrlEncodedContent([new("mount", "nav-" + stamp), new("paths", "x")]) };
+        external.Headers.Add("Sec-Fetch-Site", "same-origin");
+        external.Headers.Add("Sec-Fetch-Mode", "navigate");
+        Assert.Equal(HttpStatusCode.NotFound, (await c.SendAsync(external)).StatusCode);
         // App-Passwort (kein Cookie) ist nicht betroffen
         var app = Mkdir("nav-" + stamp + "-app", null);
         app.Headers.Add("Sec-Fetch-Mode", "navigate");

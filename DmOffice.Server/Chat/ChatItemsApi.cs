@@ -146,6 +146,7 @@ public static partial class ChatApi
             var f = FileStore.Get(owner.Db, full);
             if (f == null || f.IsDir) throw new KeyNotFoundException("Nicht mehr verfügbar.");
             var dir = FileStore.Normalize(body.Folder ?? ChatSettings.Of(me.Db).SaveFolder);
+            DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, me, null, dir + "/*");
             FileStore.EnsureDir(me.Db, dir);
             var target = FileStore.FreeName(me.Db, (dir.Length == 0 ? "" : dir + "/") + f.Name);
             await using (var data = FileStore.OpenRead(owner.Db, f.Path))

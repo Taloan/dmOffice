@@ -6,6 +6,7 @@ import { Hint, Section, SectionTabs } from './parts'
 
 /** Komfort im Dateibereich, je Person einstellbar - jeder arbeitet anders (Vorbild: Einstellungen guter Dateimanager). */
 export type FilesComfort = { perFolder?: boolean; collapse?: boolean; highlight?: boolean; dragOpen?: boolean; dragDelay?: number; addressBar?: boolean; commander?: boolean; dualTree?: 'shared' | 'own'; typeAhead?: boolean; tabs?: boolean
+  accordion?: boolean // [feature:navaccordion]
 }
 
 /** Wirksame Werte: ohne Einstellung ist alles an, Verzögerung beim Ziehen eine Sekunde */
@@ -18,6 +19,7 @@ export const comfortOf = (c: FilesComfort | undefined) => ({
   typeAhead: c?.typeAhead !== false,
   tabs: c?.tabs !== false,
   // Seitenleiste nach Bereichen: nur einen Bereich gleichzeitig aufklappen (Vorgabe aktiviert)
+  accordion: c?.accordion !== false, // [feature:navaccordion]
 })
 
 /** Gibt es auf dieser Seite etwas einzustellen? (Nur mit den Schaltern der Version 2.2) */
@@ -72,6 +74,14 @@ export function FilesComfortSettings() {
           onChange={(_, d) => update({ filesNavTop: d.checked ? [...top, k] : top.filter(x => x !== k) })} />)}
         <Hint>{t('Auch per Rechtsklick auf den Eintrag in der Seitenleiste.')}</Hint>
       </Section>}
+      {/* [feature:navaccordion] */}
+      {/* [feature:navareas] */}
+      {featureOn('navaccordion') && featureOn('navareas') && <Section title={t('Seitenleiste')}>
+        <Switch checked={c.accordion} onChange={(_, d) => set({ accordion: d.checked })} label={t('Nur einen Bereich gleichzeitig aufklappen')} />
+        <Hint>{t('Wird ein Bereich aufgeklappt, klappen die anderen Bereiche zu. Der Bereich mit dem geöffneten Ordner bleibt aufgeklappt. Ist die Einstellung deaktiviert, lassen sich die Bereiche unabhängig voneinander auf- und zuklappen.')}</Hint>
+      </Section>}
+      {/* [/feature:navareas] */}
+      {/* [/feature:navaccordion] */}
       {featureOn('treeauto') && <Section title={t('Ordnerbaum')}>
         <Switch checked={c.collapse} onChange={(_, d) => set({ collapse: d.checked })} label={t('Andere Zweige zuklappen, wenn ein Ordner gewählt wird')} />
         <Switch checked={c.highlight} onChange={(_, d) => set({ highlight: d.checked })} label={t('Weg zum gewählten Ordner hervorheben')} />

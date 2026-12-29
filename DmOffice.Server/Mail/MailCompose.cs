@@ -5,7 +5,7 @@ using MimeKit;
 namespace DmOffice.Mail;
 
 /// <summary>Mails bauen - zum Senden aus der Oberflaeche und fuer Regeln (weiterleiten).</summary>
-public static class MailCompose
+public static partial class MailCompose
 {
     public sealed class Draft
     {
@@ -22,6 +22,11 @@ public static class MailCompose
         /// <summary>Weitergeleitete Mail - die gewaehlten Anhaenge kommen mit.</summary>
         public string? ForwardFolder { get; set; }
         public uint? ForwardUid { get; set; }
+        // [feature:mailreplyatt]
+        /// <summary>Konto der beantworteten oder weitergeleiteten Mail (ReplyUid, ForwardUid), wenn es nicht SourceAccount ist - etwa nach
+        /// Wechsel des Absenders und gespeichertem Entwurf. Leer: wie SourceAccount.</summary>
+        public string? OriginalAccount { get; set; }
+        // [/feature:mailreplyatt]
         public List<int> ForwardAttachments { get; set; } = new();
         /// <summary>Die ganze Mail als .eml anhaengen (Als Anlage weiterleiten).</summary>
         public bool ForwardAsAttachment { get; set; }
@@ -61,8 +66,10 @@ public static class MailCompose
     /// <summary>Baut die Mail. Ungueltige Adressen: ArgumentException (die Oberflaeche zeigt die Meldung).</summary>
     /// <param name="linked">Eingebettete Bilder (cid:) - bleiben mit ihrer Content-ID verknuepft.</param>
     public static MimeMessage Build(MailAccount account, Draft d, IEnumerable<(string Name, string Mime, byte[] Data)> attachments,
-        IEnumerable<MimePart>? linked = null)
+        IEnumerable<MimePart>? linked = null
+        )
     {
+        var text = d.Html;
         var m = new MimeMessage();
         m.From.Add(new MailboxAddress(string.IsNullOrEmpty(account.DisplayName) ? null : account.DisplayName,
             string.IsNullOrWhiteSpace(d.From) ? account.Email : d.From.Trim()));
@@ -83,7 +90,7 @@ public static class MailCompose
         if (d.ReadReceipt) m.Headers.Add(HeaderId.DispositionNotificationTo, sender);
         m.Headers.Add(HeaderId.ContentLanguage, account.Language == "en" ? "en" : "de");
 
-        var builder = new BodyBuilder { HtmlBody = Wrap(d.Html), TextBody = MailHtml.ToText(d.Html) };
+        var builder = new BodyBuilder { HtmlBody = Wrap(text), TextBody = MailHtml.ToText(text) };
         foreach (var (name, mime, data) in attachments)
             builder.Attachments.Add(name, data, ContentType.TryParse(mime, out var t) ? t : new ContentType("application", "octet-stream"));
         foreach (var p in linked ?? Enumerable.Empty<MimePart>())
@@ -104,6 +111,7 @@ public static class MailCompose
         m.Body = builder.ToMessageBody();
         return m;
     }
+
 
     private static void AddAddresses(InternetAddressList target, string? value, string field)
     {

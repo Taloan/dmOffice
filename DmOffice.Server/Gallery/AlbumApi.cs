@@ -11,7 +11,7 @@ namespace DmOffice.Gallery;
 /// dazulegen und nur diese wieder herausnehmen; smarte sind für Mitglieder nur zum Ansehen. Vorschau und Original kommen
 /// immer über das Album (Rechte: Besitzer oder Mitglied, Foto gehört dazu) aus der Ablage dessen, dem das Foto gehört.
 /// </summary>
-public static class AlbumApi
+public static partial class AlbumApi
 {
     public record CreateBody(string Name, string? Kind, string? Rule);
     public record UpdateBody(string? Name, string? Rule, List<string>? Members);
@@ -43,7 +43,11 @@ public static class AlbumApi
         var own = FileStore.Search(db, "", "", 1_000_000, f => !f.IsDir && FileKinds.Of(f) is "image" or "video" && (excluded.Count == 0 || !FileKinds.UnderAny(excluded, f.Path))
                 && !system(f.Path))
             .Select(f => new Photo(space.User.Id, "f:" + f.FileId, f.Name, f.Size, f.Mime, f.Modified, f.Etag, meta.GetValueOrDefault(f.Path), null, f.Path, null));
-        var extList = GalleryFolders.List(space, config);
+        // [feature:galexclctx]
+        var extList = GalleryFolders.Shown(space, config);
+        // [feature:galexclctx:else]
+        // var extList = GalleryFolders.List(space, config);
+        // [/feature:galexclctx]
         var ext = extList.Select(e => new Photo(space.User.Id, "x:" + e.Source + "/" + e.Path, e.Path[(e.Path.LastIndexOf('/') + 1)..], e.Size, e.Mime,
             DateTimeOffset.FromUnixTimeMilliseconds(e.Modified).UtcDateTime, e.Size.ToString("x") + "-" + e.Modified.ToString("x"), e.Meta, e.Description, null, "ext:" + e.Source + "/" + e.Path));
         return own.Concat(ext).ToList();
@@ -128,6 +132,101 @@ public static class AlbumApi
             if (!Values(rule.Cols[k], p, zone).Any(rule.Sel[k].Contains)) return false;
         }
         return true;
+    }
+
+    // ---------------- Wächst ein Smart-Album, das andere sehen? ----------------
+
+    /// <summary>Filter der Smart-Alben eines Benutzers, die andere sehen: Mitglieder oder ein Link.</summary>
+    private static List<Rule> ShownRules(AlbumStore store, string owner) =>
+        store.ForUser(owner).Where(a => a.Kind == Album.Smart && a.Owner == owner && (a.Members.Count > 0 || store.Links(a.Id).Count > 0))
+            .Select(a => ParseRule(a.Rule)).OfType<Rule>().ToList();
+
+    /// <summary>Trifft der Filter? Sind die Aufnahmedaten noch nicht gelesen (known false), zählt nur, was auch ohne sie feststeht
+    /// (Dateityp, Quelle, bei Fotos der Ablage die leere Beschreibung) - alles andere könnte noch zutreffen.</summary>
+    private static bool MayMatch(Rule rule, Photo p, bool known, TimeZoneInfo zone) => MayMatch(rule, p, c => known || Fixed(c, p), zone);
+
+    /// <summary>Steht der Wert dieser Spalte fest, ohne die Aufnahmedaten zu lesen?</summary>
+    private static bool Fixed(string col, Photo p) => col is "type" or "source" || col == "description" && p.Ext == null;
+
+    /// <summary>Wie oben; <paramref name="known"/> sagt je Spalte, ob ihr Wert feststeht.</summary>
+    private static bool MayMatch(Rule rule, Photo p, Func<string, bool> known, TimeZoneInfo zone)
+    {
+        for (var k = 0; k < rule.Cols.Count && k < rule.Sel.Count; k++)
+        {
+            if (rule.Sel[k].Count == 0) continue;
+            if (!known(rule.Cols[k])) continue;
+            if (!Values(rule.Cols[k], p, zone).Any(rule.Sel[k].Contains)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Zeigte ein Smart-Album, das andere sehen, durch diese neuen Orte in der Ablage ein Foto oder Video, das es bisher nicht zeigt?
+    /// Ein Foto, das nur zwischen Ordnern der Galerie wandert, zeigt das Album schon. Es zählt auch ein Ort, von dem ein Importprofil das
+    /// Foto gleich weiter in die Galerie sortiert, und die Sidecar-Datei eines Fotos, die ihm andere Angaben gibt.
+    /// </summary>
+    internal static bool ShownWouldGrow(UserSpace space, AlbumStore store, IReadOnlyList<FileStore.Placed> items)
+    {
+        if (!items.Any(i => FileKinds.Of(i.To) is "image" or "video" || Sidecar.Is(i.To.Name))) return false;
+        var rules = ShownRules(store, space.User.Id);
+        if (rules.Count == 0) return false;
+        var own = FilesApi.GalleryShowsOwn(space);
+        // Was die Galerie der Ablage zeigt, wie in Media
+        // [feature:hhfolder]
+        var excluded = DmOffice.Dav.FilesApi.GalleryExcludes(space);
+        // [feature:hhfolder:else]
+        // var excluded = space.Settings.PhotoExcludes;
+        // [/feature:hhfolder]
+        var system = FileStore.SystemFilter(space.Db);
+        bool InGallery(FileEntry f) => own && FileKinds.Of(f) is "image" or "video" && !FileKinds.UnderAny(excluded, f.Path) && !system(f.Path);
+        var profiles = Features.On(Features.ImportProfiles) ? ImportProfiles.Of(space.Db).Where(p => p.Active).ToList() : [];
+        var shown = items.Where(i => !i.Gone && FileKinds.Of(i.To) is "image" or "video").Select(i => (Item: i, Imported: PickedUpTo(space, profiles, i)))
+            .Where(x => x.Imported.Count > 0 || InGallery(x.Item.To)).ToList();
+        var sidecars = items.Where(i => Sidecar.Is(i.To.Name)).ToList();
+        if (shown.Count == 0 && sidecars.Count == 0) return false;
+        var inFiles = FileMeta.InFiles(space.Db).ToDictionary(m => m.Path, StringComparer.Ordinal);
+        var marks = PhotoMarks.All(space.Db);
+        var meta = inFiles.ToDictionary(m => m.Key, m => PhotoMarks.Over(m.Value, marks.GetValueOrDefault(m.Key))!, StringComparer.Ordinal);
+        var states = FileMeta.ReadStates(space.Db);
+        var later = new Afterwards(space, items, inFiles, marks);
+        if (sidecars.Count > 0 && SidecarWouldShow(space, rules, sidecars, InGallery, meta, states, later)) return true;
+        (bool Known, FileMeta.Row? Row) Meta(string? path, string etag) =>
+            path != null && ReadAt(states, meta, path, etag) ? (true, meta.GetValueOrDefault(path)) : (false, null);
+        Photo Of(FileEntry f, FileMeta.Row? row) => new(space.User.Id, "f:" + f.FileId, f.Name, f.Size, f.Mime, f.Modified, f.Etag, row, null, f.Path, null);
+        foreach (var (i, imported) in shown)
+        {
+            var (known, row) = Meta(i.Meta, i.To.Etag);
+            // Angaben nur in dmOffice (PhotoMarks) hängen am Ort: am neuen gelten die aus der Datei und was dort schon vermerkt ist
+            if (known) row = PhotoMarks.Over(inFiles.GetValueOrDefault(i.Meta!), marks.GetValueOrDefault(i.To.Path));
+            var (knownBefore, rowBefore) = i.From is { } f ? Meta(f.Path, f.Etag) : (false, null);
+            // Derselbe Inhalt an einem anderen Ort: was am neuen Ort offen ist, ist es auch am alten. Anderer Inhalt: der alte muss sicher zählen
+            var before = i.From != null && InGallery(i.From) && (knownBefore || i.Meta != null) ? Of(i.From, rowBefore) : null;
+            bool Adds(Rule r) => !(before != null && MayMatch(r, before, knownBefore, space.Zone));
+            // Das Importprofil setzt Ort, Titel und Beschreibung neu: fest stehen nur Dateityp und Quelle
+            if (rules.Any(r => imported.Any(s => MayMatch(r, Of(i.To, null) with { Ext = s == "own" ? null : s + "/" + i.To.Name }, false, space.Zone)) && Adds(r))) return true;
+            if (!InGallery(i.To)) continue;
+            bool Shows(FileMeta.Row? at, Func<string, bool> knows) => rules.Any(r => MayMatch(r, Of(i.To, at), c => knows(c) || Fixed(c, Of(i.To, at)), space.Zone) && Adds(r));
+            var other = i.Meta != null ? later.OtherSidecar(i) : i.Content != null;
+            // Verschoben behält ein Foto die gelesenen Angaben, bis es neu gelesen wird
+            if ((!other || i.Meta != null && i.From != null) && Shows(row, _ => known)) return true;
+            // Ein RAW ohne seine Sidecar-Datei oder neben einer fremden bekommt dann andere, eine frühere Version bringt ihre eigenen mit:
+            // gelesen wird nur, wenn es darauf ankommt
+            if (other && Shows(row, c => known && !InfoCols.Contains(c))
+                && (later.Read(i.To.Path, i.Content ?? (() => FileStore.OpenRead(space.Db, i.Meta!)), known ? i.Meta : null, i.Whole) is not (true, var read) || Shows(read, _ => true))) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Wie oben, für ein neues Foto in einem Galerie-Ordner, das aus einem vorhandenen dort entsteht und dessen Angaben übernimmt.</summary>
+    internal static bool ShownWouldGrow(UserSpace space, ServerConfig config, AlbumStore store, string source, string from, string to)
+    {
+        if (GalleryFolders.KindOf(to) == null) return false;
+        var rules = ShownRules(store, space.User.Id);
+        if (rules.Count == 0) return false;
+        if (FileKinds.UnderAny(GalleryFolders.ExtExcludes(space), source + "/" + to)) return false; // [feature:galexclctx]
+        var e = GalleryFolders.List(space, config).FirstOrDefault(x => x.Source == source && x.Path == from);
+        var photo = new Photo(space.User.Id, "x:" + source + "/" + to, to[(to.LastIndexOf('/') + 1)..], 0, null, DateTime.UtcNow, "", e?.Meta, e?.Description, null, "ext:" + source + "/" + to);
+        return rules.Any(r => MayMatch(r, photo, e is { Pending: false }, space.Zone));
     }
 
     // ---------------- Inhalt eines Albums ----------------
@@ -284,8 +383,15 @@ public static class AlbumApi
             var name = body.Name?.Trim();
             if (name is { Length: 0 or > 80 }) return Results.BadRequest(new { error = "Name fehlt oder ist zu lang." });
             if (body.Rule != null && (a.Kind != Album.Smart || ParseRule(body.Rule) == null)) return Results.BadRequest(new { error = "Ungültiger Filter." });
+            var members = body.Members?.Where(u => u != me && users.ById(u) != null).Distinct().ToList();
+            // Notfallsitzung: Niemand kommt dazu, und der Filter eines Smart-Albums, das andere sehen (Mitglieder oder ein Link), bleibt -
+            // beides gälte über das Zurücknehmen des Notfallzugangs hinaus. Mitglieder herausnehmen und umbenennen geht weiter.
+            if (DmOffice.Emergency.EmergencyApi.InSession(http)
+                && (members?.Except(a.Members).Any() == true
+                    || body.Rule != null && body.Rule != a.Rule && ((members ?? a.Members).Count > 0 || store.Links(id).Count > 0)))
+                return Results.Json(new { error = DmOffice.Emergency.EmergencyApi.NotAllowed }, statusCode: 403);
             store.Update(id, name, body.Rule);
-            if (body.Members != null) store.SetMembers(id, body.Members.Where(u => u != me && users.ById(u) != null));
+            if (members != null) store.SetMembers(id, members);
             SmartCache.TryRemove(id, out _);
             return Results.Ok();
         });
@@ -314,6 +420,10 @@ public static class AlbumApi
             var space = http.Space();
             var a = Visible(store, id, space.User.Id);
             if (!a.Holds) return Results.BadRequest(new { error = "In ein Smart-Album lässt sich nichts legen." });
+            // Notfallsitzung: nichts in ein Album, das andere sehen (fremdes Album, Mitglieder oder ein Link) - es bliebe dort über das
+            // Zurücknehmen des Notfallzugangs hinaus
+            if (DmOffice.Emergency.EmergencyApi.InSession(http) && (a.Owner != space.User.Id || a.Members.Count > 0 || store.Links(id).Count > 0))
+                return Results.Json(new { error = DmOffice.Emergency.EmergencyApi.NotAllowed }, statusCode: 403);
             var system = FileStore.SystemFilter(space.Db);
             var refs = (body.Paths ?? []).Select(p => RefOf(space, config, p, system)).OfType<string>().ToList();
             return Results.Ok(new { added = store.Add(id, space.User.Id, refs, space.User.Id) });

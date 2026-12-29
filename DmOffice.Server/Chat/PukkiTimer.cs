@@ -85,7 +85,7 @@ public static partial class Pukki
         if (!TimerWordRx.IsMatch(t)) return null;
         var chat = c.Chat ?? c.Services.GetRequiredService<ChatStore>();
         var user = c.Space.User.Id;
-        var now = DateTime.UtcNow;
+        var now = UtcNow;
         var list = Timers(chat, user).Where(x => x.At > now).ToList();
         var dur = TimerDurRx.Match(t);
         int? minutes = dur.Success ? ReminderMinutes(dur.Value) : null;

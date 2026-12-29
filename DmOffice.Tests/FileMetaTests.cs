@@ -8,6 +8,7 @@ using SkiaSharp;
 namespace DmOffice.Tests;
 
 /// <summary>Aufnahmedaten aus Fotos: gelesen im Hintergrund, abgerufen für Galerie (alle) und Detailansicht (ein Ordner).</summary>
+[Collection("server")]
 public class FileMetaTests : IClassFixture<ChatFixture>
 {
     private readonly ChatFixture _fx;
@@ -105,5 +106,26 @@ public class FileMetaTests : IClassFixture<ChatFixture>
             Assert.Equal("Canon EOS R5", FileMeta.List(db, null).Single(m => m.Path == path).Camera);
         }
         finally { if (File.Exists(aside)) File.Move(aside, db.Blobs.PathOf(blob), overwrite: true); }
+    }
+
+    /// <summary>Zwei gleichzeitige Zugriffe ergänzten dieselbe Spalte („duplicate column name“); der zweite antwortete mit einem Fehler.</summary>
+    [Fact]
+    public async Task Tabellen_entstehen_bei_gleichzeitigen_Zugriffen_einmal()
+    {
+        var dir = Directory.CreateTempSubdirectory("dmensure");
+        try
+        {
+            for (var round = 0; round < 10; round++)
+            {
+                var db = new UserDb(Path.Combine(dir.FullName, round + ".db"), new byte[32], "ensure" + round);
+                using var start = new Barrier(8);
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(n => Task.Factory.StartNew(() =>
+                {
+                    start.SignalAndWait();
+                    if (n % 2 == 0) FileMeta.Ensure(db); else DmOffice.Gallery.GalleryFolders.Ensure(db);
+                }, TaskCreationOptions.LongRunning)));
+            }
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); dir.Delete(true); }
     }
 }

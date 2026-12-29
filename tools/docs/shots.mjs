@@ -15,7 +15,7 @@ const page = await browser.newPage()
 await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
 // Adressen wie hinter einem Reverse-Proxy (Geraete & Sync)
 await page.setExtraHTTPHeaders({ 'X-Forwarded-Host': 'office.beispiel.de', 'X-Forwarded-Proto': 'https' })
-await page.goto(base, { waitUntil: 'networkidle0' })
+await page.goto(base, { waitUntil: 'networkidle2' })
 await page.evaluate(async (password, lang) => {
   localStorage.setItem('dmoffice.theme', 'light')
   await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'alex', password }) })
@@ -28,13 +28,16 @@ await page.evaluate(async (password, lang) => {
 
 const pause = ms => new Promise(r => setTimeout(r, ms))
 async function go(hash, wait = 1200) {
-  await page.goto(base + '/#/' + hash, { waitUntil: 'networkidle0' })
-  await page.reload({ waitUntil: 'networkidle0' })
+  await page.goto(base + '/#/' + hash, { waitUntil: 'networkidle2' })
+  await page.reload({ waitUntil: 'networkidle2' })
+  await page.addStyleTag({ content: '.fui-Toaster,[class*=fui-Toast]{display:none!important}' })
   await pause(wait)
 }
 async function shot(name) {
   await page.mouse.move(5, 895)
   await pause(300)
+  // Der Klick aus dem Skript hinterlaesst sonst einen Fokusrahmen
+  await page.evaluate(() => { if (!document.activeElement?.closest('[role=menu]')) document.activeElement?.blur?.() })
   await page.screenshot({ path: join(out, name + '.png') })
   console.log('  ' + name)
 }
@@ -53,7 +56,7 @@ async function click(text, selector = '*') {
 
 // ---------- Mail ----------
 await go('mail')
-await click('Angebot Nr. 2026-0418 – Wallbox')
+await click('Grillabend am Samstag?')
 await shot('mail')
 await click(lang === 'en' ? 'Categorize' : 'Kategorisieren')
 await shot('mail-kategorien')

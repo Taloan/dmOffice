@@ -14,17 +14,14 @@
   "dependencies": {
     "@fluentui/react-components": "9.74.9",
     "@fluentui/react-icons": "2.0.344",
-    "@fontsource/caveat-brush": "^5.3.0",
     "@fullcalendar/core": "6.1.22",
     "@fullcalendar/daygrid": "6.1.22",
     "@fullcalendar/interaction": "6.1.22",
     "@fullcalendar/list": "6.1.22",
     "@fullcalendar/react": "6.1.22",
     "@fullcalendar/timegrid": "6.1.22",
-    "@noble/post-quantum": "0.7.1",
     "@types/qrcode": "^1.5.5",
     "leaflet": "^1.9.4",
-    "libsodium-wrappers-sumo": "0.8.4",
     "qrcode": "^1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
@@ -35,6 +32,7 @@
     "@types/react-dom": "18.3.7",
     "@vitejs/plugin-react": "6.1.2",
     "jsdom": "31.0.1",
+    "tldts": "7.6.6",
     "typescript": "5.9.3",
     "vite": "8.3.4"
   }

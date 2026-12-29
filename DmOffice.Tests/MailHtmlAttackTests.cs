@@ -7,6 +7,48 @@ public class MailHtmlAttackTests
 {
     private static string Clean(string html) => MailHtml.Sanitize(html, allowRemote: true, cid => null).Html;
 
+    public static TheoryData<string> LangeStile() => new()
+    {
+        // Angabe ohne Ende
+        "<p style=\"background:url(" + new string(' ', 300_000) + "\">x</p>",
+        "<style>[title=\"url(" + new string(' ', 300_000) + "\"]{top:0}</style><p>x</p>",
+        // Sehr viele angefangene Angaben, keine oder eine einzige schließende Klammer
+        "<style>p{background:" + string.Concat(Enumerable.Repeat("url(", 80_000)) + "}</style><p>x</p>",
+        "<style>p{background:" + string.Concat(Enumerable.Repeat("url( ", 80_000)) + ")}</style><p>x</p>",
+        // Anführungszeichen, die erst weit hinten enden
+        "<style>p{background:" + string.Concat(Enumerable.Repeat("url('a) ", 60_000)) + "' x)}</style><p>x</p>",
+        "<p style='background:" + string.Concat(Enumerable.Repeat("url(\"a) ", 60_000)) + "\" x)'>x</p>",
+    };
+
+    [Theory]
+    [MemberData(nameof(LangeStile))]
+    public void Ein_langer_Stil_haelt_die_Anzeige_nicht_auf(string html)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var r = MailHtml.Sanitize(html, allowRemote: false, _ => null);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"dauerte {watch.Elapsed.TotalSeconds:0.0} s");
+        Assert.Contains("x</p>", r.Html);
+    }
+
+    [Theory]
+    [InlineData("a{b:url(x.png)}", "x.png")]
+    [InlineData("a{b:URL(  x.png  )}", "x.png")]
+    [InlineData("a{b:url( \"x y.png\" )}", "x y.png")]
+    [InlineData("a{b:url('x).png')}", "x).png")]
+    [InlineData("a{b:url(\"offen) c:url(zwei)}", "\"offen|zwei")]
+    [InlineData("a{b:url(eins);c:url('zwei')} d{e:url(", "eins|zwei")]
+    [InlineData("a{b:url()}", "")]
+    [InlineData("a{b:curl}", null)]
+    public void Adressen_im_Stil_werden_einzeln_gefunden(string css, string? expected)
+    {
+        var found = new List<string>();
+        var result = MailHtml.ReplaceCssUrls(css, (target, whole) => { found.Add(target); return whole; });
+        Assert.Equal(css, result);
+        Assert.Equal(expected?.Split('|') ?? [], found);
+        // Ersetzt wird genau die Fundstelle
+        if (found.Count > 0) Assert.DoesNotContain("url(" + found[0], MailHtml.ReplaceCssUrls(css, (_, _) => "none"), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("<a href=\"https://x.de\" onpointerup=\"fetch('//evil')\">Klick</a>", "onpointerup")]
     [InlineData("<p onmouseover=\"alert(1)\">x</p>", "onmouseover")]

@@ -509,6 +509,93 @@ public class PlainBackupTests
         Assert.Empty(Directory.GetFiles(c.Target, "*.part", SearchOption.AllDirectories));
     }
     [Fact]
+    public async Task Fremde_LIESMICH_am_Ziel_kommt_in_den_Papierkorb_die_eigene_wird_ersetzt()
+    {
+        using var c = new Ctx();
+        c.S.Areas = ["files"];
+        Put(c.Db, "a.txt", "eins");
+        System.IO.File.WriteAllText(c.File("LIESMICH.txt"), "von Hand");
+        System.IO.File.WriteAllText(c.File("README.txt"), "by hand");
+        Assert.Null((await c.Run()).Error);
+        Assert.Equal([".trash/LIESMICH.txt"], c.Trash());
+        Assert.Equal("von Hand", c.Text(".trash/LIESMICH.txt"));
+        Assert.Contains(".trash", c.Text("LIESMICH.txt"));
+
+        // Die eigene ersetzt jeder Lauf ohne Umweg
+        Assert.Null((await c.Run()).Error);
+        Assert.Single(c.Trash());
+
+        // Andere Sprache, anderer Name: dieselbe Regel; danach sind beide Namen die eigenen
+        c.S.Lang = "en";
+        Assert.Null((await c.Run()).Error);
+        Assert.Equal("by hand", c.Text(".trash/README.txt"));
+        var trashed = c.Trash();
+        c.S.Lang = "de";
+        Assert.Null((await c.Run()).Error);
+        Assert.DoesNotContain(c.Trash().Except(trashed), t => t.Contains("LIESMICH") || t.Contains("README"));
+
+        // Ziel aus einer früheren Version, noch ohne Vermerk: gilt als eigene
+        c.Db.Set("plainbackup.readme." + PlainBackup.TargetId(c.S), null);
+        Assert.Null((await c.Run()).Error);
+        Assert.DoesNotContain(c.Trash().Except(trashed), t => t.Contains("LIESMICH"));
+    }
+
+    [Fact]
+    public async Task Zurueck_am_frueheren_Ziel_bleibt_der_Papierkorb_dort_erhalten()
+    {
+        using var a = new Ctx();
+        using var b = new Ctx();
+        a.S.Areas = ["files"];
+        Put(a.Db, "a.txt", "eins");
+        System.IO.File.WriteAllText(a.File("LIESMICH.txt"), "von Hand");
+        async Task Run(Ctx ziel)
+        {
+            a.S.Url = ziel == a ? "https://a.example/" : "https://b.example/";
+            var r = await PlainBackup.RunAsync(a.Db, a.S, new FolderDriver(ziel.Target), PlainBackupAreas.Items(a.Space, a.S, null), a.Tmp,
+                () => PlainBackupReadMe.Text(a.Space, a.S, a.Now), null, CancellationToken.None, () => a.Now);
+            Assert.Null(r.Error);
+            Assert.Empty(Directory.GetFiles(ziel.Target, "*.part", SearchOption.AllDirectories));
+        }
+        await Run(a);
+        FileStore.Delete(a.Db, "a.txt");
+        await Run(a);
+        Assert.Equal([".trash/Dateien/a.txt", ".trash/LIESMICH.txt"], a.Trash());
+        for (var i = 0; i < 2; i++) { await Run(b); await Run(a); }
+        // Die eigene LIESMICH gilt auch nach dem Zurückwechseln als eigene
+        Assert.Equal([".trash/Dateien/a.txt", ".trash/LIESMICH.txt"], a.Trash());
+        Assert.Empty(b.Trash());
+
+        // Derselbe Name liegt schon im Papierkorb des Ziels: Das Neue bekommt einen anderen
+        Put(a.Db, "a.txt", "zwei");
+        await Run(a);
+        FileStore.Delete(a.Db, "a.txt");
+        await Run(a);
+        Assert.Equal("eins", a.Text(".trash/Dateien/a.txt"));
+        Assert.Equal("zwei", a.Text(".trash/Dateien/a (2026-10-31).txt"));
+
+        // Ohne Vermerk gilt die vorhandene LIESMICH als fremd; die früher gesicherte bleibt, wie sie ist
+        await Run(b);
+        a.S.Url = "https://a.example/";
+        a.Db.Set("plainbackup.readme." + PlainBackup.TargetId(a.S), null);
+        await Run(a);
+        Assert.Equal("von Hand", a.Text(".trash/LIESMICH.txt"));
+        Assert.Contains(".trash", a.Text(".trash/LIESMICH (2026-10-31).txt"));
+    }
+
+    [Fact]
+    public async Task Andere_Sprache_ohne_vorhandene_README_laeuft_ohne_Fehler()
+    {
+        using var c = new Ctx();
+        c.S.Areas = ["files"];
+        Put(c.Db, "a.txt", "eins");
+        Assert.Null((await c.Run()).Error);
+        c.S.Lang = "en";
+        Assert.Null((await c.Run()).Error);
+        Assert.True(System.IO.File.Exists(c.File("README.txt")));
+        Assert.DoesNotContain(c.Trash(), t => t.Contains("LIESMICH") || t.Contains("README"));
+    }
+
+    [Fact]
     public async Task Ziel_verliert_LIESMICH_part_dann_wird_direkt_geschrieben()
     {
         using var c = new Ctx();

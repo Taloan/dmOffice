@@ -16,7 +16,7 @@ export const shownAtts = (m: Message): Att[] => m.attachments.filter(a => !(/cal
 /** Anhang als Datei-Eintrag, für Betrachter und Dateiart. */
 export const attItem = (a: Att): Item => ({ path: 'att:' + a.index, name: a.name, isDir: false, size: a.size, mime: a.mime, modified: '' })
 
-export const attUrlOf = (item: MailItem, index: number, download = true) =>
+export const attUrlOf = (item: Pick<MailItem, 'account' | 'folder' | 'uid'>, index: number, download = true) =>
   `/api/mail/${item.account}/part?` + q({ folder: item.folder, uid: item.uid, index, download })
 
 // PDFs können Schadcode enthalten: Hinweis vor dem ersten Ansehen, einmal wegklickbar
@@ -69,7 +69,8 @@ export function useAttActions(item: MailItem, attachments: Att[]) {
       for (const i of indexes) { const a = attachments.find(x => x.index === i); if (a) download(a) }
       return
     }
-    if (!attCfg.attachSaveFolder || attCfg.attachSaveAsk) setPickDir(indexes)
+    if (!attCfg.attachSaveFolder || attCfg.attachSaveAsk
+    ) setPickDir(indexes)
     else saveToAblage(indexes, attCfg.attachSaveFolder)
   }
   const picker = pickDir && <FolderPicker title={t('Anhang in der Ablage speichern')} exclude={[]} start={attCfg.attachSaveFolder ?? ''}

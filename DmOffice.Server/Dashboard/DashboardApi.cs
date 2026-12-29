@@ -56,16 +56,17 @@ public static class DashboardApi
         api.MapDelete("/background", (string? device, HttpContext http) =>
         {
             var d = DashboardStore.Device(device);
-            DashboardStore.RemoveImage(http.Space().Db, d);
             var l = DashboardStore.Of(http.Space().Db, d);
+            // Erst speichern: Scheitert das, bleibt das Bild, auf das die Zusammenstellung verweist
             if (l.Background.Kind == "upload") { l.Background.Kind = "none"; DashboardStore.Save(http.Space().Db, l, d); }
+            DashboardStore.RemoveImage(http.Space().Db, d);
             return Results.Ok(l);
         });
 
         // Aufgabe oder Einkaufsposten abhaken (und zurück) - aus Web und App gleich, ohne die ganze Aufgabe mitzuschicken
         api.MapPost("/task", (TaskDoneBody body, HttpContext http) =>
         {
-            var r = Pim.SharedLists.Resolve(http, body.List).Writable();
+            var r = Pim.SharedLists.Resolve(http, body.List).ForChange();
             var t = Pim.CalendarModel.Tasks(r.Space, [r.Collection]).FirstOrDefault(x => x.Uri == body.Uri) ?? throw new KeyNotFoundException("Diese Aufgabe gibt es nicht mehr.");
             Pim.CalendarModel.SaveTask(r.Space, new Pim.TaskInput
             {

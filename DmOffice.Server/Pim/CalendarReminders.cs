@@ -241,6 +241,13 @@ public static class CalendarReminders
         return Rules(e, subscribed, overlay, def).Effective;
     }
 
+    /// <summary>Standard und Erinnerungen am Termin in den Kalender einer anderen Datenbank übernehmen (Übergabe ans Team).</summary>
+    public static void Carry(UserDb from, long fromColl, UserDb to, long toColl)
+    {
+        if (from.Get(DefaultKey(fromColl)) is { } d) to.Set(DefaultKey(toColl), d);
+        if (from.Get(OverlayKey(fromColl)) is { } o) to.Set(OverlayKey(toColl), o);
+    }
+
     public static void Remove(UserDb db, long coll)
     {
         db.Set(DefaultKey(coll), null);

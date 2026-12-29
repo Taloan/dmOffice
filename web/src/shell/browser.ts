@@ -1,6 +1,15 @@
 // Ersatz fuer Browser-Funktionen, die es nur unter HTTPS gibt (navigator.clipboard,
 // crypto.randomUUID). dmOffice laeuft im eigenen Netz oft unter http://<ip>:<port>.
 
+/** Codes und Passwörter in die Zwischenablage: in dmOffice Desktop so, dass sie in keinen Verlauf der Zwischenablage kommen. */
+export async function copySecret(text: string): Promise<boolean> {
+  return copyText(text)
+}
+
+/** Von Hand markierte Codes und Passwörter ebenso kopieren (onCopy ihres Rahmens); im Browser bleibt das normale Kopieren. */
+export function onCopySecret(e: { defaultPrevented: boolean; preventDefault(): void }) {
+}
+
 /** Text in die Zwischenablage. true, wenn es geklappt hat. */
 export async function copyText(text: string): Promise<boolean> {
   try {

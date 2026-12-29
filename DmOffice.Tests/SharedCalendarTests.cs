@@ -41,7 +41,7 @@ public sealed class SharedCalendarFixture : IDisposable
 
     public void Dispose()
     {
-        Factory.Dispose();
+        TestHost.Stop(Factory);
         try { _data.Delete(true); } catch (IOException) { /* Datenbank noch offen */ }
     }
 }
@@ -178,7 +178,7 @@ public class SharedCalendarTests : IClassFixture<SharedCalendarFixture>
         await Share(cal, new[] { "ben" });
         var benId = await SharedIdOf("ben", "Essensplan");
         var ben = _fx.As("ben");
-        var own = (await Calendars("ben")).EnumerateArray().First(c => c.GetProperty("owner").ValueKind == JsonValueKind.Null).GetProperty("id").GetInt64();
+        var own = (await Calendars("ben")).EnumerateArray().First(c => c.GetProperty("owner").ValueKind == JsonValueKind.Null && c.GetProperty("components").EnumerateArray().Any(x => x.GetString() == "VEVENT")).GetProperty("id").GetInt64();
 
         var id = (await (await ben.PostAsJsonAsync("/api/pim/events", NewEvent(own, "Pizza"))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         var uri = id[(id.IndexOf('/') + 1)..];
@@ -186,6 +186,71 @@ public class SharedCalendarTests : IClassFixture<SharedCalendarFixture>
         Assert.True(move.IsSuccessStatusCode);
         Assert.Contains(await Events("anna", cal), e => e.GetProperty("title").GetString() == "Pizza");
         Assert.DoesNotContain(await Events("ben", own), e => e.GetProperty("title").GetString() == "Pizza");
+    }
+
+    [Fact]
+    public async Task Termine_aus_einem_Objekt_nacheinander_und_zurueck_verschoben_bleiben_alle()
+    {
+        var cal = await NewCalendar("Umzug");
+        await Share(cal, new[] { "ben" });
+        var shared = await SharedIdOf("ben", "Umzug");
+        var ben = _fx.As("ben");
+        var own = (await Calendars("ben")).EnumerateArray().First(c => c.GetProperty("owner").ValueKind == JsonValueKind.Null && c.GetProperty("components").EnumerateArray().Any(x => x.GetString() == "VEVENT")).GetProperty("id").GetInt64();
+
+        // Drei Termine ohne Wiederholung in einem Objekt
+        static string One(string title, int day, bool beside) => $"BEGIN:VEVENT\r\nUID:umzug-1\r\nSUMMARY:{title}\r\nDTSTART:202710{day}T170000Z\r\nDTEND:202710{day}T180000Z\r\n"
+            + (beside ? $"RECURRENCE-ID:202710{day}T170000Z\r\n" : "") + "END:VEVENT\r\n";
+        var db = _fx.Factory.Services.GetRequiredService<Spaces>().Get(_fx.Users["ben"].Id).Db;
+        PimStore.Put(db, PimStore.Find(db, own)!, "umzug.ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + One("Umzug A", 11, false) + One("Umzug B", 12, true) + One("Umzug C", 13, true) + "END:VCALENDAR\r\n");
+
+        async Task<string[]> Titles(long c) => (await Events("ben", c)).Select(e => e.GetProperty("title").GetString()!).Where(t => t.StartsWith("Umzug")).Order().ToArray();
+        async Task Move(long from, long to, string title)
+        {
+            var e = (await Events("ben", from)).First(e => e.GetProperty("title").GetString() == title);
+            string? Of(string name) => e.TryGetProperty(name, out var v) ? v.GetString() : null;
+            var r = await ben.PostAsJsonAsync("/api/pim/events", new { calendar = from, uri = Of("uri"), etag = Of("etag"), title, start = Of("start"), end = Of("end"), instance = Of("recurrenceId"), moveTo = to, notify = false });
+            Assert.True(r.IsSuccessStatusCode);
+        }
+
+        await Move(own, shared, "Umzug A");
+        await Move(own, shared, "Umzug B");
+        Assert.Equal(new[] { "Umzug A", "Umzug B" }, await Titles(shared));
+        Assert.Equal(new[] { "Umzug C" }, await Titles(own));
+        await Move(shared, own, "Umzug A");
+        Assert.Equal(new[] { "Umzug A", "Umzug C" }, await Titles(own));
+        Assert.Equal(new[] { "Umzug B" }, await Titles(shared));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Nur_ein_Vorkommen_zwischen_eigenem_und_geteiltem_Kalender_laesst_die_Serie_stehen(bool intoShared)
+    {
+        var name = "Kurs " + intoShared;
+        var cal = await NewCalendar(name);
+        await Share(cal, new[] { "ben" });
+        var shared = await SharedIdOf("ben", name);
+        var ben = _fx.As("ben");
+        var own = (await Calendars("ben")).EnumerateArray().First(c => c.GetProperty("owner").ValueKind == JsonValueKind.Null && c.GetProperty("components").EnumerateArray().Any(x => x.GetString() == "VEVENT")).GetProperty("id").GetInt64();
+        var (from, to) = intoShared ? (own, shared) : (shared, own);
+        (await ben.PostAsJsonAsync("/api/pim/events", new { calendar = from, title = name, description = "Vertraulich", start = "2027-10-05T17:00:00Z", end = "2027-10-05T18:00:00Z", rRule = "FREQ=WEEKLY;COUNT=3" })).EnsureSuccessStatusCode();
+        async Task<List<JsonElement>> Of(long c) => (await Events("ben", c)).Where(e => e.GetProperty("title").GetString() == name).ToList();
+
+        var second = (await Of(from))[1];
+        var r = await ben.PostAsJsonAsync("/api/pim/events", new
+        {
+            calendar = from, uri = second.GetProperty("uri").GetString(), etag = second.GetProperty("etag").GetString(), title = name, start = "2027-10-12T17:00:00Z", end = "2027-10-12T18:00:00Z",
+            scope = "instance", instance = second.GetProperty("recurrenceId").GetString(), moveTo = to,
+        });
+        Assert.True(r.IsSuccessStatusCode, await r.Content.ReadAsStringAsync());
+
+        Assert.Equal(new[] { "2027-10-05T17:00:00Z", "2027-10-19T17:00:00Z" }, (await Of(from)).Select(e => e.GetProperty("start").GetString()));
+        Assert.All(await Of(from), e => Assert.Equal("Vertraulich", e.GetProperty("description").GetString()));
+        var one = Assert.Single(await Of(to));
+        Assert.Equal("2027-10-12T17:00:00Z", one.GetProperty("start").GetString());
+        Assert.False(one.GetProperty("recurring").GetBoolean());
+        // Die Antwort nennt den Einzeltermin in seinem neuen Kalender
+        Assert.Equal(to + "/" + one.GetProperty("uri").GetString(), (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
     }
 
     [Fact]

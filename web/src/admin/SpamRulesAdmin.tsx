@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, featureOn } from '../api'
 import { RibbonActions, RibbonButton, RibbonDivider } from '../shell/Ribbon'
 import { useApp } from '../App'
-import { t } from '../i18n'
+import { t, tError } from '../i18n'
 import { AdminHeading, AdminCards } from './AdminHeading'
 import { useAdminPart } from './AdminPage' // [feature:adminclean]
 import { askConfirm } from '../shell/context'
@@ -192,7 +192,7 @@ function RuleDialog({ rule, onSave, onClose }: { rule: SpamRule; onSave: (r: Spa
               </Field>}
             </div>
             <Field label={t('Regulärer Ausdruck')} required
-              validationState={check && !check.ok ? 'error' : 'none'} validationMessage={check && !check.ok ? check.error : undefined}
+              validationState={check && !check.ok ? 'error' : 'none'} validationMessage={check?.error ? tError(check.error) : undefined}
               hint={r.part === 'header' ? t('Fehlt die Kopfzeile, wird ein leerer Text geprüft – „^$“ trifft also, wenn sie fehlt.') : undefined}>
               <Input className={s.mono} value={r.pattern} onChange={(_, d) => set({ pattern: d.value })} />
             </Field>

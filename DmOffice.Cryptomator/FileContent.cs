@@ -27,6 +27,12 @@ public static class FileContent
         public int Overhead => Ctr ? CtrNonceSize + MacSize : NonceSize + TagSize;
         public int ChunkCipherSize => ChunkPlain + Overhead;
         public int HeaderLength => Ctr ? CtrHeaderSize : HeaderSize;
+        /// <summary>Schlüssel dieser Datei überschreiben. MacKey ist eine eigene Kopie, der Masterkey bleibt.</summary>
+        public void Wipe()
+        {
+            CryptographicOperations.ZeroMemory(ContentKey);
+            CryptographicOperations.ZeroMemory(MacKey);
+        }
     }
 
     private static (int Head, int Overhead) Layout(bool ctr) => ctr ? (CtrHeaderSize, CtrNonceSize + MacSize) : (HeaderSize, NonceSize + TagSize);
@@ -68,11 +74,13 @@ public static class FileContent
         {
             if (key.CtrMac)
             {
-                var h = new Header(RandomNumberGenerator.GetBytes(CtrNonceSize), contentKey, key.MacKey);
+                // Eigene Kopie: Wird der Tresor beim Schreiben gesperrt, tragen auch die übrigen Blöcke die richtige Prüfsumme
+                var h = new Header(RandomNumberGenerator.GetBytes(CtrNonceSize), contentKey, key.MacKey.ToArray());
                 var bytes = new byte[CtrHeaderSize];
                 h.Nonce.CopyTo(bytes, 0);
                 Ctr(key.EncKey, h.Nonce, plain, bytes.AsSpan(CtrNonceSize, 40));
                 HMACSHA256.HashData(key.MacKey, bytes.AsSpan(0, CtrNonceSize + 40), bytes.AsSpan(CtrNonceSize + 40, MacSize));
+                key.EnsureAlive();
                 return (h, bytes);
             }
             var g = new Header(RandomNumberGenerator.GetBytes(NonceSize), contentKey);
@@ -80,6 +88,7 @@ public static class FileContent
             g.Nonce.CopyTo(gb, 0);
             using (var gcm = new AesGcm(key.EncKey, TagSize))
                 gcm.Encrypt(g.Nonce, plain, gb.AsSpan(NonceSize, 40), gb.AsSpan(NonceSize + 40, TagSize));
+            key.EnsureAlive();
             return (g, gb);
         }
         finally { CryptographicOperations.ZeroMemory(plain); }
@@ -97,7 +106,9 @@ public static class FileContent
                 throw new CryptographicException("Kopf der Datei passt nicht zum Masterkey oder wurde verändert.");
             var nonce = bytes[..CtrNonceSize].ToArray();
             Ctr(key.EncKey, nonce, bytes.Slice(CtrNonceSize, 40), plain);
-            return new Header(nonce, plain[8..], key.MacKey);
+            var h = new Header(nonce, plain[8..], key.MacKey.ToArray());
+            key.EnsureAlive();
+            return h;
         }
         if (bytes.Length < HeaderSize) throw new FormatException("Datei kürzer als ihr Kopf.");
         try
@@ -210,6 +221,7 @@ public static class FileContent
             if (n < ChunkPlain) break;
         }
         CryptographicOperations.ZeroMemory(plain);
+        h.Wipe();
     }
 
     public static byte[] Encrypt(Masterkey key, ReadOnlySpan<byte> plain)
@@ -224,6 +236,7 @@ public static class FileContent
             EncryptChunk(h, chunk, plain.Slice((int)off, n), result.AsSpan(pos, n + h.Overhead));
             pos += n + h.Overhead;
         }
+        h.Wipe();
         return result;
     }
 
@@ -238,6 +251,7 @@ public static class FileContent
             DecryptChunk(h, chunk, cipher.Slice(pos, n), result.AsSpan((int)(chunk * ChunkPlain)));
             pos += n;
         }
+        h.Wipe();
         return result;
     }
 }
@@ -316,7 +330,7 @@ public sealed class DecryptingStream : Stream
         if (disposing)
         {
             CryptographicOperations.ZeroMemory(_plain);
-            CryptographicOperations.ZeroMemory(_header.ContentKey);
+            _header.Wipe();
             if (!_leaveOpen) _cipher.Dispose();
         }
         base.Dispose(disposing);

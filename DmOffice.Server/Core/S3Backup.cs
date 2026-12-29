@@ -142,12 +142,22 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
                 try { using var remote = RemoteOf(config); await RunAsync(remote, ct); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
                 // Ziel nicht erreichbar (z. B. Ordner nicht eingehaengt): melden statt den Server zu beenden
-                catch (Exception e) { log.LogWarning("Core-Backup: {Error}", e.Message); _state = _state with { LastError = "Ziel nicht erreichbar: " + e.Message }; SaveState(); }
+                catch (Exception e)
+                {
+                    log.LogWarning("Core-Backup: {Error}", e.Message); _state = _state with { LastError = "Ziel nicht erreichbar: " + e.Message }; SaveState();
+                }
             }
-            else if (_now || due) { _now = false; _state = _state with { LastError = Blocked() }; }
+            else if (_now || due) { _now = false; Skipped(Blocked()!); }
             try { await _kick.WaitAsync(TimeSpan.FromMinutes(5), ct); } catch (OperationCanceledException) { return; }
         }
     }
+
+    /// <summary>Fällig, aber es kann nicht laufen (kein Ziel, Hauptschlüssel im Datenverzeichnis).</summary>
+    internal void Skipped(string reason)
+    {
+        _state = _state with { LastError = reason };
+    }
+
 
     /// <summary>Erlaubte Abstände in Stunden (stündlich bis monatlich).</summary>
     public static readonly int[] Intervals = [1, 3, 6, 12, 24, 168, BackupRules.Monthly];
@@ -199,7 +209,7 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
             if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
             var stage = Directory.CreateDirectory(Path.Combine(work, "stand")).FullName;
             var now = DateTime.UtcNow;
-            Snapshot(stage, now, mirror);
+            var missing = Snapshot(stage, now, mirror == null ? null : mirror.AtTarget);
             // Packen und verschluesseln in einem Zug
             var store = new BlobStore(Path.Combine(work, "out"), KeyOf(vault.Key));
             BlobInfo info;
@@ -209,10 +219,22 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
                 info = w.Complete();
             }
             var name = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "_" + info.Id;
-            await remote.UploadAsync(store.PathOf(info.Id!), S3Mirror.Prefix(PrefixOf(config.Current)) + Folder + name + ".dmb", ct);
-            _state = new State(false, now, null, name, new FileInfo(store.PathOf(info.Id!)).Length, _state.OtherServer);
+            var key = S3Mirror.Prefix(PrefixOf(config.Current)) + Folder + name;
+            // Der Vermerk kommt vor dem Stand: Ein unvollständiger liegt nie ohne ihn am Ziel. Was fehlt, steht nur verschlüsselt im Stand
+            if (missing.Count > 0)
+            {
+                var note = Path.Combine(work, "unvollstaendig");
+                await File.WriteAllTextAsync(note, "unvollstaendig", ct);
+                await remote.UploadAsync(note, key + GapMark, ct);
+            }
+            await remote.UploadAsync(store.PathOf(info.Id!), key + ".dmb", ct);
+            // Fehlt eine Datenbank, gilt der Lauf als fehlerhaft: Der Stand liegt am Ziel, die Verwaltung zeigt, was darin fehlt
+            var gap = missing.Count == 0 ? null : GapText + ": " + string.Join(", ", missing);
+            _state = new State(false, now, gap, name, new FileInfo(store.PathOf(info.Id!)).Length, _state.OtherServer);
             SaveState();
-            await CleanupAsync(remote, ct);
+            // Die heile Fassung der fehlenden Datenbank steckt nur in den älteren Ständen
+            if (missing.Count == 0) await CleanupAsync(remote, ct);
+            else log.LogWarning("Alte Sicherungsstaende bleiben: Im neuen Stand fehlt {Missing}", string.Join(", ", missing));
             log.LogInformation("S3-Sicherung {Name} ({Bytes} Bytes)", name, _state.LastBytes);
         }
         catch (OperationCanceledException) { _state = _state with { Running = false }; throw; }
@@ -231,17 +253,73 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
         catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("Core-Backup: Tresor nicht zurückgeschrieben: {Error}", e.GetType().Name); }
     }
 
-    /// <summary>Konsistenter Stand des Datenverzeichnisses ohne Dateiinhalte (die liegen schon in S3).</summary>
-    private void Snapshot(string stage, DateTime now, S3Mirror? mirror = null)
+    /// <summary>Meldung eines Laufs, der einen Stand abgelegt hat, in dem Datenbanken fehlen; dahinter folgen ihre Namen.</summary>
+    internal const string GapText = "Im Stand fehlen beschädigte Datenbanken, die älteren Stände bleiben am Ziel";
+
+    /// <summary>Der letzte Lauf hat einen Stand abgelegt, aber nicht mit allen Datenbanken: unvollständig, nicht gescheitert.</summary>
+    public static bool Incomplete(State state) => state.LastError?.StartsWith(GapText + ": ", StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// Eine Datenbank in den Stand kopieren. Ist sie selbst beschädigt, fehlt sie im Stand und der Lauf geht mit den übrigen weiter
+    /// (false); alles andere (Platte voll, Ziel nicht beschreibbar, Datenbank gesperrt) beendet den Lauf. Beschädigt heißt: Die
+    /// Prüfung findet Schäden in der Datenbank, oder SQLite meldet sie als beschädigt. Scheitert die Prüfung aus einem anderen
+    /// Grund, sagt das nichts über die Datenbank.
+    /// </summary>
+    /// <param name="source">Verbindung zur Quelle, um sie zu prüfen; ohne sie entscheidet allein die Meldung von SQLite.</param>
+    internal bool TryCopy(string label, string target, Action copy, List<string> missing, Func<string>? source = null)
     {
+        // 11: SQLITE_CORRUPT, 26: SQLITE_NOTADB
+        static bool Damaged(SqliteException x) => x.SqliteErrorCode is 11 or 26;
+        for (var attempt = 0; ; attempt++)
+            try { copy(); return true; }
+            catch (SqliteException e)
+            {
+                try { File.Delete(target); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+                (bool Ok, string? Problem, bool Repaired)? check = null;
+                if (source != null)
+                    try { check = DbHealth.Inspect(source()); }
+                    catch (SqliteException x) when (Damaged(x)) { check = (false, x.Message, false); }
+                    catch (Exception x) when (x is SqliteException or IOException or UnauthorizedAccessException)
+                    {
+                        log.LogWarning("Core-Backup: Datenbank {Label} ließ sich nicht prüfen: {Error}", label, x.Message);
+                    }
+                // Nur ein Index war beschädigt und ist neu aufgebaut: noch einmal
+                if (attempt == 0 && check is { Ok: true, Repaired: true }) continue;
+                if (check is not { Ok: false } && !Damaged(e)) throw;
+                log.LogError("Core-Backup: Datenbank {Label} ist beschädigt und fehlt im Stand: {Problem}", label, check?.Problem ?? e.Message);
+                missing.Add(label);
+                return false;
+            }
+    }
+
+    /// <summary>
+    /// Konsistenter Stand des Datenverzeichnisses ohne Dateiinhalte (die liegen schon in S3).
+    /// Gibt zurück, welche Datenbanken beschädigt sind und darum fehlen (leer: der Stand ist vollständig).
+    /// </summary>
+    /// <param name="atTarget">Welche Inhalte eines Benutzers oder Teams jetzt am Ziel des Storage Extenders liegen (null: ohne ihn, oder noch kein Abgleich).</param>
+    internal List<string> Snapshot(string stage, DateTime now, Func<string, IReadOnlyCollection<string>?>? atTarget = null)
+    {
+        var missing = new List<string>();
         // Welche Inhalte jetzt am Ziel liegen: nach einer Wiederherstellung ist alles Weitere dort danach entstanden (S3Mirror.RescueAsync)
-        if (mirror != null)
-            foreach (var u in users.All())
-                if (mirror.AtTarget(u.Id) is { } ids)
-                {
-                    Directory.CreateDirectory(Path.Combine(stage, S3Mirror.KnownFolder));
-                    File.WriteAllText(Path.Combine(stage, S3Mirror.KnownFolder, u.Id + ".json"), JsonSerializer.Serialize(ids));
-                }
+        void Known(string id, IReadOnlyCollection<string> ids)
+        {
+            Directory.CreateDirectory(Path.Combine(stage, S3Mirror.KnownFolder));
+            File.WriteAllText(Path.Combine(stage, S3Mirror.KnownFolder, id + ".json"), JsonSerializer.Serialize(ids));
+        }
+        // Fehlt die Datenbank im Stand, kennt nach einer Wiederherstellung niemand mehr die Namen ihrer Dateien. Mit einer leeren
+        // Liste gilt dann jeder Inhalt am Ziel als unbekannt und wird gerettet, statt dort ohne Verweis liegen zu bleiben
+        void NoneKnown(string id) { if (atTarget != null) Known(id, []); }
+        // Lässt sich die Datenbank nicht öffnen, gilt weniger als bekannt: Dann wird eher zu viel gerettet als zu wenig
+        HashSet<string> Referenced(string id)
+        {
+            try { return S3Mirror.Referenced(services.GetRequiredService<Spaces>().Get(id).Db); }
+            catch (Exception e) { log.LogWarning("Core-Backup: Verweise von {Id} nicht lesbar: {Error}", id, e.Message); return []; }
+        }
+        if (atTarget != null)
+            foreach (var id in users.All().Select(u => u.Id)
+                )
+                // Was nach einer Wiederherstellung noch zu retten ist, gilt weiter als unbekannt
+                if (atTarget(id) is { } ids) Known(id, S3Mirror.KnownAt(paths, id, ids, () => Referenced(id)));
         var manifest = new Manifest { Created = now, AppVersion = SettingsApi.Version(), Release = SettingsApi.Release() };
         Directory.CreateDirectory(Path.Combine(stage, "users"));
         foreach (var u in users.All())
@@ -250,20 +328,33 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
             if (!File.Exists(source)) continue;
             // Vor der Benutzerdatenbank: Sie muss auf die Fassung der Tresor-Datenbank zeigen, die im Stand gilt
             FlushTresor(u.Id);
-            Vacuum(UserDb.ConnectionStringOf(source, users.DbKey(u)), Path.Combine(stage, "users", u.Id + ".db"));
+            // Ohne ihre Datenbank kommt die Person nicht in den Stand, auch nicht mit Tresor und Sanctum, die auf sie verweisen
+            var cs = UserDb.ConnectionStringOf(source, users.DbKey(u));
+            var copy = Path.Combine(stage, "users", u.Id + ".db");
+            if (!TryCopy(u.Login, copy, () => Vacuum(cs, copy), missing, () => cs)) { NoneKnown(u.Id); continue; }
             // Tresor der Person: verschlüsselt mit ihrem Tresor-Schlüssel, samt Dateien
-            Tresor.Backup(u.Id, stage);
+            var damaged = new List<string>();
+            Tresor.Backup(u.Id, stage, damaged);
+            if (damaged.Count > 0)
+            {
+                log.LogError("Core-Backup: Tresor von {Label} ist beschädigt und nicht vollständig im Stand: {Problem}", u.Login, string.Join("; ", damaged));
+                missing.Add(u.Login + " (Tresor)");
+            }
             manifest.Users.Add(new ManifestUser(u.Id, u.Login));
         }
-        services.GetRequiredService<Chat.ChatStore>().SnapshotTo(Path.Combine(stage, "chat.db"));
-        services.GetRequiredService<Gallery.AlbumStore>().SnapshotTo(Path.Combine(stage, "albums.db"));
-        services.GetRequiredService<WebPush>().SnapshotTo(Path.Combine(stage, "push.db"));
+        var chat = services.GetRequiredService<Chat.ChatStore>();
+        TryCopy("Chat", Path.Combine(stage, "chat.db"), () => chat.SnapshotTo(Path.Combine(stage, "chat.db")), missing, () => chat.ConnectionString);
+        var albums = services.GetRequiredService<Gallery.AlbumStore>();
+        TryCopy("Alben", Path.Combine(stage, "albums.db"), () => albums.SnapshotTo(Path.Combine(stage, "albums.db")), missing, () => albums.ConnectionString);
+        var push = services.GetRequiredService<WebPush>();
+        TryCopy("Push", Path.Combine(stage, "push.db"), () => push.SnapshotTo(Path.Combine(stage, "push.db")), missing, () => push.ConnectionString);
         // Serverweite Datenbanken der Plugins (S9): wie die übrigen Datenbanken als verdichtete Kopie
         if (services.GetService<Plugins.ServerDataStore>() is { } pluginData)
             foreach (var (key, cs) in pluginData.All())
             {
                 Directory.CreateDirectory(Path.Combine(stage, "plugins"));
-                Vacuum(cs, Path.Combine(stage, "plugins", key + ".db"));
+                var copy = Path.Combine(stage, "plugins", key + ".db");
+                TryCopy("Plugin " + key, copy, () => Vacuum(cs, copy), missing, () => cs);
             }
         foreach (var f in Directory.EnumerateFiles(paths.Root))
         {
@@ -279,16 +370,14 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
                 File.Copy(f, to);
             }
+        manifest.Missing = missing;
         File.WriteAllText(Path.Combine(stage, "backup.json"), JsonSerializer.Serialize(manifest));
+        return missing;
     }
 
     internal static void Vacuum(string connectionString, string target)
     {
-        using var conn = new SqliteConnection(connectionString);
-        conn.Open();
-        using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA busy_timeout=30000";
-        pragma.ExecuteNonQuery();
+        using var conn = UserDb.Open(connectionString, DbDoor.Of(UserDb.PathOf(connectionString)), "PRAGMA busy_timeout=30000", patient: true);
         using var cmd = conn.CreateCommand();
         cmd.CommandTimeout = 0;
         cmd.CommandText = "VACUUM INTO $f";
@@ -303,6 +392,8 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
         /// <summary>Name der Version ("2.0"), ab 2.0 im Stand; das Werkzeug liest nur solche Staende.</summary>
         public string? Release { get; set; }
         public List<ManifestUser> Users { get; set; } = new();
+        /// <summary>Datenbanken, die beim Sichern nicht lesbar waren und in diesem Stand fehlen (Anmeldename, Team oder Bereich).</summary>
+        public List<string> Missing { get; set; } = new();
     }
     public sealed record ManifestUser(string Id, string Login);
 
@@ -330,7 +421,44 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
         return DateTime.TryParseExact(name[..i], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var d) ? d : null;
     }
 
-    /// <summary>Alte Staende loeschen: Es bleiben die neuesten, so viele wie eingestellt (BackupRules.KeepCount).</summary>
+    /// <summary>Endung des Vermerks neben einem Stand, in dem Datenbanken fehlen.</summary>
+    internal const string GapMark = ".unvollstaendig";
+
+    /// <summary>
+    /// Welche Stände bleiben: die neuesten vollständigen, so viele wie eingestellt, und ebenso viele unvollständige. Beide zählen getrennt,
+    /// sonst verdrängten Stände ohne die beschädigte Datenbank die letzten, in denen sie heil ist. Dazu je Reparatur, nach der etwas
+    /// fehlt, der jüngste vollständige Stand von davor.
+    /// </summary>
+    internal static HashSet<string> Kept(IEnumerable<Stand> stands, IReadOnlySet<string> gaps, int count, IEnumerable<DateTime> repairs)
+    {
+        var all = stands.OrderByDescending(s => s.Created).ToList();
+        var whole = all.Where(s => !gaps.Contains(s.Name)).ToList();
+        return whole.Take(count).Concat(all.Where(s => gaps.Contains(s.Name)).Take(count))
+            .Concat(repairs.Select(at => whole.FirstOrDefault(s => s.Created < at)).OfType<Stand>())
+            .Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>Reparaturen, nach denen Einträge fehlen: So lange bleibt der Stand von davor. Gehört zu diesem Server und kommt in kein Core-Backup.</summary>
+    internal const string RepairsFile = "core-backup-repairs.json";
+    private sealed record Repair(DateTime At, DateTime Until);
+
+    private static List<Repair> Repairs(DataPaths paths, DateTime nowUtc)
+    {
+        var file = Path.Combine(paths.Root, RepairsFile);
+        if (!File.Exists(file)) return [];
+        try { return (JsonSerializer.Deserialize<List<Repair>>(File.ReadAllText(file)) ?? []).Where(r => r.Until > nowUtc).ToList(); }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>Eine Datenbank wird gleich durch eine reparierte ersetzt, in der etwas fehlt: den letzten vollständigen Stand von davor für diese Zeit behalten.</summary>
+    internal static void KeepBeforeRepair(DataPaths paths, DateTime atUtc, TimeSpan time)
+    {
+        var file = Path.Combine(paths.Root, RepairsFile);
+        File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(Repairs(paths, atUtc).Append(new Repair(atUtc, atUtc + time))));
+        File.Move(file + ".tmp", file, overwrite: true);
+    }
+
+    /// <summary>Alte Staende loeschen: Es bleiben die neuesten, so viele wie eingestellt (BackupRules.KeepCount, <see cref="Kept"/>).</summary>
     private async Task CleanupAsync(IBlobRemote remote, CancellationToken ct)
     {
         // Sichert ein anderer dmOffice-Server ans selbe Ziel, raeumt keiner dessen Staende weg
@@ -340,8 +468,15 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
         // Meldet die Datenbankpruefung eine beschaedigte Datenbank, bleiben die alten Staende - in ihnen steckt die heile Fassung
         if (services.GetService<DbHealth>()?.Last?.Items.Any(i => !i.Ok) == true) { log.LogWarning("Alte Sicherungsstaende bleiben: eine Datenbank ist beschaedigt"); return; }
         var all = await ListAsync(remote, PrefixOf(config.Current), ct);
-        foreach (var s in all.Skip(BackupRules.KeepCount(config.Current)))
+        var folder = S3Mirror.Prefix(PrefixOf(config.Current)) + Folder;
+        var gaps = (await remote.ListAsync(folder, ct)).Where(k => k.EndsWith(GapMark, StringComparison.Ordinal))
+            .Select(k => k[folder.Length..^GapMark.Length]).ToHashSet(StringComparer.Ordinal);
+        var keep = Kept(all, gaps, BackupRules.KeepCount(config.Current), Repairs(paths, DateTime.UtcNow).Select(r => r.At));
+        foreach (var s in all.Where(s => !keep.Contains(s.Name)))
             await remote.DeleteAsync(s.Key, ct);
+        // Erst der Stand, dann sein Vermerk; auch Vermerke, deren Stand nie ankam
+        foreach (var name in gaps.Where(n => !keep.Contains(n)))
+            await remote.DeleteAsync(folder + name + GapMark, ct);
     }
 
     /// <summary>Vermerke anderer Server am Ziel des Core-Backups entfernen (der „andere“ war dieser Server vor einem Umzug oder einer Wiederherstellung).</summary>
@@ -359,6 +494,31 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
     }
 
     public const string PendingFolder = "restore-pending";
+    /// <summary>Inhaltsliste des wartenden Stands (im Wartebereich): alle seine Dateien, festgehalten vor dem ersten Ablegen.</summary>
+    internal const string PendingList = "restore-contents.json";
+
+    /// <summary>
+    /// Die Dateien des wartenden Stands (Pfade mit „/“). Beim ersten Versuch aus dem Wartebereich gelesen und dort festgehalten,
+    /// danach immer aus dieser Liste. null: Die Liste ist da, aber nicht lesbar.
+    /// </summary>
+    private static HashSet<string>? PendingContents(string pending)
+    {
+        var list = Path.Combine(pending, PendingList);
+        if (File.Exists(list))
+            try { return JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(list)); }
+            catch (JsonException) { return null; }
+        var contents = Directory.EnumerateFiles(pending, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(pending, f).Replace(Path.DirectorySeparatorChar, '/')).ToHashSet(StringComparer.Ordinal);
+        // Erst ganz auf die Platte, dann an ihren Namen: Eine halbe Liste gibt es nicht
+        var tmp = pending + ".list.tmp";
+        using (var w = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            w.Write(JsonSerializer.SerializeToUtf8Bytes(contents));
+            w.Flush(flushToDisk: true);
+        }
+        File.Move(tmp, list, overwrite: true);
+        return contents;
+    }
 
     /// <summary>
     /// Beim Start, bevor irgendetwas Dateien im Datenverzeichnis oeffnet: einen wiederhergestellten Stand aus dem
@@ -369,30 +529,36 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
     {
         var pending = Path.Combine(paths.Root, PendingFolder);
         if (!Directory.Exists(pending) || !File.Exists(Path.Combine(pending, "backup.json"))) return 0;
-        // Datenbanken der Ersteinrichtung, die kein Stand enthält (Spamabgleich, Sicherheit, Suchindex): Ihre Schlüssel liegen in keys/
-        // und werden gleich ersetzt - sie liessen sich danach nicht mehr öffnen. Sie entstehen beim Start neu.
-        foreach (var db in Directory.EnumerateFiles(paths.Root, "*.db"))
+        // Was zum Stand gehört, sagt seine Inhaltsliste und nicht der Wartebereich: Bricht das Ablegen ab (Platte voll, Rechte,
+        // Neustart), liegt ein Teil schon an seinem Platz. Der nächste Start setzt fort und hält diesen Teil nicht für Reste.
+        // Ohne lesbare Liste wird nichts gelöscht.
+        if (PendingContents(pending) is { } contents)
         {
-            if (File.Exists(Path.Combine(pending, Path.GetFileName(db)))) continue;
-            foreach (var part in new[] { db, db + "-wal", db + "-shm" }) if (File.Exists(part)) File.Delete(part);
-        }
-        // Ebenso die serverweiten Datenbanken der Plugins (S9): ihre Schlüssel kommen aus dem Stand
-        var pluginDbs = Path.Combine(paths.Root, "plugins");
-        if (Directory.Exists(pluginDbs))
-            foreach (var db in Directory.EnumerateFiles(pluginDbs, "*.db"))
+            // Datenbanken der Ersteinrichtung, die kein Stand enthält (Spamabgleich, Sicherheit, Suchindex): Ihre Schlüssel liegen in keys/
+            // und werden gleich ersetzt - sie liessen sich danach nicht mehr öffnen. Sie entstehen beim Start neu.
+            foreach (var db in Directory.EnumerateFiles(paths.Root, "*.db"))
             {
-                if (File.Exists(Path.Combine(pending, "plugins", Path.GetFileName(db)))) continue;
+                if (contents.Contains(Path.GetFileName(db))) continue;
                 foreach (var part in new[] { db, db + "-wal", db + "-shm" }) if (File.Exists(part)) File.Delete(part);
             }
-        // [feature:cfgseal]
-        // Stand ohne Siegel (älter als das Siegel): das jetzige beschreibt die gleich ersetzten Dateien - der Start versiegelt neu
-        if (!File.Exists(Path.Combine(pending, ConfigSeal.FileName))) File.Delete(Path.Combine(paths.Root, ConfigSeal.FileName));
-        // [/feature:cfgseal]
+            // Ebenso die serverweiten Datenbanken der Plugins (S9): ihre Schlüssel kommen aus dem Stand
+            var pluginDbs = Path.Combine(paths.Root, "plugins");
+            if (Directory.Exists(pluginDbs))
+                foreach (var db in Directory.EnumerateFiles(pluginDbs, "*.db"))
+                {
+                    if (contents.Contains("plugins/" + Path.GetFileName(db))) continue;
+                    foreach (var part in new[] { db, db + "-wal", db + "-shm" }) if (File.Exists(part)) File.Delete(part);
+                }
+            // [feature:cfgseal]
+            // Stand ohne Siegel (älter als das Siegel): das jetzige beschreibt die gleich ersetzten Dateien - der Start versiegelt neu
+            if (!contents.Contains(ConfigSeal.FileName)) File.Delete(Path.Combine(paths.Root, ConfigSeal.FileName));
+            // [/feature:cfgseal]
+        }
         int n = 0;
         foreach (var f in Directory.EnumerateFiles(pending, "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(pending, f);
-            if (rel == "backup.json") continue;
+            if (rel is "backup.json" or PendingList) continue;
             // Tresor-Dateien gehören zu den Dateiinhalten (blobs/<Benutzer>/tresor), nicht ins Datenverzeichnis
             var to = Tresor.RestoreTarget(paths, rel) is { } blob ? blob : Path.GetFullPath(Path.Combine(paths.Root, rel));
             if (to.Length == 0 || (!to.StartsWith(paths.Root + Path.DirectorySeparatorChar) && !to.StartsWith(paths.Blobs + Path.DirectorySeparatorChar))) continue;

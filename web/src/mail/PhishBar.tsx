@@ -1,6 +1,8 @@
-import { Button, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, makeStyles } from '@fluentui/react-components'
+import { Button, MessageBarTitle, makeStyles } from '@fluentui/react-components'
 import { PhishFinding } from '../api'
 import { t } from '../i18n'
+import { PaneNotice } from './PaneNotice'
+import { FraudTold, fraudText, useFraudOn } from './fraud' // [feature:fraudshare]
 
 const useStyles = makeStyles({
   list: { margin: '4px 0 0', paddingLeft: '18px' },
@@ -8,7 +10,9 @@ const useStyles = makeStyles({
 })
 
 /** Ein Satz je Merkmal - die Domains kommen vom Server, der Wortlaut von hier */
-export function phishText(f: PhishFinding): string {
+export function phishText(f: PhishFinding,
+  fraud?: FraudTold | null, // [feature:fraudshare]
+): string {
   switch (f.kind) {
     case 'auth':
       return f.detail === 'dmarc'
@@ -40,9 +44,8 @@ export function phishText(f: PhishFinding): string {
       return t('Von {sender} kam bisher keine Mail, und diese enthält einen Link zum Anmelden oder Bestätigen von Daten ({target}).', { sender: f.domain ?? '', target: f.target ?? '' })
     // [feature:phish23]
     case 'impersonate':
-      return f.detail === 'footer'
-        ? t('Die Mail ist mit „{name}“ unterschrieben, kommt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.', { name: f.like ?? '', sender: f.domain ?? '' })
-        : t('Der Absender nennt sich „{name}“, schreibt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.', { name: f.like ?? '', sender: f.domain ?? '' })
+      // Keine Deutung, welche Behörde oder Marke gemeint ist
+      return t('Absender und Name passen möglicherweise nicht zusammen.')
     case 'brandlogo':
       return t('Die Mail zeigt ein Bild von {target} und gibt sich als {name} aus, kommt aber von {sender}. Echte Logos lassen sich leicht in fremde Mails einbinden.', { target: f.target ?? '', name: f.like ?? '', sender: f.domain ?? '' })
     case 'redirect':
@@ -58,30 +61,53 @@ export function phishText(f: PhishFinding): string {
     case 'replyto':
       return t('Antworten auf diese Mail gehen an {target}, nicht an den Absender {sender}. Sicherer ist es, nicht auf diese Mail zu antworten.', { target: f.target ?? '', sender: f.domain ?? '' })
     // [/feature:phishreplyto]
+    // [feature:mailtoself]
+    case 'toself': return t('In „An“ steht nur die Adresse des Absenders.')
+    // [/feature:mailtoself]
+    // [feature:fraudshare]
+    case 'fraudshare': return fraudText(fraud ?? { cls: 'phishing', count: 1, more: false })
+    // [/feature:fraudshare]
   }
 }
 
 /** Warnung bei einem starken Merkmal oder zwei schwachen, sonst ein Hinweis */
 export function phishWarns(found: PhishFinding[]) {
+  found = found.filter(f => f.kind !== 'toself') // nur ein Hinweis, zählt für die Warnung nicht mit // [feature:mailtoself]
   return found.some(f => f.strong) || found.length >= 2
 }
 
 /** Warnbalken ueber dem Inhalt der Mail. Nur ein Hinweis - die Mail wird weder verschoben noch gesperrt. */
-export function PhishBar({ found, className, onJunk, onSafe }: { found: PhishFinding[]; className?: string; onJunk?: () => void; onSafe?: () => void }) {
+export function PhishBar({ found, onJunk, onSafe,
+  fraud, onPhishing, // [feature:fraudshare]
+}: {
+  found: PhishFinding[]; onJunk?: () => void; onSafe?: () => void
+  // [feature:fraudshare]
+  fraud?: FraudTold | null
+  /** „Phishing melden“, nur bei Teilnahme */
+  onPhishing?: () => void
+  // [/feature:fraudshare]
+}) {
   const s = useStyles()
+  const fraudOn = useFraudOn() // [feature:fraudshare]
   if (found.length === 0) return null
   const warn = phishWarns(found)
   return (
-    <MessageBar intent={warn ? 'warning' : 'info'} className={className} layout="multiline">
-      <MessageBarBody>
-        <MessageBarTitle>{warn ? t('Vorsicht: Diese Mail könnte ein Betrugsversuch sein.') : t('Bei dieser Mail ist etwas ungewöhnlich.')}</MessageBarTitle>
-        <ul className={s.list}>{found.map((f, i) => <li key={i}>{phishText(f)}</li>)}</ul>
-        <div className={s.advice}>{t('Im Zweifel keinen Link anklicken und keine Zugangsdaten eingeben. Die Website besser selbst im Browser aufrufen.')}</div>
-      </MessageBarBody>
-      {(onJunk || onSafe) && <MessageBarActions>
-        {onSafe && <Button size="small" onClick={onSafe}>{t('Kein Betrug')}</Button>}
-        {onJunk && <Button size="small" onClick={onJunk}>{t('Junk')}</Button>}
-      </MessageBarActions>}
-    </MessageBar>
+    <PaneNotice intent={warn ? 'warning' : 'info'} actions={(onJunk || onSafe
+      || fraudOn && onPhishing // [feature:fraudshare]
+    ) && <>
+      {onSafe && <Button size="small" onClick={onSafe}>{t('Kein Betrug')}</Button>}
+      {/* [feature:fraudshare] */}
+      {fraudOn && onPhishing && <Button size="small" onClick={onPhishing}>{t('Phishing melden')}</Button>}
+      {/* [/feature:fraudshare] */}
+      {onJunk && <Button size="small" onClick={onJunk}>{t('Junk')}</Button>}
+    </>}>
+      <MessageBarTitle>{warn ? t('Vorsicht: Diese Mail könnte ein Betrugsversuch sein.') : t('Bei dieser Mail ist etwas ungewöhnlich.')}</MessageBarTitle>
+      {/* [feature:fraudshare] */}
+      <ul className={s.list}>{found.map((f, i) => <li key={i}>{phishText(f, fraud)}</li>)}</ul>
+      {/* [feature:fraudshare:else] */}
+      {/* <ul className={s.list}>{found.map((f, i) => <li key={i}>{phishText(f)}</li>)}</ul> */}
+      {/* [/feature:fraudshare] */}
+      <div className={s.advice}>{t('Im Zweifel keinen Link anklicken und keine Zugangsdaten eingeben. Die Website besser selbst im Browser aufrufen.')}</div>
+    </PaneNotice>
   )
 }

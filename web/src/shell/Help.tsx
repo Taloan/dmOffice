@@ -2,6 +2,7 @@ import {
   Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, Text, Tooltip, tokens,
 } from '@fluentui/react-components'
 import { Book20Regular, Globe20Regular, Info20Regular, QuestionCircle20Regular } from '@fluentui/react-icons'
+import { PersonSupport20Regular } from '@fluentui/react-icons' // [feature:helplinks]
 import { useEffect, useState } from 'react'
 import { useApp } from '../App'
 import { featureOn } from '../api'
@@ -15,6 +16,17 @@ export const WEBSITE = 'https://dmoffice.de'
 export const GITHUB = 'https://github.com/Taloan/dmOffice'
 const MANUAL = GITHUB + '/blob/master/docs/' + (lang === 'de' ? 'handbuch.md' : 'manual.md')
 
+// [feature:helplinks]
+// Hilfeseite mit Anleitungen und Support (Kennung helplinks, 2.4)
+const HELP_SITE = lang === 'de' ? 'https://hilfe.dmoffice.de' : 'https://help.dmoffice.de'
+// [/feature:helplinks]
+
+/** Ziel von „Handbuch“ bzw. „Hilfe und Anleitungen“ und F1. */
+const manualUrl = (): string => {
+  if (featureOn('helplinks')) return HELP_SITE // [feature:helplinks]
+  return MANUAL
+}
+
 const open = (url: string) => { window.open(url, '_blank', 'noopener,noreferrer') }
 
 /** Hilfe in der Kopfzeile: Webseite, Handbuch, GitHub und ein Infofenster. */
@@ -23,10 +35,13 @@ export function HelpMenu({ className, release, build, extra }: { className?: str
   // F1 öffnet überall das Handbuch (Kennung f1help)
   useEffect(() => {
     if (!featureOn('f1help')) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'F1' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); open(MANUAL) } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'F1' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); open(manualUrl()) } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  // Ohne die Hilfeseite bleibt der Eintrag „Handbuch“
+  let manualEntry = true
+  if (featureOn('helplinks')) manualEntry = false // [feature:helplinks]
   return (
     <>
       <Menu>
@@ -38,7 +53,11 @@ export function HelpMenu({ className, release, build, extra }: { className?: str
         <MenuPopover>
           <MenuList>
             <MenuItem icon={<Globe20Regular />} onClick={() => open(WEBSITE)}>{t('Webseite von dmOffice')}</MenuItem>
-            <MenuItem icon={<Book20Regular />} secondaryContent={featureOn('f1help') ? 'F1' : undefined} onClick={() => open(MANUAL)}>{t('Handbuch')}</MenuItem>
+            {/* [feature:helplinks] */}
+            {featureOn('helplinks') && <MenuItem icon={<Book20Regular />} secondaryContent={featureOn('f1help') ? 'F1' : undefined} onClick={() => open(manualUrl())}>{t('Hilfe und Anleitungen')}</MenuItem>}
+            {featureOn('helplinks') && <MenuItem icon={<PersonSupport20Regular />} onClick={() => open(HELP_SITE + '/support')}>{t('Support')}</MenuItem>}
+            {/* [/feature:helplinks] */}
+            {manualEntry && <MenuItem icon={<Book20Regular />} secondaryContent={featureOn('f1help') ? 'F1' : undefined} onClick={() => open(manualUrl())}>{t('Handbuch')}</MenuItem>}
             <MenuItem icon={<Globe20Regular />} onClick={() => open(GITHUB)}>{t('dmOffice auf GitHub')}</MenuItem>
             <MenuDivider />
             <MenuItem icon={<Info20Regular />} onClick={() => setAbout(true)}>{t('Über dmOffice')}</MenuItem>

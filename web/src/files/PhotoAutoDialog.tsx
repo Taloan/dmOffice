@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
-import { Item } from './common'
+import { Item, stackJpg } from './common'
 import { RAW, photoCaps } from './PhotoEditor'
 
 /**
@@ -17,11 +17,14 @@ export function PhotoAutoDialog({ items, onClose, onStarted }: { items: Item[]; 
   const [busy, setBusy] = useState(false)
   useEffect(() => { photoCaps().then(c => { setCaps(c); if (!c.engine && c.available) setSource('ai') }) }, [])
   // Bearbeitbar: JPG, RAW nur mit der Engine
-  const usable = items.filter(i => !i.isDir && (/\.jpe?g$/i.test(i.name) || (caps?.raw && RAW.test(i.name))))
+  // Im Stapel das vordere Foto; kann die Engine kein RAW, das JPG
+  const usable = items.map(i => !caps?.raw && RAW.test(i.name) ? stackJpg(i) : i).filter(i => !i.isDir && (/\.jpe?g$/i.test(i.name) || (caps?.raw && RAW.test(i.name))))
   const start = async () => {
     setBusy(true)
     try {
-      const r = await api.post<{ started: number }>('/api/files/photo-auto', { paths: usable.map(i => i.path), source })
+      const r = await api.post<{ started: number }>('/api/files/photo-auto', { paths: usable.map(i => i.path), source,
+        fallback: Object.fromEntries(usable.filter(i => stackJpg(i) !== i).map(i => [i.path, stackJpg(i).path])), // [feature:rawfront]
+      })
       notify(t('{n} Fotos werden im Hintergrund verbessert - Fortschritt in der Aktivitätsanzeige.', { n: r.started }))
       onStarted(); onClose()
     } catch (e) { fail(e) } finally { setBusy(false) }

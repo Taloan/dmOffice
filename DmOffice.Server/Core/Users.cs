@@ -141,12 +141,16 @@ public sealed class UserStore
         string.IsNullOrWhiteSpace(password) ? "Das Passwort braucht neben Leerzeichen auch andere Zeichen."
         : password.Length > MaxPassword ? $"Das Passwort ist zu lang (höchstens {MaxPassword} Zeichen)." : null;
 
+    /// <summary>Ein Konto wurde angelegt (nach dem Speichern).</summary>
+    public event Action<UserRecord>? Created;
+
     public UserRecord Create(string login, string displayName, string password, bool isAdmin)
     {
         login = Normalize(login);
         if (!ValidLogin(login)) throw new ArgumentException("Anmeldename: 2–40 Zeichen, nur a–z, 0–9, Punkt, Bindestrich, Unterstrich; am Anfang ein Buchstabe oder eine Ziffer.");
         if (password.Length < 8) throw new ArgumentException("Passwort: mindestens 8 Zeichen.");
         if (PasswordProblem(password) is { } weak) throw new ArgumentException(weak);
+        UserRecord made;
         lock (_lock)
         {
             if (_users.Any(u => u.Login == login)) throw new ArgumentException("Den Anmeldenamen gibt es schon.");
@@ -160,8 +164,11 @@ public sealed class UserStore
             };
             _users.Add(user);
             Save();
-            return Copy(user);
+            made = Copy(user);
         }
+        // erst nach der Sperre: Folgearbeiten nehmen eigene Sperren (Teams, Chat) und dürfen Anmeldungen nicht aufhalten
+        try { Created?.Invoke(made); } catch { /* Folgearbeiten dürfen das Anlegen nicht kippen */ }
+        return made;
     }
 
     /// <summary>Das erste Verwaltungskonto - Pruefung auf "noch leer" und Anlegen unter einer Sperre, damit nicht

@@ -67,6 +67,7 @@ export function DmsProfilesSettings() {
   return (
     <AdminCards>
       <Box title={t('Ablageprofile')} hint={
+        featureOn('dmsinternal') ? t('Ein Ablageprofil legt fest, wo und unter welchem Namen das DMS ein Dokument ablegt: in der Dateiablage, im Tresor oder in einem externen Ordner. In der Dateiablage und im Tresor liegen die Dokumente im geschützten Bereich „[DMS] Profilname“ und lassen sich nur im DMS ändern. Jede Quelle verwendet ein Ablageprofil; beim Hochladen ist das als Standard markierte vorbelegt.') : // [feature:dmsinternal]
         t('Ein Ablageprofil legt fest, in welchem Ordner und unter welchem Namen DMS ein Dokument ablegt: in der Dateiablage, im Tresor oder in einem externen Ordner. Jede Quelle wählt ein Ablageprofil; beim Hochladen ist das als Standard markierte vorbelegt. Zielordner von Ablageprofilen werden aus der Galerie ausgenommen.')}>
       <AdminTable<Profile> id="dms.profiles" rows={list ?? []} rowKey={p => p.id}
         onRowContextMenu={ctxall ? (e, p) => menu.open(e, p) : undefined}
@@ -82,6 +83,7 @@ export function DmsProfilesSettings() {
           </div> },
           { key: 'target', label: () => t('Ziel'), width: 100, sort: target, render: target },
           { key: 'folder', label: () => t('Zielordner'), width: 130, sort: p => show(p.folder), render: p =>
+            featureOn('dmsinternal') && p.target !== 'external' ? '[DMS] ' + p.name : // [feature:dmsinternal]
             show(p.folder) },
           { key: 'folders', label: () => t('Ordnerstruktur'), width: 170, render: p => p.folders || '…' },
           { key: 'names', label: () => t('Dateiname'), width: 0, render: p => p.names },
@@ -117,6 +119,7 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
   const [inboxPreview, setInboxPreview] = useState<string>('')
   const [pick, setPick] = useState(false)
   const [tresor, setTresor] = useState(false)
+  const shutOld = false
   const [mounts, setMounts] = useState<Mount[]>([])
   useEffect(() => {
     api.get<State>('/api/dms/state').then(st => setTresor(st.tresor)).catch(() => {})
@@ -129,6 +132,10 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
   const tabs = featureOn('dialogtabs')
   const [tab, setTab] = useState<'target' | 'name' | 'options'>('target')
   const shows = (x: typeof tab) => !tabs || tab === x
+  // [feature:dmsinternal]
+  // Geschützte Ablage (Kennung dmsinternal): Dateiablage und Tresor ohne Zielordner, Bereich „[DMS] Profilname“
+  const internal = featureOn('dmsinternal') && f.target !== 'external'
+  // [/feature:dmsinternal]
   useEffect(() => {
     const h = setTimeout(() => {
       api.post<{ path?: string; inbox?: string; error?: string }>('/api/dms/profiles/preview?' + q({ lang }), { ...f, language: lang })
@@ -153,13 +160,21 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
             <DialogTitle>{profile ? t('Ablageprofil bearbeiten') : t('Neues Ablageprofil')}</DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12, ...(tabs ? { minHeight: 420 } : {}) }}>
               {tabs && <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as typeof tab)}>
-                <Tab value="target">{t('Zielordner')}</Tab>
+                {/* [feature:dmsinternal] */}
+                <Tab value="target">{featureOn('dmsinternal') ? t('Ziel') : t('Zielordner')}</Tab>
+                {/* [feature:dmsinternal:else] */}
+                {/* <Tab value="target">{t('Zielordner')}</Tab> */}
+                {/* [/feature:dmsinternal] */}
                 <Tab value="name">{t('Dateiname')}</Tab>
                 <Tab value="options">{t('Optionen')}</Tab>
               </TabList>}
               {shows('target') && <Field label={t('Name')} required><Input value={f.name} onChange={(_, d) => set({ name: d.value })} /></Field>}
               {shows('target') && <div className={s.section}>
-                {!tabs && <Text className={s.head}>{t('Zielordner')}</Text>}
+                {/* [feature:dmsinternal] */}
+                {!tabs && <Text className={s.head}>{featureOn('dmsinternal') ? t('Ziel') : t('Zielordner')}</Text>}
+                {/* [feature:dmsinternal:else] */}
+                {/* {!tabs && <Text className={s.head}>{t('Zielordner')}</Text>} */}
+                {/* [/feature:dmsinternal] */}
                 <div className={s.line}>
                   <Dropdown className={s.grow} value={targetName} selectedOptions={[f.target]}
                     onOptionSelect={(_, d) => {
@@ -167,17 +182,23 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
                       set({ target, mount: target === 'external' ? f.mount ?? writable[0]?.id ?? null : null, writeMeta: f.writeMeta ?? true })
                     }}>
                     <Option value="files">{ownStore() /* [feature:desktop] */}</Option>
-                    {(tresor || f.target === 'tresor') && <Option value="tresor">{t('Tresor')}</Option>}
+                    {(tresor && !shutOld || f.target === 'tresor') && <Option value="tresor">{t('Tresor')}</Option>}
                     {(writable.length > 0 || f.target === 'external') && <Option value="external">{t('Externer Ordner')}</Option>}
                   </Dropdown>
                   {f.target === 'external' && <Dropdown className={s.grow} value={writable.find(m => m.id === f.mount)?.name ?? ''} selectedOptions={f.mount ? [f.mount] : []}
                     onOptionSelect={(_, d) => set({ mount: d.optionValue ?? null })}>
                     {writable.map(m => <Option key={m.id} value={m.id}>{m.name}</Option>)}
                   </Dropdown>}
-                  {(f.target === 'files' || (f.target === 'external' && f.mount)) &&
+                  {/* [feature:dmsinternal] */}
+                  {((f.target === 'files' && !internal) || (f.target === 'external' && f.mount)) &&
                     <Button icon={<Folder20Filled color="#E8A33D" />} onClick={() => setPick(true)}>{t('Durchsuchen')}</Button>}
+                  {/* [feature:dmsinternal:else] */}
+                  {/* {(f.target === 'files' || (f.target === 'external' && f.mount)) && */}
+                  {/*   <Button icon={<Folder20Filled color="#E8A33D" />} onClick={() => setPick(true)}>{t('Durchsuchen')}</Button>} */}
+                  {/* [/feature:dmsinternal] */}
                 </div>
                 {
+                  internal ? <Text>{t('Das DMS legt die Dokumente im geschützten Bereich „[DMS] {name}“ ab. Dort lassen sie sich öffnen und herunterladen. Ändern, verschieben und löschen lassen sie sich nur im DMS.', { name: f.name.trim() || t('Name') })}</Text> : // [feature:dmsinternal]
                   f.target === 'tresor'
                   ? <Field label={t('Ordner im Tresor')}><Input value={f.folder} onChange={(_, d) => set({ folder: d.value })} /></Field>
                   : <Text>{show(f.folder)}</Text>}
@@ -185,6 +206,7 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
                 {f.target === 'external' && <MessageBar intent="warning"><MessageBarBody>{t('Die Dokumente liegen im externen Ordner unverschlüsselt. Das Original einer Archivfassung liegt daneben im Unterordner „Original“. Versionen und Freigabelinks der Dateiablage gibt es dort nicht.')}</MessageBarBody></MessageBar>}
                 <PatternField label={t('Ordnerstruktur-Muster')} value={f.folders} onChange={v => set({ folders: v })} tokens={FOLDER_TOKENS} preview={undefined} known={KNOWN_TOKENS} />
                 <Field label={t('Inbox-Ordner')} hint={
+                  internal ? t('Bis zum Bestätigen liegen Dokumente flach in diesem Ordner im Bereich des Ablageprofils, erst dann nach dem Ordnerstruktur-Muster.') : // [feature:dmsinternal]
                   t('Bis zum Bestätigen liegen Dokumente flach in diesem Ordner unter dem Zielordner, erst dann nach dem Ordnerstruktur-Muster.')}>
                   <Input value={f.inboxFolder ?? '.INBOX'} onChange={(_, d) => set({ inboxFolder: d.value })} />
                 </Field>
@@ -203,17 +225,27 @@ function EditProfile({ profile, onClose }: { profile: Profile | null; onClose: (
               {shows('options') && <>
               <Checkbox checked={f.follow} onChange={(_, d) => set({ follow: !!d.checked })}
                 label={
+                  internal ? t('Ablage folgt den Angaben: Ändern sich Korrespondent, Dokumenttyp, Titel, Tags oder Datum, wird die Datei nach dem Muster verschoben bzw. umbenannt.') : // [feature:dmsinternal]
                   t('Ablage folgt den Angaben: Ändern sich Korrespondent, Dokumenttyp, Titel, Tags oder Datum, wird die Datei nach dem Muster verschoben bzw. umbenannt. Von Hand verschobene Dateien bleiben, wo sie sind.')} />
               {f.target === 'external' && <Checkbox checked={f.writeMeta ?? true} onChange={(_, d) => set({ writeMeta: !!d.checked })}
                 label={t('Angaben in die PDF schreiben: Titel, Korrespondent, Dokumenttyp, Datum und Tags stehen in den Metadaten der Archivfassung und werden nach Änderungen neu geschrieben.')} />}
               <Checkbox checked={f.default} onChange={(_, d) => set({ default: !!d.checked })} label={t('Standard beim Hochladen')} />
-              {featureOn('dmshide') && f.target === 'files' && <Checkbox checked={f.hideInFiles !== false} onChange={(_, d) => set({ hideInFiles: !!d.checked })}
+              {/* [feature:dmsinternal] */}
+              {featureOn('dmshide') && !featureOn('dmsinternal') && f.target === 'files' && <Checkbox checked={f.hideInFiles !== false} onChange={(_, d) => set({ hideInFiles: !!d.checked })}
                 label={t('Zielordner unter Dateien ausblenden: Die Ordner darin legt das DMS selbst an. Über WebDAV und Synchronisierungsprogramme bleibt der Ordner sichtbar.')} />}
+              {/* [feature:dmsinternal:else] */}
+              {/* {featureOn('dmshide') && f.target === 'files' && <Checkbox checked={f.hideInFiles !== false} onChange={(_, d) => set({ hideInFiles: !!d.checked })} */}
+              {/*   label={t('Zielordner unter Dateien ausblenden: Die Ordner darin legt das DMS selbst an. Über WebDAV und Synchronisierungsprogramme bleibt der Ordner sichtbar.')} />} */}
+              {/* [/feature:dmsinternal] */}
               </>}
             </DialogContent>
             <DialogActions>
               <Button onClick={() => onClose(false)}>{t('Abbrechen')}</Button>
-              <Button appearance="primary" disabled={busy || !f.name.trim() || !f.folder || (f.target === 'external' && !f.mount)} onClick={save}>{t('Speichern')}</Button>
+              {/* [feature:dmsinternal] */}
+              <Button appearance="primary" disabled={busy || !f.name.trim() || (!f.folder && !internal) || (f.target === 'external' && !f.mount)} onClick={save}>{t('Speichern')}</Button>
+              {/* [feature:dmsinternal:else] */}
+              {/* <Button appearance="primary" disabled={busy || !f.name.trim() || !f.folder || (f.target === 'external' && !f.mount)} onClick={save}>{t('Speichern')}</Button> */}
+              {/* [/feature:dmsinternal] */}
             </DialogActions>
           </DialogBody>
           {pick && <BrowseDialog mount={f.target === 'external' ? f.mount ?? '' : ''} start={f.folder} title={t('Zielordner wählen')} needPath onPick={path => { set({ folder: path }); setPick(false) }} onClose={() => setPick(false)} />}

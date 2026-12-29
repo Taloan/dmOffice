@@ -118,6 +118,25 @@ public class PhishCheckTests
     }
 
     [Fact]
+    public void Gleiche_Marke_unter_anderer_Endung_ist_kein_Merkmal()
+    {
+        (string, string) Pass(string d) => ("Authentication-Results", $"mx.beispiel.de; dkim=pass header.d={d} header.i=@{d}");
+        static string A(string text, string href) => $"<a href=\"{href}\">{text}</a>";
+        // Paketankündigung: „dpd.de“ führt zu www.dpd.com, beide gehören DPD
+        Assert.DoesNotContain(Check(Mail("noreply@service.dpd.de", A("dpd.de", "https://www.dpd.com/de/de/"), Pass("service.dpd.de"))), f => f.Kind == "link");
+        Assert.DoesNotContain(Check(Mail("noreply@service.dpd.de", A("dpd.de/datenschutz", "https://www.dpd.com/de/de/datenschutz/"))), f => f.Kind == "link");
+        // Eigene Domain des bestätigten Absenders, gleicher Name mit anderer Endung
+        Assert.DoesNotContain(Check(Mail("info@laden.de", A("laden.de", "https://www.laden.com/"), Pass("laden.de"))), f => f.Kind == "link");
+        // Ohne Bestätigung, fremder Absender, anderer Name, unbekannte Endung einer Marke, gemietete Seite, Weiterleitung: weiter ein Merkmal
+        Assert.Contains(Check(Mail("info@laden.de", A("laden.de", "https://www.laden.com/"))), f => f.Kind == "link");
+        Assert.Contains(Check(Mail("info@boese.example", A("laden.de", "https://www.laden.com/"), Pass("boese.example"))), f => f.Kind == "link");
+        Assert.Contains(Check(Mail("info@laden.de", A("laden.de", "https://boese.example/"), Pass("laden.de"))), f => f.Kind == "link");
+        Assert.Contains(Check(Mail("info@boese.example", A("dpd.de", "https://dpd.example/"), Pass("boese.example"))), f => f.Kind == "link");
+        Assert.Contains(Check(Mail("info@boese.example", A("google.de", "https://sites.google.com/view/konto"), Pass("boese.example"))), f => f.Kind == "link");
+        Assert.Contains(Check(Mail("info@boese.example", A("google.de", "https://www.google.com/url?q=https://boese.example"), Pass("boese.example"))), f => f.Kind == "link");
+    }
+
+    [Fact]
     public void Gleiche_Domain_oder_gewoehnlicher_Linktext_ist_kein_Merkmal()
     {
         Assert.Empty(Check(Mail("info@bank.example",

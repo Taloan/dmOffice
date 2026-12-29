@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -326,32 +327,58 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
     /// Anzahl und Größe. Solange das nicht 0 ist, darf nichts den Weg zum Storage Extender abschneiden: nicht ausschalten,
     /// keine Zugangsdaten löschen, kein anderes Ziel.
     /// </summary>
-    public (long Count, long Bytes) NotHome()
+    /// <param name="closed">Hier hinein kommen die Konten, bei denen sich das nicht feststellen lässt (Datenbank nicht zu öffnen oder nicht zu lesen).</param>
+    public (long Count, long Bytes) NotHome(ICollection<ClosedAccount>? closed = null)
     {
         long count = 0, bytes = 0;
-        foreach (var space in spaces.All())
-        {
-            var db = space.Db;
-            var here = db.Blobs.List().Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
-            var missing = Referenced(db).Where(id => !here.Contains(id)).ToHashSet(StringComparer.Ordinal);
-            if (missing.Count == 0) continue;
-            count += missing.Count;
-            // Größe aus der Datenbank (je Inhalt einmal)
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var t in new[] { "files", "file_versions", "file_trash_items" })
-                foreach (var (blob, size) in db.Query($"SELECT blob, size FROM {t} WHERE blob IS NOT NULL", r => (r.GetString(0), r.IsDBNull(1) ? 0L : r.GetInt64(1))))
-                    if (missing.Contains(blob) && seen.Add(blob)) bytes += size;
-        }
+        foreach (var space in spaces.Owners(closed))
+            try { var (c, b) = NotHome(space.Db); count += c; bytes += b; }
+            catch (SqliteException) when (closed != null) { closed.Add(NameOf(space)); }
         return (count, bytes);
+    }
+
+    /// <summary>Ein Team heißt nach seinem Namen, sein Anmeldename ist nur die Kennung.</summary>
+    private static ClosedAccount NameOf(UserSpace space) => new(space.User.Id, space.User.Login == space.User.Id ? space.User.DisplayName : space.User.Login);
+
+    private static (long Count, long Bytes) NotHome(UserDb db)
+    {
+        long bytes = 0;
+        var here = db.Blobs.List().Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+        var missing = Referenced(db).Where(id => !here.Contains(id)).ToHashSet(StringComparer.Ordinal);
+        // Was es auch am Ziel nicht mehr gibt, hält den Weg dorthin nicht offen
+        if (missing.Count > 0) missing.ExceptWith(Dms.DmsImport.LostOriginals(db));
+        if (missing.Count == 0) return (0, 0);
+        // Größe aus der Datenbank (je Inhalt einmal)
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var t in new[] { "files", "file_versions", "file_trash_items" })
+            foreach (var (blob, size) in db.Query($"SELECT blob, size FROM {t} WHERE blob IS NOT NULL", r => (r.GetString(0), r.IsDBNull(1) ? 0L : r.GetInt64(1))))
+                if (missing.Contains(blob) && seen.Add(blob)) bytes += size;
+        // Was nur das DMS hält: Die Größe des Originals steht nur bei noch nicht Abgelegtem im Eintrag
+        if (missing.Any(id => !seen.Contains(id)) && db.Scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dms_docs'") != null)
+            foreach (var (blob, size) in db.Query("SELECT original_blob, size FROM dms_docs WHERE original_blob IS NOT NULL AND state <> 'done'", r => (r.GetString(0), r.IsDBNull(1) ? 0L : r.GetInt64(1))))
+                if (missing.Contains(blob) && seen.Add(blob)) bytes += size;
+        return (missing.Count, bytes);
     }
 
     /// <summary>Freier Platz dort, wo die Dateiinhalte hier liegen.</summary>
     public long FreeHere() => VolumeOf(paths.Blobs).Free;
 
-    /// <summary>Auf diese Inhalte zeigt die Datenbank (Dateien, Versionen, Papierkorb, Vorschaubilder).</summary>
-    public static HashSet<string> Referenced(UserDb db) =>
-        db.Query(string.Join(" UNION ", UserDb.BlobTables.Select(t => $"SELECT blob FROM {t} WHERE blob IS NOT NULL")), r => r.GetString(0))
-            .Where(BlobStore.ValidId).ToHashSet(StringComparer.Ordinal);
+    /// <summary>Auf diese Inhalte zeigt die Datenbank (Dateien, Versionen, Papierkorb, Vorschaubilder, dazu was das DMS hält).</summary>
+    public static HashSet<string> Referenced(UserDb db)
+    {
+        using var conn = db.Open();
+        return Referenced(conn);
+    }
+
+    /// <summary>Wie <see cref="Referenced(UserDb)"/>, über eine offene Verbindung (etwa in einer Schreibsperre).</summary>
+    public static HashSet<string> Referenced(SqliteConnection conn)
+    {
+        var all = UserDb.Query(conn, string.Join(" UNION ", UserDb.BlobTables.Select(t => $"SELECT blob FROM {t} WHERE blob IS NOT NULL")), r => r.GetString(0))
+            .ToHashSet(StringComparer.Ordinal);
+        all.UnionWith(Dms.DmsImport.HeldBlobs(conn));
+        all.RemoveWhere(id => !BlobStore.ValidId(id));
+        return all;
+    }
 
     /// <summary>Vorschaubilder bleiben immer hier - die Ordner- und Fotoansicht soll nie auf S3 warten.</summary>
     private static HashSet<string> Thumbs(UserDb db) =>
@@ -362,15 +389,29 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
     private string? _fetchConfig;
 
     /// <summary>
-    /// Rueckruf fuer BlobStore.Fetch: einen verdraengten Inhalt beim Oeffnen aus S3 holen (Web, App, WebDAV, Office ...).
+    /// Rueckruf fuer BlobStore.Fetch: einen verdraengten Inhalt beim Oeffnen aus S3 holen (Web, App, WebDAV, Office ...) - auch von
+    /// einem früheren Ort, an dem Dateien dieses Kontos liegen geblieben sind (<see cref="HeldAccounts"/>).
     /// Wer gleichzeitig denselben Inhalt will, wartet auf den ersten. Klappt es nicht, bleibt er fehlend (FileNotFound).
     /// </summary>
     public BlobStore.FetchResult? FetchOne(BlobStore blobs, string id)
     {
         var s = config.Current;
-        if (!s.S3Mirror || !Configured(s, config.S3SecretKey())) return null;
-        var key = Prefix(s.S3Prefix) + blobs.Owner + "/" + id[..2] + "/" + id;
-        IBlobRemote remote = RemoteOverride ?? Remote();
+        var got = s.S3Mirror && Configured(s, config.S3SecretKey()) ? FetchFrom(s, RemoteOverride ?? Remote(), s.S3Prefix, blobs, id) : null;
+        foreach (var h in s.HeldAccounts.Where(h => h.UserId == blobs.Owner))
+        {
+            if (got is { Ok: true }) break;
+            BlobStore.FetchResult there;
+            try { there = HeldRemote(s, h) is { } remote ? FetchFrom(s, remote, h.At.Prefix, blobs, id) : new(false); }
+            catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("Vom früheren Storage Extender holen ({Id}): {Error}", id, S3Remote.Describe(e)); there = new(false); }
+            // „Fehlt“ gilt erst, wenn der Inhalt an keinem der Orte liegt
+            if (there.Ok || got == null || !there.Missing) got = there;
+        }
+        return got;
+    }
+
+    private BlobStore.FetchResult FetchFrom(ServerSettings s, IBlobRemote remote, string? prefix, BlobStore blobs, string id)
+    {
+        var key = Prefix(prefix) + blobs.Owner + "/" + id[..2] + "/" + id;
         long size;
         try { size = remote.SizeAsync(key, CancellationToken.None).GetAwaiter().GetResult(); }
         catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("Aus dem Storage Extender holen ({Id}): {Error}", id, S3Remote.Describe(e)); return new(false); }
@@ -433,7 +474,7 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
         {
             var candidates = new List<(BlobStore Blobs, string Id, long Size, DateTime Used)>();
             long bytes = 0;
-            foreach (var space in spaces.All())
+            foreach (var space in spaces.Owners())
             {
                 var blobs = space.Db.Blobs;
                 var thumbs = Thumbs(space.Db);
@@ -566,14 +607,22 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
     /// Wie viele der Dateiinhalte, die nur am Ziel liegen, unter anderen Angaben (neue Adresse, neue Zugangsdaten) NICHT zu
     /// finden sind - 0: der Wechsel verliert nichts.
     /// </summary>
-    public async Task<long> MissingAtAsync(IBlobRemote remote, string? prefix, CancellationToken ct)
+    /// <param name="closed">Hier hinein kommen wie bei <see cref="NotHome(ICollection{ClosedAccount}?)"/> die Konten, bei denen sich das nicht feststellen lässt.</param>
+    public async Task<long> MissingAtAsync(IBlobRemote remote, string? prefix, CancellationToken ct, ICollection<ClosedAccount>? closed = null)
     {
         long missing = 0;
-        foreach (var space in spaces.All())
+        foreach (var space in spaces.Owners(closed))
         {
             var db = space.Db;
-            var here = db.Blobs.List().Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
-            var away = Referenced(db).Where(id => !here.Contains(id)).ToList();
+            HashSet<string> away;
+            try
+            {
+                var here = db.Blobs.List().Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+                away = Referenced(db).Where(id => !here.Contains(id)).ToHashSet(StringComparer.Ordinal);
+                // Schon bisher nirgends mehr vorhandene Originale kann ein Wechsel nicht verlieren
+                if (away.Count > 0) away.ExceptWith(Dms.DmsImport.LostOriginals(db));
+            }
+            catch (SqliteException) when (closed != null) { closed.Add(NameOf(space)); continue; }
             if (away.Count == 0) continue;
             var userPrefix = Prefix(prefix) + space.User.Id + "/";
             var there = await remote.ListAsync(userPrefix, ct);
@@ -587,7 +636,7 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
     public (long Count, long Bytes) NotHomeRecent()
     {
         var n = _notHome;
-        if (DateTime.UtcNow - n.At > TimeSpan.FromSeconds(30)) { var (c, b) = NotHome(); _notHome = n = (DateTime.UtcNow, c, b); }
+        if (DateTime.UtcNow - n.At > TimeSpan.FromSeconds(30)) { var (c, b) = NotHome([]); _notHome = n = (DateTime.UtcNow, c, b); }
         return (n.Count, n.Bytes);
     }
 
@@ -617,6 +666,10 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
         if (File.Exists(flag)) { File.Delete(flag); if (!config.Current.S3Mirror) RequestRestore(); }
         while (!ct.IsCancellationRequested)
         {
+            // Auch ausgeschaltet: Lässt sich eine Datenbank wieder öffnen, kommen ihre Dateien vom damaligen Ort
+            try { await HeldAsync(ct, Every); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception e) { log.LogWarning("Dateien vom früheren Storage Extender holen: {Error}", S3Remote.Describe(e)); }
             if (Configured(config.Current, config.S3SecretKey()) && (config.Current.S3Mirror || _restoreWanted))
             {
                 // Ziel nicht erreichbar (z. B. USB-Platte nicht eingehaengt): melden und spaeter wieder versuchen - nie den Server beenden
@@ -693,7 +746,7 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
         // Fortschritt fuer die Aktivitaet: vorab zaehlen, wie viele Inhalte zu pruefen sind; Local/Mirrored zeigen waehrend des
         // Durchgangs „so viele von so vielen am Ziel“ (danach wie bisher das Ergebnis)
         long total = 0;
-        try { foreach (var sp in spaces.All()) total += sp.Db.Blobs.List().Count(); } catch (IOException) { }
+        try { foreach (var sp in spaces.Owners()) total += sp.Db.Blobs.List().Count(); } catch (IOException) { }
         _state = _state with { Running = true, Local = total, Mirrored = 0, Uploaded = 0 };
         var caching = CacheMode(s);
         // Wird der Storage Extender waehrend des Durchgangs ausgeschaltet, hoert er sofort auf (nicht erst nach dem ganzen Bestand)
@@ -748,7 +801,8 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
             if (other != null) log.LogWarning("Storage Extender: am selben Ziel arbeitet auch ein anderer dmOffice-Server (zuletzt {At:u}) - dort wird nichts gelöscht", other);
             // 1. Bestand lesen: am Ziel, lokal, gebraucht; lange Verschwundenes am Ziel nach der Frist loeschen
             var users = new List<UserPass>();
-            foreach (var space in spaces.All())
+            var closed = new List<ClosedAccount>();
+            foreach (var space in spaces.Owners(closed))
             {
                 Check();
                 var blobs = space.Db.Blobs;
@@ -759,12 +813,19 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
                 var needed = Referenced(space.Db);
                 local += here.Count;
                 var there = sizes.Keys.ToHashSet(StringComparer.Ordinal);
-                var sweep = await SweepAsync(remote, blobs.Dir, GoneFile, there, here, needed, KeepDeleted(s), other != null, hold, space.User.Login, log, ct);
+                var thereIds = there.Select(k => k[(k.LastIndexOf('/') + 1)..]).ToHashSet(StringComparer.Ordinal);
+                // Liegen Dateien des Kontos noch an einem früheren Ort, ist ein hier fehlendes Original nicht verloren
+                if (!HeldAccounts.Has(s, space.User.Id)) Dms.DmsImport.MarkLost(space.Db, Dms.DmsImport.OnlyOriginals(space.Db).Where(id => !here.Contains(id) && !thereIds.Contains(id)));
+                // Nach einer Wiederherstellung: Was sich noch nicht retten ließ, bleibt am Ziel; solange das Retten nicht durch ist, bleibt dort alles
+                var rescuing = RescueOpen(paths, space.User.Id);
+                var left = NotRescued(paths, space.User.Id) ?? [];
+                var sweep = await SweepAsync(remote, blobs.Dir, GoneFile, there, here, left.Count == 0 ? needed : needed.Union(left).ToHashSet(StringComparer.Ordinal), KeepDeleted(s), other != null, hold || rescuing || HeldAccounts.Has(s, space.User.Id) || Dav.FileStore.BlobsHeld(space.Db), space.User.Login, log, ct);
                 deleted += sweep.Deleted;
                 error ??= sweep.Error;
                 foreach (var k in sizes.Keys.Where(k => !there.Contains(k)).ToList()) sizes.Remove(k);
                 users.Add(new UserPass(space, blobs, userPrefix, sizes, here, needed, Thumbs(space.Db), UnprocessedWhy(space.Db, space.Settings.TextIndex.Enabled)));
             }
+            if (closed.Count > 0) error ??= Spaces.ClosedText(closed);
             usedRemote = users.Sum(u => u.Sizes.Values.Sum());
             var locals = new List<LocalBlob>();
             foreach (var u in users)
@@ -976,16 +1037,20 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
         Show(true);
         try
         {
-            foreach (var space in spaces.All())
+            var closed = new List<ClosedAccount>();
+            foreach (var space in spaces.Owners(closed))
             {
                 if (full) break;
                 ct.ThrowIfCancellationRequested();
                 var blobs = space.Db.Blobs;
                 var wanted = Referenced(space.Db).Where(id => !blobs.Exists(id)).ToList();
                 if (wanted.Count == 0) continue;
-                missing += wanted.Count;
                 var userPrefix = prefix + space.User.Id + "/";
                 var there = (await remote.ListSizesAsync(userPrefix, ct)).ToDictionary(x => x.Key, x => x.Size, StringComparer.Ordinal);
+                // Als verloren vermerkte Originale: liegt doch eines am Ziel, kommt es mit - sonst fehlt nichts Neues
+                var lost = Dms.DmsImport.LostOriginals(space.Db);
+                wanted.RemoveAll(id => lost.Contains(id) && !there.ContainsKey(userPrefix + id[..2] + "/" + id));
+                missing += wanted.Count;
                 foreach (var id in wanted)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -1004,6 +1069,7 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
                     if ((restored + failed) % 20 == 0) Show(true);
                 }
             }
+            if (closed.Count > 0) error ??= Spaces.ClosedText(closed);
         }
         catch (OperationCanceledException) { Show(false); throw; }
         catch (Exception e) { error = S3Remote.Describe(e); }
@@ -1024,7 +1090,7 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
         var s = config.Current;
         if (!s.S3Mirror || _inS3Where != LocationOf(s)) return 0;
         var wanted = new List<(UserSpace Space, string Id, long Size, string Modified)>();
-        foreach (var space in spaces.All())
+        foreach (var space in spaces.Owners())
         {
             if (!_inS3.TryGetValue(space.User.Id, out var atTarget)) continue;
             foreach (var (id, modified) in space.Db.Query("SELECT blob, MAX(modified) FROM files WHERE is_dir = 0 AND blob IS NOT NULL GROUP BY blob", r => (r.GetString(0), r.GetString(1))))
@@ -1083,6 +1149,329 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
     /// <summary>Hierhin kommen gerettete Inhalte - ohne Namen und Ordner, die stehen nur in der Datenbank.</summary>
     public const string RescueFolder = "Nach Wiederherstellung gefunden";
 
+    // ---------------- Konten, deren Datenbank sich nicht öffnen ließ (HeldAccounts) ----------------
+
+    /// <summary>
+    /// Welche dieser Konten beim Ausschalten oder Umstellen betroffen sind: eingeschaltet alle. Ausgeschaltet nur, wer dort noch etwas liegen
+    /// hat und nicht schon vorgemerkt ist. Lässt sich das nicht nachsehen, gilt es als möglich - außer dort war er nachweislich nie
+    /// eingeschaltet, beim ersten Einrichten fragt also niemand.
+    /// </summary>
+    /// <param name="dropsKey">Die Zugangsdaten werden gelöscht: Dann verliert auch ein vorgemerktes Konto den Weg dorthin.</param>
+    public async Task<List<ClosedAccount>> AtRiskAsync(IEnumerable<ClosedAccount> closed, bool dropsKey, CancellationToken ct)
+    {
+        var s = config.Current;
+        var all = closed.DistinctBy(c => c.Id).ToList();
+        if (all.Count == 0 || FormerTargets.Snapshot("storage", s) is not { } at || !Configured(s, config.S3SecretKey())) return [];
+        if (s.S3Mirror) return all;
+        var unsure = s.StorageUsed != false;
+        var risk = new List<ClosedAccount>();
+        bool? reachable = null;
+        foreach (var c in all)
+        {
+            if (s.HeldAccounts.Any(h => h.UserId == c.Id && HeldAccounts.SamePlace(h.At, at))) { if (dropsKey) risk.Add(c); continue; }
+            var there = unsure;
+            if (reachable != false)
+                try
+                {
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    limit.CancelAfter(TimeSpan.FromSeconds(10));
+                    var remote = RemoteOverride ?? Remote();
+                    // Ein ganz leerer Ort ist eher nicht eingehängt, als dass dort nie etwas lag
+                    reachable ??= (await remote.ListAsync(Prefix(s.S3Prefix), limit.Token)).Count > 0;
+                    if (reachable == true) there = (await remote.ListAsync(Prefix(s.S3Prefix) + c.Id + "/", limit.Token)).Count > 0;
+                }
+                catch (Exception) when (!ct.IsCancellationRequested) { reachable = false; }
+            if (there) risk.Add(c);
+        }
+        return risk;
+    }
+
+    /// <summary>Verbindungen zu früheren Orten - offen gehalten, weil daraus noch gelesen werden kann.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IBlobRemote> _heldRemotes = new();
+
+    /// <summary>Der Ort, an dem die Dateien dieses Kontos liegen: mit den aktuellen Zugangsdaten, wenn es der eingestellte ist, sonst mit den damaligen. Null: ohne Zugangsdaten.</summary>
+    private IBlobRemote? HeldRemote(ServerSettings s, HeldAccount h)
+    {
+        if (AtCurrent(s, h) && Configured(s, config.S3SecretKey())) return RemoteOverride ?? Remote();
+        if (Login(h.At) == null) return null;
+        return _heldRemotes.GetOrAdd(h.At.Id + "|" + h.At.WebDavPassword, _ => FormerRemote(h.At));
+    }
+
+    /// <summary>Tests: Verbindung zu einem früheren Ort.</summary>
+    internal Func<FormerTarget, IBlobRemote>? FormerRemoteOverride;
+    private IBlobRemote FormerRemote(FormerTarget f) => FormerRemoteOverride?.Invoke(f) ?? FormerTargets.Remote(config, f);
+
+    /// <summary>
+    /// Zu diesem Ort sind andere Zugangsdaten eingetragen: Auch die vorgemerkten Konten brauchen sie, sonst käme später niemand mehr an ihre
+    /// Dateien. Nur wenn die neuen nicht funktionieren und die gemerkten schon, bleiben die gemerkten.
+    /// </summary>
+    public async Task RenewHeldAsync(FormerTarget? at)
+    {
+        if (at == null || Login(at) is not { } fresh) return;
+        var works = new Dictionary<string, bool>(StringComparer.Ordinal);
+        async Task<bool> Works(FormerTarget f, string login)
+        {
+            if (works.TryGetValue(login, out var known)) return known;
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var remote = FormerRemote(f);
+                await remote.ListAsync(Prefix(f.Prefix), limit.Token);
+                return works[login] = true;
+            }
+            catch (Exception) { return works[login] = false; }
+        }
+        var renew = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var h in config.Current.HeldAccounts.Where(h => HeldAccounts.SamePlace(h.At, at)))
+        {
+            var old = Login(h.At);
+            if (old == fresh || (old != null && !await Works(at, fresh) && await Works(h.At, old))) continue;
+            renew.Add(h.UserId);
+        }
+        if (renew.Count == 0) return;
+        config.Update(s => { foreach (var h in s.HeldAccounts.Where(h => renew.Contains(h.UserId) && HeldAccounts.SamePlace(h.At, at))) h.At = at; });
+    }
+
+    /// <summary>Die Zugangsdaten als ein Text zum Vergleichen - null: es fehlen welche.</summary>
+    private string? Login(FormerTarget f) => f.Target switch
+    {
+        "folder" => "",
+        "webdav" => config.Unwrap(f.WebDavPassword) is var password && password == null && !string.IsNullOrWhiteSpace(f.WebDavUser) ? null : f.WebDavUser + "\n" + password,
+        _ => config.Unwrap(f.Secret) is { } secret ? f.Region + "\n" + f.AccessKey + "\n" + secret : null,
+    };
+
+    private static bool AtCurrent(ServerSettings s, HeldAccount h) => FormerTargets.Snapshot("storage", s) is { } now && HeldAccounts.SamePlace(now, h.At);
+
+    /// <summary>
+    /// Lässt sich die Datenbank eines vorgemerkten Kontos wieder öffnen: seine Dateien vom damaligen Ort holen. Die Vormerkung fällt erst,
+    /// wenn alles da ist und der Datenbank keine Einträge mehr fehlen können (oder das Konto gelöscht wurde); bis dahin wird dort nichts von ihm gelöscht.
+    /// </summary>
+    /// <param name="budget">Danach hört es auf und setzt im nächsten Durchgang fort: Der Abgleich mit dem heutigen Ziel soll nicht warten, bis alles geholt ist.</param>
+    internal async Task HeldAsync(CancellationToken ct, TimeSpan? budget = null)
+    {
+        var stop = budget is { } b ? DateTime.UtcNow + b : DateTime.MaxValue;
+        var held = config.Current.HeldAccounts;
+        if (held.Count == 0) return;
+        var open = new Dictionary<string, UserSpace>(StringComparer.Ordinal);
+        foreach (var space in spaces.Owners()) open[space.User.Id] = space;
+        foreach (var h in held)
+        {
+            ct.ThrowIfCancellationRequested();
+            var space = open.GetValueOrDefault(h.UserId);
+            try
+            {
+                if (space == null && spaces.Exists(h.UserId)) { _heldOpen.TryRemove(HeldKey(h), out _); continue; }
+                if (space != null && await BringHomeAsync(space, h, stop, ct) is { } left) { _heldOpen[HeldKey(h)] = left; continue; }
+                Release(h);
+                log.LogInformation("Dateien von {User}: am früheren Storage Extender wird nichts mehr gebraucht", h.Name);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                log.LogWarning("Dateien von {User} vom früheren Storage Extender holen: {Error}", h.Name, S3Remote.Describe(e));
+                // Öffnen lässt sie sich, lesen nicht: weiter wie nicht zu öffnen
+                if (e is SqliteException) _heldOpen.TryRemove(HeldKey(h), out _);
+                else _heldOpen[HeldKey(h)] = new(!Dav.FileStore.BlobsHeld(space!.Db), false, Referenced(space.Db).Count(x => !space.Db.Blobs.Exists(x)));
+            }
+        }
+    }
+
+    /// <summary>Was bei einem vorgemerkten Konto nach dem letzten Durchgang noch am früheren Ort liegt, obwohl sich die Datenbank öffnen lässt.</summary>
+    /// <param name="Stuck">Von allein geht es wohl nicht weiter: Der Admin darf darauf verzichten.</param>
+    /// <param name="Damaged">Nur noch Beschädigtes oder was nicht ins Kontingent passt - sonst war der Ort nicht erreichbar.</param>
+    public sealed record HeldLeft(bool Stuck, bool Damaged, int Count);
+    /// <summary>Je Vormerkung (<see cref="HeldKey"/>), nur bei geöffneter Datenbank.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, HeldLeft> _heldOpen = new();
+    private static string HeldKey(HeldAccount h) => h.UserId + "|" + FormerTargets.PlaceOf(h.At);
+    /// <summary>Wie <see cref="HeldKey"/>, für das heutige Ziel.</summary>
+    private static string CurrentKey(string userId) => userId + "|";
+
+    /// <summary>
+    /// Inhalte am früheren Ort, die sich nicht übernehmen lassen: Sie kämen sonst in jedem Durchgang wieder ganz über die Leitung.
+    /// Beschädigte einmal am Tag neu versuchen, am Kontingent Gescheiterte, sobald mehr Platz ist.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Retry, long Room)> _unusable = new();
+    /// <param name="place">Konto und Ort: <see cref="HeldKey"/> oder <see cref="CurrentKey"/>.</param>
+    private bool Unusable(string place, UserDb db, string id, long size) =>
+        _unusable.TryGetValue(place + "|" + id, out var u) && DateTime.UtcNow < u.Retry && !(u.Room < long.MaxValue && Dav.FileStore.FreeRoom(db) is var room && room > u.Room && room >= size);
+    private void MarkUnusable(string place, UserDb db, string id, Exception e) =>
+        _unusable[place + "|" + id] = (DateTime.UtcNow.AddDays(1), e is Dav.QuotaExceededException ? Dav.FileStore.FreeRoom(db) : long.MaxValue);
+    /// <summary>Am Inhalt oder am Kontingent gescheitert, nicht an der Verbindung.</summary>
+    private static bool IsUnusable(Exception e) => e is System.Security.Cryptography.CryptographicException or InvalidDataException or EndOfStreamException or Dav.QuotaExceededException;
+
+    /// <summary>Herunterladen; kam weniger an, als dort liegt, war es die Leitung und nicht der Inhalt.</summary>
+    private static async Task DownloadAllAsync(IBlobRemote remote, string key, long size, string raw, CancellationToken ct)
+    {
+        await remote.DownloadAsync(key, raw, ct);
+        if (new FileInfo(raw).Length < size) throw new IOException("Der Inhalt kam nicht vollständig an.");
+    }
+
+    /// <summary>
+    /// Der Admin verzichtet auf das, was sich bei diesem Konto vom früheren Ort nicht holen ließ. Nur wenn die Datenbank offen ist, ihr keine
+    /// Einträge mehr fehlen können und inzwischen nicht mehr fehlt, als er bestätigt hat. Null: erledigt, sonst die Meldung.
+    /// </summary>
+    public string? GiveUp(string userId, int count)
+    {
+        var marks = config.Current.HeldAccounts.Where(h => h.UserId == userId && _heldOpen.TryGetValue(HeldKey(h), out var l) && l.Stuck).ToList();
+        if (marks.Count == 0 || spaces.Owners().FirstOrDefault(x => x.User.Id == userId) is not { } space || Dav.FileStore.BlobsHeld(space.Db))
+            return "Auf die Dateien dieses Kontos lässt sich gerade nicht verzichten: Die Datenbank lässt sich nicht öffnen, oder dmOffice holt die Dateien noch.";
+        if (marks.Sum(h => _heldOpen.GetValueOrDefault(HeldKey(h))?.Count ?? 0) > count) return "Inzwischen fehlen mehr Dateien als angezeigt. Bitte die Seite neu laden.";
+        foreach (var h in marks)
+        {
+            log.LogWarning("Dateien von {User}: Auf {Count} Dateiinhalte am früheren Storage Extender ({Where}) wird verzichtet", h.Name, _heldOpen.GetValueOrDefault(HeldKey(h))?.Count, FormerTargets.Describe(h.At));
+            Release(h);
+        }
+        return null;
+    }
+
+    /// <summary>Was von früheren Orten schon gerettet ist oder nicht gerettet werden soll - eigene Liste, weil <see cref="KnownFolder"/>/&lt;Benutzer&gt;.json dem heutigen Ziel gehört.</summary>
+    internal static string HeldKnownFile(DataPaths paths, string id) => Path.Combine(paths.Root, KnownFolder, id + ".held.json");
+
+    /// <summary>Die Vormerkung aufheben. War es die letzte des Kontos, sind auch die Listen fürs Retten erledigt.</summary>
+    private void Release(HeldAccount h)
+    {
+        config.Update(s => s.HeldAccounts.RemoveAll(x => x.UserId == h.UserId && HeldAccounts.SamePlace(x.At, h.At)));
+        _heldOpen.TryRemove(HeldKey(h), out _);
+        foreach (var k in _unusable.Keys.Where(k => k.StartsWith(HeldKey(h) + "|", StringComparison.Ordinal))) _unusable.TryRemove(k, out _);
+        var s = config.Current;
+        if (HeldAccounts.Has(s, h.UserId) || !Directory.Exists(Path.Combine(paths.Root, KnownFolder))) return;
+        var (known, held) = (Path.Combine(paths.Root, KnownFolder, h.UserId + ".json"), HeldKnownFile(paths, h.UserId));
+        // Derselbe Ort ist wieder der heutige: Dort rettet der Abgleich weiter und braucht, was schon erledigt ist
+        if (s.S3Mirror && AtCurrent(s, h)) { if (File.Exists(held)) WriteKnown(known, ReadKnown(known, held)); }
+        else if (!s.S3Mirror) File.Delete(known);
+        File.Delete(held);
+    }
+
+    /// <returns>Null: Am damaligen Ort liegt nichts mehr, was dieses Konto braucht.</returns>
+    private async Task<HeldLeft?> BringHomeAsync(UserSpace space, HeldAccount h, DateTime stop, CancellationToken ct)
+    {
+        var id = space.User.Id;
+        var db = space.Db;
+        // Wird die Datenbank gerade ersetzt, steht noch nicht fest, was sie nicht kennt
+        if (Dav.FileStore.RescueSince(db) != null) return new(false, false, 0);
+        // Der Datenbank können noch Einträge fehlen, und sie lässt sich noch ersetzen: Bekanntes schon holen, der Ort bleibt bis zum Ende der Frist
+        var waits = Dav.FileStore.BlobsHeld(db);
+        var s = config.Current;
+        // Derselbe Ort ist wieder eingeschaltet: Abgleich und Retten kümmern sich wie bei allen
+        if (AtCurrent(s, h) && s.S3Mirror && Configured(s, config.S3SecretKey())) return null;
+        var knownFile = Path.Combine(paths.Root, KnownFolder, id + ".json");
+        var heldFile = HeldKnownFile(paths, id);
+        var listed = File.Exists(knownFile) || File.Exists(heldFile);
+        var needed = Referenced(db);
+        // Was schon im heutigen Storage Extender liegt, muss nicht noch einmal kommen
+        var now = s.S3Mirror && AtTarget(id) is { } ids ? ids.ToHashSet(StringComparer.Ordinal) : [];
+        var missing = needed.Where(x => !db.Blobs.Exists(x) && !now.Contains(x)).ToList();
+        if (missing.Count == 0 && needed.Count > 0 && !listed && !waits) return null;
+        if (HeldRemote(s, h) is not { } remote) return new(!waits, false, missing.Count);
+        var userPrefix = Prefix(h.At.Prefix) + id + "/";
+        var there = (await remote.ListSizesAsync(userPrefix, ct)).ToDictionary(x => x.Key[(x.Key.LastIndexOf('/') + 1)..], x => x, StringComparer.Ordinal);
+        // Ein ganz leerer Ort ist eher nicht eingehängt, als dass dort nie etwas lag
+        if (there.Count == 0 && (await remote.ListAsync(Prefix(h.At.Prefix), ct)).Count == 0) return new(!waits, false, missing.Count);
+        int failed = 0, unusable = 0;
+        foreach (var x in missing.Where(there.ContainsKey))
+        {
+            ct.ThrowIfCancellationRequested();
+            var (key, size) = there[x];
+            if (Unusable(HeldKey(h), db, x, size)) { unusable++; continue; }
+            if (DateTime.UtcNow >= stop) { Kick(); return new(false, false, 0); }
+            if (CacheMode(s)) FreeUp(size);
+            // Kein Platz: beim Öffnen reicht FetchOne den Inhalt durch, der Rest kommt, sobald wieder Platz ist
+            if (Headroom() < size) { log.LogWarning("Dateien von {User}: Holen vom früheren Storage Extender angehalten – lokal ist der frei zu lassende Speicherplatz erreicht", h.Name); return new(false, false, 0); }
+            var raw = db.Blobs.RawTemp();
+            try { await DownloadAllAsync(remote, key, size, raw, ct); db.Blobs.Adopt(x, raw); Interlocked.Add(ref _cacheBytes, size); }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                if (IsUnusable(e)) { unusable++; MarkUnusable(HeldKey(h), db, x, e); } else failed++;
+                log.LogWarning("Dateien von {User} vom früheren Storage Extender holen ({Id}): {Error}", h.Name, x, S3Remote.Describe(e));
+            }
+            finally { if (File.Exists(raw)) File.Delete(raw); }
+        }
+        // Mit einem älteren Stand geöffnet: Was der nicht kennt, retten. Kennt die Datenbank gar nichts von dort, ist sie neu angelegt
+        var known = listed ? ReadKnown(knownFile, heldFile) : there.Count > 0 && !there.Keys.Any(needed.Contains) ? [] : null;
+        if (known != null)
+        {
+            var (paused, left, bad, _) = await RescueFromAsync(space, remote, userPrefix, known, heldFile, 0, ct, HeldKey(h), [], stop);
+            if (paused) return new(false, false, 0);
+            failed += left;
+            unusable += bad;
+        }
+        // Keine neu angelegte Datenbank: So bleibt es bis zum Ende der Frist, auch wenn bis dahin alle Dateien von dort gelöscht sind
+        else if (waits) WriteKnown(heldFile, there.Keys.ToHashSet(StringComparer.Ordinal));
+        return failed + unusable == 0 && !waits ? null : new(!waits, failed == 0 && unusable > 0, failed + unusable);
+    }
+
+    /// <summary>Namen vorgemerkter Konten für die Anzeige - Waiting: ohne Zugangsdaten zum damaligen Ort. Open: die Datenbank lässt sich wieder öffnen.
+    /// Stuck: was sich dort trotzdem nicht holen ließ.</summary>
+    public (List<string> Names, List<string> Waiting, List<string> Open, List<(string Id, string Name, int Count, bool Damaged)> Stuck) HeldNames()
+    {
+        var s = config.Current;
+        var without = s.HeldAccounts.Where(h =>
+        {
+            try { return HeldRemote(s, h) == null; }
+            catch (Exception) { return false; }   // gerade nicht erreichbar
+        }).Select(h => h.Name).Distinct().ToList();
+        var open = s.HeldAccounts.Where(h => _heldOpen.ContainsKey(HeldKey(h))).ToList();
+        var stuck = open.Select(h => (h.UserId, h.Name, Left: _heldOpen.GetValueOrDefault(HeldKey(h)))).Where(x => x.Left is { Stuck: true })
+            .GroupBy(x => x.UserId).Select(g => (g.Key, g.First().Name, g.Sum(x => x.Left!.Count), g.All(x => x.Left!.Damaged))).ToList();
+        return (s.HeldAccounts.Select(h => h.Name).Distinct().ToList(), without, open.Select(h => h.Name).Distinct().ToList(), stuck);
+    }
+
+    /// <summary>Was sich nach einer Wiederherstellung noch nicht vom heutigen Ziel retten ließ (siehe <see cref="RescueAsync"/>).</summary>
+    internal static string LeftFile(DataPaths paths, string id) => Path.Combine(paths.Root, KnownFolder, id + ".left.json");
+    /// <returns>Null: Die Liste ist nicht lesbar.</returns>
+    internal static HashSet<string>? NotRescued(DataPaths paths, string id) => TryReadKnown(LeftFile(paths, id));
+
+    /// <summary>Eine unlesbare Liste bleibt unter diesem Namen liegen, bis der Admin sie entfernt.</summary>
+    internal const string BadList = ".bad";
+    /// <summary>Steht bei diesem Konto noch nicht fest, was vom Ziel zu retten ist (das Retten ist nicht durch oder eine Liste unlesbar)? Dann wird dort nichts gelöscht.</summary>
+    internal static bool RescueOpen(DataPaths paths, string id)
+    {
+        var file = Path.Combine(paths.Root, KnownFolder, id + ".json");
+        var left = LeftFile(paths, id);
+        return File.Exists(file) || File.Exists(file + BadList) || File.Exists(left + BadList) || TryReadKnown(left) == null;
+    }
+
+    /// <summary>
+    /// Was ein Core-Backup von den Inhalten am Ziel als bekannt führt: alles außer dem, was nach einer Wiederherstellung noch zu retten ist.
+    /// Steht das noch nicht fest, nur was in der Liste des Rettens steht oder worauf die Datenbank zeigt.
+    /// </summary>
+    internal static IReadOnlyCollection<string> KnownAt(DataPaths paths, string id, IReadOnlyCollection<string> atTarget, Func<HashSet<string>> referenced)
+    {
+        var open = RescueOpen(paths, id);
+        var left = NotRescued(paths, id) ?? [];
+        if (!open) return left.Count == 0 ? atTarget : atTarget.Where(x => !left.Contains(x)).ToList();
+        var known = ReadKnown(Path.Combine(paths.Root, KnownFolder, id + ".json"));
+        known.UnionWith(referenced());
+        return atTarget.Where(x => known.Contains(x) && !left.Contains(x)).ToList();
+    }
+
+    private static HashSet<string> ReadKnown(params string[] files)
+    {
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in files) known.UnionWith(TryReadKnown(file) ?? []);
+        return known;
+    }
+
+    /// <returns>Leer: Die Liste gibt es nicht. Null: Sie ist nicht lesbar.</returns>
+    private static HashSet<string>? TryReadKnown(string file)
+    {
+        try { return File.Exists(file) ? (JsonSerializer.Deserialize<List<string>>(File.ReadAllText(file)) ?? []).ToHashSet(StringComparer.Ordinal) : new(StringComparer.Ordinal); }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>In einem Zug: Bricht das Schreiben ab, gilt die vorige Liste.</summary>
+    private static void WriteKnown(string file, HashSet<string> known)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(known));
+        File.Move(file + ".tmp", file, overwrite: true);
+    }
+
+    private void SetAside(string file, string login)
+    {
+        File.Move(file, file + BadList, overwrite: true);
+        log.LogWarning("Retten nach der Wiederherstellung: Die Liste für {User} ist nicht lesbar und liegt jetzt als {File}. Bis diese Datei entfernt ist, wird am Ziel für dieses Konto nichts gelöscht", login, file + BadList);
+    }
+
     public sealed record RescueState(DateTime Finished, int Rescued);
     /// <summary>Letztes Retten (fuer die Anzeige) - null: keins.</summary>
     public RescueState? Rescued { get; private set; }
@@ -1092,59 +1481,137 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
     /// seinem Zeitpunkt am Ziel gesehen hat, sind danach entstanden (hochgeladen nach dem letzten Core-Backup). Ihre Namen
     /// sind verloren, die Inhalte nicht: sie kommen als Dateien nach „Nach Wiederherstellung gefunden“, mit erkanntem Typ.
     /// Vor dem Backup Geloeschtes kommt so nicht zurueck - das stand in der Liste des Backups.
+    /// Was sich nicht retten ließ (Kontingent, Übertragung, Inhalt), steht danach in <see cref="LeftFile"/>: Jeder Abgleich versucht genau
+    /// das erneut, und bis es gelingt, wird es am Ziel nicht gelöscht.
     /// </summary>
     public async Task RescueAsync(IBlobRemote remote, CancellationToken ct)
     {
         var dir = Path.Combine(paths.Root, KnownFolder);
-        var prefix = Prefix(config.Current.S3Prefix);
+        var s = config.Current;
+        var prefix = Prefix(s.S3Prefix);
         var count = 0;
-        foreach (var space in spaces.All())
+        var any = false;
+        foreach (var space in spaces.Owners())
         {
             var file = Path.Combine(dir, space.User.Id + ".json");
-            if (!File.Exists(file)) continue;
-            HashSet<string> known;
-            try { known = (JsonSerializer.Deserialize<List<string>>(File.ReadAllText(file)) ?? new()).ToHashSet(StringComparer.Ordinal); }
-            catch (JsonException) { File.Delete(file); continue; }
-            var needed = Referenced(space.Db);
-            var userPrefix = prefix + space.User.Id + "/";
-            var blobs = space.Db.Blobs;
-            foreach (var (key, size) in await remote.ListSizesAsync(userPrefix, ct))
+            var leftFile = LeftFile(paths, space.User.Id);
+            var left = new HashSet<string>(StringComparer.Ordinal);
+            if (!File.Exists(file))
             {
-                ct.ThrowIfCancellationRequested();
-                var id = key[(key.LastIndexOf('/') + 1)..];
-                if (!BlobStore.ValidId(id) || known.Contains(id) || needed.Contains(id)) continue;
-                // Kein Platz bis zur Reserve: spaeter weiter (die Liste bleibt liegen)
-                if (Headroom() < 2 * size) { log.LogWarning("Retten nach der Wiederherstellung angehalten – lokal ist der frei zu lassende Speicherplatz erreicht"); return; }
-                var raw = blobs.RawTemp();
+                if (!File.Exists(leftFile)) continue;
+                if (NotRescued(paths, space.User.Id) is not { } before) { SetAside(leftFile, space.User.Login); continue; }
+                // Ein ganz leeres Ziel ist eher nicht eingehängt, als dass dort nichts mehr liegt
+                if (before.Count > 0 && (await remote.ListAsync(prefix + space.User.Id + "/", ct)).Count == 0) continue;
+                var done = new HashSet<string>(StringComparer.Ordinal);
+                var whole = false;
                 try
                 {
-                    await remote.DownloadAsync(key, raw, ct);
-                    blobs.Adopt(id, raw);   // ganz entschluesselt und so geprueft
-                    if (await RescueOne(space, id, ++count, ct)) continue;
-                    count--;
+                    var (wait, _, _, now) = await RescueFromAsync(space, remote, prefix + space.User.Id + "/", done, null, count, ct, CurrentKey(space.User.Id), left, only: before);
+                    whole = !wait;
+                    if (now > count) any = true;
+                    count = now;
                 }
-                catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or InvalidDataException or IOException or Dav.QuotaExceededException)
+                finally
                 {
-                    count--;
-                    log.LogWarning("Retten nach der Wiederherstellung ({Id}): {Error}", id, e.Message);
+                    // Nicht bis zum Ende gekommen (kein Platz, abgebrochen): Nur das Gerettete ist erledigt
+                    if (!whole) left = before.Except(done).ToHashSet(StringComparer.Ordinal);
+                    if (left.Count == 0) File.Delete(leftFile);
+                    else if (!left.SetEquals(before)) WriteKnown(leftFile, left);
                 }
-                finally { if (blobs.Exists(id) && !needed.Contains(id)) blobs.Delete(id); }
+                continue;
             }
+            any = true;
+            if (TryReadKnown(file) is not { } known) { SetAside(file, space.User.Login); continue; }
+            var (paused, _, _, n) = await RescueFromAsync(space, remote, prefix + space.User.Id + "/", known, file, count, ct, CurrentKey(space.User.Id), left);
+            if (paused) return;
+            count = n;
+            if (left.Count > 0)
+            {
+                WriteKnown(leftFile, left);
+                log.LogWarning("Retten nach der Wiederherstellung: {Count} Inhalte von {User} ließen sich nicht retten; sie bleiben am Ziel, der Abgleich versucht es weiter", left.Count, space.User.Login);
+            }
+            else File.Delete(leftFile);
+            // Für einen früheren Ort wird die Liste noch gebraucht (HeldAsync)
+            if (HeldAccounts.Has(config.Current, space.User.Id)) WriteKnown(HeldKnownFile(paths, space.User.Id), ReadKnown(HeldKnownFile(paths, space.User.Id)).Union(known).ToHashSet(StringComparer.Ordinal));
+            TresorEmpty.Restored(space.Db); // [feature:tresorempty]
             File.Delete(file);
         }
         if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+        if (!any) return;
         Rescued = new RescueState(DateTime.UtcNow, count);
         if (count > 0) log.LogInformation("Nach der Wiederherstellung {Count} Inhalte ohne Namen gerettet ({Folder})", count, RescueFolder);
     }
 
-    /// <summary>Einen geretteten Inhalt als Datei ablegen - Vorschaubilder (WebP in deren Groessen) nicht. true: abgelegt.</summary>
-    internal static async Task<bool> RescueOne(UserSpace space, string id, int n, CancellationToken ct)
+    /// <summary>Unbekannte Inhalte eines Kontos von einem Ort retten. Das Erledigte steht danach in <paramref name="file"/>, auch wenn es mittendrin
+    /// abbricht (Verbindung weg, Server beendet): nichts kommt doppelt.</summary>
+    /// <param name="known">Was nicht zu retten ist; Gerettetes kommt dazu.</param>
+    /// <param name="file">Null: nichts festhalten.</param>
+    /// <param name="place">Konto und Ort (<see cref="HeldKey"/>, <see cref="CurrentKey"/>): Was sich nicht übernehmen lässt, kommt nicht jedes Mal neu.</param>
+    /// <param name="left">Nimmt auf, was sich nicht retten ließ.</param>
+    /// <param name="stop">Ab dann im nächsten Durchgang weiter (nur am früheren Ort).</param>
+    /// <param name="only">Nur diese Inhalte.</param>
+    /// <returns>Paused: kein Platz oder Zeit um, später weiter. Failed: ließen sich nicht retten, Unusable: auch beim nächsten Mal nicht. Count: so viele seit Beginn des Durchgangs.</returns>
+    private async Task<(bool Paused, int Failed, int Unusable, int Count)> RescueFromAsync(UserSpace space, IBlobRemote remote, string userPrefix, HashSet<string> known, string? file, int count, CancellationToken ct, string place, HashSet<string> left, DateTime? stop = null, HashSet<string>? only = null)
+    {
+        var unusable = 0;
+        var needed = Referenced(space.Db);
+        var blobs = space.Db.Blobs;
+        var failed = 0;
+        var changed = false;
+        try
+        {
+            foreach (var (key, size) in await remote.ListSizesAsync(userPrefix, ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                var id = key[(key.LastIndexOf('/') + 1)..];
+                if (!BlobStore.ValidId(id) || known.Contains(id) || needed.Contains(id) || only?.Contains(id) == false) continue;
+                if (Unusable(place, space.Db, id, size)) { unusable++; left.Add(id); continue; }
+                if (DateTime.UtcNow >= stop) { Kick(); return (true, failed, unusable, count); }
+                // Kein Platz bis zur Reserve: spaeter weiter (die Liste bleibt liegen)
+                if (Headroom() < 2 * size) { log.LogWarning("Retten nach der Wiederherstellung angehalten – lokal ist der frei zu lassende Speicherplatz erreicht"); return (true, failed + 1, unusable, count); }
+                var raw = blobs.RawTemp();
+                var loaded = false;
+                var here = blobs.Exists(id);   // nach dem Ersetzen einer Datenbank: liegt für die Frist noch da
+                try
+                {
+                    await DownloadAllAsync(remote, key, size, raw, ct);
+                    loaded = true;
+                    blobs.Adopt(id, raw);   // ganz entschluesselt und so geprueft
+                    // Schon als Datei da: gerettet, bevor die Liste geschrieben war, oder in einem früheren Durchgang vor dem Ersetzen der Datenbank
+                    if (!await DbRescue.StoredAsync(space.Db, id, ct) && await RescueOne(space, id, count + 1, ct)) count++;
+                    known.Add(id);
+                    changed = true;
+                }
+                // Beim erneuten Versuch und nach dem Herunterladen hält auch ein anderer Fehler an einem einzelnen Inhalt den Abgleich nicht auf
+                catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or InvalidDataException or IOException or Dav.QuotaExceededException || (only != null || loaded && stop == null) && !ct.IsCancellationRequested)
+                {
+                    left.Add(id);
+                    // War er ganz da, lag es nicht an der Leitung: am heutigen Ziel erst morgen wieder. Am früheren Ort dürfte der Admin sonst
+                    // schon darauf verzichten (HeldLeft.Stuck), dort zählt nur, was am Inhalt oder am Kontingent liegt
+                    if (IsUnusable(e) || loaded && stop == null) { unusable++; MarkUnusable(place, space.Db, id, e); } else failed++;
+                    log.LogWarning("Retten nach der Wiederherstellung ({Id}): {Error}", id, e.Message);
+                }
+                finally
+                {
+                    if (File.Exists(raw)) File.Delete(raw);
+                    if (!here && blobs.Exists(id) && !needed.Contains(id)) blobs.Delete(id);
+                }
+            }
+        }
+        finally { if (changed && file != null) WriteKnown(file, known); }
+        return (false, failed, unusable, count);
+    }
+
+    /// <summary>Einen geretteten Inhalt als Datei ablegen - Vorschaubilder (WebP in deren Groessen) nicht. true: abgelegt.
+    /// Groesser als <paramref name="room"/>: <see cref="Dav.QuotaExceededException"/>.</summary>
+    internal static async Task<bool> RescueOne(UserSpace space, string id, int n, CancellationToken ct, long room = long.MaxValue)
     {
         var blobs = space.Db.Blobs;
         var head = new byte[64];
         int got;
+        long size;
         using (BlobStore.WithoutFetch())
-        await using (var s = blobs.OpenRead(id)) got = await s.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct);
+        await using (var s = blobs.OpenRead(id)) { size = s.Length; got = await s.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct); }
         var (ext, mime) = Sniff(head[..got]);
         if (ext == "webp")
         {
@@ -1153,21 +1620,22 @@ public sealed class S3Mirror(Spaces spaces, ServerConfig config, DataPaths paths
             using (var codec = SkiaSharp.SKCodec.Create(s))
                 if (codec != null && Math.Max(codec.Info.Width, codec.Info.Height) is Dav.Thumbs.Small or Dav.Thumbs.Medium or Dav.Thumbs.Large or Dav.Thumbs.LegacyLarge) return false;
         }
+        if (size > room) throw new Dav.QuotaExceededException("Der freie Speicherplatz reicht nicht.");
         if (ext == "zip")
             using (BlobStore.WithoutFetch())
             await using (var s = blobs.OpenRead(id))
             {
-                var copy = new MemoryStream();
-                await s.CopyToAsync(copy, ct);
-                try { (ext, mime) = Office(new System.IO.Compression.ZipArchive(copy)); } catch (InvalidDataException) { }
+                // Direkt aus dem Inhalt, er kann sehr groß sein. Ist er für ein Archiv zu kurz, meldet das der Lesestrom als ArgumentException
+                try { (ext, mime) = Office(new System.IO.Compression.ZipArchive(s)); } catch (Exception e) when (e is InvalidDataException or ArgumentException) { }
             }
-        Dav.FileStore.EnsureDir(space.Db, RescueFolder);
+        var folder = RescueFolder;
+        Dav.FileStore.EnsureDir(space.Db, folder);
         using (BlobStore.WithoutFetch())
         await using (var s = blobs.OpenRead(id))
         {
             // Nie ueber Gerettetes von frueher schreiben
-            var path = $"{RescueFolder}/Gefunden {n:0000}.{ext}";
-            for (var k = n + 1; Dav.FileStore.Get(space.Db, path) != null; k++) path = $"{RescueFolder}/Gefunden {k:0000}.{ext}";
+            var path = $"{folder}/Gefunden {n:0000}.{ext}";
+            for (var k = n + 1; Dav.FileStore.Get(space.Db, path) != null; k++) path = $"{folder}/Gefunden {k:0000}.{ext}";
             await Dav.FileStore.PutAsync(space.Db, path, s, mime, ct: ct);
         }
         return true;
@@ -1255,7 +1723,7 @@ public sealed class ThumbAhead(Spaces spaces, ServerConfig config, ILogger<Thumb
         {
             int made = 0;
             if (S3Mirror.CacheMode(config.Current))
-                foreach (var space in spaces.All())
+                foreach (var space in spaces.Owners())
                 {
                     try
                     {

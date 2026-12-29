@@ -11,13 +11,19 @@ namespace DmOffice.Core;
 /// Dateien, die nach dem Stand dazukamen, nicht verloren: Sie kommen ohne Namen nach „Nach Wiederherstellung gefunden“.</item>
 /// </list>
 /// Die beschädigte Datei bleibt in beiden Fällen als Kopie liegen (&lt;name&gt;.beschaedigt-&lt;Zeit&gt;).
+/// Solange an der Datei gearbeitet wird, ist die Datenbank gesperrt (<see cref="DbDoor"/>): Was jemand speichert, landet entweder vorher in ihr und
+/// geht mit, oder es wird mit einer Meldung abgewiesen.
 /// </summary>
 public sealed class DbRescue(DataPaths paths, UserStore users, Spaces spaces, ServerConfig config, DbHealth health, IServiceProvider services, ILogger<DbRescue> log)
 {
-    public sealed record Outcome(bool Ok, string Message, int Tables = 0, int TablesIncomplete = 0, long Rows = 0, int Rescued = 0);
+    public sealed record Outcome(bool Ok, string Message, int Tables = 0, int TablesIncomplete = 0, long Rows = 0, int Rescued = 0, int Left = 0)
+    {
+        /// <summary>Die Meldung in Sätzen für die Oberfläche: Übersetzt wird Teil für Teil.</summary>
+        public IReadOnlyList<string> Parts { get; init; } = [Message];
+    }
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    /// <summary>Pfad und Verbindung einer Datenbank aus der Prüfung („user:&lt;id&gt;“, chat, albums, push).</summary>
+    /// <summary>Pfad und Verbindung einer Datenbank aus der Prüfung (<see cref="DbHealth"/>: „user:&lt;id&gt;“, „team:&lt;id&gt;“, chat, albums, push).</summary>
     private (string Path, string ConnectionString, UserRecord? User) Target(string name)
     {
         if (name.StartsWith("user:", StringComparison.Ordinal))
@@ -45,6 +51,13 @@ public sealed class DbRescue(DataPaths paths, UserStore users, Spaces spaces, Se
 
     // ---------------- Reparieren versuchen ----------------
 
+    /// <summary>So lange bleiben nach einer unvollständigen Reparatur Dateiinhalte ohne Eintrag liegen.</summary>
+    internal static readonly TimeSpan RepairHold = TimeSpan.FromDays(30);
+
+    /// <summary>So lange auf laufende Zugriffe warten, bevor ein Eingriff aufgibt.</summary>
+    internal static TimeSpan DoorPatience = TimeSpan.FromSeconds(60);
+    private const string InUse = "Die Datenbank ist gerade in Benutzung, es wurde nichts geändert. Bitte in ein paar Minuten noch einmal versuchen.";
+
     public async Task<Outcome> RepairAsync(string name, CancellationToken ct)
     {
         await Gate.WaitAsync(ct);
@@ -53,16 +66,35 @@ public sealed class DbRescue(DataPaths paths, UserStore users, Spaces spaces, Se
             var (path, cs, user) = Target(name);
             if (!File.Exists(path)) return new(false, "Die Datei gibt es nicht.");
             var fresh = path + ".rettung";
-            DeleteDb(fresh);
-            var (tables, incomplete, rows) = Copy(WithFile(cs, path, readOnly: true), WithFile(cs, fresh));
-            var (ok, problem, _) = DbHealth.Check(WithFile(cs, fresh));
-            if (!ok) { DeleteDb(fresh); return new(false, "Auch die neue Datenbank ist nicht in Ordnung: " + problem); }
-            var kept = Swap(path, fresh, user);
+            int tables, incomplete;
+            long rows;
+            string kept;
+            // Vom ersten Lesen bis zum Tauschen gesperrt: Was dazwischen gespeichert würde, fehlte in der neuen Datei
+            using (var closed = DbDoor.Of(path).Close(DoorPatience, longer: true))
+            {
+                if (closed == null) return new(false, InUse);
+                DeleteDb(fresh);
+                (tables, incomplete, rows) = Copy(WithFile(cs, path, readOnly: true), WithFile(cs, fresh));
+                var (ok, problem, _) = DbHealth.Check(WithFile(cs, fresh));
+                if (!ok) { DeleteDb(fresh); return new(false, "Auch die neue Datenbank ist nicht in Ordnung: " + problem); }
+                // Fehlen Einträge, sähen ihre Dateiinhalte verwaist aus: liegen lassen, solange die Datenbank noch ersetzt werden kann
+                if (incomplete > 0 && user != null)
+                    using (var db = new SqliteConnection(WithFile(cs, fresh)))
+                    {
+                        db.Open();
+                        Dav.FileStore.HoldBlobs(db, RepairHold);
+                        TresorEmpty.Restored(db); // [feature:tresorempty]
+                    }
+                // Auch der letzte Stand mit der ganzen Datenbank bleibt so lange, egal wie viele danach kommen
+                if (incomplete > 0) S3Backup.KeepBeforeRepair(paths, DateTime.UtcNow, RepairHold);
+                kept = Swap(path, fresh, user);
+            }
             health.RunNow();
             log.LogWarning("Datenbank {Name} repariert: {Tables} Tabellen, {Incomplete} unvollständig, {Rows} Zeilen; beschädigte Datei: {Kept}", name, tables, incomplete, rows, kept);
             return new(true, incomplete == 0
                 ? $"Repariert: {tables} Tabellen und {DmOffice.Core.Num.N(rows)} Einträge übernommen. Die beschädigte Datei liegt als {Path.GetFileName(kept)} daneben."
-                : $"Repariert, aber {incomplete} von {tables} Tabellen ließen sich nicht ganz lesen; {DmOffice.Core.Num.N(rows)} Einträge übernommen. Fehlt etwas Wichtiges, die Datenbank aus der Sicherung ersetzen. Die beschädigte Datei liegt als {Path.GetFileName(kept)} daneben.",
+                : $"Repariert, aber {incomplete} von {tables} Tabellen ließen sich nicht ganz lesen; {DmOffice.Core.Num.N(rows)} Einträge übernommen. Fehlt etwas Wichtiges, die Datenbank aus der Sicherung ersetzen. Die beschädigte Datei liegt als {Path.GetFileName(kept)} daneben."
+                    + (user != null ? $" Dateiinhalte ohne Eintrag bleiben {(int)RepairHold.TotalDays} Tage liegen und werden erst danach gelöscht." : ""),
                 tables, incomplete, rows);
         }
         catch (Exception e) when (e is SqliteException or IOException or KeyNotFoundException or UnauthorizedAccessException)
@@ -175,12 +207,37 @@ public sealed class DbRescue(DataPaths paths, UserStore users, Spaces spaces, Se
             }
             var (ok, problem, _) = DbHealth.Check(WithFile(cs, fresh));
             if (!ok) { DeleteDb(fresh); return new(false, "Die Datenbank im Stand lässt sich nicht öffnen oder ist nicht in Ordnung: " + problem); }
-            var kept = Swap(path, fresh, user);
-            var rescued = user != null ? await RescueOrphansAsync(user, ct) : 0;
+            string kept;
+            using (var closed = DbDoor.Of(path).Close(DoorPatience, longer: false))
+            {
+                if (closed == null) { DeleteDb(fresh); return new(false, InUse); }
+                // Schon vor dem Tauschen: Was der Stand nicht kennt, sähe sonst verwaist aus. Die beschädigte Datei und neuere Stände zeigen noch darauf
+                if (user != null)
+                    using (var db = new SqliteConnection(WithFile(cs, fresh)))
+                    {
+                        db.Open();
+                        Dav.FileStore.HoldBlobs(db, RepairHold);
+                        TresorEmpty.Restored(db); // [feature:tresorempty]
+                        Dav.FileStore.BeginRescue(db);
+                    }
+                kept = Swap(path, fresh, user);
+            }
+            // Ab hier ist die Datenbank ersetzt: Ein Fehler beim Retten ändert daran nichts, und das Schließen der Seite bricht es nicht ab
+            var count = new RescueCount();
+            var broken = false;
+            if (user != null)
+                try { await RescueOrphansAsync(user, count, CancellationToken.None); }
+                catch (Exception e) { broken = true; log.LogError(e, "Retten nach dem Ersetzen der Datenbank {Name} abgebrochen", name); }
             health.RunNow();
-            log.LogWarning("Datenbank {Name} aus dem Stand {Stand} ersetzt; {Rescued} Dateien gerettet; beschädigte Datei: {Kept}", name, standName, rescued, kept);
-            return new(true, $"Aus dem Stand ersetzt. Die bisherige Datei liegt als {Path.GetFileName(kept)} daneben."
-                + (rescued > 0 ? $" {rescued} Dateien, die nach dem Stand dazukamen, liegen im Ordner „{S3Mirror.RescueFolder}“." : ""), Rescued: rescued);
+            log.LogWarning("Datenbank {Name} aus dem Stand {Stand} ersetzt; {Rescued} Dateien gerettet; beschädigte Datei: {Kept}", name, standName, count.Rescued, kept);
+            var days = (int)RepairHold.TotalDays;
+            if (count.Left > 0)
+                log.LogWarning("{Left} Dateiinhalte ließen sich nach dem Ersetzen der Datenbank {Name} nicht retten (Speicherplatz, Kontingent oder Lesefehler). Sie bleiben {Days} Tage liegen und werden erst danach gelöscht.", count.Left, name, days);
+            var parts = new List<string> { $"Aus dem Stand ersetzt. Die bisherige Datei liegt als {Path.GetFileName(kept)} daneben." };
+            if (count.Rescued > 0) parts.Add($"{count.Rescued} Dateien, die nach dem Stand dazukamen, liegen im Ordner „{S3Mirror.RescueFolder}“.");
+            if (count.Left > 0) parts.Add($"Weitere Dateiinhalte, die sich nicht retten ließen: {count.Left}. Sie bleiben {days} Tage liegen und werden erst danach gelöscht. Mit mehr Speicherplatz oder Kontingent lässt sich die Datenbank in dieser Zeit noch einmal ersetzen.");
+            if (broken) parts.Add($"Das Retten später dazugekommener Dateien ist unvollständig, Einzelheiten stehen im Systemprotokoll. dmOffice versucht es täglich erneut, bis dahin bleiben alle Dateiinhalte ohne Eintrag liegen.");
+            return new(true, string.Join(" ", parts), Rescued: count.Rescued, Left: count.Left) { Parts = parts };
         }
         catch (Exception e) when (e is SqliteException or IOException or KeyNotFoundException or InvalidOperationException or InvalidDataException or UnauthorizedAccessException
             or System.Security.Cryptography.CryptographicException or HttpRequestException or Amazon.Runtime.AmazonServiceException)
@@ -198,26 +255,100 @@ public sealed class DbRescue(DataPaths paths, UserStore users, Spaces spaces, Se
     /// <summary>
     /// Nach dem Ersetzen der Datenbank einer Person: Dateiinhalte, auf die nichts mehr zeigt (nach dem Stand hochgeladen), als Dateien
     /// ohne Namen retten - hier liegende sofort, nur im Storage Extender liegende beim nächsten Abgleich (Liste wie nach einer Wiederherstellung).
+    /// Die Inhalte selbst bleiben für die Frist liegen (<see cref="RepairHold"/>), auch als Vorschaubild erkannte: Mit einem neueren Stand
+    /// lässt sich die Datenbank noch einmal ersetzen, dann gehören sie wieder zu ihren Dateien. Kopiert wird deshalb nur, solange Platz ist.
     /// </summary>
-    private async Task<int> RescueOrphansAsync(UserRecord user, CancellationToken ct)
+    /// <param name="until">Beim Fortsetzen: nur Inhalte bis zu diesem Zeitpunkt (dem Ersetzen). Spätere gehören zur neuen Datenbank, etwa zu
+    /// einem laufenden Upload.</param>
+    private async Task RescueOrphansAsync(UserRecord user, RescueCount count, CancellationToken ct, DateTime? until = null)
     {
         var space = spaces.Get(user.Id);
         var needed = S3Mirror.Referenced(space.Db);
-        var n = 0;
-        foreach (var (id, _) in space.Db.Blobs.List().ToList())
+        var handled = new HashSet<string>(StringComparer.Ordinal);
+        // Beim Fortsetzen: Was seit dem Ersetzen endgültig gelöscht wurde, liegt nur noch wegen der Frist da und kommt nicht zurück
+        if (until != null) handled.UnionWith(space.Db.Query("SELECT id FROM blob_gone", r => r.GetString(0)));
+        foreach (var (id, modified) in space.Db.Blobs.List().ToList())
         {
-            if (needed.Contains(id)) continue;
-            try { if (await S3Mirror.RescueOne(space, id, n + 1, ct)) n++; }
-            catch (Exception e) when (e is IOException or InvalidDataException or System.Security.Cryptography.CryptographicException) { log.LogWarning("Retten nach dem Ersetzen ({Id}): {Error}", id, e.Message); }
+            if (needed.Contains(id) || modified > until || handled.Contains(id)) continue;
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                // Bei einem zweiten Ersetzen in der Frist liegen Inhalt und gerettete Kopie da: nur einmal retten
+                if (!await StoredAsync(space.Db, id, ct) && await S3Mirror.RescueOne(space, id, count.Rescued + 1, ct, Room())) count.Rescued++;
+                handled.Add(id);
+            }
+            catch (Dav.QuotaExceededException) { count.Left++; }   // kann sehr viele treffen: eine Zeile mit der Zahl am Ende
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or SqliteException or System.Security.Cryptography.CryptographicException)
+            {
+                count.Left++;
+                log.LogWarning("Retten nach dem Ersetzen ({Id}): {Error}", id, e.Message);
+            }
         }
-        // Was nur im Storage Extender liegt: dieselbe Liste wie nach einer Wiederherstellung - der Abgleich rettet, was nicht darin steht
-        if (config.Current.S3Mirror)
+        // Was nur im Storage Extender liegt: dieselbe Liste wie nach einer Wiederherstellung - der Abgleich rettet, was nicht darin steht.
+        // Hier schon Gerettetes gehört dazu, sonst legte er es ein zweites Mal ab
+        if (config.Current is var s && (s.S3Mirror || HeldAccounts.Has(s, user.Id)))
         {
             var dir = Path.Combine(paths.Root, S3Mirror.KnownFolder);
             Directory.CreateDirectory(dir);
-            await File.WriteAllTextAsync(Path.Combine(dir, user.Id + ".json"), System.Text.Json.JsonSerializer.Serialize(S3Mirror.Referenced(space.Db).ToList()), ct);
+            await File.WriteAllTextAsync(Path.Combine(dir, user.Id + ".json"), System.Text.Json.JsonSerializer.Serialize(S3Mirror.Referenced(space.Db).Union(handled).ToList()), ct);
+            // Ab jetzt gilt diese Liste - was die vorige Datenbank von einem früheren Ort schon hatte, kennt diese vielleicht nicht
+            File.Delete(S3Mirror.HeldKnownFile(paths, user.Id));
         }
-        return n;
+        Dav.FileStore.NoteRescued(space.Db, handled);
+        // Durchgelaufen. Was nicht zu retten war, bleibt ab jetzt die volle Frist liegen
+        if (count.Left > 0) Dav.FileStore.HoldBlobs(space.Db, RepairHold);
+        Dav.FileStore.EndRescue(space.Db);
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _resumed = new();
+
+    /// <summary>
+    /// Ein Retten nach dem Ersetzen fortsetzen, das nicht zu Ende kam (Server beendet, Fehler) - höchstens einmal am Tag und nach jedem Start.
+    /// Bis es durchgelaufen ist, löscht das Aufräumen keine Inhalte ohne Eintrag (<see cref="Dav.FileStore.BlobsHeld"/>).
+    /// </summary>
+    public async Task ResumeRescueAsync(UserSpace space, CancellationToken ct)
+    {
+        var id = space.User.Id;
+        if (Dav.FileStore.RescueSince(space.Db) == null || (_resumed.TryGetValue(id, out var last) && DateTime.UtcNow - last < TimeSpan.FromDays(1))) return;
+        // Gerade läuft ein Eingriff, vielleicht genau dieser: beim nächsten Mal
+        if (!await Gate.WaitAsync(0, ct)) return;
+        try
+        {
+            if (Dav.FileStore.RescueSince(space.Db) is not { } since) return;
+            _resumed[id] = DateTime.UtcNow;
+            var count = new RescueCount();
+            try { await RescueOrphansAsync(space.User, count, ct, since); }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log.LogError(e, "Retten nach dem Ersetzen der Datenbank von {User} abgebrochen, neuer Versuch morgen", space.User.Login);
+                return;
+            }
+            log.LogWarning("Unterbrochenes Retten nach dem Ersetzen der Datenbank von {User} fortgesetzt: {Rescued} Dateien liegen im Ordner „{Folder}“, {Left} ließen sich nicht retten und bleiben {Days} Tage liegen.",
+                space.User.Login, count.Rescued, S3Mirror.RescueFolder, count.Left, (int)RepairHold.TotalDays);
+        }
+        finally { Gate.Release(); }
+    }
+
+    /// <summary>Gerettet und nicht gerettet - zählt auch, wenn das Retten abbricht.</summary>
+    private sealed class RescueCount { public int Rescued, Left; }
+
+    /// <summary>So viel dürfen gerettete Kopien noch belegen - die Datenbanken auf demselben Speicher brauchen Luft. Mit Storage Extender gilt
+    /// der dort eingestellte frei zu lassende Speicherplatz, sonst ein Zwanzigstel, höchstens 10 GB.</summary>
+    private long Room()
+    {
+        if (config.Current.S3Mirror) return services.GetRequiredService<S3Mirror>().CacheRoom();
+        const long gb = 1024L * 1024 * 1024;
+        var (total, free) = S3Mirror.VolumeOf(paths.Blobs);
+        return free == long.MaxValue ? free : free - (total <= 0 ? gb : Math.Min(10 * gb, total / 20));
+    }
+
+    /// <summary>Gehört derselbe Inhalt schon zu einer Datei, deren Inhalt hier liegt?</summary>
+    internal static async Task<bool> StoredAsync(UserDb db, string id, CancellationToken ct)
+    {
+        string hash;
+        using (BlobStore.WithoutFetch())
+        await using (var s = db.Blobs.OpenRead(id)) hash = Dav.FileStore.Hex(await System.Security.Cryptography.SHA256.HashDataAsync(s, ct));
+        return db.Query("SELECT blob FROM files WHERE sha256 = $h AND blob IS NOT NULL", r => r.GetString(0), ("$h", hash)).Any(db.Blobs.Exists);
     }
 
     // ---------------- Tauschen ----------------
@@ -230,11 +361,29 @@ public sealed class DbRescue(DataPaths paths, UserStore users, Spaces spaces, Se
         var kept = path + ".beschaedigt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
         // zwei Eingriffe in derselben Sekunde: die erste Kopie bleibt
         for (var n = 2; File.Exists(kept); n++) kept = path + ".beschaedigt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + n;
-        File.Move(path, kept);
-        foreach (var x in new[] { "-wal", "-shm" })
-            if (File.Exists(path + x)) File.Move(path + x, kept + x);
-        File.Move(fresh, path);
+        Exchange(path, fresh, kept);
         return kept;
+    }
+
+    /// <summary>Die Dateien tauschen. Scheitert ein Schritt, liegt die bisherige Datenbank samt Journal wieder an ihrem Platz.</summary>
+    internal static void Exchange(string path, string fresh, string kept)
+    {
+        string[] journal = ["-wal", "-shm"];
+        try
+        {
+            // Zuerst das Journal: Neben der neuen Datei läse SQLite das alte in sie hinein
+            foreach (var x in journal)
+                if (File.Exists(path + x)) File.Move(path + x, kept + x);
+            // In einem Schritt: Zu keinem Zeitpunkt fehlt die Datei
+            File.Replace(fresh, path, kept);
+        }
+        catch
+        {
+            if (!File.Exists(path) && File.Exists(kept)) File.Move(kept, path);
+            foreach (var x in journal)
+                if (File.Exists(kept + x) && !File.Exists(path + x)) File.Move(kept + x, path + x);
+            throw;
+        }
     }
 
     private static void DeleteDb(string file)

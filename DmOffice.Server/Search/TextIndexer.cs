@@ -49,7 +49,7 @@ public sealed class TextIndexer(Spaces spaces, ILogger<TextIndexer> log) : Backg
         while (!stop.IsCancellationRequested)
         {
             bool busy = false;
-            foreach (var space in spaces.All())
+            foreach (var space in spaces.Owners())
             {
                 if (stop.IsCancellationRequested) break;
                 try

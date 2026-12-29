@@ -17,10 +17,12 @@ public static class NoteTasks
 {
     public const char Open = '☐', Done = '☑';
 
+    /// <summary>Alle Aufgaben aus Notizen. Rezepte bleiben weg: Ihre Kaestchen sind Zutaten, die liest der Essensplan mit <see cref="Of"/>.</summary>
     public static List<NoteTask> All(NotesDb db)
     {
         var result = new List<NoteTask>();
-        foreach (var note in db.GetActiveWithBoxes()) result.AddRange(Of(note));
+        foreach (var note in db.GetActiveWithBoxes())
+            if (!Recipes.IsClearlyRecipe(note.Tags, note.Plain)) result.AddRange(Of(note));
         return result;
     }
 

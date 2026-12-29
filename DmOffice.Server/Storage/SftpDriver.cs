@@ -25,7 +25,8 @@ public sealed class SftpDriver : IStorageDriver
 
     private readonly string _host, _connectTo, _user, _root;
     private readonly int _port;
-    private readonly AuthenticationMethod _auth;
+    private readonly string _password;
+    private readonly PrivateKeyFile? _key;
     private readonly Target _target;
     private bool _disposed;
 
@@ -43,12 +44,16 @@ public sealed class SftpDriver : IStorageDriver
         if (string.IsNullOrWhiteSpace(user)) throw new ArgumentException("Für SFTP bitte einen Benutzernamen angeben.");
         _host = host; _port = port; _root = root; _user = user.Trim();
         Connections = connections;
-        _auth = IsPrivateKey(secret)
-            ? new PrivateKeyAuthenticationMethod(_user, new PrivateKeyFile(new MemoryStream(Encoding.UTF8.GetBytes(secret!.Trim() + "\n"))))
-            : new PasswordAuthenticationMethod(_user, secret ?? "");
+        _password = secret ?? "";
+        if (IsPrivateKey(secret)) _key = new PrivateKeyFile(new MemoryStream(Encoding.UTF8.GetBytes(secret!.Trim() + "\n")));
         _connectTo = Resolve(host, allowAddress);
         _target = Target.Of(_connectTo, _port, _user, secret, connections);
     }
+
+    /// <summary>Anmeldung für genau eine Verbindung: Das Objekt hält den Stand der Anmeldung, gleichzeitige Verbindungen stören sich darin sonst
+    /// gegenseitig. Der gelesene Schlüssel hat keinen solchen Stand und gilt für alle.</summary>
+    private AuthenticationMethod NewAuth() =>
+        _key != null ? new PrivateKeyAuthenticationMethod(_user, _key) : new PasswordAuthenticationMethod(_user, _password);
 
     /// <summary>Adresse, mit der verbunden wird: mit Prüfung vorab aufgelöst und geprüft - verbunden wird mit genau dieser
     /// Adresse (kein zweites Auflösen dazwischen); ohne Prüfung der Name selbst.</summary>
@@ -164,7 +169,8 @@ public sealed class SftpDriver : IStorageDriver
     {
         var connectTo = Resolve(host, allowAddress);
         string? fp = null, type = null;
-        using var client = new SftpClient(new Renci.SshNet.ConnectionInfo(connectTo, port, "dmoffice", new NoneAuthenticationMethod("dmoffice")) { Timeout = TimeSpan.FromSeconds(15) });
+        using var none = new NoneAuthenticationMethod("dmoffice");
+        using var client = new SftpClient(new Renci.SshNet.ConnectionInfo(connectTo, port, "dmoffice", none) { Timeout = TimeSpan.FromSeconds(15) });
         client.HostKeyReceived += (_, e) => { fp = "SHA256:" + e.FingerPrintSHA256; type = e.HostKeyName; e.CanTrust = false; };
         try { await client.ConnectAsync(ct); }
         catch (Exception e) when (e is not OperationCanceledException && fp == null)
@@ -273,7 +279,8 @@ public sealed class SftpDriver : IStorageDriver
                     // [/feature:sftptrust]
                     throw new IOException($"{_target.LastError ?? "Verbinden: nicht erreichbar"} (nächster Versuch in {Math.Max(1, (int)(_target.PauseUntil - DateTime.UtcNow).TotalSeconds)} s)");
                 }
-            var client = new SftpClient(new Renci.SshNet.ConnectionInfo(_connectTo, _port, _user, _auth) { Timeout = TimeSpan.FromSeconds(20) }) { OperationTimeout = TimeSpan.FromMinutes(5) };
+            using var auth = NewAuth();   // nur zum Anmelden gebraucht, die Verbindung lebt ohne es weiter
+            var client = new SftpClient(new Renci.SshNet.ConnectionInfo(_connectTo, _port, _user, auth) { Timeout = TimeSpan.FromSeconds(20) }) { OperationTimeout = TimeSpan.FromMinutes(5) };
             string? mismatch = null;
             HostKeyInfo? refused = null; // [feature:sftptrust]
             client.HostKeyReceived += (_, e) =>
@@ -449,6 +456,8 @@ public sealed class SftpDriver : IStorageDriver
         await MkdirAsync(StoragePath.Parent(rel), ct);
         await Use("Schreiben", async c =>
         {
+            // Liegt unter dem Namen eine Verknüpfung (die Auflistung zeigt sie nicht), träfe das Ersetzen ihr Ziel
+            await RequireNoLink(c, rel, LinkInWritePath, ct);
             // Erst unter vorläufigem Namen, dann umbenennen: Bricht die Übertragung ab, bleibt die alte Datei ganz
             var target = Full(rel);
             var temp = Full(StoragePath.Join(StoragePath.Parent(rel), ".dmtmp-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant()));
@@ -481,26 +490,104 @@ public sealed class SftpDriver : IStorageDriver
         foreach (var part in rel.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             cur = StoragePath.Join(cur, part);
-            if (!await c.ExistsAsync(Full(cur), ct)) await c.CreateDirectoryAsync(Full(cur), ct);
+            // Ein Ordner auf dem Weg, der eine Verknüpfung ist, zählt nicht als vorhanden: Darunter wird nichts angelegt
+            if (!await ThereAsync(c, cur, LinkInWritePath, ct)) await c.CreateDirectoryAsync(Full(cur), ct);
         }
         if (_root.Length > 0 && rel.Length == 0 && !await c.ExistsAsync(_root, ct)) await c.CreateDirectoryAsync(_root, ct);
         return true;
     }, ct);
 
+    /// <summary>Meldung, wenn ein Pfad zum Löschen über eine Verknüpfung führt.</summary>
+    public const string LinkInPath = "Löschen: Der Pfad führt über eine Verknüpfung. Verknüpfungen folgt dmOffice nicht.";
+    /// <summary>Ebenso beim Schreiben und beim Anlegen von Ordnern.</summary>
+    public const string LinkInWritePath = "Schreiben: Der Pfad führt über eine Verknüpfung. Verknüpfungen folgt dmOffice nicht.";
+    /// <summary>Ebenso beim Verschieben, für Quelle und Ziel.</summary>
+    public const string LinkInMovePath = "Verschieben: Der Pfad führt über eine Verknüpfung. Verknüpfungen folgt dmOffice nicht.";
+
+    /// <summary>
+    /// Darf an diesem Pfad geschrieben, ersetzt oder umbenannt werden? Ja, wenn der Ordner, in dem der Eintrag liegt, dort ist, wo
+    /// der Pfad ohne Verknüpfungen hinführt, und wenn unter dem Namen selbst keine Verknüpfung liegt. Schreiben, Ersetzen und
+    /// Umbenennen über einen Pfad treffen sonst das Ziel der Verknüpfung, womöglich außerhalb des eingebundenen Ordners.
+    /// </summary>
+    /// <param name="parentReal">Wirklicher Ort des Ordners; null: Der Eintrag liegt in der Wurzel.</param>
+    /// <param name="entry">Was unter dem Namen liegt (wirklicher Ort, ist selbst eine Verknüpfung); null: nichts.</param>
+    internal static bool NoLinkAt(string rootReal, string rel, string? parentReal, (string Real, bool IsLink)? entry)
+    {
+        var parent = StoragePath.Parent(rel);
+        if (parent.Length > 0 && (parentReal == null || !NoLinkOnTheWay(rootReal, parent, parentReal))) return false;
+        return entry is not { } e || (!e.IsLink && NoLinkOnTheWay(rootReal, rel, e.Real));
+    }
+
+    /// <summary>Bricht mit <paramref name="message"/> ab, wenn <see cref="NoLinkAt"/> für diesen Pfad nicht gilt.</summary>
+    /// <param name="mustExist">Der Eintrag selbst muss da sein (Quelle beim Verschieben).</param>
+    private async Task RequireNoLink(SftpClient c, string rel, string message, CancellationToken ct, bool mustExist = false)
+    {
+        _rootReal ??= (await c.GetAsync(Full(""), ct)).FullName;
+        var parent = StoragePath.Parent(rel);
+        var parentReal = parent.Length == 0 ? null : (await c.GetAsync(Full(parent), ct)).FullName;
+        (string, bool)? entry = null;
+        try { var f = await c.GetAsync(Full(rel), ct); entry = (f.FullName, f.IsSymbolicLink); }
+        catch (SftpPathNotFoundException) when (!mustExist) { }
+        if (!NoLinkAt(_rootReal, rel, parentReal, entry)) throw new UnauthorizedAccessException(message);
+    }
+
+    /// <summary>Gibt es den Ordner? Ist er oder ein Ordner auf dem Weg eine Verknüpfung, bricht es mit <paramref name="message"/> ab.</summary>
+    private async Task<bool> ThereAsync(SftpClient c, string rel, string message, CancellationToken ct)
+    {
+        Renci.SshNet.Sftp.ISftpFile f;
+        try { f = await c.GetAsync(Full(rel), ct); }
+        catch (SftpPathNotFoundException) { return false; }
+        _rootReal ??= (await c.GetAsync(Full(""), ct)).FullName;
+        if (f.IsSymbolicLink || !NoLinkOnTheWay(_rootReal, rel, f.FullName)) throw new UnauthorizedAccessException(message);
+        return true;
+    }
+
+    /// <summary>Liegt der Eintrag dort, wo sein Pfad ohne Verknüpfungen hinführt - unter dem aufgelösten Ort der Wurzel? Die Schreibweise
+    /// von Umlauten (zusammengesetzt oder zerlegt, je nach Dateisystem des Servers) macht dabei keinen Unterschied.</summary>
+    internal static bool NoLinkOnTheWay(string rootReal, string rel, string real)
+    {
+        // Kann ein Server den wirklichen Ort nicht nennen, bleibt vom Arbeitsordner „/.“ stehen
+        var root = rootReal.EndsWith("/.", StringComparison.Ordinal) ? rootReal[..^2] : rootReal;
+        return string.Equals(real.Normalize(), (root.TrimEnd('/') + "/" + rel).Normalize(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Aufgelöster Ort der Wurzel, einmal je Treiber erfragt.</summary>
+    private string? _rootReal;
+
+    /// <summary>
+    /// Löscht eine Datei oder einen Ordner samt Inhalt, ohne einer Verknüpfung zu folgen: Was außerhalb des Ordners liegt, auf den
+    /// eine Verknüpfung zeigt, bleibt unberührt. Eine Verknüpfung im Ordner wird selbst entfernt, nicht ihr Ziel. Führt schon der
+    /// Pfad über eine Verknüpfung, wird nichts gelöscht (<see cref="LinkInPath"/>).
+    /// </summary>
     public Task DeleteAsync(string path, CancellationToken ct) => Use("Löschen", async c =>
     {
-        async Task Remove(string full)
+        var rel = StoragePath.Clean(path);
+        if (rel.Length == 0) throw new ArgumentException("Die Wurzel lässt sich nicht löschen.");
+        // Die Angaben eines Eintrags aus der Auflistung gelten ihm selbst, auch wenn er eine Verknüpfung ist, und sein Löschen
+        // trifft genau ihn. Abfragen und Löschen über einen Pfad lösen Verknüpfungen dagegen vorher auf (SSH.NET fragt den
+        // Server nach dem wirklichen Ort) - darum hier nie über den Pfad eines Eintrags aus dem Ordner
+        async Task Remove(Renci.SshNet.Sftp.ISftpFile f)
         {
-            Renci.SshNet.Sftp.SftpFileAttributes a;
-            try { a = await c.GetAttributesAsync(full, ct); } catch (SftpPathNotFoundException) { return; }
-            if (!a.IsDirectory) { try { await c.DeleteFileAsync(full, ct); } catch (SftpPathNotFoundException) { } return; }
-            var kids = new List<string>();
-            await foreach (var f in c.ListDirectoryAsync(full, ct)) if (f.Name is not ("." or "..")) kids.Add(full + "/" + f.Name);
-            foreach (var k in kids) await Remove(k);
-            try { await c.DeleteDirectoryAsync(full, ct); } catch (SftpPathNotFoundException) { }
+            if (f.IsDirectory && !f.IsSymbolicLink)
+            {
+                var kids = new List<Renci.SshNet.Sftp.ISftpFile>();
+                try { await foreach (var k in c.ListDirectoryAsync(f.FullName, ct)) if (k.Name is not ("." or "..")) kids.Add(k); }
+                catch (SftpPathNotFoundException) { return; }
+                foreach (var k in kids) await Remove(k);
+            }
+            try { await f.DeleteAsync(ct); } catch (SftpPathNotFoundException) { }
         }
-        if (StoragePath.Clean(path).Length == 0) throw new ArgumentException("Die Wurzel lässt sich nicht löschen.");
-        await Remove(Full(path));
+        Renci.SshNet.Sftp.ISftpFile top;
+        try
+        {
+            top = await c.GetAsync(Full(rel), ct);
+            _rootReal ??= (await c.GetAsync(Full(""), ct)).FullName;
+        }
+        catch (SftpPathNotFoundException) { return true; }
+        // Der Server nennt den wirklichen Ort. Liegt der nicht dort, wo der Pfad ohne Verknüpfungen hinführt, zeigt der Eintrag
+        // selbst oder ein Ordner auf dem Weg woandershin - womöglich aus dem eingebundenen Ordner heraus
+        if (!NoLinkOnTheWay(_rootReal, rel, top.FullName)) throw new UnauthorizedAccessException(LinkInPath);
+        await Remove(top);
         return true;
     }, ct);
 
@@ -509,6 +596,10 @@ public sealed class SftpDriver : IStorageDriver
         await MkdirAsync(StoragePath.Parent(StoragePath.Clean(to)), ct);
         await Use("Verschieben", async c =>
         {
+            // Umbenennen über einen Pfad träfe bei einer Verknüpfung ihr Ziel: weder als Quelle (das Ziel würde von seinem Ort
+            // weggenommen) noch als Ziel (es würde ersetzt)
+            await RequireNoLink(c, StoragePath.Clean(from), LinkInMovePath, ct, mustExist: true);
+            await RequireNoLink(c, StoragePath.Clean(to), LinkInMovePath, ct);
             try { c.RenameFile(Full(from), Full(to), true); }
             // Ohne posix-rename: einfaches Umbenennen (scheitert nur, wenn das Ziel schon da ist)
             catch (NotSupportedException) { await c.RenameFileAsync(Full(from), Full(to), ct); }

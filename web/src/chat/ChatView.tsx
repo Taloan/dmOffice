@@ -22,12 +22,12 @@ import { gallerySource, isExt } from '../files/GalleryFolders'
 import { PickPhotoDialog } from '../files/PickPhotoDialog'
 import { UploadBar, useLeaveWarning } from '../files/UploadBar'
 import type { SendProgress } from '../files/chunked'
-import { ChatMessage, ChatMode, ChatRef, ChatRoom, chatRefItem, chatRefSource, chatStatusChanged, fromDevice, isPukki, PUKKI, refUrl, systemText, uploadToRoom, useChat } from './store'
+import { ChatMessage, ChatMode, ChatRef, ChatRoom, canLeave, chatRefItem, chatRefSource, chatStatusChanged, freeGroup, fromDevice, isPukki, PUKKI, refUrl, systemText, uploadToRoom, useChat } from './store'
 import { ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLike16Regular, Chat24Regular } from '@fluentui/react-icons'
 import { EmptyState } from '../shell/EmptyState'
-import { SpacesBar, SpacesMenu, spaceKinds, useSpaces } from './Spaces'
+import { askLeaveGroup, SpacesBar, SpacesMenu, spaceKinds, useSpaces } from './Spaces'
 import { RibbonActions, RibbonButton, RibbonDivider, RibbonHeader, RibbonSlot, useSidePane } from '../shell/Ribbon'
-import { attach, cancel, offline, queue, useOutbox } from './outbox'
+import { attach, cancel, newSendId, offline, queue, sendUrl, useOutbox } from './outbox'
 import { ChatInfo, useWide } from './ChatInfo'
 import { pukkiPose, RoomAvatar, UserAvatar, usePukkiFigure, usePukkiImage } from './UserAvatar'
 import { AlbumRefDialog, CollectionPickDialog, FilePickerDialog, FolderRefDialog, ForwardDialog, ItemDialog,MembersDialog, NewChatDialog, NotePickerDialog, NotePreviewDialog, SaveRefDialog } from './Dialogs'
@@ -295,7 +295,7 @@ export default function ChatView() {
   // Rechtsklick auf eine Unterhaltung: dieselben Befehle wie im Menüband, ohne sie erst zu öffnen
   const cm = useContextMenu<ChatRoom>()
   const leave = async (r: ChatRoom) => {
-    if (!await askConfirm('', r.kind === 'group' ? t('Gruppe „{name}“ verlassen?', { name: r.title }) : t('Unterhaltung mit {name} ausblenden? Der Verlauf bleibt erhalten, mit der nächsten Nachricht erscheint sie wieder.', { name: r.title }))) return
+    if (!await (r.kind === 'group' ? askLeaveGroup(r, me.id) : askConfirm('', t('Unterhaltung mit {name} ausblenden? Der Verlauf bleibt erhalten, mit der nächsten Nachricht erscheint sie wieder.', { name: r.title })))) return
     roomCall(() => api.post(`/api/chat/rooms/${r.id}/leave`)).then(() => { if (r.id === selected) select(null) })
   }
   const pukki = rooms.find(isPukki)
@@ -325,7 +325,7 @@ export default function ChatView() {
             {r.unread > 0 && r.last && <MenuItem icon={<CheckmarkCircle20Regular />}
               onClick={() => run(() => roomCall(() => api.post(`/api/chat/rooms/${r.id}/read`, { upTo: r.last!.id })))}>{t('Als gelesen markieren')}</MenuItem>}
             <MenuDivider />
-            {r.kind === 'group' && r.admin && <MenuItem icon={<Rename20Regular />} onClick={() => run(async () => {
+            {freeGroup(r) && r.admin && <MenuItem icon={<Rename20Regular />} onClick={() => run(async () => {
               const title = await askText(t('Gruppe umbenennen'), r.title)
               if (title) roomCall(() => api.put(`/api/chat/rooms/${r.id}`, { title }))
             })}>{t('Umbenennen')}</MenuItem>}
@@ -333,8 +333,8 @@ export default function ChatView() {
             <MenuItem icon={r.muted ? <Speaker220Regular /> : <SpeakerMute20Regular />}
               onClick={() => run(() => roomCall(() => api.put(`/api/chat/rooms/${r.id}`, { muted: !r.muted })))}>{r.muted ? t('Benachrichtigungen an') : t('Stummschalten')}</MenuItem>
             <MenuItem icon={<ArrowDownload20Regular />} onClick={() => run(() => { location.href = `/api/chat/rooms/${r.id}/export` })}>{t('Unterhaltung exportieren')}</MenuItem>
-            <MenuDivider />
-            <MenuItem icon={<ArrowExit20Regular />} onClick={() => run(() => leave(r))}>{r.kind === 'group' ? t('Gruppe verlassen') : t('Unterhaltung ausblenden')}</MenuItem>
+            {canLeave(r) && <MenuDivider />}
+            {canLeave(r) && <MenuItem icon={<ArrowExit20Regular />} onClick={() => run(() => leave(r))}>{r.kind === 'group' ? t('Gruppe verlassen') : t('Unterhaltung ausblenden')}</MenuItem>}
           </ContextMenu>
         )
       })()}
@@ -394,11 +394,11 @@ export default function ChatView() {
           onClick={() => room && roomCall(() => api.put(`/api/chat/rooms/${room.id}`, { muted: !room.muted }))} />
         {room && canAskLocation(room, locationRight) && <RibbonButton icon={<Location20Regular />} label={t('Standort anfragen')} onClick={() => room && askForLocation(room, notify, roomCall)} />}
         <RibbonButton icon={<ArrowDownload20Regular />} label={t('Exportieren')} disabled={!room} onClick={() => { if (room) location.href = `/api/chat/rooms/${room.id}/export` }} />
-        <RibbonButton icon={<ArrowExit20Regular />} label={room?.kind === 'group' ? t('Gruppe verlassen') : t('Ausblenden')} disabled={!room}
+        {(!room || canLeave(room)) && <RibbonButton icon={<ArrowExit20Regular />} label={room?.kind === 'group' ? t('Gruppe verlassen') : t('Ausblenden')} disabled={!room}
           onClick={async () => {
-            if (!room || !await askConfirm('', room.kind === 'group' ? t('Gruppe „{name}“ verlassen?', { name: room.title }) : t('Unterhaltung mit {name} ausblenden? Der Verlauf bleibt erhalten, mit der nächsten Nachricht erscheint sie wieder.', { name: room.title }))) return
+            if (!room || !await (room.kind === 'group' ? askLeaveGroup(room, me.id) : askConfirm('', t('Unterhaltung mit {name} ausblenden? Der Verlauf bleibt erhalten, mit der nächsten Nachricht erscheint sie wieder.', { name: room.title })))) return
             roomCall(() => api.post(`/api/chat/rooms/${room.id}/leave`)).then(() => select(null))
-          }} />
+          }} />}
         <RibbonDivider />
         {/* Die offene Unterhaltung trägt hier Mitglieder, Gruppenräume, Umbenennen und Farbe ein (wie im Menü „…“) */}
         <div ref={setSlot} style={{ display: 'contents' }} />
@@ -441,7 +441,8 @@ export default function ChatView() {
 
 /** Namen in einer Unterhaltung; "du" fuer einen selbst. Wer nicht mehr Mitglied ist: Name aus seinen Nachrichten im Verlauf. */
 const nameIn = (room: ChatRoom, me: string, list?: ChatMessage[]) => (id: string) =>
-  id === me ? t('Du') : room.members.find(m => m.id === id)?.name ?? list?.find(m => m.sender === id && m.senderName)?.senderName ?? t('Jemand')
+  id === me ? t('Du') : room.members.find(m => m.id === id)?.name ?? list?.find(m => m.sender === id && m.senderName)?.senderName
+    ?? list?.find(m => m.names?.[id])?.names?.[id] ?? t('Jemand')
 
 /** Ab dieser Pause zwischen zwei Nachrichten steht die Uhrzeit als Trenner im Verlauf. */
 const PAUSE = 4 * 3600 * 1000
@@ -503,7 +504,8 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
   // Postausgang (ohne Verbindung geschrieben): diese Unterhaltung; beim Öffnen gleich versuchen zu senden
   const outbox = useOutbox()
   const waiting = outbox.filter(o => o.user === me.id && o.room === room.id)
-  useEffect(() => { attach(me.id, m => { chat.put(m); chatStatusChanged() }) }, [me.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { attach(me.id, m => { chat.put(m); chatStatusChanged() },
+    (o, e) => fail(new Error(t('Nachricht „{text}“ nicht gesendet: {error}', { text: o.text, error: tError(e.message) })))) }, [me.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const [suggest, setSuggest] = useState<{ at: number; query: string; active: number } | null>(null)
   const suggestions = !suggest ? [] : [
     ...people.filter(p => p.id !== me.id),
@@ -511,6 +513,8 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
   ].filter(p => [p.name, ...p.name.split(' '), p.login ?? ''].some(n => n.toLowerCase().startsWith(suggest.query.toLowerCase()))).slice(0, 6)
   const typed = (value: string) => {
     setText(value)
+    // Feld geleert: Derselbe Text ist danach eine neue Nachricht, kein neuer Versuch
+    if (!value) failed.current = null
     const caret = input.current?.selectionStart ?? value.length
     const hit = /(^|\s)@([\p{L}\p{N}._-]*)$/u.exec(value.slice(0, caret))
     setSuggest(hit ? { at: caret - hit[2].length - 1, query: hit[2], active: 0 } : null)
@@ -629,6 +633,9 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
   const deliveredToAll = (id: number) => readers.length > 0 && readers.every(m => (m.delivered ?? 0) >= id)
   /** Eigene Nachricht ändern oder löschen: in Gruppen immer, zu zweit nur ungelesen (ohne Lesebestätigung: nicht zugestellt). */
   const changeable = (m: ChatMessage) => room.kind === 'group' || readers.every(o => (o.receipts ?? true) ? o.lastRead < m.id : (o.delivered ?? 0) < m.id)
+  /** Für alle löschen: eigene Nachrichten, in Gruppen als Verwaltung auch die anderer. */
+  const removable = (m: ChatMessage) => (m.sender === me.id && changeable(m)) || (room.kind === 'group' && room.admin
+  )
 
   // Knopf unter Pukkis Antwort: der Server fuehrt aus, Pukkis Antwort kommt mit den Aenderungen
   const [acting, setActing] = useState<number | null>(null)
@@ -669,6 +676,8 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
     sending.current = true
     try { await sendNow() } finally { sending.current = false }
   }
+  // Kennung des letzten gescheiterten Versuchs: Wird derselbe Text noch einmal gesendet, gilt sie weiter
+  const failed = useRef<{ id: string; key: string } | null>(null)
   const sendNow = async () => {
     const value = text.trim()
     if (staged.length && !editing) {
@@ -701,16 +710,19 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
     if (!value) return
     // Feld sofort leeren: was während des Sendens schon weitergetippt wird, bleibt stehen; schlägt es fehl, kommt der Text zurück
     setText('')
+    const key = JSON.stringify([room.id, reply?.id, value])
+    const id = failed.current?.key === key ? failed.current.id : newSendId()
+    failed.current = null
     try {
       if (editing) chat.put(await api.put<ChatMessage>(`/api/chat/messages/${editing.id}`, { text: value }))
-      else chat.put(await api.post<ChatMessage>(`/api/chat/rooms/${room.id}/messages`, { ...fromDevice(), text: value, replyTo: reply?.id }))
+      else chat.put(await api.post<ChatMessage>(sendUrl(room.id, id), { ...fromDevice(), text: value, replyTo: reply?.id }))
       atBottom.current = true
       setReply(null); setEditing(null)
       chatStatusChanged()
     } catch (e) {
       // Ohne Verbindung: neue Nachricht in den Postausgang - geht raus, sobald der Server antwortet
-      if (!editing && offline(e)) { atBottom.current = true; queue(me.id, room.id, value, reply?.id); setReply(null) }
-      else { setText(x => x || value); fail(e) }
+      if (!editing && offline(e)) { atBottom.current = true; queue(id, me.id, room.id, value, reply?.id); setReply(null) }
+      else { if (!editing) failed.current = { id, key }; setText(x => x || value); fail(e) }
     }
     input.current?.focus()
   }
@@ -853,7 +865,7 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
             {room.kind === 'group' && <MenuItem icon={<People20Regular />} onClick={() => setMembers(true)}>{t('Mitglieder')}</MenuItem>}
             {canAskLocation(room, locationRight) && <MenuItem icon={<Location20Regular />} onClick={() => askForLocation(room, notify, roomAction)}>{t('Standort anfragen')}</MenuItem>}
             <SpacesMenu room={room} spaces={sp.spaces} onChanged={sp.setSpaces} fail={fail} />
-            {room.kind === 'group' && room.admin && (
+            {freeGroup(room) && room.admin && (
               <MenuItem icon={<Rename20Regular />} onClick={async () => {
                 const title = await askText(t('Gruppe umbenennen'), room.title)
                 if (title) roomAction(() => api.put(`/api/chat/rooms/${room.id}`, { title }))
@@ -866,11 +878,11 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
             </MenuItem>
             {/* Verlauf als Text plus erlaubte Anhaenge (ZIP) */}
             <MenuItem icon={<ArrowDownload20Regular />} onClick={() => { location.href = `/api/chat/rooms/${room.id}/export` }}>{t('Unterhaltung exportieren')}</MenuItem>
-            <MenuDivider />
-            <MenuItem icon={<ArrowExit20Regular />} onClick={async () => {
-              if (!await askConfirm('', room.kind === 'group' ? t('Gruppe „{name}“ verlassen?', { name: room.title }) : t('Unterhaltung mit {name} ausblenden? Der Verlauf bleibt erhalten, mit der nächsten Nachricht erscheint sie wieder.', { name: room.title }))) return
+            {canLeave(room) && <MenuDivider />}
+            {canLeave(room) && <MenuItem icon={<ArrowExit20Regular />} onClick={async () => {
+              if (!await (room.kind === 'group' ? askLeaveGroup(room, me.id) : askConfirm('', t('Unterhaltung mit {name} ausblenden? Der Verlauf bleibt erhalten, mit der nächsten Nachricht erscheint sie wieder.', { name: room.title })))) return
               roomAction(() => api.post(`/api/chat/rooms/${room.id}/leave`)).then(onBack)
-            }}>{room.kind === 'group' ? t('Gruppe verlassen') : t('Unterhaltung ausblenden')}</MenuItem>
+            }}>{room.kind === 'group' ? t('Gruppe verlassen') : t('Unterhaltung ausblenden')}</MenuItem>}
           </MenuList>
         </MenuPopover>
       </Menu>
@@ -881,12 +893,12 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
   const ribbonActions = (
     <RibbonActions>
       {room.kind === 'group' && <RibbonButton icon={<People20Regular />} label={t('Mitglieder')} onClick={() => setMembers(true)} />}
-      {room.kind === 'group' && <Menu>
+      {freeGroup(room) && <Menu>
         <MenuTrigger disableButtonEnhancement><RibbonButton icon={<AddSquare20Regular />} label={t('Gruppenräume')}
           disabled={!(room.admin && freeSpaces.length) && !sp.spaces.some(x => x.mine)} /></MenuTrigger>
         <MenuPopover><MenuList><SpacesMenu room={room} spaces={sp.spaces} onChanged={sp.setSpaces} fail={fail} /></MenuList></MenuPopover>
       </Menu>}
-      {room.kind === 'group' && <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!room.admin} onClick={async () => {
+      {freeGroup(room) && <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!room.admin} onClick={async () => {
         const title = await askText(t('Gruppe umbenennen'), room.title)
         if (title) roomAction(() => api.put(`/api/chat/rooms/${room.id}`, { title }))
       }} />}
@@ -1024,7 +1036,7 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
                           {own && m.text != null && changeable(m) && (
                             <MenuItem icon={<Edit20Regular />} onClick={() => { setEditing(m); setReply(null); setText(m.text ?? ''); input.current?.focus() }}>{t('Bearbeiten')}</MenuItem>
                           )}
-                          {((own && changeable(m)) || (room.kind === 'group' && room.admin)) && <MenuItem icon={<Delete20Regular />} onClick={() => remove(m)}>{t('Für alle löschen')}</MenuItem>}
+                          {removable(m) && <MenuItem icon={<Delete20Regular />} onClick={() => remove(m)}>{t('Für alle löschen')}</MenuItem>}
                         </MenuList>
                       </MenuPopover>
                     </Menu>
@@ -1166,7 +1178,6 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
       {msgMenu.ctx && (() => {
         const m = msgMenu.ctx.data, own = m.sender === me.id
         const run = (f: () => void) => () => { msgMenu.close(); f() }
-        const canDelete = (own && changeable(m)) || (room.kind === 'group' && room.admin)
         return (
           <ContextMenu at={msgMenu.ctx.at} onClose={msgMenu.close}>
             <MenuItem icon={<ArrowReply20Regular />} onClick={run(() => { setReply(m); setEditing(null); input.current?.focus() })}>{t('Antworten')}</MenuItem>
@@ -1183,8 +1194,8 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
             </Menu>
             <MenuItem icon={<ArrowForward20Regular />} onClick={run(() => setForwarding(m))}>{t('Weiterleiten')}</MenuItem>
             {m.text && <MenuItem icon={<Copy20Regular />} onClick={run(() => { void copyText(m.text ?? '') })}>{t('Text kopieren')}</MenuItem>}
-            {canDelete && <MenuDivider />}
-            {canDelete && <MenuItem icon={<Delete20Regular />} onClick={run(() => remove(m))}>{t('Für alle löschen')}</MenuItem>}
+            {removable(m) && <MenuDivider />}
+            {removable(m) && <MenuItem icon={<Delete20Regular />} onClick={run(() => remove(m))}>{t('Für alle löschen')}</MenuItem>}
           </ContextMenu>
         )
       })()}

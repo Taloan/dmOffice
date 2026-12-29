@@ -2,9 +2,12 @@
 import { Children, createContext, Fragment, isValidElement, useState, type ReactNode } from 'react'
 import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, DialogTrigger, Field, Select } from '@fluentui/react-components'
 import { ArrowDown16Regular, ArrowUp16Regular } from '@fluentui/react-icons'
+import { featureOn } from '../api' // [feature:ribbongroups]
 import { t } from '../i18n'
 import { usePrefs } from '../prefs'
 import { RibbonCommandGroup, renderRibbonCommands } from './RibbonCommands'
+import { useRibbonGroups } from './RibbonGroups' // [feature:ribbongroups]
+import { RibbonGroupsEditor } from './RibbonGroupsEditor' // [feature:ribbongroups]
 
 export const RibbonArea = createContext<string | undefined>(undefined)
 export const RibbonEditorAction = createContext<(() => void) | undefined>(undefined)
@@ -12,25 +15,36 @@ export type RibbonEditorTabs = [label: string, commands: ReactNode][]
 
 export function RibbonEditorHost({ area, tabs, children }: { area?: string; tabs?: RibbonEditorTabs; children: ReactNode }) {
   const [open, setOpen] = useState(false)
+  const grouped = useRibbonGroups() // [feature:ribbongroups]
   if (!area || !tabs?.length) return <>{children}</>
   return <RibbonEditorAction.Provider value={() => setOpen(true)}>
     {children}
-    {open && <CustomizableRibbon area={area} editor={{ open, onOpenChange: setOpen, tabs }}>{tabs[0][1]}</CustomizableRibbon>}
+    {open && grouped && <RibbonGroupsEditor area={area} tabs={tabs} onClose={() => setOpen(false)} />} {/* [feature:ribbongroups] */}
+    {/* [feature:ribbongroups] */}
+    {open && !grouped && <CustomizableRibbon area={area} editor={{ open, onOpenChange: setOpen, tabs }}>{tabs[0][1]}</CustomizableRibbon>}
+    {/* [feature:ribbongroups:else] */}
+    {/* {open && <CustomizableRibbon area={area} editor={{ open, onOpenChange: setOpen, tabs }}>{tabs[0][1]}</CustomizableRibbon>} */}
+    {/* [/feature:ribbongroups] */}
   </RibbonEditorAction.Provider>
 }
 type Layout = NonNullable<ReturnType<typeof usePrefs>['prefs']['ribbonLayouts']>[string]
 
-function flatten(children: ReactNode): ReactNode[] {
+export function flatten(children: ReactNode): ReactNode[] {
   return Children.toArray(children).flatMap(node => isValidElement<{ children?: ReactNode }>(node) && node.type === Fragment
     ? flatten(node.props.children).map((child, index) => isValidElement(child) ? <Fragment key={String(node.key) + '/' + index}>{child}</Fragment> : child)
     : [node])
 }
 
-function command(node: ReactNode): { id: string; label: string } | undefined {
-  if (!isValidElement<{ label?: string; children?: ReactNode; trigger?: ReactNode; customizeLabel?: string }>(node)) return
+export function command(node: ReactNode): { id: string; label: string; previousLabels?: string[] } | undefined {
+  if (!isValidElement<{ label?: string; children?: ReactNode; trigger?: ReactNode; customizeLabel?: string; previousLabels?: string[] }>(node)) return
   const { props } = node
   const label = props.customizeLabel || props.label
-  if (typeof label === 'string') return { id: node.key && !String(node.key).startsWith('.') ? String(node.key) : label, label }
+  if (typeof label === 'string') return { id: node.key && !String(node.key).startsWith('.') ? String(node.key) : label, label, previousLabels: props.previousLabels }
+  // [feature:ribbongroups]
+  // Auslöser, der schon in einem MenuTrigger steckt (etwa „Spalten“)
+  const inner = isValidElement<{ disableButtonEnhancement?: boolean; children?: ReactNode }>(props.trigger) && props.trigger.props.disableButtonEnhancement ? props.trigger.props.children : undefined
+  if (inner && featureOn('ribbongroups')) return command(inner)
+  // [/feature:ribbongroups]
   if (props.trigger) return command(props.trigger)
   const trigger = Children.toArray(props.children).find(child =>
     isValidElement<{ disableButtonEnhancement?: boolean }>(child) && child.props.disableButtonEnhancement === true)
@@ -58,7 +72,7 @@ export function CustomizableRibbon({ area, children, fallbackMenu, editor }: {
   const commands = model?.commands ?? described.filter((entry, index) => entry && described.findIndex(other => other?.id === entry.id) === index)
     .map(entry => entry!)
   const byId = new Map(commands.map(entry => [entry.id, entry]))
-  const legacyId = (id: string) => model && !byId.has(id) ? model.commands.find(c => c.label === id || c.previousLabels?.includes(id))?.id ?? id : id
+  const legacyId = (id: string) => byId.has(id) ? id : (commands as { id: string; label: string; previousLabels?: string[] }[]).find(c => c.label === id || c.previousLabels?.includes(id))?.id ?? id
   const order = [...new Set([...(layout.order ?? []).map(legacyId), ...commands.map(entry => entry.id)])]
   const shown = order.filter(id => byId.has(id))
   const hidden = new Set((layout.hidden ?? []).map(legacyId))

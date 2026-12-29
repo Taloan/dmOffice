@@ -156,6 +156,7 @@ public static class DashboardData
         var use = wanted.Count == 0 ? lists : lists.Where(x => wanted.Contains(x.Id)).ToList();
         var items = new List<(DateOnly? Due, object Dto)>();
         foreach (var (owner, coll, id, shared) in use)
+        {
             foreach (var t in CalendarModel.Tasks(owner, [coll.Id]).Where(t => !t.Completed))
             {
                 if (mine && t.Assignee != space.User.Id && t.Assignee != space.User.Login) continue;
@@ -168,6 +169,7 @@ public static class DashboardData
                     overdue = due < today, when = due < today ? "überfällig" : PukkiParse.DayText(due.Value, today), t.Priority, t.Assignee,
                 }));
             }
+        }
         // Fällige Wiedervorlage-Mails dazu
         var followUps = new List<object>();
         if (o.Bool("mail", true))
@@ -241,9 +243,29 @@ public static class DashboardData
         {
             r.Id, title = r.Kind == ChatStore.Direct ? NameOf(r.Members.FirstOrDefault(m => m.Id != me)?.Id ?? "") : r.Title ?? "", r.Kind, r.Unread, r.Mentioned,
             other = r.Kind == ChatStore.Direct ? r.Members.FirstOrDefault(m => m.Id != me)?.Id : null,
-            last = r.Last == null || r.Last.Deleted ? null : new { r.Last.Created, from = NameOf(r.Last.Sender), text = r.Last.Text is { Length: > 140 } t ? t[..140] + " …" : r.Last.Text },
+            last = r.Last == null || r.Last.Deleted ? null : new
+            {
+                r.Last.Created, r.Last.Kind, r.Last.Sender, from = NameOf(r.Last.Sender),
+                // Hinweise (kind „system“) sind JSON: ungekürzt, mit den Namen darin - die Oberfläche macht daraus einen Satz
+                text = r.Last.Kind != "system" && r.Last.Text is { Length: > 140 } t ? t[..140] + " …" : r.Last.Text,
+                names = r.Last.Kind == "system" ? SystemNames(r.Last, users) : null,
+            },
         }).ToList();
         return new { unread = chat.Unread(me), rooms = shown, pukki = chat.DirectRoom(me, Pukki.Id) };
+    }
+
+    /// <summary>Namen zu den Benutzern eines Hinweises (Absender und „users“), auch wenn sie die Unterhaltung verlassen haben.</summary>
+    internal static Dictionary<string, string> SystemNames(ChatMessage m, UserStore users)
+    {
+        var ids = new List<string> { m.Sender };
+        try
+        {
+            using var doc = JsonDocument.Parse(m.Text ?? "{}");
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("users", out var list) && list.ValueKind == JsonValueKind.Array)
+                ids.AddRange(list.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!));
+        }
+        catch (JsonException) { /* alter Text */ }
+        return ids.Distinct().Select(id => (id, name: id == Pukki.Id ? Pukki.Name : users.ById(id)?.DisplayName)).Where(x => x.name != null).ToDictionary(x => x.id, x => x.name!);
     }
 
     // ---------------- Pukki ----------------

@@ -25,7 +25,10 @@ export const doneMode = (m: ListMeta | null) => m?.done ?? (m?.type === 'check' 
 const NONE = '\u0000'
 
 const useStyles = makeStyles({
-  add: { display: 'flex', gap: '8px', position: 'relative' },
+  // Schmale Spalte: Eingabe in der ersten Zeile, Auswahl und Knopf in der zweiten
+  add: { display: 'flex', flexWrap: 'wrap', gap: '8px' },
+  entry: { position: 'relative', flex: '100 1 220px', minWidth: 0, display: 'flex' },
+  section: { flex: '1 1 190px', minWidth: 0 },
   suggest: {
     position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10, marginTop: '2px', maxHeight: '280px', overflowY: 'auto',
     backgroundColor: tokens.colorNeutralBackground1, boxShadow: tokens.shadow16, borderRadius: tokens.borderRadiusMedium, padding: '4px',
@@ -60,7 +63,9 @@ const useStyles = makeStyles({
  * Einkaufs- oder Checkliste: Eingabe mit Vorschlaegen, nach Abteilungen gruppiert.
  * Ein Klick auf einen Eintrag hakt ab - und stellt einen abgehakten wieder her.
  */
-export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inputRef, onAdd, onToggle, onEdit, onForget, onPhoto, onPhotoRemove, color, onContext, onDragStart }: {
+export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inputRef, onAdd, onToggle, onEdit, onForget, onPhoto, onPhotoRemove, color, onContext, onDragStart, canAdd = true, canWrite = true, canAll = true }: {
+  /** Einzelrechte: Einträge anlegen, abhaken; Fotos und Vorschläge pflegen, wer alles darf */
+  canAdd?: boolean; canWrite?: boolean; canAll?: boolean
   listId: number; meta: ListMeta; tasks: Task[]; showHidden: boolean; selectedId?: string
   /** Foto zu einem Artikel (welche Marke, welche Packung) zuordnen oder ersetzen */
   onPhoto: (item: string, file: File) => Promise<void>
@@ -131,10 +136,10 @@ export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inpu
   const row = (x: Task) => {
     const it = itemOf(x)
     return (
-      <div key={x.id} className={mergeClasses(s.item, selectedId === x.id && s.sel)} onClick={() => onToggle(x)}
+      <div key={x.id} className={mergeClasses(s.item, selectedId === x.id && s.sel)} onClick={canWrite ? () => onToggle(x) : undefined}
         onContextMenu={onContext ? e => onContext(e, x) : undefined} draggable={!!onDragStart} onDragStart={onDragStart ? e => onDragStart(e, x) : undefined}
-        title={x.completed ? t('Klicken stellt den Eintrag wieder her') : undefined}>
-        <Checkbox checked={x.completed} shape="circular" onClick={e => e.stopPropagation()} onChange={() => onToggle(x)}
+        title={canWrite && x.completed ? t('Klicken stellt den Eintrag wieder her') : undefined}>
+        <Checkbox checked={x.completed} disabled={!canWrite} shape="circular" onClick={e => e.stopPropagation()} onChange={() => onToggle(x)}
           aria-label={x.completed ? t('Als nicht erledigt markieren') : t('Als erledigt markieren')} />
         {photoOf.get(it.item.toLowerCase()) && (
           <img className={s.thumb} src={photoUrl(photoOf.get(it.item.toLowerCase())!)} alt={t('Foto von {item}', { item: it.item })}
@@ -145,11 +150,11 @@ export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inpu
           {x.description && <span className={s.note}> · {x.description}</span>}
         </span>
         {(it.qty || it.unit) && <span className={mergeClasses(s.qty, x.completed && s.done)}>{[it.qty, it.unit].filter(Boolean).join(' ')}</span>}
-        {!photoOf.get(it.item.toLowerCase()) && (
+        {canAll && !photoOf.get(it.item.toLowerCase()) && (
           <Button appearance="transparent" size="small" icon={<Camera16Regular />} aria-label={t('Foto zuordnen')} title={t('Foto zuordnen')}
             onClick={e => { e.stopPropagation(); pick(it.item) }} />
         )}
-        <Button appearance="transparent" size="small" icon={<Edit16Regular />} aria-label={t('Bearbeiten')} title={t('Bearbeiten')}
+        <Button appearance="transparent" size="small" icon={<Edit16Regular />} aria-label={canWrite ? t('Bearbeiten') : t('Öffnen')} title={canWrite ? t('Bearbeiten') : t('Öffnen')}
           onClick={e => { e.stopPropagation(); onEdit(x) }} />
       </div>
     )
@@ -157,40 +162,42 @@ export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inpu
 
   return (
     <>
-      <form className={s.add} onSubmit={e => { e.preventDefault(); const sug = suggestions[active]; add(focus && sug && active >= 0 ? sug.name : undefined) }}>
-        <Input ref={inputRef} style={{ flex: 1 }} value={text} contentBefore={<Add20Regular />}
-          placeholder={shop ? t('Artikel hinzufügen – z. B. „2 kg Kartoffeln“') : t('Eintrag hinzufügen')}
-          onChange={(_, d) => { setText(d.value); setActive(-1) }}
-          onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}
-          onKeyDown={e => {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, suggestions.length - 1)) }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, -1)) }
-            else if (e.key === 'Escape') setText('')
-          }} />
+      {canAdd && <form className={s.add} onSubmit={e => { e.preventDefault(); const sug = suggestions[active]; add(focus && sug && active >= 0 ? sug.name : undefined) }}>
+        <div className={s.entry}>
+          <Input ref={inputRef} style={{ flex: 1, minWidth: 0 }} value={text} contentBefore={<Add20Regular />}
+            placeholder={shop ? t('Artikel hinzufügen – z. B. „2 kg Kartoffeln“') : t('Eintrag hinzufügen')}
+            onChange={(_, d) => { setText(d.value); setActive(-1) }}
+            onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}
+            onKeyDown={e => {
+              if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, suggestions.length - 1)) }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, -1)) }
+              else if (e.key === 'Escape') setText('')
+            }} />
+          {focus && suggestions.length > 0 && (
+            <div className={s.suggest} role="listbox">
+              {suggestions.map((h, i) => (
+                <div key={h.name} role="option" aria-selected={i === active} className={mergeClasses(s.sug, i === active && s.sugOn)}
+                  onMouseDown={e => { e.preventDefault(); add(h.name) }}>
+                  {h.photo ? <img className={s.sugThumb} src={photoUrl(h.photo)} alt="" /> : <History16Regular />}
+                  <span>{h.name}</span>
+                  {onList.has(h.name.toLowerCase()) && <span className={s.sugHint}>{t('schon auf der Liste')}</span>}
+                  <span className={s.sugHint}>{h.section ?? ''}</span>
+                  {canAll && <Button appearance="transparent" size="small" icon={<Dismiss12Regular />} title={t('Vorschlag vergessen')} aria-label={t('Vorschlag vergessen')}
+                    onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onForget(h.name) }} />}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         {meta.sections.length > 0 && (
-          <Dropdown style={{ minWidth: 150 }} aria-label={words.one} value={section ? sectionLabel(section) : words.auto} selectedOptions={[section]}
+          <Dropdown className={s.section} aria-label={words.one} value={section ? sectionLabel(section) : words.auto} selectedOptions={[section]}
             onOptionSelect={(_, d) => setSection(d.optionValue ?? '')}>
             <Option value="" text={words.auto}>{t('Automatisch')}</Option>
             {meta.sections.map(x => <Option key={x} value={x}>{sectionLabel(x)}</Option>)}
           </Dropdown>
         )}
-        <Button appearance="primary" type="submit" disabled={!text.trim()}>{t('Hinzufügen')}</Button>
-        {focus && suggestions.length > 0 && (
-          <div className={s.suggest} role="listbox">
-            {suggestions.map((h, i) => (
-              <div key={h.name} role="option" aria-selected={i === active} className={mergeClasses(s.sug, i === active && s.sugOn)}
-                onMouseDown={e => { e.preventDefault(); add(h.name) }}>
-                {h.photo ? <img className={s.sugThumb} src={photoUrl(h.photo)} alt="" /> : <History16Regular />}
-                <span>{h.name}</span>
-                {onList.has(h.name.toLowerCase()) && <span className={s.sugHint}>{t('schon auf der Liste')}</span>}
-                <span className={s.sugHint}>{h.section ?? ''}</span>
-                <Button appearance="transparent" size="small" icon={<Dismiss12Regular />} title={t('Vorschlag vergessen')} aria-label={t('Vorschlag vergessen')}
-                  onMouseDown={e => { e.preventDefault(); e.stopPropagation(); onForget(h.name) }} />
-              </div>
-            ))}
-          </div>
-        )}
-      </form>
+        <Button appearance="primary" type="submit" style={{ flexShrink: 0 }} disabled={!text.trim()}>{t('Hinzufügen')}</Button>
+      </form>}
       {tasks.length === 0 && <Text className={s.hint}>{shop ? t('Die Liste ist leer.') : t('Noch keine Einträge.')}</Text>}
       {groups.map(g => (
         <div key={g.sec} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -215,8 +222,8 @@ export function ShoppingList({ listId, meta, tasks, showHidden, selectedId, inpu
               <DialogTitle>{shown}</DialogTitle>
               <DialogContent><img className={s.big} src={photoUrl(photoOf.get(shown.toLowerCase())!)} alt={t('Foto von {item}', { item: shown })} /></DialogContent>
               <DialogActions>
-                <Button onClick={() => { pick(shown); setShown(null) }}>{t('Anderes Foto')}</Button>
-                <Button onClick={async () => { await onPhotoRemove(shown); setShown(null) }}>{t('Foto entfernen')}</Button>
+                {canAll && <Button onClick={() => { pick(shown); setShown(null) }}>{t('Anderes Foto')}</Button>}
+                {canAll && <Button onClick={async () => { await onPhotoRemove(shown); setShown(null) }}>{t('Foto entfernen')}</Button>}
                 <Button appearance="primary" onClick={() => setShown(null)}>{t('Schließen')}</Button>
               </DialogActions>
             </DialogBody>

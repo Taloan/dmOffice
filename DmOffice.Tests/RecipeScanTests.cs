@@ -419,6 +419,111 @@ public class RecipeScanTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public void Bild_mit_zu_vielen_Bildpunkten_wird_nicht_entpackt()
+    {
+        // Als Datei klein, entpackt 64 Megapixel
+        var png = FlatPng(8000, 8000);
+        Assert.True(png.Length < 100_000, $"{png.Length} Byte");
+        Assert.True(8000L * 8000 > RecipeScan.MaxPixels);
+        Assert.Null(RecipeScan.Jpeg(png, 1600, 80, out var tooLarge));
+        Assert.True(tooLarge);
+        Assert.Null(RecipeScan.Jpeg(png, 3500, 90));
+
+        // Ein gewöhnliches Bild geht wie bisher, und was kein Bild ist, gilt nicht als zu groß
+        Assert.NotNull(RecipeScan.Jpeg(Png(), 1600, 80, out tooLarge));
+        Assert.False(tooLarge);
+        Assert.Null(RecipeScan.Jpeg("kein Bild"u8.ToArray(), 1600, 80, out tooLarge));
+        Assert.False(tooLarge);
+    }
+
+    [Fact]
+    public async Task Ist_kein_Platz_zum_Entpacken_frei_endet_das_Warten()
+    {
+        var png = Png();
+        var before = RecipeScan.DecodeWait;
+        // Ein anderes Bild wird gerade entpackt: Mehr als eines zugleich gibt es nicht
+        await RecipeScan.Decoding.WaitAsync();
+        var held = 1;
+        try
+        {
+            RecipeScan.DecodeWait = TimeSpan.FromMilliseconds(200);
+            // Nach der Wartezeit: eine klare Meldung statt eines Threads, der weiter wartet
+            var waiting = Task.Run(() => RecipeScan.Jpeg(png, 1600, 80));
+            Assert.Same(waiting, await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromSeconds(10))));
+            Assert.Equal(RecipeScan.Busy, (await Assert.ThrowsAsync<TimeoutException>(() => waiting)).Message);
+
+            // Bricht der Aufrufer ab, endet das Warten sofort, auch lange vor der Wartezeit
+            RecipeScan.DecodeWait = TimeSpan.FromMinutes(10);
+            using var gone = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+            var aborted = Task.Run(() => RecipeScan.Jpeg(png, 1600, 80, gone.Token));
+            Assert.Same(aborted, await Task.WhenAny(aborted, Task.Delay(TimeSpan.FromSeconds(10))));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => aborted);
+
+            // Wer gar nicht entpackt (zu groß, kein Bild), wartet auch nicht
+            Assert.Null(RecipeScan.Jpeg(FlatPng(8000, 8000), 1600, 80, out var tooLarge));
+            Assert.True(tooLarge);
+
+            // Ist wieder Platz, geht es wie gewohnt, und der Platz ist danach wieder frei
+            RecipeScan.Decoding.Release();
+            held = 0;
+            Assert.NotNull(RecipeScan.Jpeg(png, 1600, 80));
+            Assert.Equal(1, RecipeScan.Decoding.CurrentCount);
+
+            // Auch nach einem abgeschnittenen Bild und nach einem Aufruf, der schon abgebrochen ankommt
+            RecipeScan.Jpeg(png[..(png.Length / 2)], 1600, 80);
+            Assert.ThrowsAny<OperationCanceledException>(() => RecipeScan.Jpeg(png, 1600, 80, new CancellationToken(true)));
+            Assert.Equal(1, RecipeScan.Decoding.CurrentCount);
+
+            // Mehrere zugleich kommen nacheinander alle dran
+            RecipeScan.DecodeWait = TimeSpan.FromMinutes(1);
+            var all = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => RecipeScan.Jpeg(png, 1600, 80))));
+            Assert.All(all, Assert.NotNull);
+            Assert.Equal(1, RecipeScan.Decoding.CurrentCount);
+        }
+        finally
+        {
+            RecipeScan.DecodeWait = before;
+            if (held > 0) RecipeScan.Decoding.Release(held);
+        }
+    }
+
+    [Fact]
+    public void Sehr_grosses_Foto_wird_verkleinert_entpackt()
+    {
+        // 80 Megapixel als JPEG: das Format lässt sich beim Entpacken verkleinern, die Seite bleibt lesbar
+        byte[] photo;
+        using (var bmp = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(10000, 8000, SkiaSharp.SKColorType.Gray8, SkiaSharp.SKAlphaType.Opaque)))
+        {
+            bmp.Erase(SkiaSharp.SKColors.LightGray);
+            using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+            photo = img.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 80).ToArray();
+        }
+        Assert.True(10000L * 8000 > RecipeScan.MaxPixels);
+        var jpeg = RecipeScan.Jpeg(photo, 1600, 80, out var tooLarge);
+        Assert.False(tooLarge);
+        using var small = SkiaSharp.SKBitmap.Decode(Assert.IsType<byte[]>(jpeg));
+        Assert.Equal((1600, 1280), (small.Width, small.Height));
+    }
+
+    [Fact]
+    public async Task Anlegen_mit_zu_grossem_Titelbild_legt_das_Rezept_ohne_Bild_an()
+    {
+        var client = _fx.As("ben");
+        var draft = new RecipeScan.Draft("Rezept mit Riesenbild", "2 Portionen", "", "", "", "", "100 g Reis", "Reis kochen.", "", "");
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(JsonSerializer.Serialize(draft, JsonSerializerOptions.Web)), "draft" },
+            { new ByteArrayContent(FlatPng(8000, 8000)), "image", "titel.png" },
+        };
+        var r = await client.PostAsync("/api/notes/recipes/scan/save", form);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var id = (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
+        var note = await client.GetFromJsonAsync<JsonElement>($"/api/notes/{id}");
+        Assert.Equal("Rezept mit Riesenbild", note.GetProperty("title").GetString());
+        Assert.DoesNotContain("blob:", note.GetRawText());
+    }
+
+    [Fact]
     public async Task KI_Erkennung_je_Benutzer_gebremst()
     {
         var client = _fx.As("dora");
@@ -461,6 +566,50 @@ public class RecipeScanTests : IClassFixture<ChatFixture>
         Assert.Contains("200 ml Sahne", d.Ingredients);
         Assert.Contains("20 Minuten kochen", d.Steps);
         Assert.Single(result.Images);
+    }
+
+    /// <summary>Einfarbiges PNG (1 Bit Grau) in beliebiger Größe, ohne das Bild im Test je entpackt zu halten.</summary>
+    private static byte[] FlatPng(int width, int height)
+    {
+        static uint Crc(ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
+        {
+            uint c = 0xFFFFFFFF;
+            void Add(ReadOnlySpan<byte> bytes)
+            {
+                foreach (var b in bytes)
+                {
+                    c ^= b;
+                    for (var k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+                }
+            }
+            Add(type); Add(data);
+            return ~c;
+        }
+        var png = new MemoryStream();
+        png.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        void Chunk(string type, byte[] data)
+        {
+            var name = Encoding.ASCII.GetBytes(type);
+            Span<byte> n = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(n, data.Length);
+            png.Write(n); png.Write(name); png.Write(data);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(n, Crc(name, data));
+            png.Write(n);
+        }
+        var head = new byte[13];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(head.AsSpan(0), width);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(head.AsSpan(4), height);
+        head[8] = 1;   // 1 Bit je Bildpunkt, Graustufen
+        Chunk("IHDR", head);
+        var packed = new MemoryStream();
+        using (var z = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            var row = new byte[1 + (width + 7) / 8];
+            for (var y = 0; y < height; y++) z.Write(row);
+        }
+        Chunk("IDAT", packed.ToArray());
+        Chunk("IEND", []);
+        return png.ToArray();
     }
 
     private static byte[] Png()

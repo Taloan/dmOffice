@@ -16,12 +16,23 @@ const split = (name: string, dir: boolean) => {
   return dir || i <= 0 ? { base: name, ext: '' } : { base: name.slice(0, i), ext: name.slice(i + 1) }
 }
 
-export function BulkRename({ items, dir, siblings, onClose, onDone }: {
+// [feature:filecmds]
+// move: eigener Weg zum Umbenennen (externer Ordner); ohne: Dateiablage
+export function BulkRename({ items, dir, siblings, onClose, onDone, move }: {
   items: Item[]; dir: string; siblings: string[]
   onClose: () => void
   onDone: (moves: { from: string; to: string }[]) => void
+  move?: (from: string, to: string) => Promise<unknown>
 }) {
-  const mv = (from: string, to: string) => api.post('/api/files/move', { from, to, copy: false })
+  const mv = move ?? ((from: string, to: string) => api.post('/api/files/move', { from, to, copy: false }))
+// [feature:filecmds:else]
+// export function BulkRename({ items, dir, siblings, onClose, onDone }: {
+//   items: Item[]; dir: string; siblings: string[]
+//   onClose: () => void
+//   onDone: (moves: { from: string; to: string }[]) => void
+// }) {
+//   const mv = (from: string, to: string) => api.post('/api/files/move', { from, to, copy: false })
+// [/feature:filecmds]
   const [mode, setMode] = useState<Mode>('pattern')
   const [pattern, setPattern] = useState('{name}')
   const [start, setStart] = useState(1)

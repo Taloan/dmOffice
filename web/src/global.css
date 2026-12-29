@@ -6,14 +6,17 @@ body { font-family: 'Segoe UI', 'Segoe UI Web (West European)', -apple-system, B
 ::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, .35); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, .55); }
 * { scrollbar-width: thin; }
+/* Deckende Farbe der scrollenden Fläche unter der Maus (shell/scrollBacking.ts). Ohne Gewicht: Jede eigene Farbe geht vor. */
+:where([data-dm-back]) { background-color: var(--dm-back); }
 
 .dm-editor { outline: none; min-height: 100%; line-height: 1.5; word-wrap: break-word; }
 .dm-editor p { margin: 0 0 4px; }
 .dm-editor blockquote { margin: 0 0 0 8px; padding-left: 10px; border-left: 3px solid rgba(128, 128, 128, .5); }
-.dm-editor img { max-width: 100%; }
+.dm-editor img { max-width: 100%; height: auto; }
 .dm-editor img[data-dm-sel] { outline: 2px solid #0f6cbd; outline-offset: 2px; }
-.dm-editor table { border-collapse: collapse; }
+.dm-editor table { border-collapse: collapse; width: 100%; }
 .dm-editor td, .dm-editor th { border: 1px solid rgba(128, 128, 128, .4); padding: 3px 6px; vertical-align: top; }
+.dm-editor table:has(col[data-width$="*"]) { table-layout: fixed; width: 100%; }
 .dm-editor [contenteditable="false"] { border-left: 3px solid rgba(128, 128, 128, .45); padding-left: 6px; margin: 4px 0; overflow-x: auto; cursor: default; }
 /* Codebloecke wie in notizi: feste Schrittweite auf durchscheinendem Grau */
 .dm-editor p[style*="Consolas"], .dm-editor p[style*="Courier"] { font-family: Consolas, 'Cascadia Mono', monospace !important; white-space: pre-wrap;
@@ -88,14 +91,25 @@ body { font-family: 'Segoe UI', 'Segoe UI Web (West European)', -apple-system, B
 /* Der Modultitel beginnt an der Inhaltskante: 12px Innenabstand + 36px Logo-Bereich + 8px Abstand. */
 .dm-titlebar:has(.dm-place) .dm-brand { flex: 0 0 36px; }
 .dm-titlebar:has(.dm-place) .dm-brand-name { display: none; }
-/* Auf schmalen Anzeigen darf der Modultitel umbrechen. */
+/* Auf schmalen Anzeigen einzeilig: Der Modultitel gibt zuletzt nach und endet mit Auslassungspunkten. */
 @media (max-width: 767px) {
-  .dm-titlebar .dm-place { white-space: normal !important; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 14px !important; line-height: 18px; }
+  .dm-titlebar:has(.dm-place) { gap: 4px !important; }
+  .dm-titlebar .dm-place, .dm-titlebar .dm-place-slot { font-size: 14px !important; line-height: 18px; }
+  /* Platz für den Namen: Die Version steht hier nur unter Hilfe → „Über dmOffice“, die Knöpfe geben vor dem Namen nach (nie unter 28px). */
+  .dm-titlebar:has(.dm-place) .dm-release { display: none; }
+  .dm-titlebar:has(.dm-place) > button { flex-shrink: 10000; min-width: 28px; }
+  .dm-titlebar:has(.dm-place) > .dm-account { flex-shrink: 0; padding: 0 4px; }
+}
+@media (max-width: 374px) {
+  .dm-titlebar:has(.dm-place) { gap: 2px !important; }
+  .dm-titlebar:has(.dm-place) > .dm-account { padding: 0; min-width: 28px; }
 }
 /* [/feature:modulename] */
 /* [feature:moduleplaces] */
 .dm-place-slot:empty, .dm-place:has(+ .dm-place-slot:not(:empty)) { display: none !important; }
-.dm-place-trigger { display: inline-flex; align-items: center; gap: 4px; background: transparent; color: inherit; border: 0; padding: 3px 0; font: inherit; cursor: pointer; }
+.dm-place-trigger { display: flex; max-width: 100%; align-items: center; gap: 4px; background: transparent; color: inherit; border: 0; padding: 3px 0; font: inherit; cursor: pointer; }
+.dm-place-trigger > svg { flex-shrink: 0; }
+.dm-place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dm-place-trigger:hover { text-decoration: underline; }
 .dm-place-trigger:focus:not(:focus-visible) { outline: none; }
 /* [/feature:moduleplaces] */

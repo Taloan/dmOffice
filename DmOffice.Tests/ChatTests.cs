@@ -31,6 +31,8 @@ public sealed class ChatFixture : IDisposable
         {
             var u = users.Create(login, name, "geheim-123456", isAdmin: login == "anna");
             Users[login] = (u.Id, AppPasswords.Create(spaces.Get(u.Id).Db, "Test"));
+            // Der Tagesüberblick kommt morgens von selbst: Er stünde sonst je nach Uhrzeit des Laufs zwischen Frage und Antwort
+            Factory.Services.GetRequiredService<ChatStore>().SetKv("pukki.daily." + u.Id, Pukki.Now(spaces.Get(u.Id)).ToString("yyyy-MM-dd"));
         }
     }
 
@@ -48,7 +50,7 @@ public sealed class ChatFixture : IDisposable
 
     public void Dispose()
     {
-        Factory.Dispose();
+        TestHost.Stop(Factory);
         try { _data.Delete(true); } catch (IOException) { /* Datenbank noch offen */ }
     }
 }

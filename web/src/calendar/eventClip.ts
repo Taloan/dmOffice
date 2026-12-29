@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, CalEvent } from '../api'
 import { locale } from '../i18n'
 import { copyText } from '../shell/browser'
+import { movedBody } from './series'
 
 /**
  * Zwischenablage für Termine (Kennung calclip): Kopieren oder Ausschneiden im Kalender oder im Essensplan, Einfügen an einer
@@ -42,16 +43,15 @@ export function useEventClip(): EventClip | null {
 
 /**
  * Termin an neuer Stelle speichern: als Kopie (neuer Termin, bei Serien nur dieses Vorkommen) oder - mit move - den Termin selbst
- * verschieben. categories: andere Kategorien (Essensplan: die Mahlzeit), sonst die des Termins.
+ * verschieben. move sagt bei einer Serie, ob nur dieses Vorkommen oder alle gemeint sind. categories: andere Kategorien (Essensplan: die Mahlzeit), sonst die des Termins.
  */
-export async function placeEvent(e: CalEvent, at: { start: Date; end: Date; allDay: boolean; calendar: number; categories?: string[]; move?: boolean; notify?: boolean }) {
+export async function placeEvent(e: CalEvent, at: { start: Date; end: Date; allDay: boolean; calendar: number; categories?: string[]; move?: 'series' | 'instance'; notify?: boolean }) {
   const iso = (d: Date) => (at.allDay ? d.toLocaleDateString('sv-SE') : d.toISOString())
   const base = {
     calendar: at.calendar, title: e.title, location: e.location, description: e.description, start: iso(at.start), end: iso(at.end), allDay: at.allDay,
     reminder: e.reminder, busy: e.busy, categories: at.categories ?? e.categories, recipe: e.recipe ?? '',
   }
-  // notify false: Teilnehmer bekommen die neue Zeit nicht (Rückfrage beim Verschieben)
-  if (at.move) await api.post('/api/pim/events', { ...base, calendar: e.calendar, uri: e.uri, etag: e.etag, rRule: e.rRule ?? '', scope: 'series', notify: at.notify ?? true })
+  if (at.move) await api.post('/api/pim/events', movedBody(e, base, at.move, at.notify))
   else await api.post('/api/pim/events', { ...base, rRule: e.recurring ? '' : e.rRule ?? '' })
 }
 

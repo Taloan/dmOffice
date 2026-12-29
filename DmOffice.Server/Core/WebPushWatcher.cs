@@ -21,7 +21,10 @@ public sealed class WebPushWatcher(WebPush web, Spaces spaces, IServiceProvider 
             await Task.Delay(TimeSpan.FromSeconds(30), stop);
             while (!stop.IsCancellationRequested)
             {
-                foreach (var user in web.Users())
+                HashSet<string> users;
+                try { users = web.Users(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { log.LogWarning("Web-Push: {Error}", ex.Message); users = []; }
+                foreach (var user in users)
                 {
                     try
                     {

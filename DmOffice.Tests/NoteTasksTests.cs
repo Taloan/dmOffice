@@ -35,6 +35,15 @@ public class NoteTasksTests
         Assert.Throws<KeyNotFoundException>(() => notes.MoveFolder("a", "gibtsnicht"));
         Assert.Throws<KeyNotFoundException>(() => notes.MoveFolder("gibtsnicht", null));
         Assert.Null(notes.GetFolder("a")!.Parent);
+
+        // [feature:notefolderorder]
+        // Umsortieren: Elternordner und Position in einem Schritt, ungültige Werte bleiben ohne Wirkung
+        notes.MoveFolder("c", null, 0.5);
+        Assert.Equal(0.5, notes.GetFolder("c")!.SortOrder);
+        Assert.Equal("c", notes.AllFolders().First(f => f.Parent == null).SyncId);
+        notes.MoveFolder("c", null, double.NaN);
+        Assert.Equal(0.5, notes.GetFolder("c")!.SortOrder);
+        // [/feature:notefolderorder]
     }
 
     [Fact]
@@ -61,5 +70,30 @@ public class NoteTasksTests
         // Anderer Text an der Stelle (inzwischen geaendert): nichts tun
         Assert.False(NoteTasks.Set(notes, id, eier.Block, eier.N, "Quark", false));
         Assert.Contains("<li>☑ Eier</li>", notes.GetNote(id)!.Html);
+    }
+
+    /// <summary>Zutaten sind keine Aufgaben. Eine gewöhnliche Notiz mit nur einer der Überschriften bleibt in der Liste.</summary>
+    [Fact]
+    public void Rezepte_stehen_nicht_in_den_Aufgaben_aber_weiter_im_Einkauf()
+    {
+        var notes = NewDb();
+        long Note(string title, string[] lines, params string[] tags)
+        {
+            var id = notes.CreateNote(null);
+            notes.SaveNote(id, "<div data-notizi=\"1\"><p>" + title + "</p>" + string.Concat(lines.Select(l => $"<p>{l}</p>")) + "</div>", title + "\r\n" + string.Join("\r\n", lines));
+            if (tags.Length > 0) notes.SetTags(id, tags);
+            return id;
+        }
+        var tagged = Note("Ente", ["☐ 1 Ente"], "Recipe");
+        Note("Suppe", ["☐ 1 Kürbis"], "Familie", "rezept");
+        var old = Note("Lasagne", ["Zutaten:", "☐ 300 g Platten", "Zubereitung", "Backen"]);
+        Note("Pie", ["Ingredients", "☐ 2 apples", "Preparation", "Bake"]);
+        Note("Vortrag", ["Preparation", "☐ Folien fertig machen"]);
+        Note("Fest", ["Zutaten", "☐ Getränke bestellen", "Zubereitung der Salate klären"]);
+        Note("Garten", ["☐ Rasen mähen"], "Rezeptideen");
+
+        Assert.Equal(["Folien fertig machen", "Getränke bestellen", "Rasen mähen"], NoteTasks.All(notes).Select(t => t.Text).Order());
+        Assert.Equal(["1 Ente"], Recipes.Ingredients(notes.GetNote(tagged)!));
+        Assert.Equal(["300 g Platten"], Recipes.Ingredients(notes.GetNote(old)!));
     }
 }

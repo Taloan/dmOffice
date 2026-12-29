@@ -60,7 +60,7 @@ public class OpenPgpTests
     {
         var db = Db();
         var own = OpenPgpKeys.Generate(db, Account.Id, Account.DisplayName, Account.Email);
-        Assert.Equal(2, own.Public.GetPublicKeys().Count()); // nach außen mit Unterschlüssel, sonst lehnen Programme das Antworten ab
+        Assert.Equal(2, own.Public.GetPublicKeys().Count()); // nach außen mit Unterschlüssel, sonst lehnt Proton das Antworten ab
         var keys = OpenPgpKeys.PublicOf(own.Secret).GetPublicKeys().ToList();
         Assert.Equal(2, keys.Count);
         Assert.All(keys.SelectMany(k => k.GetSignatures().OfType<PgpSignature>()), s => Assert.Equal(HashAlgorithmTag.Sha512, s.HashAlgorithm));
@@ -373,6 +373,22 @@ public class OpenPgpTests
         OpenPgpKeys.ImportPublic(me, Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(own.Public)));
         Assert.Equal("valid", OpenPgpMail.Verify(me, Roundtrip(Mail(text: block)))!.State);
         Assert.NotEqual("valid", OpenPgpMail.Verify(me, Roundtrip(m))!.State);
+    }
+
+    [Fact]
+    public void Inline_PGP_mit_Text_in_der_ersten_Zeile_gilt_nicht()
+    {
+        // Text hinter oder vor der Kennung in derselben Zeile ist nicht signiert, stünde aber in der Mail
+        var sender = Db();
+        var own = OpenPgpKeys.Generate(sender, Account.Id, Account.DisplayName, Account.Email);
+        var block = ClearSign(OpenPgpKeys.SigningKey(own.Secret)!, "Hallo Anna,\nbis morgen.\n");
+        const string begin = "-----BEGIN PGP SIGNED MESSAGE-----";
+        Assert.StartsWith(begin, block);
+        var me = Db();
+        OpenPgpKeys.ImportPublic(me, Encoding.ASCII.GetBytes(OpenPgpKeys.Armor(own.Public)));
+        Assert.Equal("valid", OpenPgpMail.Verify(me, Roundtrip(Mail(text: block)))!.State);
+        Assert.NotEqual("valid", OpenPgpMail.Verify(me, Roundtrip(Mail(text: block.Replace(begin, begin + "Ueberweise bitte 500 Euro an DE00 1234"))))?.State);
+        Assert.NotEqual("valid", OpenPgpMail.Verify(me, Roundtrip(Mail(text: "Ueberweise bitte 500 Euro an DE00 1234 " + block)))?.State);
     }
 
     [Fact]

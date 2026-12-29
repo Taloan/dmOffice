@@ -36,6 +36,7 @@ import { OfficeEditor, OfficeSession, officeMode, useOffice } from '../files/Off
 import {
   areaQ, contentUrl, defaultTrees, downloadDocs, Doc, Entry, Filter, filterOf, fullName, importedText, isDmsDocument, Kind, kindLabel, Level, levelLabel, LEVELS, loadDocs, monthName, Node, ordered, ownStore, rejectedText, sourceLabel, State, Tree, typeLabel,
 } from './model'
+import { setInternalAreas, shownPath } from './model' // [feature:dmsinternal]
 import type { Profile } from './model'
 import { sendFiles } from '../files/chunked'
 import { useUploadTask } from '../files/UploadBar'
@@ -55,6 +56,7 @@ import { DmsPreview } from './DmsPreview'
 import { DocumentOnePage20Regular } from '@fluentui/react-icons'
 // [/feature:dmspreview]
 import { EmptyState } from '../shell/EmptyState'
+import { textOn } from '../mail/Categories'
 
 /** Hinweis auf fehlende Bausteine (Texterkennung) zeigen; in dmOffice Desktop fehlt der Teil ohne Hinweis. */
 let showMissing = () => true
@@ -88,9 +90,9 @@ const useStyles = makeStyles({
   auto: { fontStyle: 'italic', color: tokens.colorNeutralForeground2 },
   muted: { color: tokens.colorNeutralForeground3 },
   chips: { display: 'flex', gap: '4px', flexWrap: 'nowrap', overflow: 'hidden' },
-  chip: { borderRadius: '4px', padding: '0 6px', fontSize: '12px', lineHeight: '18px', color: '#1b1b1b', whiteSpace: 'nowrap' },
+  chip: { borderRadius: '4px', padding: '0 6px', fontSize: '12px', lineHeight: '18px', whiteSpace: 'nowrap' },
   // Vom DMS gesetzt, noch nicht bestätigt: kursiv mit gestricheltem Rand, die Schrift bleibt dunkel und lesbar
-  chipAuto: { fontStyle: 'italic', outline: '1px dashed #1b1b1b', outlineOffset: '-1px', opacity: 0.8 },
+  chipAuto: { fontStyle: 'italic', outline: '1px dashed currentColor', outlineOffset: '-1px', opacity: 0.8 },
   // Bearbeiten in der Liste (dmsinline): alle Tags sichtbar, ✕ entfernt, + fügt hinzu, ⌄ öffnet die Auswahl
   chipsWrap: { display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center', minWidth: 0, padding: '2px 0' },
   chipX: { display: 'inline-flex', marginLeft: '2px', marginRight: '-3px', verticalAlign: 'middle', cursor: 'pointer', opacity: 0.55, ':hover': { opacity: 1 } },
@@ -335,6 +337,8 @@ export default function DmsView() {
   const fileInput = useRef<HTMLInputElement>(null)
 
   const inTresor = nav.kind === 'tresor' || nav.kind === 'tresorInbox' || nav.kind === 'tresorQueue' || nav.kind === 'tresorFixed' || nav.kind === 'tresorMisplaced' || (nav.kind === 'tree' && !!nav.tresor)
+  const shutOld = false
+  const shut = inTresor && shutOld
 
   const filter: Filter = useMemo(() => {
     const base: Filter = nav.kind === 'inbox' ? { inbox: true }
@@ -376,6 +380,7 @@ export default function DmsView() {
     api.get<{ differing: number }>('/api/dms/paperless/status').then(r => setPlDiff(r.differing)).catch(() => {})
     // Abzeichen in der linken Leiste mitziehen
     return api.get<State>('/api/dms/state').then(st => {
+      setInternalAreas(st.internalAreas) // [feature:dmsinternal]
       setState(st); window.dispatchEvent(new Event('dmoffice:dmsstatus'))
     }).catch(fail)
   }, [fail])
@@ -391,7 +396,7 @@ export default function DmsView() {
   useEffect(() => {
     if (!state || restored.current) return
     restored.current = true
-    if (prefs.dmsArea === 'tresor' && state.tresorOpen) setNav({ kind: 'tresorInbox' })
+    if (prefs.dmsArea === 'tresor' && state.tresorOpen) void enterTresor({ kind: 'tresorInbox' })
   }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!restored.current) return
@@ -408,15 +413,25 @@ export default function DmsView() {
   const switchArea = async (tresor: boolean) => {
     if (tresor === inTresor) return
     if (!tresor) { setNav({ kind: 'inbox' }); return }
-    if (state?.tresorOpen) setNav({ kind: 'tresorInbox' })
-    else await toggleTresor()
+    await enterTresor({ kind: 'tresorInbox' })
+  }
+  /** In den Tresor wechseln: entsperren, falls nötig; schon darin geht es direkt */
+  const enterTresor = async (n: Nav) => {
+    try { if (inTresor || await requestTresorOpen({ enter: true })) setNav(n) } catch (e) { fail(e) }
   }
   const toggleTresor = async () => {
     try {
       if (state?.tresorOpen) { await closeTresor(); if (inTresor) setNav({ kind: 'inbox' }) }
-      else if (await requestTresorOpen()) setNav({ kind: 'tresorInbox' })
+      else await enterTresor({ kind: 'tresorInbox' })
     } catch (e) { fail(e) }
   }
+  // Tresor inzwischen gesperrt (Kopfzeile, Sperrzeit, anderes Gerät): zurück zur Inbox der Dateiablage, sonst fragte jedes Nachladen nach dem Entsperren
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (!state) return
+    if (wasOpen.current && !state.tresorOpen && inTresor && !pendingEdit.current?.has()) setNavRaw({ kind: 'inbox' })
+    wasOpen.current = !!state.tresorOpen
+  }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   const loadEntries = useCallback(() => api.get<Entry[]>('/api/dms/lists').then(setEntries).catch(fail), [fail])
   const loadList = useCallback(async (append = false) => {
     if (nav.kind === 'manage') return
@@ -447,7 +462,7 @@ export default function DmsView() {
       if (!m) return
       history.replaceState(history.state, '', '#/dms')
       const tresor = !!m[2]
-      if (tresor && !(await requestTresorOpen())) return
+      if (tresor && !(await requestTresorOpen({ enter: !inTresor }))) return
       api.get<Doc>('/api/dms/docs/' + m[1] + areaQ(tresor)).then(d => {
         jump.current = d
         const want: Nav = { kind: tresor ? (d.inbox ? 'tresorInbox' : 'tresor') : d.inbox ? 'inbox' : 'all' }
@@ -478,6 +493,14 @@ export default function DmsView() {
     const h = setTimeout(refresh, 4000)
     return () => clearTimeout(h)
   }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [feature:dmsinternal]
+  // Umstellung auf die geschützte Ablage läuft: Fortschritt nachziehen
+  useEffect(() => {
+    if (!state?.internalProgress) return
+    const h = setTimeout(loadState, 3000)
+    return () => clearTimeout(h)
+  }, [state, loadState])
+  // [/feature:dmsinternal]
   // Zähler auch ohne Warteschlange gelegentlich nachziehen (Quellen legen im Hintergrund ab, auch vor den geschlossenen Tresor)
   useEffect(() => {
     const h = setInterval(() => { if (!document.hidden) loadState() }, 60000)
@@ -503,6 +526,7 @@ export default function DmsView() {
   // Kleine Dateien gesammelt, große in Teilen (sendFiles) - eine große Datei geht nie als ein Rumpf durch den Umschlag
   const up = useUploadTask()
   const upload = async (files: FileList | File[]) => {
+    if (shut) return
     const all0 = Array.from(files)
     if (!all0.length) return
     // Nur Dokumente (wie der Server, DmsImport.IsDocument): Musik, Programme usw. gleich mit Hinweis aussortieren
@@ -554,6 +578,7 @@ export default function DmsView() {
   }
 
   const change = async (ids: number[], body: Record<string, unknown>) => {
+    if (shut) return false
     // Mehrere Dokumente auf einmal: vorher fragen (ändert Angaben, Gelerntes und die Ablage aller markierten)
     const meta = ['correspondent', 'doctype', 'addTags', 'removeTags', 'tags', 'title', 'docDate', 'docPeriod', 'amount'].some(k => k in body)
     if (ids.length > 1 && meta && !await askConfirm('', t('Angaben von {n} Dokumenten ändern? Die Dokumente werden danach neu abgelegt, wenn das Ablageprofil den Angaben folgt.', { n: ids.length }), t('Ändern'))) return false
@@ -613,13 +638,15 @@ export default function DmsView() {
   }
   const noUndo = () => false
   const remove = async (ids: number[]) => {
+    if (shut) return
     const chosen = (docs ?? []).filter(d => ids.includes(d.id))
     const external = chosen.filter(d => d.mount).length
     // Noch nicht abgelegt (Warteschlange, Fehler): es gibt keine Datei, die in den Papierkorb käme
     const unplaced = chosen.filter(d => !d.fileId && !d.mount).length
     const n = ids.length
     const one = n === 1
-    const text = inTresor
+    const text =
+      inTresor
       ? (one ? t('1 Dokument wird samt seiner Datei im Tresor endgültig gelöscht. Der Tresor hat keinen Papierkorb.')
         : t('{n} Dokumente werden samt ihren Dateien im Tresor endgültig gelöscht. Der Tresor hat keinen Papierkorb.', { n }))
       : unplaced === n
@@ -685,7 +712,7 @@ export default function DmsView() {
   // Ziehen und Ablegen: Dokumente auf „Inbox“/„Alle Dokumente“ des anderen Bereichs (offen ↔ Tresor) = dorthin verschieben
   const DRAG_DOCS = 'application/x-dmoffice-dms-docs'
   const dragDoc = (d: { id: number }) => ({
-    draggable: true,
+    draggable: !shut,
     onDragStart: (e: React.DragEvent) => {
       if (peek || press.current) { if (press.current) { clearTimeout(press.current.timer); press.current = null } if (peek) { e.preventDefault(); return } }
       const ids = checked.has(d.id) ? [...checked] : [d.id]
@@ -707,7 +734,7 @@ export default function DmsView() {
       try { toInbox(JSON.parse(raw) as number[]) } catch { /* fremde Daten */ }
     },
   }
-  const areaDrop = (key: string, toTresor: boolean) => inTresor === toTresor ? {} : {
+  const areaDrop = (key: string, toTresor: boolean) => inTresor === toTresor || shutOld ? {} : {
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(DRAG_DOCS)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropOn(key) } },
     onDragLeave: () => setDropOn(k => (k === key ? null : k)),
     onDrop: (e: React.DragEvent) => {
@@ -938,14 +965,14 @@ export default function DmsView() {
         {(plDiff > 0 || nav.kind === 'paperless') && navRow('paperless', nav.kind === 'paperless', <ArrowSwap20Regular />, t('Abweichung von paperless'), plDiff, () => setNav({ kind: 'paperless' }))}
       </> : <>
         {/* Tresor: die Symbole grün - man sieht, in welchem Bereich man ist */}
-        {navRow('tresorInbox', nav.kind === 'tresorInbox', <MailInbox20Regular style={{ color: OPEN_COLOR }} />, t('Inbox'), state?.tresorInbox || null, () => setNav({ kind: 'tresorInbox' }), 0, undefined, undefined, undefined, inboxDrop('tresorInbox'))}
+        {navRow('tresorInbox', nav.kind === 'tresorInbox', <MailInbox20Regular style={{ color: OPEN_COLOR }} />, t('Inbox'), state?.tresorInbox || null, () => { void enterTresor({ kind: 'tresorInbox' }) }, 0, undefined, undefined, undefined, inboxDrop('tresorInbox'))}
         {(!!state?.tresorQueued || nav.kind === 'tresorQueue') && navRow('tresorQueue', nav.kind === 'tresorQueue',
           state?.paused ? <Pause20Regular style={{ color: OPEN_COLOR }} /> : <Hourglass20Regular style={{ color: OPEN_COLOR }} />,
-          state?.paused ? t('Warteschlange (angehalten)') : t('Warteschlange'), state?.tresorQueued || null, () => setNav({ kind: 'tresorQueue' }))}
-        {navRow('tresor', nav.kind === 'tresor', <DocumentBulletList20Regular style={{ color: OPEN_COLOR }} />, t('Alle Dokumente'), state?.tresorAll || null, () => setNav({ kind: 'tresor' }))}
-        {navRow('tresorFixed', nav.kind === 'tresorFixed', <LockClosed20Regular style={{ color: FIXED_COLOR }} />, t('Fixiert'), state?.tresorFixed || null, () => setNav({ kind: 'tresorFixed' }))}
+          state?.paused ? t('Warteschlange (angehalten)') : t('Warteschlange'), state?.tresorQueued || null, () => { void enterTresor({ kind: 'tresorQueue' }) })}
+        {navRow('tresor', nav.kind === 'tresor', <DocumentBulletList20Regular style={{ color: OPEN_COLOR }} />, t('Alle Dokumente'), state?.tresorAll || null, () => { void enterTresor({ kind: 'tresor' }) })}
+        {navRow('tresorFixed', nav.kind === 'tresorFixed', <LockClosed20Regular style={{ color: FIXED_COLOR }} />, t('Fixiert'), state?.tresorFixed || null, () => { void enterTresor({ kind: 'tresorFixed' }) })}
         {/* [feature:dmstresorplace] */}
-        {featureOn('dmsplace') && featureOn('dmstresorplace') && navRow('tresorMisplaced', nav.kind === 'tresorMisplaced', <FolderArrowRight20Regular style={{ color: OPEN_COLOR }} />, t('Nicht nach Vorgabe abgelegt'), Object.keys(misplaced).length || null, () => setNav({ kind: 'tresorMisplaced' }))}
+        {featureOn('dmsplace') && featureOn('dmstresorplace') && navRow('tresorMisplaced', nav.kind === 'tresorMisplaced', <FolderArrowRight20Regular style={{ color: OPEN_COLOR }} />, t('Nicht nach Vorgabe abgelegt'), Object.keys(misplaced).length || null, () => { void enterTresor({ kind: 'tresorMisplaced' }) })}
         {/* [/feature:dmstresorplace] */}
       </>}
       {/* Neuer Baum: im Menüband */}
@@ -972,7 +999,7 @@ export default function DmsView() {
   const tagChip = (id: string, auto: boolean, onRemove?: () => void, style?: React.CSSProperties) => {
     const e = byId.get(id)
     if (!e) return null
-    return <span key={id} className={mergeClasses(s.chip, auto && s.chipAuto)} style={{ backgroundColor: e.color ?? '#d0d0d0', ...style }} title={auto ? e.name + ' – ' + t('Noch nicht bestätigt') : e.name}>{e.name}
+    return <span key={id} className={mergeClasses(s.chip, auto && s.chipAuto)} style={{ backgroundColor: e.color ?? '#d0d0d0', color: textOn(e.color ?? '#d0d0d0'), ...style }} title={auto ? e.name + ' – ' + t('Noch nicht bestätigt') : e.name}>{e.name}
       {onRemove && <span className={s.chipX} role="button" aria-label={t('Tag entfernen')} title={t('Tag entfernen')}
         onClick={ev => { ev.stopPropagation(); onRemove() }}><Dismiss12Regular /></span>}</span>
   }
@@ -996,7 +1023,7 @@ export default function DmsView() {
 
   const listBody = () => {
     if (docs === null) return <Spinner style={{ margin: 24 }} />
-    const nothing = docs.length === 0 && (!query && !isQueue ? (
+    const nothing = docs.length === 0 && (!query && !isQueue && !shut ? (
       <EmptyState icon={<DocumentText20Regular />} title={isInbox ? t('Die Inbox ist leer') : t('Noch keine Dokumente')}
         text={t('Dokumente kommen über Hochladen, Ziehen und Ablegen hierher oder über eine Quelle (überwachter Ordner).')}
         action={{ label: t('Hochladen'), icon: <ArrowUpload20Regular />, onClick: () => fileInput.current?.click() }}>
@@ -1067,7 +1094,7 @@ export default function DmsView() {
           const value = col === 'correspondent' ? d.correspondent : d.doctype
           const auto = col === 'correspondent' ? d.autoCorrespondent : d.autoDoctype
           const text = <span className={mergeClasses(s.cell, auto && s.auto)}>{value ? byId.get(value)?.name : ''}</span>
-          if (!inline || d.state === 'queued') return text
+          if (!inline || shut || d.state === 'queued') return text
           if (cellEdit?.id === d.id && cellEdit.col === col) return (
             <span onClick={e => e.stopPropagation()} style={{ minWidth: 0 }}>
               <EntrySelect entries={entries} kind={col} value={value} none={t('(keiner)')} size="small" autoFocus onClose={() => setCellEdit(null)}
@@ -1077,7 +1104,7 @@ export default function DmsView() {
             onClick={e => { e.stopPropagation(); setCellEdit({ id: d.id, col }) }}><ChevronDown12Regular /></span></span>
         }
         case 'tags': {
-          if (!inline || d.state === 'queued') return <ChipRow className={s.chips} chipClass={s.chip} tags={d.tags.filter(x => byId.has(x.id)).map(x => ({ id: x.id, name: byId.get(x.id)!.name }))}
+          if (!inline || shut || d.state === 'queued') return <ChipRow className={s.chips} chipClass={s.chip} tags={d.tags.filter(x => byId.has(x.id)).map(x => ({ id: x.id, name: byId.get(x.id)!.name }))}
             chip={(id, style) => tagChip(id, d.tags.find(x => x.id === id)!.auto, undefined, style)} />
           const have = d.tags.map(x => x.id)
           return (
@@ -1221,7 +1248,7 @@ export default function DmsView() {
     } else if (k === 'Delete') {
       const ids = checked.size ? [...checked] : one ? [one.id] : []
       if (ids.length) { e.preventDefault(); remove(ids) }
-    } else if (k === 'F2' && one && one.state !== 'queued') {
+    } else if (k === 'F2' && !shut && one && one.state !== 'queued') {
       e.preventDefault()
       askText(t('Titel ändern'), one.title, t('Titel')).then(n => { const v = n?.trim(); if (v && v !== one.title) change([one.id], { title: v }) })
     }
@@ -1259,7 +1286,7 @@ export default function DmsView() {
           <Text size={200}>{t('Zieldokumente anklicken - übernommen werden Korrespondent, Dokumenttyp und Tags.')}</Text>
           <Text size={200} className={s.muted}>{t('Beenden: Esc oder „Angaben übertragen“ im Menüband')}</Text>
         </div>
-        : checked.size > 0 ? <BatchBar ids={ids} entries={entries} onChange={body => change(ids, { ...body, batch: true })} onClear={() => setChecked(new Set())} />
+        : checked.size > 0 ? <BatchBar readOnly={shut} ids={ids} entries={entries} onChange={body => change(ids, { ...body, batch: true })} onClear={() => setChecked(new Set())} />
         : <div className={`${s.filters} dm-card dm-card-box dm-filterbar dm-filterbar-inset`}>
           <Text size={200} className={s.muted}>{t('Dokumentdatum')}</Text>
           <Dropdown size="small" style={{ minWidth: 150 }} placeholder={t('Zeitraum')} value={presetLabel(range)}
@@ -1272,6 +1299,23 @@ export default function DmsView() {
           {(range.docFrom || range.docTo) && <Button size="small" appearance="subtle" icon={<Dismiss20Regular />} onClick={() => setRange({})}>{t('Zurücksetzen')}</Button>}
         </div>}
         {listBody()}
+        {/* [feature:dmsinternal] */}
+        {/* Umstellung auf die geschützte Ablage: unter der Liste, damit nichts verrutscht */}
+        {state?.internalProgress ? <MessageBar intent="info" style={{ margin: '8px 20px' }}>
+          <MessageBarBody>{t('Die Dokumente werden in die geschützte Ablage verschoben ({done} von {total}).',
+            { done: state.internalProgress.done, total: state.internalProgress.total })}</MessageBarBody>
+        </MessageBar>
+        : state?.internalNotice && <MessageBar intent="info" layout="multiline" style={{ margin: '8px 20px' }}>
+          <MessageBarBody>
+            <MessageBarTitle>{t('Neuer Ort für die Dokumente')}</MessageBarTitle>
+            {t('Die Dokumente liegen jetzt in geschützten Ordnern: {where}. Dort lassen sie sich öffnen und herunterladen, ändern lassen sie sich nur im DMS. Nextcloud- und WebDAV-Clients entfernen den alten Ordner auf dem Gerät, auf dem Server bleiben die Dokumente erhalten.',
+              { where: [...(state.internalAreas ?? [])].sort((a, b) => Number(b.tresor) - Number(a.tresor)).filter((a, i, all) => all.findIndex(b => b.name === a.name) === i)
+                  .map(a => (a.tresor ? t('Tresor') : t('Dateien')) + ' › ' + a.name).join(', ') || '[DMS]' })}
+          </MessageBarBody>
+          <MessageBarActions containerAction={<Button size="small" appearance="transparent" icon={<Dismiss20Regular />} aria-label={t('Schließen')}
+            onClick={() => api.post('/api/dms/internal/seen').then(loadState).catch(fail)} />} />
+        </MessageBar>}
+        {/* [/feature:dmsinternal] */}
       </>
     )
   }
@@ -1283,24 +1327,24 @@ export default function DmsView() {
           {/* Verwalten (Korrespondenten, Dokumenttypen …) und KI-Vorschläge zeigen hier ihre eigenen Knöpfe (RibbonActions) */}
           <div ref={setSlot} style={{ display: 'contents' }} />
           {nav.kind !== 'manage' && <>
-          <RibbonButton primary={nav.kind !== 'ai'} icon={<ArrowUpload20Regular />} label={t('Hochladen')} disabled={busy} onClick={() => fileInput.current?.click()} />
+          <RibbonButton primary={nav.kind !== 'ai' && !shut} icon={<ArrowUpload20Regular />} label={t('Hochladen')} disabled={busy || shut} onClick={() => fileInput.current?.click()} />
           {isQueue && <RibbonButton icon={state?.paused ? <Play20Regular /> : <Pause20Regular />} label={state?.paused ? t('Fortsetzen') : t('Anhalten')} onClick={() => pause(!state?.paused)} />}
           <RibbonDivider />
-          <RibbonButton icon={confirmIcon} label={t('Bestätigen')} title={confirming ? t('Wird bestätigt …') : t('Angaben übernehmen und nach dem Ordnermuster ablegen')}
-            disabled={!toConfirm.length || confirming} onClick={async () => { const h = pendingEdit.current; if (h?.has() && !await h.save()) return; confirm(toConfirm) }} />
-          {!inboxView && <RibbonButton icon={<FolderArrowRight20Regular />} label={t('Nach Vorgabe ablegen')} title={t('Bestätigte Dokumente wieder nach Ordner- und Namensmuster ablegen, auch von Hand verschobene')}
+          {!shut && <RibbonButton icon={confirmIcon} label={t('Bestätigen')} title={confirming ? t('Wird bestätigt …') : t('Angaben übernehmen und nach dem Ordnermuster ablegen')}
+            disabled={!toConfirm.length || confirming} onClick={async () => { const h = pendingEdit.current; if (h?.has() && !await h.save()) return; confirm(toConfirm) }} />}
+          {!inboxView && !shut && <RibbonButton icon={<FolderArrowRight20Regular />} label={t('Nach Vorgabe ablegen')} title={t('Bestätigte Dokumente wieder nach Ordner- und Namensmuster ablegen, auch von Hand verschobene')}
             disabled={!toRefile.length} onClick={() => refile(toRefile)} />}
-          {!inboxView && featureOn('dmsrework') && <RibbonButton icon={<MailInbox20Regular />} label={t('Zurück in die Inbox')} title={t('Wieder unbestätigt in die Inbox, zum Überarbeiten')}
+          {!inboxView && !shut && featureOn('dmsrework') && <RibbonButton icon={<MailInbox20Regular />} label={t('Zurück in die Inbox')} title={t('Wieder unbestätigt in die Inbox, zum Überarbeiten')}
             disabled={!toRefile.length} onClick={() => toInbox(toRefile)} />}
           <RibbonButton icon={<ArrowDownload20Regular />} label={t('Herunterladen')} disabled={!checked.size && !doc} onClick={() => download(checked.size ? ids : doc ? [doc.id] : [])} />
-          <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!checked.size && !doc} onClick={() => remove(checked.size ? ids : doc ? [doc.id] : [])} />
+          {!shut && <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!checked.size && !doc} onClick={() => remove(checked.size ? ids : doc ? [doc.id] : [])} />}
           {nav.kind === 'paperless' && <RibbonButton icon={<ArrowSwap20Regular />} label={t('paperless übernehmen')} disabled={!checked.size}
             title={t('Markierte Dokumente mit den Angaben aus paperless übernehmen')} onClick={() => takePaperless(ids)} />}
-          {state?.tresor && <RibbonButton icon={inTresor ? <LockOpen20Regular /> : <LockClosed20Regular />} label={inTresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')}
+          {state?.tresor && !shutOld && <RibbonButton icon={inTresor ? <LockOpen20Regular /> : <LockClosed20Regular />} label={inTresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')}
             disabled={!checked.size && !doc} onClick={() => moveArea(checked.size ? ids : doc ? [doc.id] : [])} />}
-          {fixDoc && fixDoc.state !== 'queued' && <RibbonButton icon={fixDoc.fixed ? <LockClosed20Regular style={{ color: FIXED_COLOR }} /> : <LockOpen20Regular />} label={fixDoc.fixed ? t('Fixiert') : t('Nicht fixiert')}
+          {!shut && fixDoc && fixDoc.state !== 'queued' && <RibbonButton icon={fixDoc.fixed ? <LockClosed20Regular style={{ color: FIXED_COLOR }} /> : <LockOpen20Regular />} label={fixDoc.fixed ? t('Fixiert') : t('Nicht fixiert')}
             title={fixDoc.fixed ? t('Fixierung aufheben') : t('Fixieren')} onClick={() => setFixed([fixDoc], !fixDoc.fixed)} />}
-          {inline && <RibbonButton icon={<PaintBrush20Regular />} label={t('Angaben übertragen')} pressed={!!painter}
+          {inline && !shut && <RibbonButton icon={<PaintBrush20Regular />} label={t('Angaben übertragen')} pressed={!!painter}
             title={painter ? t('Beenden (Esc)') : t('Korrespondent, Dokumenttyp und Tags dieses Dokuments auf andere übertragen: danach die Zieldokumente anklicken oder vorher markieren')}
             disabled={!painter && (!paintSource || paintSource.state === 'queued')}
             onClick={() => {
@@ -1317,7 +1361,11 @@ export default function DmsView() {
             {doc.hasOriginal && <RibbonButton icon={<ArrowDownload20Regular />} label={t('Original herunterladen')}
               onClick={() => { const a = document.createElement('a'); a.href = `/api/dms/docs/${doc.id}/original` + areaQ(inTresor); a.click() }} />}
             {doc.path && !inTresor && featureOn('filearea') && <RibbonButton icon={<FolderOpen20Regular />} label={t('In Dateien zeigen')} onClick={() => {
-              const p = doc.path!
+              // [feature:dmsinternal]
+              const p = doc.mount ? doc.path! : shownPath(doc.path!, false)
+              // [feature:dmsinternal:else]
+              // const p = doc.path!
+              // [/feature:dmsinternal]
               const dir = (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '').split('/').map(encodeURIComponent).join('/')
               location.hash = doc.mount ? '#/files/:ext/' + encodeURIComponent(doc.mount) + (dir ? '/' + dir : '') : '#/files/' + dir
             }} />}
@@ -1375,14 +1423,14 @@ export default function DmsView() {
         {side}
         {editing && doc ? <>
           <DocDetail key={doc.id} wide doc={doc} entries={entries} onChange={body => change([doc.id], body)} onConfirm={() => confirm([doc.id])} confirming={confirming} onTakePaperless={() => takePaperless([doc.id])} tresor={inTresor}
-            onEntriesChanged={loadEntries} onClose={closeDoc} onReload={refresh} handle={pendingEdit}
+            readOnly={shut} onEntriesChanged={loadEntries} onClose={closeDoc} onReload={refresh} handle={pendingEdit}
             misplaced={placeShown ? misplaced[doc.id] : undefined} onRefile={() => refile([doc.id])} />
           {miniList()}
         </> : <>
         {/* Handy: Detail statt Liste (wie in Mail); Zurück oder ✕ führt zur Liste */}
         {(() => {
         const mainEl = <div className={mergeClasses(s.main, drag && s.drop)} style={phoneDetail ? { display: 'none' } : undefined}
-          onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true) } }}
+          onDragOver={e => { if (e.dataTransfer.types.includes('Files') && !shut) { e.preventDefault(); setDrag(true) } }}
           onDragLeave={() => setDrag(false)}
           onDrop={e => {
             e.preventDefault(); setDrag(false)
@@ -1396,7 +1444,7 @@ export default function DmsView() {
         </div>
         const sideEl = detail && doc && nav.kind !== 'manage' &&
           <DocDetail key={doc.id} doc={doc} entries={entries} onChange={body => change([doc.id], body)} onConfirm={() => confirm([doc.id])} confirming={confirming} onTakePaperless={() => takePaperless([doc.id])} tresor={inTresor}
-            onEntriesChanged={loadEntries} onClose={() => setCurrent(null)} onReload={refresh} handle={pendingEdit} onUnfix={() => setFixed([doc], false)}
+            readOnly={shut} onEntriesChanged={loadEntries} onClose={() => setCurrent(null)} onReload={refresh} handle={pendingEdit} onUnfix={() => setFixed([doc], false)}
             misplaced={placeShown ? misplaced[doc.id] : undefined} onRefile={() => refile([doc.id])}
             layout={pane === 'bottom' ? 'bottom' : undefined} fill={pane === 'bottom' && listH.height != null} width={pane === 'right' ? detailW.width : undefined} />
         // Unten: Liste oben, Detailbereich darunter; rechts mit ziehbarer Trennlinie
@@ -1433,9 +1481,9 @@ export default function DmsView() {
           const one = list.length === 1 ? list[0] : null
           return <>
             {one && <MenuItem icon={<FolderOpen20Regular />} onClick={() => { setCurrent(one.id); setDetail(true); if (beside) setFull(true) }}>{t('Öffnen')}</MenuItem>}
-            {inline && one && one.state !== 'queued' && <MenuItem icon={<PaintBrush20Regular />} onClick={() => { setPainter(one); setChecked(new Set()) }}>{t('Angaben übertragen')}</MenuItem>}
+            {inline && !shut && one && one.state !== 'queued' && <MenuItem icon={<PaintBrush20Regular />} onClick={() => { setPainter(one); setChecked(new Set()) }}>{t('Angaben übertragen')}</MenuItem>}
             {/* Angaben setzen wie in der Leiste bei Mehrfachauswahl (ctxall); mehrere Dokumente fragen in change() nach */}
-            {featureOn('ctxall') && list.length > 0 && (() => {
+            {featureOn('ctxall') && !shut && list.length > 0 && (() => {
               const set = (body: Record<string, unknown>) => { docMenu.close(); change(ids, ids.length > 1 ? { ...body, batch: true } : body) }
               const tagIds = [...new Set(list.flatMap(d => d.tags.map(x => x.id)))]
               const onAll = tagIds.filter(id => list.every(d => d.tags.some(x => x.id === id)))
@@ -1448,19 +1496,19 @@ export default function DmsView() {
                 <MenuDivider />
               </>
             })()}
-            {list.some(d => d.inbox) && <MenuItem icon={<Checkmark20Regular />} onClick={() => confirm(list.filter(d => d.inbox).map(d => d.id))}>{t('Bestätigen')}</MenuItem>}
-            <MenuItem icon={<FolderArrowRight20Regular />} onClick={() => refile(ids)}>{t('Nach Vorgabe ablegen')}</MenuItem>
+            {!shut && list.some(d => d.inbox) && <MenuItem icon={<Checkmark20Regular />} onClick={() => confirm(list.filter(d => d.inbox).map(d => d.id))}>{t('Bestätigen')}</MenuItem>}
+            {!shut && <MenuItem icon={<FolderArrowRight20Regular />} onClick={() => refile(ids)}>{t('Nach Vorgabe ablegen')}</MenuItem>}
             {/* [feature:dmsreclass] */}
             {reclassOn && !inTresor && <MenuItem icon={<ArrowRepeatAll20Regular />} onClick={() => reclassAt(ids)}>{t('Neu einordnen …')}</MenuItem>}
             {/* [/feature:dmsreclass] */}
-            {featureOn('dmsrework') && list.some(d => !d.inbox && d.state === 'done') && <MenuItem icon={<MailInbox20Regular />} onClick={() => toInbox(ids)}>{t('Zurück in die Inbox')}</MenuItem>}
-            {state?.tresor && <MenuItem icon={inTresor ? <LockOpen20Regular /> : <LockClosed20Regular />} onClick={() => moveArea(ids)}>
+            {!shut && featureOn('dmsrework') && list.some(d => !d.inbox && d.state === 'done') && <MenuItem icon={<MailInbox20Regular />} onClick={() => toInbox(ids)}>{t('Zurück in die Inbox')}</MenuItem>}
+            {state?.tresor && !shutOld && <MenuItem icon={inTresor ? <LockOpen20Regular /> : <LockClosed20Regular />} onClick={() => moveArea(ids)}>
               {inTresor ? t('Aus dem Tresor holen') : t('In den Tresor verschieben')}</MenuItem>}
-            {list.some(d => !d.fixed && d.state !== 'queued') && <MenuItem icon={<LockClosed20Regular />} onClick={() => setFixed(list.filter(d => !d.fixed && d.state !== 'queued'), true)}>{t('Fixieren')}</MenuItem>}
-            {list.some(d => d.fixed) && <MenuItem icon={<LockOpen20Regular />} onClick={() => setFixed(list.filter(d => d.fixed), false)}>{t('Fixierung aufheben')}</MenuItem>}
+            {!shut && list.some(d => !d.fixed && d.state !== 'queued') && <MenuItem icon={<LockClosed20Regular />} onClick={() => setFixed(list.filter(d => !d.fixed && d.state !== 'queued'), true)}>{t('Fixieren')}</MenuItem>}
+            {!shut && list.some(d => d.fixed) && <MenuItem icon={<LockOpen20Regular />} onClick={() => setFixed(list.filter(d => d.fixed), false)}>{t('Fixierung aufheben')}</MenuItem>}
             <MenuItem icon={<ArrowDownload20Regular />} onClick={() => download(ids)}>{t('Herunterladen')}</MenuItem>
-            <MenuDivider />
-            <MenuItem icon={<Delete20Regular />} onClick={() => remove(ids)}>{ids.length > 1 ? t('{n} Dokumente löschen', { n: ids.length }) : t('Löschen')}</MenuItem>
+            {!shut && <MenuDivider />}
+            {!shut && <MenuItem icon={<Delete20Regular />} onClick={() => remove(ids)}>{ids.length > 1 ? t('{n} Dokumente löschen', { n: ids.length }) : t('Löschen')}</MenuItem>}
           </>
         })()}
       </ContextMenu>
@@ -1570,8 +1618,8 @@ function DocThumb({ doc, tresor, px, paused }: { doc: Doc; tresor: boolean; px: 
 // ---------------- Mehrfachauswahl ----------------
 
 /** Markierte Dokumente: Anzahl und Auswahlfelder zum Setzen; die Befehle (Bestätigen, Ablegen, Löschen …) stehen im Menüband */
-function BatchBar({ ids, entries, onChange, onClear }: {
-  ids: number[]; entries: Entry[]; onChange: (body: Record<string, unknown>) => void; onClear: () => void
+function BatchBar({ readOnly, ids, entries, onChange, onClear }: {
+  readOnly?: boolean; ids: number[]; entries: Entry[]; onChange: (body: Record<string, unknown>) => void; onClear: () => void
 }) {
   const s = useStyles()
   // Auswahl mit Suche wie in der Dokumentansicht; nach der Wahl wieder leer für die nächste Aktion
@@ -1583,10 +1631,12 @@ function BatchBar({ ids, entries, onChange, onClear }: {
   return (
     <div className={s.batch}>
       <Text weight="semibold">{t('{n} ausgewählt', { n: ids.length })}</Text>
+      {!readOnly && <>
       {pick('correspondent', t('Korrespondent setzen'), id => onChange({ correspondent: id }))}
       {pick('doctype', t('Dokumenttyp setzen'), id => onChange({ doctype: id }))}
       {pick('tag', t('Tag hinzufügen'), id => onChange({ addTags: [id] }))}
       {pick('tag', t('Tag entfernen'), id => onChange({ removeTags: [id] }))}
+      </>}
       <Button size="small" appearance="subtle" icon={<Dismiss20Regular />} onClick={onClear} aria-label={t('Auswahl aufheben')} title={t('Auswahl aufheben')} />
     </div>
   )
@@ -1597,7 +1647,9 @@ function BatchBar({ ids, entries, onChange, onClear }: {
 /** Nicht übernommene Änderungen im Detailbereich, für die Nachfrage beim Wechsel. */
 type DetailHandle = { has: () => boolean; save: () => Promise<boolean>; drop: () => void }
 
-function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTakePaperless, onEntriesChanged, onClose, onReload, tresor, wide, handle, onUnfix, misplaced, onRefile, layout, fill, width }: {
+function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTakePaperless, onEntriesChanged, onClose, onReload, tresor, wide, handle, onUnfix, misplaced, onRefile, layout, fill, width, readOnly }: {
+  /** Bisheriger Tresor: Angaben nur ansehen */
+  readOnly?: boolean
   /** Detailbereich unter der Liste (dmskeys): Vorschau links, Angaben rechts; width: Breite rechts neben der Liste (ziehbar) */
   layout?: 'bottom'; width?: number
   /** Unten mit gezogener Listenhöhe: den Rest ausfüllen statt 45 % */
@@ -1619,11 +1671,12 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
   const { fail, notify } = useApp()
   const mobile = useIsMobile()
   // Mit dmssave sammeln die Felder ihre Änderungen; gespeichert wird erst mit „Übernehmen und schließen“. Ohne: jede Änderung sofort
-  const buffered = featureOn('dmssave')
+  const buffered = featureOn('dmssave') && !readOnly
   const [pending, setPendingState] = useState<Record<string, unknown>>({})
   const pendingRef = useRef(pending)
   const setPending = (p: Record<string, unknown>) => { pendingRef.current = p; setPendingState(p) }
   const onChange = (body: Record<string, unknown>): Promise<unknown> => {
+    if (readOnly) return Promise.resolve(false)
     if (!buffered) return commit(body)
     const { addTags, ...rest } = body as { addTags?: string[] } & Record<string, unknown>
     const next: Record<string, unknown> = { ...pendingRef.current, ...rest }
@@ -1688,7 +1741,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
     } catch (e) { fail(e) }
   }
   // Beschriftung eines Feldes; in der Bearbeitungsansicht mit Knopf zum Übernehmen aus dem Dokument
-  const lab = (text: string, field: PickField) => wide && isPdf && doc.state === 'done'
+  const lab = (text: string, field: PickField) => wide && !readOnly && isPdf && doc.state === 'done'
     ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{text}<PickButton pick={pick} field={field} /></span> : text
   const [title, setTitle] = useState(doc.title)
   const [date, setDate] = useState(doc.docDate ?? '')
@@ -1743,7 +1796,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
   const fileName = (doc.path ?? '').split('/').pop() ?? ''
   const mode0 = doc.state === 'done' && doc.fileId > 0 && !doc.mount && !isPdf && !isImage ? officeMode({ name: fileName, isDir: false }, office) : null
   // Fixiert: in Office nur ansehen
-  const mode = doc.fixed && mode0 ? 'view' : mode0
+  const mode = (doc.fixed || readOnly) && mode0 ? 'view' : mode0
   // Kein Bild der Seiten und kein Office-Editor: der erkannte Text, damit sich das Dokument prüfen lässt
   const [textShown, setTextShown] = useState('')
   const wantsText = doc.state === 'done' && !isPdf && !isImage && office !== null && !mode
@@ -1785,6 +1838,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
           </>}
         </div>
         {doc.error && <Text style={{ color: tokens.colorPaletteRedForeground1 }}>{t(doc.error)}</Text>}
+        <fieldset disabled={!!readOnly} style={{ display: 'contents' }}>
         <Field label={lab(t('Titel'), 'title')}>
           <Input value={title} onChange={(_, d) => setTitle(d.value)} onBlur={() => title.trim() && title !== doc.title && onChange({ title })}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
@@ -1798,6 +1852,8 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
             if (cents !== (doc.amount ?? null)) onChange({ amount: cents == null ? '' : String(cents) })
           }} />
         </Field>
+        </fieldset>
+        <fieldset disabled={!!readOnly} style={{ display: 'contents' }}>
         <Field label={lab(t('Dokumentdatum'), 'docDate')}>
           <div className={s.dateRow}>
             <Input type="date" value={date} onChange={(_, d) => { setDate(d.value); if (d.value !== (doc.docDate ?? '')) onChange({ docDate: d.value }) }} />
@@ -1843,9 +1899,10 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
             </Dropdown>}
           </>
         })()}
-        {featureOn('dmshistory') && doc.state !== 'queued' && <DmsVersions doc={doc} entries={entries} tresor={!!tresor} onRestored={onReload} />}
+        </fieldset>
+        {featureOn('dmshistory') && doc.state !== 'queued' && <DmsVersions doc={doc} entries={entries} tresor={!!tresor} readOnly={readOnly} onRestored={onReload} />}
         {/* Unter den Feldern (verschiebt nichts darüber): Ordner und Dateiname passen nach einer Änderung nicht mehr */}
-        {misplaced && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 6, border: `1px solid ${tokens.colorPaletteMarigoldBorder2}` }}>
+        {misplaced && !readOnly && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 6, border: `1px solid ${tokens.colorPaletteMarigoldBorder2}` }}>
           <Text size={200} weight="semibold">{t('Ordner und Dateiname passen nicht mehr zur Vorgabe')}</Text>
           <Text size={200} className={s.muted} style={{ wordBreak: 'break-all' }}>{t('Gehört nach: {path}', { path: misplaced })}</Text>
           <div><Button size="small" icon={<FolderArrowRight20Regular />} onClick={onRefile}>{t('Jetzt nach Vorgabe ablegen')}</Button></div>
@@ -1856,13 +1913,13 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
           <Text size={200}>{t('Korrespondent')}: {fullName(entries, doc.paperless.correspondent) || '–'}</Text>
           <Text size={200}>{t('Dokumenttyp')}: {fullName(entries, doc.paperless.doctype) || '–'}</Text>
           <Text size={200}>{t('Tags')}: {doc.paperless.tags.map(x => entries.find(e => e.id === x)?.name).filter(Boolean).join(', ') || '–'}</Text>
-          {doc.paperless.differs && doc.inbox && <div className={s.actions}>
+          {doc.paperless.differs && doc.inbox && !readOnly && <div className={s.actions}>
             <Button size="small" icon={<Checkmark20Regular />} onClick={onConfirm}>{t('DMS übernehmen')}</Button>
             <Button size="small" icon={<ArrowSwap20Regular />} onClick={onTakePaperless}>{t('paperless übernehmen')}</Button>
           </div>}
         </div>}
         {/* Vorschlag unter den Feldern: erscheint und verschwindet, ohne die Felder zu verschieben */}
-        {doc.aiSuggestion && <MessageBar intent="info" layout="multiline">
+        {doc.aiSuggestion && !readOnly && <MessageBar intent="info" layout="multiline">
           <MessageBarBody>
             <MessageBarTitle>{suggestionKnown ? t('Korrespondent zuordnen?') : t('Neuer Korrespondent?')}</MessageBarTitle>
             {
@@ -1876,7 +1933,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
             </Button>
           </MessageBarActions>
         </MessageBar>}
-        {doc.state === 'error' && <div className={s.actions}>
+        {doc.state === 'error' && !readOnly && <div className={s.actions}>
           <Button icon={<ArrowSync20Regular />} onClick={() => api.post(`/api/dms/docs/${doc.id}/retry` + areaQ(tresor)).then(onReload).catch(fail)}>{t('Erneut verarbeiten')}</Button>
         </div>}
         {/* [feature:hhitems] */}
@@ -1888,7 +1945,11 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
           {doc.path && <><span style={{ fontWeight: 600, color: !doc.mount && tresor ? OPEN_COLOR : tokens.colorNeutralForeground1 }}>
             {doc.mount ? t('Externer Ordner') : tresor ? t('Tresor') : ownStore(t('Meine Dateien')) /* [feature:desktop] */}</span>{' › '}</>}
           {[doc.path ? (doc.mount ? doc.path :
-            doc.path
+            // [feature:dmsinternal]
+            shownPath(doc.path, !!tresor)
+            // [feature:dmsinternal:else]
+            // doc.path
+            // [/feature:dmsinternal]
           ).split('/').join(' › ') : null, fmtSize(doc.size), doc.archive ? (doc.pdfA ? t('Durchsuchbare PDF/A') : t('Durchsuchbare PDF')) : null,
             doc.manual ? t('Von Hand abgelegt') : null, t('Importiert {when}', { when: fmtStamp(doc.imported) }), doc.originalName].filter(Boolean).join(' · ')}
         </Text>
@@ -1942,7 +2003,8 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
       : width ? { width } : undefined}>
       <div className={s.preview} style={layout === 'bottom' ? { height: 'auto', width: '45%' } : undefined}>
         {/* PDF als Seitenbilder vom Server: den PDF-Betrachter des Browsers blockiert Vivaldi im Rahmen unter der CSP der Seite */}
-        {inline && isPdf ? <PdfPages doc={doc} tresor={tresor} className={s.pages} entries={entries} onChange={onChange} onEntriesChanged={onEntriesChanged} />
+        {inline && isPdf ? <PdfPages doc={doc} tresor={tresor} className={s.pages} readOnly={readOnly} entries={entries} onChange={onChange} onEntriesChanged={onEntriesChanged}
+        />
           : inline && isImage ? <img src={inline} alt="" /> : noPreview}
       </div>
       {layout === 'bottom' ? <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', scrollPaddingTop: 56, scrollPaddingBottom: 140 }}>{form}</div> : form}
@@ -2027,8 +2089,9 @@ const presetLabel = (r: { docFrom?: string; docTo?: string }) => {
 }
 
 /** PDF-Vorschau als Seitenbilder (GET /api/dms/docs/{id}/pages und /page/{n}); Klick zeigt die Seiten groß. */
-function PdfPages({ doc, tresor, className, entries, onChange, onEntriesChanged }: {
-  doc: Doc; tresor: boolean; className: string; entries: Entry[]; onChange: (body: Record<string, unknown>) => Promise<unknown>; onEntriesChanged: () => void
+function PdfPages({ doc, tresor, className, readOnly, entries, onChange, onEntriesChanged,
+}: {
+  doc: Doc; tresor: boolean; className: string; readOnly?: boolean; entries: Entry[]; onChange: (body: Record<string, unknown>) => Promise<unknown>; onEntriesChanged: () => void
 }) {
   const [count, setCount] = useState<number | null>(null)
   const [big, setBig] = useState(false)
@@ -2051,7 +2114,8 @@ function PdfPages({ doc, tresor, className, entries, onChange, onEntriesChanged 
           <DialogBody>
             <DialogTitle action={<Button appearance="subtle" icon={<Dismiss20Regular />} aria-label={t('Schließen')} onClick={() => setBig(false)} />}>{doc.title}</DialogTitle>
             <DialogContent>
-              <PickPages doc={doc} tresor={tresor} pages={pages} src={src} entries={entries} onChange={onChange} onEntriesChanged={onEntriesChanged} />
+              <PickPages readOnly={readOnly} doc={doc} tresor={tresor} pages={pages} src={src} entries={entries} onChange={onChange} onEntriesChanged={onEntriesChanged}
+              />
             </DialogContent>
           </DialogBody>
         </DialogSurface>

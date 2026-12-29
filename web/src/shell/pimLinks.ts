@@ -9,8 +9,8 @@ import { handOverCompose } from '../mail/handoff'
 export interface PimLinks {
   /** Termindialog mit diesen Vorgaben öffnen; ohne Beginn nimmt der Kalender die nächste volle Stunde */
   event: Partial<EventDraft>
-  /** Neue Aufgabe mit diesen Vorgaben öffnen; due wie in Task.due */
-  task: { title: string; description?: string; due?: string; dueAllDay?: boolean }
+  /** Neue Aufgabe mit diesen Vorgaben öffnen; due wie in Task.due; link: womit sie gleich verknüpft wird; list ohne Titel: Liste zeigen, Cursor in der Eingabezeile */
+  task: { title: string; list?: number; description?: string; due?: string; dueAllDay?: boolean; link?: { kind: string; ref: string } }
   /** Neue Notiz mit Überschrift und Text anlegen und öffnen; html ist bereits maskiert */
   note: { title: string; html: string }
   /** Suche im Mailbereich, z. B. von:adresse */

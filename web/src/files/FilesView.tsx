@@ -1,7 +1,15 @@
 import { PlaceMenu } from '../shell/PlaceMenu' // [feature:moduleplaces]
+import { AreaLock } from './AreaLock' // [feature:filesalign]
+import { DocumentSettings16Regular } from '@fluentui/react-icons' // [feature:filesalign]
+import { draggedPaths, extArea, extDirs, noteDrag, useNavAccordion } from './navAccordion' // [feature:navaccordion]
 import { importedText, rejectedText } from '../dms/model'
-import { closeTresor, CMV, cmvRoots, isCmv, isEncrypted, isTresor, OPEN_COLOR, openRemembered, refreshTresor, requestTresorOpen, TRESOR, TRESOR_EVENT, TresorUnlock, useTresor } from '../tresor/tresor'
-import { ArrowDown20Regular, ArrowUp20Regular, Cart20Regular, CloudArrowUp20Regular, CloudOff16Regular, CloudOff20Regular, LockClosed20Regular, LockOpen20Regular , DocumentCopy20Regular } from '@fluentui/react-icons'
+import { closeTresor, CMV, cmvRoots, isCmv, isEncrypted, isTresor, OPEN_COLOR, openRemembered, refreshTresor, requestTresorOpen, TRESOR, TRESOR_EVENT, TresorUnlock, useTresor,
+} from '../tresor/tresor'
+// [feature:dmsinternal]
+import { ArrowDown20Regular, ArrowUp20Regular, Cart20Regular, CloudArrowUp20Regular, CloudOff16Regular, CloudOff20Regular, LockClosed16Regular, LockClosed20Regular, LockOpen20Regular , DocumentCopy20Regular } from '@fluentui/react-icons'
+// [feature:dmsinternal:else]
+// import { ArrowDown20Regular, ArrowUp20Regular, Cart20Regular, CloudArrowUp20Regular, CloudOff16Regular, CloudOff20Regular, LockClosed20Regular, LockOpen20Regular , DocumentCopy20Regular } from '@fluentui/react-icons'
+// [/feature:dmsinternal]
 import { onlyInFolder, useSaveToAblage, useSaving } from './SaveToAblage'
 import {
   Breadcrumb, BreadcrumbButton, BreadcrumbDivider, BreadcrumbItem, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent,
@@ -19,11 +27,14 @@ import {
   Folder20Filled,
   ColumnTriple20Regular, FullScreenMaximize20Regular, FullScreenMinimize20Regular, TextBulletListSquare20Regular, Stack20Regular, Sparkle20Regular, ScaleFit20Regular, ScaleFill20Regular, Tag20Regular, DocumentBulletList20Regular, DocumentBulletList16Filled, Wand20Regular, Edit20Regular, Edit16Regular, Prohibited16Filled, } from '@fluentui/react-icons'
 import { ExcludeFolderDialog, PhotoExcludesDialog } from './PhotoExcludes'
+import { GalleryFolderDialog, loadPhotoExcludes, underExcluded } from './PhotoExcludes' // [feature:galexclctx]
+import { extFolders } from './GalleryFolders' // [feature:galexclctx]
+import { ImageArrowCounterclockwise20Regular } from '@fluentui/react-icons' // [feature:galexclctx]
 import { RibbonButton, RibbonDivider, RibbonHeader, RibbonSlot, RibbonViewSlot, useSidePane } from '../shell/Ribbon'
 import { SidePane, useBackClose, useHistoryClose, useIsMobile } from '../shell/mobile'
 import { usePrefs } from '../prefs'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react'
-import { ApiError, api, featureOn, fmtSize, q } from '../api'
+import { ApiError, api, canLeaveShared, featureOn, fmtSize, q } from '../api'
 import { comfortOf } from '../settings/FilesComfortSettings'
 import { dropUpload, finishToFiles, uploadChunked, UploadError } from './chunked'
 import { useApp } from '../App'
@@ -34,11 +45,24 @@ import { lang, locale, t, tError } from '../i18n'
 import { failedText } from './failedText'
 import {
   FILTERS, Item, Kind, KindIcon, Thumb, WITH_ME, quietScroll, preloadThumbs, extOf, fmtWhen, hasThumb, inWithMe, inside, join, kindLabel, kindOf, nameOf, ownSource, parentOf, viewKind, stackPhotos, unstack, stackLabel, openStacks,
-  ShownName, plainName,
+  // [feature:dmsinternal]
+  ShownName, plainName, noteLocked, isLocked, DMS_LOCKED,
+  // [feature:dmsinternal:else]
+  // ShownName, plainName,
+  // [/feature:dmsinternal]
 } from './common'
-import { pickTitle, touchOnly } from './common'
+import { pickTitle, touchOnly, isSharedRoot, setSharedRoots } from './common'
+import { stackShown } from './common' // [feature:rawstack]
+import { stackJpg, stackOut } from './common'
 import { SourceCloud, showSource } from './SourceCloud'
 import { BindExternalDialog, draggedClip, ExternalMount, ExternalMountDialog, ExternalView, type ExtRibbon } from './ExternalView'
+import { innerDrag, putIntoExt } from './ExternalView' // [feature:navaccordion]
+import { ExtFolderMenu, type ExtFolderReq } from './extFolderOps' // [feature:navaccordion]
+// [feature:filecmds]
+import { type Avail, type CmdId, freeName, layout, type Where } from './fileCmds'
+import { CmdItems, CmdRibbon, filled } from './useFileCmds'
+import { ExtFolderCmdMenu } from './extCmds'
+// [/feature:filecmds]
 import { ExtPickerTree, extTarget, parseExtTarget } from './ExtPickerTree'
 import { useFileClip } from './clip'
 import { useTransfer } from './TransferDialog'
@@ -64,10 +88,12 @@ import { albumName } from './Albums' // [feature:gallerynav]
 import { Viewer } from './Viewer'
 import { Details } from './Details'
 import { AutoBadge, CategoryNav, LabelsDetail, LabelsDialog, ManageCategories, below, catsApi, catsLoaded, fullName, reloadCats, useFileCats, type Labels } from './FileCategories'
-import { sendToChat } from '../chat/SendToChat'
+import { canSendToChat, sendToChat } from '../chat/SendToChat'
 import { HouseholdFilesMenuItem } from '../household/ToHousehold' // [feature:household]
 import { Choice, NameDialog, ShareDialog, ShareManyDialog, copyText, linkUrl, useConflict, Link } from './Dialogs'
+import { lacksBin } from './conflictSticky'
 import { BulkRename } from './BulkRename'
+import { stackRename } from './stackRename'
 import { EXT_COLOR, FolderTabs } from './FolderTabs'
 import { LinksList, TrashList, useLinks, useTrash } from './Lists'
 import { ContentSearch } from './ContentSearch'
@@ -86,6 +112,7 @@ import { DRAG_PANE1, DRAG_PANE2, dualKey, EXT_DRAG, PaneBox, type DualKeys, Quic
 import { createPortal } from 'react-dom'
 import { ArrowExportLtr20Regular, ArrowExportRtl20Regular, ArrowSwap20Regular, ColumnDoubleCompare20Regular, SplitVertical20Regular, TabAdd20Regular, ImageAdd20Regular, SaveSearch20Regular } from '@fluentui/react-icons'
 import { TableFrame } from '../shell/Table'
+import { DRAG_FOLDER } from '../shell/Bookmarks' // [feature:folderbm]
 import { EmptyState } from '../shell/EmptyState'
 
 /** Ordner vergleichen (zwei Fenster, wie im Midnight Commander): jedes Fenster meldet seine Liste, das Ereignis lässt beide markieren */
@@ -197,7 +224,8 @@ const useStyles = makeStyles({
   mosSelFrame: { position: 'absolute', inset: 0, zIndex: 1, border: `3px solid ${tokens.colorBrandStroke1}`, pointerEvents: 'none' },
   thumbMosaic: { aspectRatio: 'auto', flexGrow: 1, minHeight: 0, borderRadius: 0 },
   mosTL: { position: 'absolute', top: '6px', left: '6px', zIndex: 1, display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', lineHeight: '14px', fontWeight: 700, color: '#fff', textShadow: '0 1px 3px rgba(0,0,0,0.7)', pointerEvents: 'none', transitionProperty: 'left', transitionDuration: tokens.durationFaster },
-  mosBR: { position: 'absolute', bottom: '6px', right: '6px', zIndex: 1, padding: '1px 6px', borderRadius: '10px', backgroundColor: 'rgba(0,0,0,0.5)', color: '#F5B301', fontSize: '11px', lineHeight: '14px', letterSpacing: '-1px', pointerEvents: 'none', transitionProperty: 'opacity', transitionDuration: tokens.durationFaster },
+  mosCorner: { position: 'absolute', bottom: '6px', right: '6px', zIndex: 1, display: 'flex', alignItems: 'center', gap: '4px', pointerEvents: 'none' },
+  mosBR: { padding: '1px 6px', borderRadius: '10px', backgroundColor: 'rgba(0,0,0,0.5)', color: '#F5B301', fontSize: '11px', lineHeight: '14px', letterSpacing: '-1px', pointerEvents: 'none', transitionProperty: 'opacity', transitionDuration: tokens.durationFaster },
   mosHover: {
     position: 'absolute', left: 0, right: 0, bottom: 0, padding: '22px 8px 6px', display: 'flex', flexDirection: 'column', fontSize: '11px', lineHeight: '15px', color: '#fff', pointerEvents: 'none',
     textShadow: '0 0 3px rgba(0,0,0,0.8)', background: 'linear-gradient(transparent, rgba(0,0,0,0.72))', opacity: 0, transform: 'translateY(4px)', transitionProperty: 'opacity, transform', transitionDuration: tokens.durationFaster,
@@ -215,11 +243,10 @@ const useStyles = makeStyles({
   // Foto aus einem Galerie-Ordner, dessen externer Ordner gerade nicht erreichbar ist: rotes Stoppschild unten links
   dmsMark: { position: 'absolute', right: '-6px', bottom: '-4px', color: tokens.colorBrandForeground1, backgroundColor: tokens.colorNeutralBackground1, borderRadius: '3px' },
   offBadge: { position: 'absolute', left: '6px', bottom: '6px', zIndex: 2, display: 'flex', color: '#E5484D', background: '#fff', borderRadius: '50%' },
-  // Stapel JPG+RAW: Kennzeichen unten rechts auf dem Bild
-  // Oben rechts im Bild: unten liegen Uhrzeit und Name (Angaben auf dem Bild)
-  stackBadge: { position: 'absolute', right: '6px', top: '6px', zIndex: 1, fontSize: '10px', fontWeight: 700, padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.6)', color: '#fff', pointerEvents: 'none' },
-  stackBadgeLow: { top: '28px' },
-  stackBadgeClick: { pointerEvents: 'auto', cursor: 'pointer', ':hover': { backgroundColor: 'rgba(0,0,0,0.85)' } },
+  // Stapel JPG+RAW: Kennzeichen immer unten rechts auf dem Bild - oben stehen Stift, Wolke und Teilen in wechselnder Zahl
+  stackBadge: { position: 'absolute', right: '6px', bottom: '6px', zIndex: 1, fontSize: '10px', lineHeight: '14px', fontWeight: 700, padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.6)', color: '#fff', pointerEvents: 'auto', cursor: 'pointer', ':hover': { backgroundColor: 'rgba(0,0,0,0.85)' } },
+  stackBadgeOver: { bottom: 'calc(100% + 6px)' },
+  stackBadgeIn: { fontSize: '10px', lineHeight: '14px', fontWeight: 700, padding: '1px 5px', borderRadius: '4px', backgroundColor: 'rgba(0,0,0,0.6)', color: '#fff', pointerEvents: 'auto', cursor: 'pointer', ':hover': { backgroundColor: 'rgba(0,0,0,0.85)' } },
   groupCheck: { marginLeft: 'auto', cursor: 'pointer' },
   picker: { maxHeight: '50vh', overflowY: 'auto', border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, padding: '4px' },
   undo: {
@@ -239,6 +266,15 @@ const useStyles = makeStyles({
   paneButtons: { display: 'flex', alignItems: 'center', flexShrink: 0 },
 })
 
+/** Kennzeichen eines Stapels („NEF“, aufgeklappt „1/2“); ein Klick klappt ihn auf oder zu. */
+function StackBadge({ item: i, className, onToggle }: { item: Item; className: string; onToggle: (lead: string) => void }) {
+  if (!i.stack?.length && !i.stackPos) return null
+  return <span data-stack className={className}
+    title={i.stackPos ? t('Stapel zuklappen') : t('Stapel aufklappen') + ': ' + (i.stack ?? []).map(x => x.dupe ? t('Kopie: {name}', { name: x.name }) : x.name).join(', ')}
+    onClick={e => { e.stopPropagation(); onToggle(i.stackPos?.lead ?? i.path) }} onDoubleClick={e => e.stopPropagation()}>
+    {i.stackPos ? `${i.stackPos.n}/${i.stackPos.of}` : stackLabel(i)}</span>
+}
+
 const DRAG = 'application/x-dmoffice-files' // = FILES_DRAG (DualPane)
 /** Ziehen aus der Ablage (eigene Pfade), aus einem externen Ordner oder aus einem anderen Bereich: nimmt ein Ordner der Ablage an */
 const ownDrag = (e: React.DragEvent) => e.dataTransfer.types.includes(DRAG) || e.dataTransfer.types.includes(EXT_DRAG)
@@ -247,6 +283,8 @@ const outsideDrag = (e: React.DragEvent) => e.dataTransfer.types.includes('Files
 const dragOk = (e: React.DragEvent) => ownDrag(e) || e.dataTransfer.types.includes('Files')
 
 type Special = 'recent' | 'favorites' | 'photos' | 'shared' | 'trash'
+/** Eintrag für den Ordner der Teams in der Seitenleiste */
+type NavTeams = never
 /** Einträge der Seitenleiste, die in den oberen Bereich über „Meine Dateien“ dürfen */
 type MovableNav = 'recent' | 'favorites' | 'shared' | 'trash'
 const MOVABLE: MovableNav[] = ['recent', 'favorites', 'shared', 'trash']
@@ -299,6 +337,13 @@ const extHash = (e: { mount: string; path: string }) => '#/files/:ext/' + encode
 const hashOf = (v: View) => '#/files/' + (v.kind === 'folder' ? v.path.split('/').map(encodeURIComponent).join('/')
   : v.kind === 'cat' ? ':cat/' + encodeURIComponent(v.id) : v.kind === 'tag' ? ':tag/' + encodeURIComponent(v.tag) : ':' + v.kind)
 
+// [feature:folderbm]
+/** Ordner in die linke Leiste ziehen: dort wird er zum Lesezeichen (Kennung folderbm) */
+const folderDrag = (e: React.DragEvent, f: { path: string; name: string }) => {
+  if (!featureOn('folderbm')) return
+  e.dataTransfer.setData(DRAG_FOLDER, JSON.stringify({ hash: hashOf({ kind: 'folder', path: f.path }), name: f.name }))
+}
+// [/feature:folderbm]
 const TILE_STEP = 300
 /** Listenansicht: so viele Zeilen auf einmal, weitere beim Scrollen (1.000 Zeilen auf einmal brauchten Sekunden) */
 /** So viele Ebenen zeigt die Pfadleiste höchstens am Ende, davor „…“. */
@@ -328,7 +373,11 @@ function MoreOnScroll({ onMore }: { onMore: () => void }) {
 
 const viewTitle = (k: Special) => ({ recent: t('Zuletzt verwendet'), favorites: t('Favoriten'), photos: t('Galerie'), shared: t('Von mir geteilt'), trash: t('Papierkorb') })[k]
 
-const listDirs = (path: string) => api.get<{ items: Item[] }>('/api/files/?' + q({ path })).then(d => d.items.filter(i => i.isDir))
+// [feature:dmsinternal]
+const listDirs = (path: string) => api.get<{ items: Item[]; locked?: boolean }>('/api/files/?' + q({ path })).then(d => { noteLocked(d.items, { path, locked: d.locked }); return d.items.filter(i => i.isDir) })
+// [feature:dmsinternal:else]
+// const listDirs = (path: string) => api.get<{ items: Item[] }>('/api/files/?' + q({ path })).then(d => d.items.filter(i => i.isDir))
+// [/feature:dmsinternal]
 
 /** Ordnerbaum, Unterordner werden beim Aufklappen geladen. Ordner sind Ablageziele fuer Ziehen und Ablegen. */
 /** Ordner für Dateien aus dem Chat (fest, siehe ChatApi.UploadFolder): unten bei den festen Einträgen statt im Baum. */
@@ -337,10 +386,13 @@ const CHAT_DIR = 'Chat'
 /** Versteckt ist, was mit einem Punkt beginnt (.trash, .obsidian ...); bei Listen aus mehreren Ordnern zählt jeder Teil des Pfads */
 const isHidden = (i: { name: string; path: string }, whole: boolean) => (whole ? i.path.split('/') : [i.name]).some(x => x.startsWith('.'))
 
-function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, onPaste, version, exclude, listed, showHidden, root = '', rootLabel, rootIcon, list = listDirs,
+function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, onPaste, version, exclude, listed, showHidden, root = '', rootLabel, rootIcon, list = listDirs, hint,
+  rootOpen, onRootToggle, rootTitle, // [feature:navaccordion]
 }: {
   /** Wurzel des Baums: "" = Meine Dateien, TRESOR = der Tresor (Ziel beim Verschieben und Kopieren) */
   root?: string; rootLabel?: string; rootIcon?: JSX.Element
+  /** Zusatz zum Namen im Tooltip (geteilte Ordner: von wem, nur lesen) */
+  hint?: (path: string) => string | undefined
   /** Unterordner eines Ordners laden; Vorgabe: eigene Dateien */
   list?: (path: string) => Promise<Item[]>
   current: string | null; onOpen: (path: string) => void; onDropOn?: (e: React.DragEvent, path: string) => void
@@ -351,6 +403,10 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
   onPaste?: (path: string) => void
   /** Gerade geladene Liste eines Ordners - der Baum uebernimmt deren Unterordner (geloescht/neu auf anderem Geraet) */
   listed?: { path: string; items: Item[] } | null
+  // [feature:navaccordion]
+  /** Wurzel von außen auf- und zugeklappt (Bereich der Seitenleiste als Akkordeon) */
+  rootOpen?: boolean; onRootToggle?: () => void; rootTitle?: string
+  // [/feature:navaccordion]
 }) {
   const s = useStyles()
   const [kids, setKids] = useState<Record<string, Item[]>>({})
@@ -360,6 +416,11 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
   const [over, setOver] = useState<string | null>(null)
   const load = useCallback((p: string) => list(p).then(d => setKids(k => ({ ...k, [p]: d }))).catch(() => {}), [list])
   let rootShown = !!open[root]
+  // [feature:navaccordion]
+  if (rootOpen !== undefined) rootShown = rootOpen
+  // Von außen aufgeklappt: erst dann die Unterordner laden
+  useEffect(() => { if (rootOpen && !kidsRef.current[root]) load(root) }, [rootOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:navaccordion]
   // Komfort wie in Directory Opus (Kennung treeauto): andere Zweige zuklappen, Weg zum Ordner hervorheben, beim Ziehen aufklappen
   const { prefs: treePrefs } = usePrefs()
   const comfort = comfortOf(treePrefs.filesComfort)
@@ -421,6 +482,7 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
   }, [current]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle = (p: string) => {
+    if (p === root && onRootToggle) { onRootToggle(); return } // [feature:navaccordion]
     setOpen(o => ({ ...o, [p]: !o[p] }))
     if (!kids[p]) load(p)
   }
@@ -437,11 +499,18 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
     onDragLeave: () => { setOver(o => (o === p ? null : o)); clearTimeout(dragTimer.current) },
     onDrop: (e: React.DragEvent) => { if (!canDrop(e, p)) return; e.stopPropagation(); setOver(null); onDropOn(e, p); if (auto) springBack() },
   } : {}
-  const dragProps = (_f: Item) => ({})
+  // [feature:folderbm]
+  // Ordner aus „Meine Dateien“ in die linke Leiste ziehen (nur mit Maus; Auswahlbäume in Dialogen haben kein onDropOn)
+  // (nicht im Baum der Ablage von dmOffice Desktop: dort liegen die Ordner nicht in „Meine Dateien“)
+  const dragProps = (f: Item) => featureOn('folderbm') && onDropOn && !isTresor(root) && list === listDirs && !touchOnly()
+    ? { draggable: true, onDragStart: (e: React.DragEvent) => { e.stopPropagation(); folderDrag(e, f); e.dataTransfer.effectAllowed = 'link' } } : {}
+  // [feature:folderbm:else]
+  // const dragProps = (_f: Item) => ({})
+  // [/feature:folderbm]
   const render = (p: string, depth: number): JSX.Element[] => (kids[p] ?? []).filter(f => (showHidden || !isHidden(f, false)) && !exclude?.some(x => inside(x, f.path))).flatMap(f => [
     <div key={f.path} className={mergeClasses(s.nav, current === f.path && s.active, over === f.path && s.target)}
       style={{ paddingLeft: 8 + depth * 14, ...(onPath.has(f.path) ? { fontWeight: 600, color: tokens.colorBrandForeground1 } : {}) }} onClick={() => onOpen(f.path)} {...dropProps(f.path)} {...dragProps(f)}
-      title={f.name} role="button" tabIndex={0} aria-expanded={open[f.path] ? true : false}
+      title={[f.name, hint?.(f.path)].filter(Boolean).join(' · ')} role="button" tabIndex={0} aria-expanded={open[f.path] ? true : false}
       onKeyDown={e => { if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(f.path) }
         else if (onPaste && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); onPaste(f.path) }
@@ -458,9 +527,10 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
     // Ziehen endet woanders (abgebrochen, anderer Bereich): aufgeklappte Ordner wieder zu
     <div style={{ display: 'contents' }} onDragEnd={auto ? springBack : undefined} onDragLeave={auto ? e => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) springBack() } : undefined}>
       <div className={mergeClasses(s.nav, current === root && s.active, over === root && s.target)} style={onPath.has(root) ? { fontWeight: 600, color: tokens.colorBrandForeground1 } : undefined} onClick={() => onOpen(root)} {...dropProps(root)}
+        title={rootTitle} // [feature:navaccordion]
         onContextMenu={onContext ? e => { e.preventDefault(); e.stopPropagation(); onContext(e, root) } : undefined}>
         <span className={s.twisty} onClick={e => { e.stopPropagation(); toggle(root) }}>{rootShown ? <ChevronDown16Regular /> : <ChevronRight16Regular />}</span>
-        {rootIcon ?? <Home20Regular />}{rootLabel ?? t('Meine Dateien')}
+        {rootIcon ?? <Home20Regular />}<span className={s.navName}>{rootLabel ?? t('Meine Dateien')}</span>
       </div>
       {rootShown && render(root, 1)}
     </div>
@@ -516,10 +586,14 @@ export function FolderPicker({ title, exclude, onPick, onClose, externals, sanct
           <DialogTitle>{title}</DialogTitle>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div className={s.picker}><FolderTree showHidden={prefs.fileHidden} current={target} onOpen={setTarget} version={version} exclude={exclude.length ? exclude : undefined} />
-              {tresor?.exists && featureOn('vault') && (tresor.open
-                ? <FolderTree root={TRESOR} rootLabel={t('Tresor')} rootIcon={<LockOpen20Regular style={{ color: OPEN_COLOR }} />} current={target} onOpen={setTarget} version={version}
+              {tresor?.exists && featureOn('vault') &&
+                (tresor.open
+                ? <FolderTree root={TRESOR}
+                    rootLabel={t('Tresor')}
+                    rootIcon={<LockOpen20Regular style={{ color: OPEN_COLOR }} />} current={target} onOpen={setTarget} version={version}
                     exclude={exclude.length ? exclude : undefined} />
-                : <div className={s.nav} onClick={() => { requestTresorOpen() }}><span className={s.twisty} /><LockClosed20Regular />{t('Tresor entsperren …')}</div>)}
+                : <div className={s.nav} onClick={() => { requestTresorOpen() }}><span className={s.twisty} /><LockClosed20Regular />{
+                  t('Tresor entsperren …')}</div>)}
               {externals && externals.length > 0 && <ExtPickerTree mounts={externals} current={target} onOpen={setTarget} />}</div>
             {naming === null
               ? <Button appearance="subtle" icon={<FolderAdd20Regular />} style={{ alignSelf: 'flex-start' }} onClick={() => setNaming('')}>{t('Neuer Ordner')}</Button>
@@ -786,6 +860,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Spalten nach der Breite der Liste (nicht des Fensters): zuerst entfaellt "Art", dann Datum und Groesse (stehen dann unter dem Namen)
   const listRef = useRef<HTMLDivElement>(null)
   const [listW, setListW] = useState(1000)
+  // Breite ohne Ränder: rechts ist mit der Jahresleiste mehr Platz frei
+  const [innerW, setInnerW] = useState(968)
   // Spaltenbreiten waehrend des Ziehens und das Spaltenmenue an der Kopfzeile
   const [live, setLive] = useState<{ cols: ColPref[]; name?: number } | null>(null)
   const [colMenu, setColMenu] = useState<{ x: number; y: number } | null>(null)
@@ -793,7 +869,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     const el = listRef.current
     if (!el) return
     // Ausgeblendet (die Shell hält die Bereiche) bleibt die Breite: sonst wäre die Liste beim Zurückkommen anders aufgebaut
-    const ro = new ResizeObserver(() => { if (el.getClientRects().length) setListW(el.clientWidth) })
+    const ro = new ResizeObserver(() => {
+      if (!el.getClientRects().length) return
+      const cs = getComputedStyle(el)
+      setListW(el.clientWidth); setInnerW(el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight))
+    })
     ro.observe(el)
     return () => ro.disconnect()
   })
@@ -827,8 +907,29 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const foldExt = () => setExtFolded(v => { try { localStorage.setItem('files.ext.folded', v ? '0' : '1') } catch { /* egal */ } return !v })
   // Einträge unter „Externe Ordner“ in der Leiste
   const extShown = extFolded ? [] : extMounts
+  // [feature:navareas]
+  // Seitenleiste nach Bereichen: Kopf je Bereich ein- und ausklappbar, im Browser gemerkt
+  const areas = featureOn('navareas')
+  const [areaFolded, setAreaFolded] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('files.areas.folded') ?? '{}') } catch { return {} } })
+  const foldArea = (k: string) => setAreaFolded(v => { const n = { ...v, [k]: !v[k] }; try { localStorage.setItem('files.areas.folded', JSON.stringify(n)) } catch { /* egal */ } return n })
+  let areaShut = (k: string) => !!areaFolded[k]
+  let areaFlip = foldArea
+  let areaSpring = (_k: string) => ({})
+  // [feature:navaccordion]
+  // Akkordeon: Auf- und Zuklappen über files/navAccordion.ts, beim Ziehen klappt ein Bereich auf
+  if (featureOn('navaccordion')) { areaShut = k => acc.folded(k); areaFlip = k => acc.toggle(k); areaSpring = k => acc.springProps(k, accAccepts(k)) }
+  // [/feature:navaccordion]
+  const areaHead = (k: string, label: string, color: string) => (
+    <div className={nv.section} style={{ cursor: 'pointer' }} onClick={() => areaFlip(k)} title={areaShut(k) ? t('Aufklappen') : t('Zuklappen')} {...areaSpring(k)}>
+      {areaShut(k) ? <ChevronRight16Regular /> : <ChevronDown16Regular />}
+      <span style={{ width: 10, height: 10, borderRadius: 2, background: color, flexShrink: 0, marginLeft: 4 }} />
+      <span style={{ flex: 1, marginLeft: 4 }}>{label}</span>
+    </div>
+  )
+  // [/feature:navareas]
   // „Oben anzeigen“ im Kontextmenü der Leiste (navtop); nach Bereichen stehen nur die Favoriten oben, fest
   let navTopMenu = featureOn('navtop')
+  navTopMenu &&= !areas // [feature:navareas]
   const [importProfiles, setImportProfiles] = useState(false)
   const [photoSel, setPhotoSel] = useState<string[][]>([[], [], [], []])
   const filterCols = cleanFilterCols(prefs.photoFilterCols)
@@ -886,23 +987,39 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Ansicht Fotos: Ordner ausschliessen (Bild gewaehlt) und die Liste verwalten
   const [excludeFrom, setExcludeFrom] = useState<string | null>(null)
   const [excludes, setExcludes] = useState(false)
-  const [naming, setNaming] = useState<{ title: string; initial: string; label?: string; done: (name: string) => void } | null>(null)
+  // [feature:galexclctx]
+  // Rechtsklick auf einen Ordner: aus der Galerie ausschließen oder wieder aufnehmen (Liste beim Öffnen eines Menüs frisch geholt)
+  const [galExcl, setGalExcl] = useState<string[] | null>(null)
+  const [galFolder, setGalFolder] = useState<{ folder: string; include: boolean } | null>(null)
+  // [/feature:galexclctx]
+  const [naming, setNaming] = useState<{ title: string; initial: string; label?: string; ok?: string; done: (name: string) => void } | null>(null)
   const [favs, setFavs] = useState<Item[]>([])
   // Favorisierte Ordner links unter „Favoriten“ - auf- und zuklappbar wie die anderen Ordner (gemerkt je Browser, anfangs zu)
   const [favOpen, setFavOpen] = useState(() => { try { return localStorage.getItem('dm.files.favOpen') === '1' } catch { return false } })
   const toggleFavs = () => setFavOpen(o => { try { localStorage.setItem('dm.files.favOpen', o ? '0' : '1') } catch { /* egal */ } return !o })
   // Mit mir geteilte Ordner ("Mit mir geteilt"): Pfad, Besitzer, ob ich dort schreiben darf
-  const [withMe, setWithMe] = useState<{ id: number; path: string; name: string; owner: string; canWrite: boolean; showOnly?: boolean; isDir?: boolean }[]>([])
+  const [withMe, setWithMe] = useState<{ id: number; path: string; name: string; owner: string; canWrite: boolean; showOnly?: boolean; isDir?: boolean; team?: string | null; teamShare?: boolean; teamManage?: boolean }[]>([])
   const anyShared = withMe.length > 0
-  /** Darf ich an diesem Pfad schreiben? Eigene Ablage immer; "Mit mir geteilt" selbst nie; sonst nach dem Recht an dem geteilten Ordner. */
-  const writableAt = (p: string) => {
+  /**
+   * Darf ich an diesem Pfad schreiben? Eigene Ablage immer; "Mit mir geteilt" selbst nie; sonst nach dem Recht an dem geteilten Ordner.
+   * need: im Teamspeicher das Einzelrecht - in den Ordner hineinlegen (create), Inhalt ändern (write), umbenennen, verschieben und löschen (delete).
+   */
+  const writableAt = (p: string, need: 'create' | 'write' | 'delete' = 'create') => {
+    if (isLocked(p)) return false // [feature:dmsinternal]
     if (!inWithMe(p, anyShared)) return true
     const m = withMe.find(x => p === x.path || p.startsWith(x.path + '/'))
     return !!m?.canWrite
   }
+  // [feature:dmsinternal]
+  /** Warum hier nichts hinein darf (Meldung) */
+  const lockText = (p: string) => isLocked(p) ? t(DMS_LOCKED)
+    : t('Nur lesbar – der Besitzer hat dir hier keine Bearbeitung erlaubt.')
+  // [/feature:dmsinternal]
   /** Der geteilte Ordner selbst (erste Ebene in "Mit mir geteilt"): umbenennen, verschieben, loeschen kann nur der Besitzer. */
   const isMountRoot = (p: string) => withMe.some(x => x.path === p)
   const mountOf = (p: string) => inWithMe(p, anyShared) ? withMe.find(x => p === x.path || p.startsWith(x.path + '/')) : undefined
+  /** „Nicht mehr anzeigen“ für das Geteilte selbst, in der Galerie auch aus einem Foto heraus; der Teamspeicher folgt dem Team. */
+  const leavable = (list: Item[]) => list.every(i => { const m = isMountRoot(i.path) || photosView ? mountOf(i.path) : undefined; return !!m && canLeaveShared(m) })
   /** Geteiltes loswerden: der Besitzer behält es, bei mir verschwindet es aus Dateien, Galerie und Übersicht. */
   const leaveShared = async (list: Item[]) => {
     const mounts = [...new Set(list.map(i => mountOf(i.path)).filter(Boolean))] as typeof withMe
@@ -917,19 +1034,25 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       changed(); loadFavs()
     } catch (e) { fail(e) }
   }
-  const canChange = (list: Item[]) => list.every(i => !isExt(i) && writableAt(i.path) && !isMountRoot(i.path))
+  const canChange = (list: Item[]) => list.every(i => !isExt(i) && writableAt(i.path, 'delete') && !isMountRoot(i.path))
+  /** Umbenennen: der neue Name entsteht im selben Ordner */
+  const canRename = (i: Item) => canChange([i]) && writableAt(parentOf(i.path))
+  /** Den Inhalt ändern (bearbeiten, Bildangaben, verbessern) */
+  const canEdit = (list: Item[]) => list.every(i => !isExt(i) && writableAt(i.path, 'write') && (!isMountRoot(i.path) || !i.isDir))
   /** Löschen: eigene Dateien, Fotos aus beschreibbaren Galerie-Ordnern oder beides gemischt. */
   const deletable = (list: Item[]) => list.length > 0 && list.every(i => isExt(i) ? extWritable(i) : canChange([i]))
   /** Nur gezeigt (Version 2): ansehen ja, herunterladen und kopieren nicht. */
   const shownAt = (p: string) => inWithMe(p, anyShared) && !!withMe.find(x => p === x.path || p.startsWith(x.path + '/'))?.showOnly
   const keepable = (list: Item[]) => !list.some(i => shownAt(i.path))
   /** Titel, Beschreibung, Bewertung: eigene Fotos (beschreibbar) und Fotos der Galerie-Ordner (Schreibschutz meldet der Server). */
-  const infoable = (list: Item[]) => list.length > 0 && list.every(i => isPhoto(i) && (isExt(i) || canChange([i])))
+  const infoable = (list: Item[]) => list.length > 0 && list.every(i => isPhoto(i) && (isExt(i) || canEdit([i])))
   const notShown = () => fail(new Error(t('Nur gezeigt – herunterladen und kopieren ist nicht erlaubt.')))
   const conflict = useConflict()
   const office = useOffice()
   // Office-Dokument im Editor (Vollbild); beim Start schon gesetzt, wenn die Adresse darauf zeigt
-  const [editing, setEditing] = useState<{ path: string; name: string; view?: boolean } | null>(() => {
+  const [editing, setEditing] = useState<{
+    path: string; name: string; view?: boolean
+  } | null>(() => {
     const p = pane ? null : officeHash()
     return p ? { path: p, name: nameOf(p) } : null
   })
@@ -959,13 +1082,20 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Eben gesetzte Markierung, Sterne, Farbe: gleich zeigen. Der Stand vom Server kommt beim Neuladen oft noch ohne die Änderung -
   // die Anzeige hinkte sonst einen Tastendruck hinterher. Gilt eine Minute, danach zählt wieder allein der Server.
   const [marked, setMarked] = useState<Record<string, { at: number; pick?: number; rating?: number; label?: string | null; title?: string; description?: string }>>({})
-  const metaOf = useCallback((i: { path: string; name: string }) => {
-    const base = (tlOn ? tl.metaOf(i.path) : photoSearch || isExt(i) || (photosView && album != null) ? extMeta[i.path] : meta ? meta.byKey[meta.scope === '*' ? i.path : i.name] : undefined) ?? linkedMeta[i.path]
+  const metaOfRef = useRef<(i: { path: string; name: string }) => Meta | undefined>(() => undefined) // [feature:rawfront]
+  const metaOf = useCallback((i: { path: string; name: string; stack?: Item[] }): Meta | undefined => {
+    let base = (tlOn ? tl.metaOf(i.path) : photoSearch || isExt(i) || (photosView && album != null) ? extMeta[i.path] : meta ? meta.byKey[meta.scope === '*' ? i.path : i.name] : undefined) ?? linkedMeta[i.path]
+    // [feature:rawfront]
+    // Bewertung, Titel und Aufnahmedaten, die nur am JPG stehen
+    const jpg = i.stack ? stackJpg(i as Item) : i
+    if (jpg !== i) { const back = metaOfRef.current(jpg); if (back) base = { ...back, ...Object.fromEntries(Object.entries(base ?? {}).filter(([, v]) => v != null)), key: i.path } as Meta }
+    // [/feature:rawfront]
     const m = marked[i.path]
     if (!base || !m || Date.now() - m.at > 60_000) return base
     const { at: _, ...change } = m
     return { ...base, ...change }
   }, [meta, extMeta, tlOn, tl.metaOf, photoSearch, linkedMeta, marked, photosView, album])
+  metaOfRef.current = metaOf // [feature:rawfront]
   // Eben gelöschte oder weggeschobene Einträge: gleich ausblenden, der Server arbeitet im Hintergrund. Ein laufender Abruf (Monat,
   // Ordner) kann sie noch enthalten - das überschreibt die Ausblendung nicht. Nach einer Minute zählt wieder allein der Server,
   // schlägt die Aktion fehl oder wird sie rückgängig gemacht, sind sie sofort wieder da
@@ -992,9 +1122,16 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     return () => clearTimeout(timer)
   }, [gone, favLocal])
   // Die geladenen Fotos der Zeitleiste sind die Liste der Ansicht (Auswahl, Menüs, Betrachter arbeiten darauf)
-  useEffect(() => { if (tlOn && tl.state && data?.items !== tl.items) setData({ items: tl.items }) })
+  useEffect(() => {
+    if (!tlOn || !tl.state || data?.items === tl.items) return
+    setData({ items: tl.items })
+  })
 
-  const go = useCallback((v: View) => { setSearch(''); setView(v); setExt(null); setArc(null) }, [])
+  // Ansicht, die als Nächstes gilt: go setzt sie sofort, gezeichnet wird sie etwas später. Dazwischen darf das „Nicht gefunden“ eines eben
+  // umbenannten, verschobenen oder gelöschten Ordners weder gemeldet werden noch nach „Meine Dateien“ führen (siehe load)
+  const wanted = useRef(view); wanted.current = view
+  const outside = useRef(false); outside.current = !!ext || !!arc
+  const go = useCallback((v: View) => { wanted.current = v; setSearch(''); setView(v); setExt(null); setArc(null) }, [])
   // Ordner-Tabs (Kennung foldertabs): je Fenster mehrere Ordner, gemerkt in den Einstellungen (links filesTabs0, rechts filesTabs1)
   type TabEntry = { view: View; ext?: { mount: string; path: string } | null }
   const tabsOn = featureOn('foldertabs') && comfortOf(prefs.filesComfort).tabs && !gallery && view.kind !== 'photos' && !mobile
@@ -1037,12 +1174,16 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const tresorOpenRef = useRef(false)
   tresorOpenRef.current = !!tresor?.open
   // Eigene Cryptomator-Tresore (Stufe 3b): Angaben aus der Ordnerliste, gezeigte verschlüsselte Ordner („Verschlüsselte Dateien anzeigen“)
-  const [vaultInfo, setVaultInfo] = useState<{ path: string; vault: { unlocked: boolean } | null; root: string | null } | null>(null)
+  const [vaultInfo, setVaultInfo] = useState<{ path: string; vault: { unlocked: boolean; previous?: boolean } | null; root: string | null } | null>(null)
   const [rawVaults, setRawVaults] = useState<string[]>([])
   const lockedVault = path !== null && vaultInfo?.path === path && vaultInfo.vault && !rawVaults.includes(path) ? vaultInfo.vault : null
   // Schon entsperrt: gleich hinein
   useEffect(() => { if (lockedVault?.unlocked && path) go({ kind: 'folder', path: CMV + '/' + path }) }, [lockedVault, path]) // eslint-disable-line react-hooks/exhaustive-deps
   const cmvRoot = isCmv(path) && vaultInfo?.path === path ? vaultInfo.root : null
+  /** „Tresor sperren“ im Kontextmenü eines eigenen Cryptomator-Tresors; root: sein Ordner in der Ablage */
+  const lockVault = (root: string) => api.post('/api/files/vault/lock', { path: root }).then(() => {
+    refresh.current()
+  }).catch(fail)
   const [tresorFolders, setTresorFolders] = useState<Item[]>([])
   const loadTresorFolders = () => {
     if (!tresor?.open) { setTresorFolders([]); return }
@@ -1055,6 +1196,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   useEffect(loadTresorFolders, [tresor, treeVersion]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (isTresor(path)) loadTresorFolders() }, [path]) // eslint-disable-line react-hooks/exhaustive-deps
   const openFolder = useCallback((p: string) => go({ kind: 'folder', path: p }), [go])
+  /** Rückgängig: ist der Ordner (oder einer darin) gerade geöffnet, an den früheren Ort mitgehen */
+  const followBack = (now: string, before: string) => {
+    const v = wanted.current
+    if (!outside.current && v.kind === 'folder' && inside(now, v.path)) openFolder(before + v.path.slice(now.length))
+  }
   // Zuletzt geöffnete Ordner: Zurück und Vor wie im Explorer (nur die Ordner dieser Ansicht, nicht der ganze Browserverlauf)
   const hist = useRef<{ back: string[]; fwd: string[]; cur: string | null; jumping: boolean }>({ back: [], fwd: [], cur: null, jumping: false })
   const [histTick, setHistTick] = useState(0)
@@ -1122,6 +1268,95 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const navView = toPane2 ? pane2.view : view
   const navExt = toPane2 ? pane2.ext : ext
   const navPath = navView.kind === 'folder' ? navView.path : null
+  // [feature:navaccordion]
+  // Seitenleiste als Akkordeon (files/navAccordion.ts): Ablage, Tresor, Sanctum und jeder externe Ordner sind Bereiche
+  const accOn = featureOn('navaccordion')
+  const accKeys = accOn ? extMounts.filter(m => m.available !== false).map(m => extArea(m.id)) : []
+  let accOne = false
+  // [feature:navareas]
+  // Nur einen Bereich gleichzeitig aufklappen: mit der Seitenleiste nach Bereichen (dort haben Ablage und Tresor einen Kopf)
+  if (accOn && areas) {
+    accKeys.push('files')
+    if (tresor && featureOn('vault')
+    ) accKeys.push('tresor')
+    accOne = comfortOf(prefs.filesComfort).accordion
+  }
+  // [/feature:navareas]
+  let accCur: string | null = null
+  if (navExt) accCur = extArea(navExt.mount)
+  else if (navView.kind === 'folder') accCur = isTresor(navView.path) ? 'tresor' : 'files'
+  else if (navView.kind !== 'favorites') accCur = 'files'
+  const acc = useNavAccordion(accKeys, accCur !== null && accKeys.includes(accCur) ? accCur : null, accOne)
+  // [feature:navareas]
+  /** Klappt der Bereich beim Ziehen auf? Nur, wenn er das Gezogene annehmen kann */
+  const accAccepts = (k: string) => (e: React.DragEvent): boolean | Promise<boolean> => {
+    if (k === 'tresor') return !!tresor?.open && dragOk(e) && !e.dataTransfer.types.includes(EXT_DRAG)
+    return dragOk(e)
+  }
+  // [/feature:navareas]
+  // Externer Ordner als Ziel: Einträge aus der eigenen Ablage oder aus einem externen Ordner; wie beim Ziehen zwischen den
+  // Fenstern wird verschoben, mit Strg oder Alt kopiert
+  const extAccepts = (e: React.DragEvent, m: ExternalMount) => {
+    if (m.readOnly || m.available === false || !innerDrag(e)) return false
+    if (!e.dataTransfer.types.includes(EXT_DRAG)) { const p = draggedPaths(); if (!p?.length || !p.every(ownPlace)) return false }
+    e.dataTransfer.dropEffect = e.ctrlKey || e.altKey ? 'copy' : 'move'
+    return true
+  }
+  const dropOnExt = (e: React.DragEvent, m: ExternalMount, to: string) => {
+    e.preventDefault(); setDragging(false); setOverRow(null)
+    const c = draggedClip(e)
+    if (!c) return
+    if (!c.mount) c.paths = c.paths.filter(ownPlace)
+    if (!c.paths.length) return
+    putIntoExt(c, m.id, to, { start: xfer.start, notify, conflict }, true)
+      .then(ch => { if (ch) { setExtTick(n => n + 1); setTreeVersion(v => v + 1); otherChanged() } }).catch(fail)
+  }
+  // Ordnerbaum je externer Ordner: Unterordner aus dem Ordner, neue und gelöschte aus der gerade geladenen Liste
+  const extLists = useRef(new Map<string, (p: string) => Promise<Item[]>>())
+  const extList = (id: string) => { let l = extLists.current.get(id); if (!l) extLists.current.set(id, l = extDirs(id)); return l }
+  const [extListed, setExtListed] = useState<{ mount: string; path: string; items: Item[] } | null>(null)
+  // Rechtsklick auf einen Ordner im Baum eines externen Ordners bzw. der Ablage von dmOffice Desktop (extFolderOps): Menü wie bei
+  // „Meine Dateien“; open: wohin „Öffnen“ führt (Seitenleiste oder Baum im zweiten Fenster)
+  const [extCtx, setExtCtx] = useState<{ req: ExtFolderReq; open: (p: string) => void } | null>(null)
+  const extCtxOpen = (e: React.MouseEvent, m: ExternalMount, p: string, open: (p: string) => void) =>
+    setExtCtx(c => ({ req: { mount: m, path: p, at: { x: e.clientX, y: e.clientY }, n: (c?.req.n ?? 0) + 1 }, open }))
+  /** Ein Ordner wurde umbenannt, verschoben oder gelöscht: steht ein Fenster darin, dorthin bzw. in den übergeordneten Ordner */
+  const extCtxMoved = (mount: string, from: string, to: string | null) => {
+    const fix = (x: { mount: string; path: string } | null) => x && x.mount === mount && inside(from, x.path) ? { mount, path: to === null ? parentOf(from) : to + x.path.slice(from.length) } : null
+    const a = fix(ext)
+    if (a) { setSearch(''); setExt(a) }
+    const b = pane ? null : fix(pane2.ext)
+    if (b) setPaneReq(r => ({ ext: b, n: (r?.n ?? 0) + 1 }))
+  }
+  // [feature:filecmds]
+  // Rückgängig für externe Ordner: wird weiter unten gesetzt (pushUndo und undo stehen später), gilt ab dem nächsten Zeichnen
+  const extUndo = useRef<{ push: (label: string, run: () => Promise<void>) => void; run: () => void; any: boolean } | undefined>(undefined)
+  const extCtxEl = extCtx && (featureOn('filecmds') ? <ExtFolderCmdMenu key={extCtx.req.mount.id} req={extCtx.req} onOpen={extCtx.open}
+    onNewTab={tabsOn ? p => newTab(view, { mount: extCtx.req.mount.id, path: p }) : undefined}
+    undo={extUndo.current}
+    onMoved={(from, to) => extCtxMoved(extCtx.req.mount.id, from, to)}
+    onChanged={() => { setExtTick(n => n + 1); setTreeVersion(v => v + 1); otherChanged() }} />
+    : <ExtFolderMenu key={extCtx.req.mount.id} req={extCtx.req} onOpen={extCtx.open}
+  // [feature:filecmds:else]
+  // const extCtxEl = extCtx && <ExtFolderMenu key={extCtx.req.mount.id} req={extCtx.req} onOpen={extCtx.open}
+  // [/feature:filecmds]
+    onNewTab={tabsOn ? p => newTab(view, { mount: extCtx.req.mount.id, path: p }) : undefined}
+    onMoved={(from, to) => extCtxMoved(extCtx.req.mount.id, from, to)}
+    onChanged={() => { setExtTick(n => n + 1); setTreeVersion(v => v + 1); otherChanged() }} />
+  ) // [feature:filecmds]
+  const extTreeEl = (m: ExternalMount) => {
+    const k = extArea(m.id)
+    return <div key={m.id} style={{ display: 'contents' }} {...acc.springProps(k, e => extAccepts(e, m))}>
+      <FolderTree root="" rootLabel={m.name} showHidden={showHidden} version={treeVersion} list={extList(m.id)} listed={extListed?.mount === m.id ? extListed : null}
+        rootOpen={!acc.folded(k)} onRootToggle={() => acc.toggle(k)}
+        rootTitle={m.kind === 'webdav' ? (m.sftp ? t('SFTP-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('WebDAV-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen')) : m.kind === 'onedrive' ? t('OneDrive-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : m.kind === 'pcloud' ? t('pCloud-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('Ordner auf dem Server')}
+        rootIcon={<span style={{ display: 'inline-flex', color: EXT_COLOR }}>{m.sftp ? <Server20Regular /> : m.kind === 'webdav' ? <Globe20Regular /> : m.kind === 'onedrive' || m.kind === 'pcloud' ? <Cloud20Regular /> : <HardDrive20Regular />}</span>}
+        current={navExt?.mount === m.id ? navExt.path : null} onOpen={p => { sideExt({ mount: m.id, path: p }); if (mobile) closeSide() }}
+        canDrop={e => extAccepts(e, m)} onDropOn={m.readOnly ? undefined : (e, p) => dropOnExt(e, m, p)}
+        onContext={(e, p) => { if (p === '' && m.kind !== 'folder') setExtSetup({ mount: m }); else extCtxOpen(e, m, p, x => { sideExt({ mount: m.id, path: x }); if (mobile) closeSide() }) }} />
+    </div>
+  }
+  // [/feature:navaccordion]
   /** F5/F6 mit zwei Fenstern: ohne Zielauswahl in den Ordner des anderen Fensters, nach kurzer Rückfrage */
   const toOther = async (paths: string[], target: string, copy: boolean) => {
     if (!paths.length) return
@@ -1335,6 +1570,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         d = { items: [] }
       } else if (view.kind === 'folder') {
         const r = await api.get('/api/files/?' + q({ path: view.path }))
+        noteLocked(r.items, { path: view.path, locked: r.locked }) // [feature:dmsinternal]
         setUsage({ usage: r.usage, trash: r.trash, versions: r.versions, quota: r.quota, used: r.used })
         // Tresor: das Suchfeld filtert nur nach Namen im Ordner
         if (isEncrypted(view.path) && term) r.items = (r.items as Item[]).filter(i => i.name.toLocaleLowerCase().includes(term.toLocaleLowerCase()))
@@ -1371,7 +1607,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         api.get<Record<string, Item[]>>('/api/files/covers?' + q({ path: view.path })).then(c => { if (n === req.current) setCovers(c) }).catch(() => setCovers({}))
       else setCovers({})
     } catch (e) {
-      if (n !== req.current) return
+      if (n !== req.current || wanted.current !== view) return
       // Eigener Cryptomator-Tresor gesperrt (Leerlauf, anderes Gerät): zurück zum Ordner des Tresors, dort wieder das Passwort
       if (view.kind === 'folder' && isCmv(view.path) && e instanceof ApiError && e.status === 423) {
         const rest = view.path.slice(CMV.length + 1)
@@ -1389,7 +1625,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const loadFavs = useCallback(() => {
     api.get<{ items: Item[] }>('/api/files/favorites').then(d => setFavs(d.items)).catch(() => {})
     // Ohne Teilen (z. B. dmOffice Desktop) gibt es nichts mit mir Geteiltes
-    if (featureOn('sharing')) api.get<{ items: typeof withMe }>('/api/files/shared').then(d => setWithMe(d.items)).catch(() => {})
+    if (featureOn('sharing')) api.get<{ items: typeof withMe }>('/api/files/shared').then(d => {
+      setSharedRoots((d.items as { path: string }[]).map(i => i.path))
+      setWithMe(d.items)
+    }).catch(() => {})
   }, [])
   useEffect(() => {
     if (!usage) api.get('/api/files/?path=').then(r => setUsage({ usage: r.usage, trash: r.trash, versions: r.versions, quota: r.quota, used: r.used })).catch(() => {})
@@ -1712,10 +1951,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const dragAt = useRef(0)
   const [dims, setDims] = useState({ row: 0, head: 34, gap: 8 })
   const blocks = useMemo(() => {
-    if (!windowed) return { list: [] as Block[], total: 0 }
+    if (!windowed) return { list: [] as Block[], total: 0, cols: 0 }
     const min = mobile ? 104 : parseInt(tilePx)
     const gap = mosaic ? MOSAIC_GAP : mobile ? 4 : dims.gap
-    const inner = Math.max(min, listW - (mobile ? 8 : 32))
+    const inner = Math.max(min, innerW)
     // Mosaik: Zielhöhe der Zeilen = Kachelgröße (am Handy klein), Seitenverhältnis aus den Maßen (fehlt es: 1,5)
     const mTarget = mobile ? 96 : Math.max(80, tileNum)
     const ratioFor = (i: Item) => { const m = metaOf(i); return ratioOf(m?.width, m?.height, !!i.mime?.startsWith('video')) }
@@ -1785,7 +2024,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           start += g.items.length
         }
       }
-      return { list, total: off }
+      return { list, total: off, cols }
     }
     for (const g of groups) {
       if (g.label) { list.push({ key: 'h:' + g.label, label: g.label, head: true, items: g.items, start, off, h: dims.head, count: g.items.length }); off += dims.head }
@@ -1796,8 +2035,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       }
       start += g.items.length
     }
-    return { list, total: off }
-  }, [windowed, groups, listW, mobile, tilePx, dims, tileInfo.length, infoOnImage, tileMode, mosaic, tileNum, metaOf, tlOn, tl.state, tl.loaded, grouping, photoGroup, groupOf, stacksOpen, tlGone, tlCount, withFav])
+    return { list, total: off, cols }
+  }, [windowed, groups, innerW, mobile, tilePx, dims, tileInfo.length, infoOnImage, tileMode, mosaic, tileNum, metaOf, tlOn, tl.state, tl.loaded, grouping, photoGroup, groupOf, stacksOpen, tlGone, tlCount, withFav])
   const blocksRef = useRef(blocks)
   blocksRef.current = blocks
   // Gezeichneter Bereich aus Scrollposition und Aufbau, im selben Zeichnen berechnet: als gemerkte Blocknummern zeigte er nach
@@ -1995,14 +2234,15 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Sterne, Farbe, Markierung: sofort zeigen (Kacheln, Betrachter, rechte Leiste), die Dateien schreibt der Server danach.
   // Schlägt das Schreiben fehl, kommt der vorige Stand zurück und eine Meldung
   const markPhotos = (body: { pick?: number; rating?: number; label?: string; title?: string; description?: string }, list: Item[] = sel) => {
-    const photos = list.filter(i => !i.isDir)
+    // Ein Stapel zählt als ein Foto: das RAW bekommt dieselben Angaben, sonst bliebe es beim Filtern allein stehen
+    const front = list.filter(i => !i.isDir), photos = unstack(front)
     if (!photos.length) return Promise.resolve()
     const change = { ...(body.pick != null ? { pick: body.pick } : {}), ...(body.rating != null ? { rating: body.rating } : {}), ...(body.label != null ? { label: body.label || null } : {}),
       ...(body.title != null ? { title: body.title } : {}), ...(body.description != null ? { description: body.description } : {}) }
     // Gegen die ganze Filterregel prüfen (Filterleiste und schnelle Leiste), nicht nur die schnelle Leiste
-    const hides = filterOn && photos.some(i => !filterPhotos([i], x => ({ ...metaOf(x), ...change }) as Meta, ruleCols, ruleSel).length)
+    const hides = filterOn && front.some(i => !filterPhotos([i], x => ({ ...metaOf(x), ...change }) as Meta, ruleCols, ruleSel).length)
     const paths = new Set(photos.map(i => i.path))
-    const last = Math.max(...photos.map(i => items.findIndex(x => x.path === i.path)))
+    const last = Math.max(...front.map(i => items.findIndex(x => x.path === i.path)))
     const next = hides ? items.slice(last + 1).find(i => !paths.has(i.path)) ?? [...items.slice(0, last)].reverse().find(i => !paths.has(i.path)) : undefined
     let before: typeof marked = {}
     setMarked(m => {
@@ -2042,10 +2282,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     const has = list.filter(i => metaOf(i)?.lat != null).length
     if (!await askConfirm('', (list.length === 1 ? t('Ort für „{name}“ hier setzen?', { name: list[0].name }) : t('Ort für {n} Fotos hier setzen?', { n: list.length }))
       + (has ? ' ' + t('{n} davon haben schon einen Ort - er wird ersetzt.', { n: has }) : ''))) return
-    const bad: { name: string; error: string }[] = []
+    const bad: { name: string; error: string }[] = [], all = unstack(list)
     try {
-      for (let k = 0; k < list.length; k += 50) {
-        const r = await api.post<{ failed: { name: string; error: string }[] }>('/api/gallery/info', { items: list.slice(k, k + 50).map(i => i.path), lat, lon })
+      for (let k = 0; k < all.length; k += 50) {
+        const r = await api.post<{ failed: { name: string; error: string }[] }>('/api/gallery/info', { items: all.slice(k, k + 50).map(i => i.path), lat, lon })
         bad.push(...r.failed)
       }
       if (bad.length) fail(new Error(failedText(bad)))
@@ -2055,6 +2295,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   }
   const onlySelected = (list: Item[]) => { if (!selected.length) return list; const set = new Set(selected); return list.filter(i => set.has(i.path)) }
   const one = sel.length === 1 ? sel[0] : null
+  // „Teilen“ im Menüband: Eigenes, im Teamspeicher ein einzelner Eintrag mit dem Recht dazu
+  let shareable = sel.length > 0 && !sel.some(i => inWithMe(i.path, anyShared) || isEncrypted(i.path))
+  let shareSel = () => { if (one) setShare(stackJpg(one)); else setShareMany(sel.map(stackJpg)) }
   // Strg+Q: aktuelle Datei (Cursor, sonst die einzige markierte) an die Schnellansicht im anderen Fenster
   const quickCur = items.find(x => x.path === (cursor ?? anchor.current)) ?? one ?? null
   // Ordner vergleichen: eigene Liste melden, beim Ereignis markieren, was im anderen Fenster fehlt oder anders ist
@@ -2127,6 +2370,14 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     try { await u.run(); notify(t('Rückgängig: {what}', { what: u.label })) } catch (e) { fail(e) }
     changed()
   }
+  // [feature:filecmds]
+  const canUndo = sharedUndo ? sharedSteps.length > 0 : undos.current.length > 0
+  extUndo.current = featureOn('filecmds') ? { push: (label, run) => pushUndo({ label, run }), run: () => { void undo() }, any: canUndo } : undefined
+  // [/feature:filecmds]
+
+  const binHere = true
+  /** Ist Ersetztes in diesem Ordner endgültig weg? */
+  const noBinAt = (dir: string) => lacksBin(dir, false, binHere || !!mountOf(dir))
 
   // ---------------- Hochladen ----------------
   const [progress, setProgress] = useState<{ done: number; total: number; bytes: number; totalBytes: number; name: string; failed: number } | null>(null)
@@ -2143,10 +2394,14 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       throw e instanceof UploadError && e.status === 507 ? new Error(e.message || 'Speicher voll (507)') : e
     }
   }
-  /** Hochladen in die Ablage; liefert die angekommenen Dateien (rel) */
-  const send = async (list: Upload[], dir = path ?? ''): Promise<string[]> => {
-    if (!list.length) return []
-    if (!writableAt(dir)) { fail(new Error(t('Nur lesbar – der Besitzer hat dir hier keine Bearbeitung erlaubt.'))); return [] }
+  /** Hochladen in die Ablage; liefert die angekommenen Dateien (rel) und ob der Benutzer abgebrochen hat oder der Ordner gesperrt ist */
+  const send = async (list: Upload[], dir = path ?? ''): Promise<{ arrived: string[]; aborted: boolean }> => {
+    if (!list.length) return { arrived: [], aborted: false }
+    // [feature:dmsinternal]
+    if (!writableAt(dir)) { fail(new Error(lockText(dir))); return { arrived: [], aborted: true } }
+    // [feature:dmsinternal:else]
+    // if (!writableAt(dir)) { fail(new Error(t('Nur lesbar – der Besitzer hat dir hier keine Bearbeitung erlaubt.'))); return { arrived: [], aborted: true } }
+    // [/feature:dmsinternal]
     // Belegte Namen vorher erfragen: ersetzen, beide behalten, ueberspringen - auf Wunsch fuer alle
     let existing: string[] = []
     try { existing = (await api.post<{ existing: string[] }>('/api/files/exists', { paths: list.map(u => join(dir, u.rel)) })).existing } catch { /* dann eben umbenennen */ }
@@ -2154,12 +2409,12 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     const modes: string[] = []
     for (const u of list) {
       if (!existing.includes(join(dir, u.rel))) { modes.push('rename'); continue }
-      const c = await conflict.resolve(u.rel, false, existing.length > 1)
-      if (!c) return []
+      const c = await conflict.resolve(u.rel, false, existing.length > 1, noBinAt(dir))
+      if (!c) return { arrived: [], aborted: true }
       modes.push(c)
     }
     const todo = list.map((u, i) => ({ ...u, mode: modes[i] })).filter(u => u.mode !== 'skip')
-    if (!todo.length) { notify(t('Nichts hochgeladen – alles übersprungen'), undefined, 'info'); return [] }
+    if (!todo.length) { notify(t('Nichts hochgeladen – alles übersprungen'), undefined, 'info'); return { arrived: [], aborted: false } }
     const ok: string[] = []
     const totalBytes = todo.reduce((n, x) => n + x.file.size, 0)
     let base = 0, failed = 0, lastError: unknown = null
@@ -2188,14 +2443,19 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     else if (failed) fail(lastError ?? new Error(t('{n} Dateien nicht hochgeladen', { n: failed })))
     else notify(todo.length === 1 ? t('Hochgeladen') : t('{n} Dateien hochgeladen', { n: todo.length }))
     changed()
-    return ok
+    return { arrived: ok, aborted: cancelled.current }
   }
   const fromInput = (files: FileList) => Array.from(files).map(f => ({ file: f, rel: (f as any).webkitRelativePath || f.name }))
   const cancelUpload = () => { cancelled.current = true; xhr.current?.abort() }
 
   // ---------------- Aktionen ----------------
   const mkdir = (dir = path ?? '') => setNaming({
-    title: t('Neuer Ordner'), initial: t('Neuer Ordner'), done: async name => {
+    // [feature:filecmds]
+    // Im geöffneten Ordner: freier Name als Vorschlag („Neuer Ordner (2)“)
+    title: t('Neuer Ordner'), initial: featureOn('filecmds') && dir === (path ?? '') ? freeName(t('Neuer Ordner'), items.map(i => i.name)) : t('Neuer Ordner'), done: async name => {
+    // [feature:filecmds:else]
+    // title: t('Neuer Ordner'), initial: t('Neuer Ordner'), done: async name => {
+    // [/feature:filecmds]
       setNaming(null)
       try {
         const r = await api.post<{ path: string }>('/api/files/mkdir', { path: join(dir, name) })
@@ -2235,7 +2495,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   ))
   const closeEditor = () => {
     setEditing(null)
-    if (!pane && officeHash() !== null) history.replaceState(history.state, '', hashOf(view))
+    if (!pane && officeHash() !== null) {
+      history.replaceState(history.state, '', hashOf(view))
+    }
     changed()
     mainRef.current?.focus()
   }
@@ -2260,7 +2522,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       if (!asked && !await askConfirm('', question)) return false
     }
     // Im Tresor und in Cryptomator-Tresoren gibt es keinen Papierkorb: endgültig löschen nur nach Rückfrage
-    const enc = own.filter(i => isEncrypted(i.path))
+    let enc = own.filter(i => isEncrypted(i.path))
     if (enc.length && !asked && !await askConfirm('', enc.length === 1
       ? t('„{name}“ endgültig löschen? Im Tresor gibt es keinen Papierkorb, das lässt sich nicht rückgängig machen.', { name: enc[0].name })
       : t('{n} Elemente endgültig löschen? Im Tresor gibt es keinen Papierkorb, das lässt sich nicht rückgängig machen.', { n: enc.length }),
@@ -2367,37 +2629,60 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Mehrere auf einmal umbenennen (Kennung bulkrename): nur im selben Ordner, nur was geändert werden darf
   const [bulk, setBulk] = useState<Item[] | null>(null)
   const bulkable = (list: Item[]) => featureOn('bulkrename') && list.length > 1 && path !== null && view.kind === 'folder' && !flat
-    && list.every(i => parentOf(i.path) === path) && canChange(list)
+    && list.every(i => parentOf(i.path) === path && canRename(i))
   const rename = (i: Item) => setNaming({
     title: t('Umbenennen'), initial: i.name, label: t('Neuer Name'), done: async name => {
       setNaming(null)
       if (name === i.name) return
       const to = join(parentOf(i.path), name)
+      // Stapel: JPG und RAW gemeinsam, sonst fielen sie auseinander
+      const moves = stackRename(i, name), done: typeof moves = []
+      const back = async () => { for (const m of [...done].reverse()) await api.post('/api/files/move', { from: m.to, to: m.from, copy: false }) }
       try {
-        await api.post('/api/files/move', { from: i.path, to, copy: false })
-        pushUndo({ label: t('Umbenannt in „{name}“', { name }), run: async () => { await api.post('/api/files/move', { from: to, to: i.path, copy: false }) } })
+        if (moves.length > 1) {
+          const old = new Set(moves.map(m => m.from.toLowerCase()))
+          const { existing } = await api.post<{ existing: string[] }>('/api/files/exists', { paths: moves.map(m => m.to).filter(p => !old.has(p.toLowerCase())) })
+          if (existing.length) { fail(new Error(t('„{name}“ gibt es hier schon.', { name: nameOf(existing[0]) }))); return }
+        }
+        for (const m of moves) { await api.post('/api/files/move', { ...m, copy: false }); done.push(m) }
+        // Danach zeigt die Auswahl wieder auf den alten Namen, sonst bliebe sie auf einer Datei stehen, die es nicht mehr gibt
+        pushUndo({ label: t('Umbenannt in „{name}“', { name }), run: async () => { await back(); followBack(to, i.path); setSelected(s => s.map(p => p === to ? i.path : p)) } })
         if (path && inside(i.path, path)) openFolder(to + path.slice(i.path.length))
         changed(); setSelected([to])
-      } catch (e) { fail(e instanceof ApiError && e.status === 409 ? new Error(t('„{name}“ gibt es hier schon.', { name })) : e) }
+      } catch (e) {
+        if (done.length) { await back().catch(() => {}); changed() }
+        fail(e instanceof ApiError && e.status === 409 ? new Error(t('„{name}“ gibt es hier schon.', { name: nameOf(moves[done.length]?.to ?? to) })) : e)
+      }
     },
   })
   /** Verschieben oder kopieren in einen Ordner; fragt bei belegten Namen; ueberspringt Unsinniges (in sich selbst, schon dort). */
   const transfer = async (picked: string[], target: string, copy: boolean) => {
-    // Stapel: die RAW-Dateien gehen mit
-    const paths = picked.flatMap(p => [p, ...(items.find(i => i.path === p)?.stack ?? []).filter(x => !x.dupe).map(x => x.path)])
+    // Stapel: die RAW-Dateien gehen mit (aus der Zwischenablage kommen sie schon einzeln)
+    const paths = [...new Set(picked.flatMap(p => [p, ...(items.find(i => i.path === p)?.stack ?? []).filter(x => !x.dupe).map(x => x.path)]))]
     const todo = paths.filter(p => !inside(p, target) && (copy || parentOf(p) !== target))
     if (!todo.length) return
     if (copy && todo.some(shownAt)) { notShown(); return }
-    if (!writableAt(target)) { fail(new Error(t('Nur lesbar – der Besitzer hat dir hier keine Bearbeitung erlaubt.'))); return }
+    // [feature:dmsinternal]
+    if (!writableAt(target)) { fail(new Error(lockText(target))); return }
+    // [feature:dmsinternal:else]
+    // if (!writableAt(target)) { fail(new Error(t('Nur lesbar – der Besitzer hat dir hier keine Bearbeitung erlaubt.'))); return }
+    // [/feature:dmsinternal]
     // Tresor: Herausnehmen ist ein bewusstes Entschlüsseln; Hineinverschieben löscht die Originale endgültig (nicht in den Papierkorb)
     const out = todo.filter(p => isEncrypted(p) && !isEncrypted(target))
-    if (out.length && !await askConfirm(t('Aus dem Tresor nehmen'), out.length === 1 ? t('„{name}“ liegt danach unverschlüsselt in „Meine Dateien“.', { name: nameOf(out[0]) })
+    const outTitle = t('Aus dem Tresor nehmen'), intoTitle = t('In den Tresor verschieben')
+    const intoOne = (name: string) => t('„{name}“ wird verschlüsselt in den Tresor gelegt.', { name })
+    const intoMany = (n: number) => t('{n} Einträge werden verschlüsselt in den Tresor gelegt.', { n })
+    if (out.length && !await askConfirm(outTitle, out.length === 1 ? t('„{name}“ liegt danach unverschlüsselt in „Meine Dateien“.', { name: nameOf(out[0]) })
       : t('{n} Einträge liegen danach unverschlüsselt in „Meine Dateien“.', { n: out.length }), copy ? t('Kopieren') : t('Verschieben'))) return
     const into = todo.filter(p => !isEncrypted(p) && isEncrypted(target))
-    if (into.length && !copy && !await askConfirm(t('In den Tresor verschieben'), (into.length === 1 ? t('„{name}“ wird verschlüsselt in den Tresor gelegt.', { name: nameOf(into[0]) })
-      : t('{n} Einträge werden verschlüsselt in den Tresor gelegt.', { n: into.length })) + ' ' + t('Die Originale werden danach endgültig gelöscht, nicht in den Papierkorb gelegt, damit nichts unverschlüsselt zurückbleibt.'), t('Verschieben'))) return
+    if (into.length && !copy && !await askConfirm(intoTitle, (into.length === 1 ? intoOne(nameOf(into[0]))
+      : intoMany(into.length)) + ' ' + [
+      ...(into.some(p => !inWithMe(p, anyShared)) ? [t('Die Originale werden danach endgültig gelöscht, nicht in den Papierkorb gelegt, damit nichts unverschlüsselt zurückbleibt.')] : []),
+      ...(into.some(p => inWithMe(p, anyShared)) ? [t('Aus einem geteilten Ordner heraus wird kopiert – das Original bleibt beim Besitzer.')] : []),
+    ].join(' '), into.some(p => !inWithMe(p, anyShared)) ? t('Verschieben') : t('Kopieren'))) return
     conflict.start()
-    const moved: { from: string; to: string; copied?: boolean }[] = []
+    // replaced: Kennung der ersetzten Datei im Papierkorb; lost: ersetzt, aber nicht im eigenen Papierkorb (geteilter Ordner, Tresor)
+    const moved: { from: string; to: string; copied?: boolean; replaced?: number | null; lost?: boolean }[] = []
     let skipped = 0
     // Aus dem gezeigten Ordner heraus verschoben: gleich ausblenden, der Server verschiebt im Hintergrund. Was übersprungen, nur
     // kopiert oder nicht verschoben wurde (Fehler, Abbruch), kommt danach zurück
@@ -2408,12 +2693,13 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         let mode: Choice | 'fail' = copy && parentOf(p) === target ? 'rename' : 'fail' // Kopie in denselben Ordner: wie im Explorer daneben, ohne Rückfrage
         for (;;) {
           try {
-            const r = await api.post<{ path: string; skipped: boolean; copied?: boolean }>('/api/files/move', { from: p, to: join(target, nameOf(p)), copy, conflict: mode })
-            if (r.skipped) skipped++; else moved.push({ from: p, to: r.path, copied: r.copied })
+            const r = await api.post<{ path: string; skipped: boolean; copied?: boolean; replaced?: number | null }>('/api/files/move', { from: p, to: join(target, nameOf(p)), copy, conflict: mode })
+            if (r.skipped) skipped++; else moved.push({ from: p, to: r.path, copied: r.copied, replaced: r.replaced, lost: mode === 'replace' && !r.replaced })
             break
           } catch (e) {
             if (!(e instanceof ApiError && e.status === 409 && e.data?.conflict) || mode !== 'fail') throw e
-            const c = await conflict.resolve(nameOf(p), paths.length > 0 && !!data?.items.find(i => i.path === p)?.isDir, todo.length > 1)
+            // folder: Liegt am Ziel ein Ordner? Das weiß der Server, die Quelle steht nicht immer in der offenen Liste
+            const c = await conflict.resolve(nameOf(p), e.data.folder ?? !!data?.items.find(i => i.path === p)?.isDir, todo.length > 1, noBinAt(target))
             if (!c) throw new Error(t('Abgebrochen'))
             mode = c
           }
@@ -2427,11 +2713,29 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       // Aus einem geteilten Ordner heraus wird kopiert - das Original bleibt beim Besitzer
       const copiedOut = moved.some(m => m.copied)
       const asCopy = copy || copiedOut
-      notify(asCopy ? t('{n} kopiert', { n: moved.length }) : t('{n} verschoben', { n: moved.length }),
-        copiedOut ? t('Aus einem geteilten Ordner heraus wird kopiert – das Original bleibt beim Besitzer.') : skipped ? t('{n} übersprungen', { n: skipped }) : undefined)
-      pushUndo(asCopy
-        ? { label: t('{n} kopiert', { n: moved.length }), run: async () => { await api.post('/api/files/delete', { paths: moved.map(m => m.to) }) } }
-        : { label: t('{n} verschoben', { n: moved.length }), run: async () => { hideNow(moved.map(m => m.from), false); for (const m of moved) await api.post('/api/files/move', { from: m.to, to: m.from, copy: false }) } })
+      const lost = moved.some(m => m.lost) ? t('Ersetzte Dateien kommen mit „Rückgängig“ nicht zurück.') : ''
+      const label = asCopy ? t('{n} kopiert', { n: moved.length }) : t('{n} verschoben', { n: moved.length })
+      notify(label, [copiedOut ? t('Aus einem geteilten Ordner heraus wird kopiert – das Original bleibt beim Besitzer.') : skipped ? t('{n} übersprungen', { n: skipped }) : '', lost].filter(Boolean).join(' ') || undefined)
+      // Rückgängig je Eintrag: Kopien verschwinden wieder, wirklich Verschobenes geht zurück (sein Original gibt es nicht mehr)
+      const copies = copy ? moved : moved.filter(m => m.copied)
+      const gone = copy ? [] : moved.filter(m => !m.copied)
+      pushUndo({
+        label: lost ? `${label}. ${lost}` : label,
+        run: async () => {
+          if (gone.length) hideNow(gone.map(m => m.from), false)
+          for (const m of gone) await api.post('/api/files/move', { from: m.to, to: m.from, copy: false })
+          if (copies.length) await api.post('/api/files/delete', { paths: copies.map(m => m.to) })
+          // Der Platz ist wieder frei: Ersetztes aus dem Papierkorb zurückholen
+          const ids = moved.flatMap(m => m.replaced ? [m.replaced] : [])
+          if (ids.length) await api.post('/api/files/trash/restore', { ids })
+          for (const m of gone) followBack(m.to, m.from) // [feature:ribbonfolder]
+        },
+      })
+      // [feature:ribbonfolder]
+      // Der geöffnete Ordner wurde verschoben: an den neuen Ort mitgehen
+      const here = path !== null && featureOn('ribbonfolder') ? moved.find(m => !m.copied && inside(m.from, path)) : undefined
+      if (here && path !== null) openFolder(here.to + path.slice(here.from.length))
+      // [/feature:ribbonfolder]
     } else if (skipped) notify(t('{n} übersprungen', { n: skipped }), undefined, 'info')
     changed()
   }
@@ -2455,13 +2759,13 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     }
     if (c.cut) setClip(null)
     // Ausschneiden aus einem nur lesbaren Ordner: es wird kopiert (der Server legt eine Kopie an und laesst das Original)
-    transfer(c.paths, target, !c.cut || c.paths.some(p => !writableAt(p) || isMountRoot(p)))
+    transfer(c.paths, target, !c.cut || c.paths.some(p => !writableAt(p, 'delete') || isMountRoot(p)))
   }
   const toClip = (all: Item[], cut: boolean) => {
     const list = all
     if (!list.length) return
     if (!cut && !keepable(list)) { notShown(); return }
-    setClip({ mount: null, paths: list.map(i => i.path), cut })
+    setClip({ mount: null, paths: unstack(list).map(i => i.path), cut }) // Stapel: die RAW-Dateien gehen mit
     // Beim Kopieren eines Bildes zusaetzlich das Bild selbst in die Zwischenablage von Windows/macOS -
     // dann laesst es sich in Chat, Mail oder Office mit Strg+V einfuegen
     if (!cut && copyImage(list[0], list.length)) return
@@ -2485,7 +2789,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const prepared = useRef<{ path: string; png: Promise<Blob>; ready?: Blob } | null>(null)
   useEffect(() => {
     const one = selected.length === 1 ? items.find(x => x.path === selected[0]) : undefined
-    if (!one || one.isDir || kindOf(one) !== 'image' || one.size > 40 * 1024 * 1024) { prepared.current = null; return }
+    if (!one || one.isDir || kindOf(one) !== 'image' || stackJpg(one).size > 40 * 1024 * 1024) { prepared.current = null; return }
     if (prepared.current?.path === one.path) return
     const entry: { path: string; png: Promise<Blob>; ready?: Blob } = { path: one.path, png: pngOf(one) }
     entry.png.then(b => { entry.ready = b }).catch(() => { /* beim Kopieren erneut */ })
@@ -2516,7 +2820,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const favorite = async (i: Item, on: boolean) => {
     setFavLocal(f => ({ ...f, [i.path]: { at: Date.now(), on } }))
     if (i.isDir) setFavs(f => on ? (f.some(x => x.path === i.path) ? f : [...f, i]) : f.filter(x => x.path !== i.path))
-    try { await api.post('/api/files/favorite', { path: i.path, on }) } catch (e) {
+    try { for (const x of unstack([i])) await api.post('/api/files/favorite', { path: x.path, on }) } catch (e) {
       fail(e)
       setFavLocal(f => ({ ...f, [i.path]: { at: Date.now(), on: !on } }))
     }
@@ -2538,8 +2842,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     // Archiv (eigene Ablage und geteilte Ordner, nicht Galerie-Ordner): wie einen Ordner öffnen
     if (isArchive(i.name) && !isExt(i) && !isEncrypted(i.path)) { setSearch(''); setArc({ file: i.path, dir: '' }); return }
     // Office-Dateien (ohne eigenen Betrachter, also nicht CSV) im Editor des Office-Servers
-    // PDF und Office-Dateien über den Office-Server (EuroOffice), wenn er sie kann; sonst der eigene Betrachter
-    if ((!viewKind(i) || viewKind(i) === 'pdf') && officeMode(i, office) && !isCmv(i.path)) { setEditing({ path: i.path, name: i.name, view: officeMode(i, office) === 'view' }); return }
+    // PDF und Office-Dateien über den Office-Server (EuroOffice), wenn er sie kann; sonst der eigene Betrachter.
+    // PDF aus dem Tresor immer im eigenen Betrachter - der Server gibt sie nicht an den Office-Server
+    if ((!viewKind(i) || viewKind(i) === 'pdf' && !isTresor(i.path)) && officeMode(i, office) && !isCmv(i.path)) { setEditing({ path: i.path, name: i.name, view: officeMode(i, office) === 'view' }); return }
     if (viewKind(i)) {
       const list = items.filter(x => !x.isDir && viewKind(x) && !extOffline(x))
       setStartEdit(false)
@@ -2557,6 +2862,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       for (const i of list.filter(isExt)) { const a = document.createElement('a'); a.href = gallerySource.download(i); a.download = i.name; a.click() }
       return
     }
+    fetchFiles(list)
+  }
+  const fetchFiles = (list: Item[], more?: (form: HTMLFormElement) => void) => {
     if (list.length === 1 && !list[0].isDir) {
       const a = document.createElement('a')
       a.href = '/api/files/download?' + q({ path: list[0].path })
@@ -2571,6 +2879,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     const base = commonParent(list.map(i => i.path))
     add('base', base)
     add('name', list.length === 1 ? list[0].name || t('Dateien') : nameOf(base) || t('Dateien'))
+    more?.(form)
     document.body.appendChild(form); form.submit(); form.remove()
   }
   const saveText = async (i: Item, text: string, force: boolean) => {
@@ -2636,7 +2945,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         if (target.length && keepable(target)) { if (dual) { if (otherPath !== null) void toOther(target.map(i => i.path), otherPath, true) } else setPicker({ mode: 'copy', paths: target.map(i => i.path) }) }
         return done()
       case 'F6':
-        if (e.shiftKey) { if (cur && canChange([cur])) rename(cur) }
+        if (e.shiftKey) { if (cur && canRename(cur)) rename(cur) }
         else if (target.length && canChange(target)) { if (dual) { if (otherPath !== null) void toOther(target.map(i => i.path), otherPath, false) } else setPicker({ mode: 'move', paths: target.map(i => i.path) }) }
         return done()
       case 'F7':
@@ -2666,6 +2975,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const keys = (e: React.KeyboardEvent) => {
     const tag = (e.target as HTMLElement).tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    // Die offene Vorschau wertet ihre Tasten selbst aus; hier träfe derselbe Druck noch einmal (das nächste Foto, die Farbe gleich wieder weg)
+    if (viewer) return
     const ctrl = e.ctrlKey || e.metaKey
     if (view.kind === 'trash') {
       if (e.key === 'Delete') { e.preventDefault(); trash.purge() }
@@ -2730,8 +3041,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       if (f != null && !isCmv(f)) setProps(f)
       return
     }
-    if (e.key === 'Delete') { e.preventDefault(); if (deletable(sel)) remove(sel); else if (sel.length && sel.every(i => isMountRoot(i.path))) leaveShared(sel) }
-    else if (e.key === 'F2' && one) { e.preventDefault(); if (canChange([one])) rename(one) }
+    if (e.key === 'Delete') { e.preventDefault(); if (deletable(sel)) remove(sel); else if (sel.length && sel.every(i => isMountRoot(i.path)) && leavable(sel)) leaveShared(sel) }
+    else if (e.key === 'F2' && one) { e.preventDefault(); if (canRename(one)) rename(one) }
     else if (e.key === 'F2' && bulkable(sel)) { e.preventDefault(); setBulk(sel) }
     else if (e.key === 'Enter' && one) { e.preventDefault(); open(one) }
     else if (e.key === ' ' && one && !one.isDir) { e.preventDefault(); open(one) }
@@ -2760,6 +3071,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       if (e.target !== document.body || viewer || editing || naming || share || picker || pattern || bulk || conflict.dialog || !isActivePane) return
       // Ausgeblendet (anderer Bereich aktiv): nicht reagieren
       if (!(gallery ? /^#\/?gallery/ : /^#\/?files/).test(location.hash)) return
+      if (ext && featureOn('filecmds')) { extRibbon.current?.cmds?.onKey(e); return } // [feature:filecmds]
       keysRef.current(e as unknown as React.KeyboardEvent)
     }
     window.addEventListener('keydown', on)
@@ -2771,8 +3083,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     const paths = selected.includes(i.path) ? selected : [i.path]
     if (!selected.includes(i.path)) setSelected([i.path])
     e.dataTransfer.setData(DRAG, JSON.stringify(paths))
+    noteDrag(paths) // [feature:navaccordion]
     // Zwei Fenster: aus welchem Fenster der Zug kommt (das andere nimmt ihn auch auf der freien Fläche an)
     if (dual) e.dataTransfer.setData(pane ? DRAG_PANE2 : DRAG_PANE1, '1')
+    if (paths.length === 1 && i.isDir && view.kind === 'folder' && !ext && !arc && !isEncrypted(i.path)) folderDrag(e, i) // [feature:folderbm]
     // Eine Datei auf den Desktop oder in den Explorer ziehen (Chrome/Edge): der Browser laedt sie angemeldet herunter
     if (paths.length === 1 && !i.isDir && !shownAt(i.path)) {
       const url = new URL(gallerySource.download(i), location.origin).href
@@ -2800,7 +3114,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const albumNow = albums.find(a => a.id === album) ?? null
   const fixedAlbums = albums.filter(a => a.kind === 'fixed')
   // Sofort melden und mitzählen, der Server trägt im Hintergrund ein (schon enthaltene zählt er nicht mit - danach der genaue Stand)
-  const addToAlbum = async (id: number, list: Item[]) => {
+  const addToAlbum = async (id: number, picked: Item[]) => {
+    const list = picked.map(stackJpg)
     notify(t('Zum Album „{name}“ hinzugefügt', { name: albums.find(a => a.id === id)?.name ?? '' }))
     setAlbums(l => l.map(a => a.id === id ? { ...a, count: a.count + list.length } : a))
     try { await albumsApi.add(id, list.map(i => i.path)) } catch (e) { fail(e) }
@@ -2816,7 +3131,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       <MenuPopover><MenuList>
         {fixedAlbums.map(a => <MenuItem key={a.id} onClick={() => { addToAlbum(a.id, list); setCtx(null) }}>{a.name}</MenuItem>)}
         {fixedAlbums.length > 0 && <MenuDivider />}
-        <MenuItem icon={<Add16Regular />} onClick={() => { setAlbumDialog({ kind: 'new', add: list.map(i => i.path) }); setCtx(null) }}>{t('Neues Album …')}</MenuItem>
+        <MenuItem icon={<Add16Regular />} onClick={() => { setAlbumDialog({ kind: 'new', add: list.map(i => stackJpg(i).path) }); setCtx(null) }}>{t('Neues Album …')}</MenuItem>
       </MenuList></MenuPopover>
     </Menu>
   )
@@ -2857,7 +3172,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       } else if (d.kind === 'rename' && album != null) { await albumsApi.update(album, { name }); loadAlbums() }
     } catch (e) { fail(e) }
   }
-  const inQuick = (i: Item) => quickSet.has(i.path)
+  const inQuick = (i: Item) => quickSet.has(stackJpg(i).path)
   // Leiste der Kachel: wirkt auf die Auswahl, wenn die Kachel dazugehört; sonst wird sie allein gewählt (wie im Kamera-Importer)
   const barList = (i: Item) => {
     if (selected.includes(i.path)) return sel.filter(x => !x.isDir)
@@ -2869,7 +3184,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const turnQueue = useRef<Promise<void>>(Promise.resolve())
   const turnable = (i: Item) => isPhoto(i) && !isAlb(i) && !isTresor(i.path)
   const turnPhotos = (list: Item[], deg: number) => {
-    const photos = list.filter(turnable)
+    const photos = list.filter(turnable).map(stackOut)
     if (!photos.length) return
     turnQueue.current = turnQueue.current.then(async () => {
       try {
@@ -2889,9 +3204,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   }
   // Taste B wie in Lightroom: das Foto unter dem Cursor (sonst das erste) bestimmt, ob alle gewählten hinein- oder herauskommen (wie im Kamera-Importer)
   const toggleQuick = async (list: Item[], lead?: Item) => {
-    const photos = list.filter(i => !i.isDir)
+    const photos = list.filter(i => !i.isDir).map(stackJpg)
     if (!qcOn || !photos.length) return
-    const ref = lead ?? photos.find(i => i.path === (cursor ?? anchor.current)) ?? photos[0]
+    const ref = lead ?? list.find(i => i.path === (cursor ?? anchor.current)) ?? photos[0]
     const add = !inQuick(ref)
     setQuickSet(q => { const n = new Set(q); for (const i of photos) { if (add) n.add(i.path); else n.delete(i.path) } return n })
     try {
@@ -2910,7 +3225,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         {albumNow.mine && albumNow.kind === 'smart' && filterOn && <MenuItem onClick={async () => {
           try { await albumsApi.update(albumNow.id, { rule: JSON.stringify({ cols: filterCols, sel: photoSel }) }); setPhotoSel([[], [], [], []]); load(); loadAlbums() } catch (e) { fail(e) }
         }}>{t('Filter übernehmen')}</MenuItem>}
-        {albumNow.kind !== 'quick' && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat([{ type: 'album', fileId: albumNow.id }])}>{t('Im Chat zeigen …')}</MenuItem>}
+        {albumNow.kind !== 'quick' && canSendToChat() && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat([{ type: 'album', fileId: albumNow.id }])}>{t('Im Chat zeigen …')}</MenuItem>}
         {albumNow.kind === 'quick' && <MenuItem icon={<Delete20Regular />} disabled={!items.length} onClick={() => toggleQuick(items.filter(inQuick))}>{t('Schnellsammlung leeren')}</MenuItem>}
         {albumNow.kind !== 'quick' && <MenuDivider />}
         {albumNow.kind !== 'quick' && <MenuItem icon={<Delete20Regular />} onClick={async () => {
@@ -2959,7 +3274,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       {albumNow.kind === 'smart' && filterOn && <RibbonButton icon={<Filter20Regular />} label={t('Filter übernehmen')} disabled={!albumOwn} onClick={async () => {
         try { await albumsApi.update(albumNow.id, { rule: JSON.stringify({ cols: filterCols, sel: photoSel }) }); setPhotoSel([[], [], [], []]); load(); loadAlbums() } catch (e) { fail(e) }
       }} />}
-      {featureOn('chat') && <RibbonButton icon={<Chat20Regular />} label={t('Im Chat zeigen')} onClick={() => sendToChat([{ type: 'album', fileId: albumNow.id }])} />}
+      {canSendToChat() && <RibbonButton icon={<Chat20Regular />} label={t('Im Chat zeigen')} onClick={() => sendToChat([{ type: 'album', fileId: albumNow.id }])} />}
       <RibbonButton icon={<Delete20Regular />} label={albumNow.mine ? t('Album löschen') : t('Album verlassen')} onClick={async () => {
         if (!await askConfirm('', albumNow.mine ? t('Album „{name}“ löschen? Die Fotos bleiben, wo sie sind.', { name: albumNow.name }) : t('Album „{name}“ verlassen? Deine Fotos darin werden herausgenommen.', { name: albumNow.name }))) return
         try { await albumsApi.remove(albumNow.id); setAlbum(null); loadAlbums() } catch (e) { fail(e) }
@@ -2991,7 +3306,137 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   }
   const cloudOn = (i: Item) => photosView && !i.isDir && featureOn('galdupes') && showSource && !extOffline(i)
   // ---------------- Menues ----------------
-  const [ctx, setCtx] = useState<{ x: number; y: number; kind: 'items' | 'empty' | 'folder' | 'nav'; folder?: string; nav?: Special | 'chat' | 'withme' | 'tresor'; item?: Item } | null>(null)
+  const [ctx, setCtx] = useState<{ x: number; y: number; kind: 'items' | 'empty' | 'folder' | 'nav'; folder?: string; nav?: Special | 'chat' | 'withme' | NavTeams | 'tresor'; item?: Item } | null>(null)
+  // [feature:galexclctx]
+  useEffect(() => { if (ctx && featureOn('galexclctx')) loadPhotoExcludes().then(setGalExcl).catch(() => setGalExcl(null)) }, [ctx])
+  // [/feature:galexclctx]
+  // [feature:filecmds]
+  // Gemeinsame Befehle (fileCmds.ts): Reihenfolge, Texte und Tasten wie in externen Ordnern; was nur „Meine Dateien“ kennt, steht in Plätzen
+  /** Befehl in „Meine Dateien“ ausführen. list: angeklickte bzw. markierte Einträge; dir: Ordner für Neues und Einfügen */
+  const ownRun = (c: CmdId, list: Item[], dir = path ?? '', where: Where = 'item') => {
+    const one = list.length === 1 ? list[0] : null
+    switch (c) {
+      case 'open': if (one) { if (where === 'folder') treeOpen(one.path); else open(one) } return
+      case 'newTab': if (one) newTab({ kind: 'folder', path: one.path }); return
+      case 'mkdir': mkdir(dir); return
+      case 'newText': newText('.txt'); return
+      case 'newMd': newText('.md'); return
+      case 'uploadFiles': upload.current?.click(); return
+      case 'uploadDir': uploadDir.current?.click(); return
+      case 'rename': if (one) rename(one); else if (list.length > 1) setBulk(list); return
+      case 'bulkRename': setBulk(list); return
+      case 'download': case 'zip': download(list); return
+      case 'cut': toClip(list, true); return
+      case 'copy': toClip(list, false); return
+      case 'paste': paste(where === 'item' && one?.isDir ? one.path : dir); return
+      case 'copyPath': void copyPath(one ? one.path : dir); return
+      case 'moveTo': setPicker({ mode: 'move', paths: list.map(i => i.path) }); return
+      case 'copyTo': setPicker({ mode: 'copy', paths: list.map(i => i.path) }); return
+      case 'props': setProps(one?.isDir ? one.path : dir); return
+      case 'details': setSelected(list.map(i => i.path)); setDetails(true); return
+      case 'selectAll': setSelected(items.map(i => i.path)); return
+      case 'selectAdd': setPattern({ add: true, value: '*' }); return
+      case 'selectSub': setPattern({ add: false, value: '*' }); return
+      case 'selectInvert': setSelected(sl => items.map(i => i.path).filter(x => !sl.includes(x))); return
+      case 'undo': void undo(); return
+      case 'refresh': changed(); return
+      case 'remove': if (where === 'ribbon' && curDir && one === curDir) void removeCur(curDir); else void remove(list); return
+    }
+  }
+  /** Rechtsklick auf Einträge in „Meine Dateien“ (ohne Galerie-Ordner) */
+  const ownItems = (list: Item[]) => {
+    const single = list.length === 1 ? list[0] : null
+    const mine = !list.some(i => inWithMe(i.path, anyShared) || isEncrypted(i.path))
+    const change = canChange(list)
+    const keep = keepable(list)
+    const a: Avail = {}
+    if (single) a.open = true
+    if (single?.isDir && tabsOn && !isExt(single)) a.newTab = true
+    if (single && canRename(single)) a.rename = true
+    if (!single && bulkable(list)) a.bulkRename = true
+    if (keep) { if (list.length > 1 || single?.isDir) a.zip = true; else a.download = true }
+    if (change) a.cut = true
+    if (keep) a.copy = true
+    if (single?.isDir && clip && writableAt(single.path)) a.paste = true
+    if (featureOn('copypath') && single && !isCmv(single.path)) a.copyPath = true
+    if (change) a.moveTo = true
+    if (keep) a.copyTo = true
+    if (featureOn('folderprops') && single?.isDir && !isCmv(single.path)) a.props = true
+    a.details = true
+    if (change) a.remove = true
+    const slot = (n: string) =>
+      n === 'open' ? <>
+      {single?.vault && (single.vaultOpen
+        ? <MenuItem icon={<LockClosed20Regular />} onClick={() => lockVault(single.path)}>{t('Tresor sperren')}</MenuItem>
+        : <MenuItem icon={<LockOpen20Regular />} onClick={() => open(single)}>{t('Tresor entsperren …')}</MenuItem>)}
+      {view.kind === 'photos' && album == null && list.every(i => !i.isDir) && addToAlbumMenu(list)}
+      {canEdit(list) && !noEnhance && list.some(isPhoto) && <MenuItem icon={<Wand20Regular />} onClick={() => setAutoFor(list)}>{featureOn('enhancebtn') ? t('Verbessern …') : t('Automatisch verbessern …')}</MenuItem>}
+      {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name })}>{t('Im Browser bearbeiten')}</MenuItem>}
+    </> : n === 'place' ? <>
+      {single && flat && <MenuItem icon={<Folder20Regular />} onClick={() => { openFolder(parentOf(single.path)); setTimeout(() => setSelected([single.path]), 300) }}>{t('Speicherort öffnen')}</MenuItem>}
+    </> : n === 'load' ? <>
+      {keep && !list.some(isAlb) && <MenuItem icon={<Cart20Regular />} onClick={() => basket.add(list)}>{t('In den Downloadkorb')}</MenuItem>}
+    </> : n === 'share' ? <>
+      {single && mine && (featureOn('sharing') || featureOn('publiclinks')) && <MenuItem icon={<Share20Regular />} onClick={() => setShare(stackJpg(single))}>{t('Teilen …')}</MenuItem>}
+      {!single && mine && list.length > 1 && featureOn('sharing') && <MenuItem icon={<Share20Regular />} onClick={() => setShareMany(list.map(stackJpg))}>{t('Mit Benutzern teilen …')}</MenuItem>}
+      {single && mine && featureOn('publiclinks') && <MenuItem icon={<Link20Regular />} onClick={() => quickLink(stackJpg(single))}>{t('Öffentlichen Link erstellen')}</MenuItem>}
+      {mine && featureOn('chat') && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(list.map(stackJpg).map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })))}>{t('Im Chat …')}</MenuItem>}
+    </> : n === 'organize' ? <>
+      {single && mine && <MenuItem icon={single.favorite ? <Star20Filled color="#E8A33D" /> : <Star20Regular />} onClick={() => favorite(single, !single.favorite)}>
+        {single.favorite ? t('Aus Favoriten entfernen') : t('Zu Favoriten hinzufügen')}</MenuItem>}
+      {featureOn('filecats') && mine && list.some(i => !i.isDir) && !list.some(isAlb) && <MenuItem icon={<Tag20Regular />} onClick={() => setLabelsFor(list.filter(i => !i.isDir).map(i => stackJpg(i).path))}>{t('Kategorien und Tags …')}</MenuItem>}
+      {infoable(list) && <MenuItem icon={<Edit20Regular />} onClick={() => setInfoFor(list)}>{t('Titel, Tags, Bewertung …')}</MenuItem>}
+      {featureOn('dms') && mine && change && list.some(i => !i.isDir) && !list.some(isAlb) && <ToDmsItem files={list.filter(i => !i.isDir).map(stackJpg)} onPick={toDms} />}
+      {featureOn('household') && list.every(i => !i.isDir && !isEncrypted(i.path) && !isCmv(i.path)) && !list.some(isAlb) &&
+        <HouseholdFilesMenuItem files={list.map(stackJpg).map(i => ({ path: i.path, name: i.name, own: !inWithMe(i.path, anyShared) && !!i.fileId, url: '/api/files/download?' + q({ path: i.path }) }))} />}
+      {single && view.kind === 'photos' && !single.isDir && <MenuItem icon={<ImageOff20Regular />} onClick={() => setExcludeFrom(single.path)}>{t('Ordner aus der Galerie ausschließen …')}</MenuItem>}
+      {single?.isDir && mine && galleryItem(single.path)}
+      {single?.isDir && mine && !isExt(single) && !isCmv(single.path) && (
+        <MenuItem icon={single.davHidden ? <Cloud20Regular /> : <CloudOff20Regular />} onClick={() => davHide(single, !single.davHidden)}>
+          {single.davHidden ? t('In WebDAV und Nextcloud zeigen') : t('In WebDAV und Nextcloud ausblenden')}</MenuItem>
+      )}
+    </> : n === 'clip' ? <>
+      {leavable(list) && <MenuItem icon={<EyeOff20Regular />} onClick={() => leaveShared(list)}>{list.every(i => isMountRoot(i.path)) ? t('Nicht mehr anzeigen') : t('Geteilten Ordner nicht mehr anzeigen')}</MenuItem>}
+    </> : null
+    return <MenuList>
+      <CmdItems rows={layout('item', a, filled(slot, ['drive', 'open', 'place', 'share', 'organize', 'load', 'clip']))} where="item" commander={cmdKeys} slot={slot} run={c => ownRun(c, list)} />
+    </MenuList>
+  }
+  /** Rechtsklick auf die freie Fläche in „Meine Dateien“ */
+  const ownEmptyMenu = () => {
+    const a: Avail = {}
+    if (!noAdd) { a.mkdir = true; a.newText = true; a.newMd = true; a.uploadFiles = true; a.uploadDir = true; a.paste = !!clip }
+    a.selectAll = items.length > 0
+    if (featureOn('selectpattern')) { a.selectAdd = items.length > 0; a.selectSub = selected.length > 0; a.selectInvert = items.length > 0 }
+    a.refresh = true
+    return <MenuList>
+      <CmdItems rows={layout('empty', a, noAdd ? [] : ['new'])} where="empty" commander={cmdKeys} slot={n => n === 'new' ? officeNew : null} run={c => ownRun(c, [])} />
+    </MenuList>
+  }
+  /** Rechtsklick auf einen Ordner im Ordnerbaum von „Meine Dateien“ (f: '' = Wurzel) */
+  const ownFolderMenu = (f: string) => {
+    const fx = false, shut = false
+    const a: Avail = { open: true }
+    if (!shut) a.mkdir = true
+    if (tabsOn) a.newTab = true
+    if (f) { if (!fx) a.cut = true; a.copy = true }
+    if (clip && !shut) a.paste = true
+    if (featureOn('copypath') && !isCmv(f)) a.copyPath = true
+    if (f) { a.zip = true; a.copyTo = true; if (!fx) { a.rename = true; a.moveTo = true; a.remove = true } }
+    if (featureOn('folderprops') && !isCmv(f)) a.props = true
+    const fav = favs.some(x => x.path === f)
+    const slot = (n: string) =>
+      n === 'share' ? <>
+      {(featureOn('sharing') || featureOn('publiclinks')) && <MenuItem icon={<Share20Regular />} onClick={() => setShare(folderItem(f))}>{t('Teilen …')}</MenuItem>}
+    </> : n === 'organize' ? <>
+      {f && <MenuItem icon={fav ? <Star20Filled color="#E8A33D" /> : <Star20Regular />} onClick={() => favorite(folderItem(f), !fav)}>{fav ? t('Aus Favoriten entfernen') : t('Zu Favoriten hinzufügen')}</MenuItem>}
+      {galleryItem(f)}
+    </> : null
+    return <MenuList>
+      <CmdItems rows={layout('folder', a, filled(slot, ['drive', 'share', 'organize']))} where="folder" slot={slot} run={c => ownRun(c, [folderItem(f)], f, 'folder')} />
+    </MenuList>
+  }
+  // [/feature:filecmds]
   const menuItems = (list: Item[]) => {
     const single = list.length === 1 ? list[0] : null
     // Aus einem Galerie-Ordner: nur ansehen und herunterladen - ändern geht im externen Ordner selbst
@@ -3000,18 +3445,25 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         {single && <MenuItem icon={<FolderOpen20Regular />} onClick={() => open(single)}>{t('Öffnen')}</MenuItem>}
         {single?.isDir && tabsOn && !isExt(single) && <MenuItem icon={<TabAdd20Regular />} onClick={() => newTab({ kind: 'folder', path: single.path })}>{t('In neuem Tab öffnen')}</MenuItem>}
         <MenuItem icon={<ArrowDownload20Regular />} onClick={() => download(list)}>{t('Herunterladen')}</MenuItem>
-        {toAblage.available && list.some(onlyInFolder) && <MenuItem icon={<CloudArrowUp20Regular />} onClick={() => toAblage.save(list)}>{t('In Ablage sichern')}</MenuItem>}
+        {toAblage.available && list.some(onlyInFolder) && <MenuItem icon={<CloudArrowUp20Regular />} onClick={() => toAblage.save(list.map(stackJpg))}>{t('In Ablage sichern')}</MenuItem>}
         {album != null && list.every(isAlb) && albums.find(a => a.id === album)?.kind === 'fixed' && (albums.find(a => a.id === album)?.mine || list.every(i => albumMine[i.path])) &&
           <MenuItem icon={<Delete20Regular />} onClick={() => takeFromAlbum(list)}>{t('Aus dem Album nehmen')}</MenuItem>}
         {album == null && addToAlbumMenu(list)}
+        {/* [feature:galexclctx] */}
+        {/* Bild aus einem Galerie-Ordner: einen seiner Unterordner ausschließen */}
+        {featureOn('galexclctx') && single && view.kind === 'photos' && !single.isDir && extFolders(single.path).length > 0 &&
+          <MenuItem icon={<ImageOff20Regular />} onClick={() => setExcludeFrom(single.path)}>{t('Ordner aus der Galerie ausschließen …')}</MenuItem>}
+        {single?.isDir && galleryItem(single.path)}
+        {/* [/feature:galexclctx] */}
         {/* [feature:household] */}
-        {featureOn('household') && list.every(i => !i.isDir && isExt(i)) && <HouseholdFilesMenuItem files={list.map(i => ({ path: i.path, name: i.name, own: false, url: gallerySource.download(i) }))} />}
+        {featureOn('household') && list.every(i => !i.isDir && isExt(i)) && <HouseholdFilesMenuItem files={list.map(stackJpg).map(i => ({ path: i.path, name: i.name, own: false, url: gallerySource.download(i) }))} />}
         {/* [/feature:household] */}
         {list.every(extWritable) && !noEnhance && list.some(isPhoto) && <MenuItem icon={<Wand20Regular />} onClick={() => setAutoFor(list)}>{featureOn('enhancebtn') ? t('Verbessern …') : t('Automatisch verbessern …')}</MenuItem>}
         {deletable(list) && <MenuDivider />}
         {deletable(list) && <MenuItem icon={<Delete20Regular />} secondaryContent={t('Entf')} onClick={() => remove(list)}>{t('Löschen')}</MenuItem>}
       </MenuList>
     )
+    if (featureOn('filecmds')) return ownItems(list) // [feature:filecmds]
     // In einem mit mir geteilten Ordner: Teilen, Link und Favoriten sind Sache des Besitzers; ohne Bearbeitungsrecht nichts, was ändert
     const mine = !list.some(i => inWithMe(i.path, anyShared) || isEncrypted(i.path))
     const change = canChange(list)
@@ -3022,34 +3474,35 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         {single?.isDir && tabsOn && !isExt(single) && <MenuItem icon={<TabAdd20Regular />} onClick={() => newTab({ kind: 'folder', path: single.path })}>{t('In neuem Tab öffnen')}</MenuItem>}
         {/* Eigener Cryptomator-Tresor irgendwo in den Dateien: von hier schließen bzw. öffnen */}
         {single?.vault && (single.vaultOpen
-          ? <MenuItem icon={<LockClosed20Regular />} onClick={() => api.post('/api/files/vault/lock', { path: single.path }).then(() => refresh.current()).catch(fail)}>{t('Tresor sperren')}</MenuItem>
+          ? <MenuItem icon={<LockClosed20Regular />} onClick={() => lockVault(single.path)}>{t('Tresor sperren')}</MenuItem>
           : <MenuItem icon={<LockOpen20Regular />} onClick={() => open(single)}>{t('Tresor entsperren …')}</MenuItem>)}
         {single && view.kind === 'photos' && !single.isDir && <MenuItem icon={<ImageOff20Regular />} onClick={() => setExcludeFrom(single.path)}>{t('Ordner aus der Galerie ausschließen …')}</MenuItem>}
+        {single?.isDir && mine && galleryItem(single.path) /* [feature:galexclctx] */}
         {view.kind === 'photos' && album == null && list.every(i => !i.isDir) && addToAlbumMenu(list)}
-        {change && !noEnhance && list.some(isPhoto) && <MenuItem icon={<Wand20Regular />} onClick={() => setAutoFor(list)}>{featureOn('enhancebtn') ? t('Verbessern …') : t('Automatisch verbessern …')}</MenuItem>}
+        {canEdit(list) && !noEnhance && list.some(isPhoto) && <MenuItem icon={<Wand20Regular />} onClick={() => setAutoFor(list)}>{featureOn('enhancebtn') ? t('Verbessern …') : t('Automatisch verbessern …')}</MenuItem>}
         {infoable(list) && <MenuItem icon={<Edit20Regular />} onClick={() => setInfoFor(list)}>{t('Titel, Tags, Bewertung …')}</MenuItem>}
-        {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name })}>{t('Im Browser bearbeiten')}</MenuItem>}
-        {single && change && <MenuItem icon={<Rename20Regular />} secondaryContent="F2" onClick={() => rename(single)}>{t('Umbenennen')}</MenuItem>}
+        {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name })}>{t('Im Browser bearbeiten')}</MenuItem>}
+        {single && canRename(single) && <MenuItem icon={<Rename20Regular />} secondaryContent="F2" onClick={() => rename(single)}>{t('Umbenennen')}</MenuItem>}
         {!single && bulkable(list) && <MenuItem icon={<Rename20Regular />} secondaryContent="F2" onClick={() => setBulk(list)}>{t('Umbenennen …')}</MenuItem>}
         {single && flat && <MenuItem icon={<Folder20Regular />} onClick={() => { openFolder(parentOf(single.path)); setTimeout(() => setSelected([single.path]), 300) }}>{t('Speicherort öffnen')}</MenuItem>}
         {keep && <MenuItem icon={<ArrowDownload20Regular />} onClick={() => download(list)}>{list.length > 1 || single?.isDir ? t('Als ZIP herunterladen') : t('Herunterladen')}</MenuItem>}
         {keep && !list.some(isAlb) && <MenuItem icon={<Cart20Regular />} onClick={() => basket.add(list)}>{t('In den Downloadkorb')}</MenuItem>}
-        {single && mine && (featureOn('sharing') || featureOn('publiclinks')) && <MenuItem icon={<Share20Regular />} onClick={() => setShare(single)}>{t('Teilen …')}</MenuItem>}
-        {!single && mine && list.length > 1 && featureOn('sharing') && <MenuItem icon={<Share20Regular />} onClick={() => setShareMany(list)}>{t('Mit Benutzern teilen …')}</MenuItem>}
-        {single && mine && featureOn('publiclinks') && <MenuItem icon={<Link20Regular />} onClick={() => quickLink(single)}>{t('Öffentlichen Link erstellen')}</MenuItem>}
-        {mine && featureOn('chat') && list.every(i => i.fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(list.map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })))}>{t('Im Chat …')}</MenuItem>}
+        {single && mine && (featureOn('sharing') || featureOn('publiclinks')) && <MenuItem icon={<Share20Regular />} onClick={() => setShare(stackJpg(single))}>{t('Teilen …')}</MenuItem>}
+        {!single && mine && list.length > 1 && featureOn('sharing') && <MenuItem icon={<Share20Regular />} onClick={() => setShareMany(list.map(stackJpg))}>{t('Mit Benutzern teilen …')}</MenuItem>}
+        {single && mine && featureOn('publiclinks') && <MenuItem icon={<Link20Regular />} onClick={() => quickLink(stackJpg(single))}>{t('Öffentlichen Link erstellen')}</MenuItem>}
+        {mine && featureOn('chat') && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(list.map(stackJpg).map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })))}>{t('Im Chat …')}</MenuItem>}
         {single && mine && <MenuItem icon={single.favorite ? <Star20Filled color="#E8A33D" /> : <Star20Regular />} onClick={() => favorite(single, !single.favorite)}>
           {single.favorite ? t('Aus Favoriten entfernen') : t('Zu Favoriten hinzufügen')}</MenuItem>}
         {single?.isDir && mine && !isExt(single) && !isCmv(single.path) && (
           <MenuItem icon={single.davHidden ? <Cloud20Regular /> : <CloudOff20Regular />} onClick={() => davHide(single, !single.davHidden)}>
             {single.davHidden ? t('In WebDAV und Nextcloud zeigen') : t('In WebDAV und Nextcloud ausblenden')}</MenuItem>
         )}
-        {featureOn('filecats') && mine && list.some(i => !i.isDir) && !list.some(isAlb) && <MenuItem icon={<Tag20Regular />} onClick={() => setLabelsFor(list.filter(i => !i.isDir).map(i => i.path))}>{t('Kategorien und Tags …')}</MenuItem>}
-        {featureOn('dms') && mine && canChange(list) && list.some(i => !i.isDir) && !list.some(isAlb) && <ToDmsItem files={list.filter(i => !i.isDir)} onPick={toDms} />}
+        {featureOn('filecats') && mine && list.some(i => !i.isDir) && !list.some(isAlb) && <MenuItem icon={<Tag20Regular />} onClick={() => setLabelsFor(list.filter(i => !i.isDir).map(i => stackJpg(i).path))}>{t('Kategorien und Tags …')}</MenuItem>}
+        {featureOn('dms') && mine && canChange(list) && list.some(i => !i.isDir) && !list.some(isAlb) && <ToDmsItem files={list.filter(i => !i.isDir).map(stackJpg)} onPick={toDms} />}
         {/* [feature:household] */}
         {/* Als Beleg in den Haushalt: Eigenes direkt, Geteiltes und Server-Mounts als Kopie; Verschlüsseltes nicht (die Kopie wäre unverschlüsselt) */}
         {featureOn('household') && list.every(i => !i.isDir && !isEncrypted(i.path) && !isCmv(i.path)) && !list.some(isAlb) &&
-          <HouseholdFilesMenuItem files={list.map(i => ({ path: i.path, name: i.name, own: !inWithMe(i.path, anyShared) && !!i.fileId, url: '/api/files/download?' + q({ path: i.path }) }))} />}
+          <HouseholdFilesMenuItem files={list.map(stackJpg).map(i => ({ path: i.path, name: i.name, own: !inWithMe(i.path, anyShared) && !!i.fileId, url: '/api/files/download?' + q({ path: i.path }) }))} />}
         {/* [/feature:household] */}
         <MenuDivider />
         {change && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => toClip(list, true)}>{t('Ausschneiden')}</MenuItem>}
@@ -3060,7 +3513,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         {keep && <MenuItem icon={<Copy20Regular />} onClick={() => setPicker({ mode: 'copy', paths: list.map(i => i.path) })}>{t('Kopieren nach …')}</MenuItem>}
         <MenuItem icon={<Info20Regular />} onClick={() => { setSelected(list.map(i => i.path)); setDetails(true) }}>{t('Details')}</MenuItem>
         {/* Mit mir Geteiltes: das Geteilte selbst, in der Galerie auch aus einem Foto eines geteilten Ordners heraus */}
-        {list.every(i => isMountRoot(i.path) || (photosView && mountOf(i.path))) && <MenuItem icon={<EyeOff20Regular />} onClick={() => leaveShared(list)}>{list.every(i => isMountRoot(i.path)) ? t('Nicht mehr anzeigen') : t('Geteilten Ordner nicht mehr anzeigen')}</MenuItem>}
+        {leavable(list) && <MenuItem icon={<EyeOff20Regular />} onClick={() => leaveShared(list)}>{list.every(i => isMountRoot(i.path)) ? t('Nicht mehr anzeigen') : t('Geteilten Ordner nicht mehr anzeigen')}</MenuItem>}
         {/* Löschen zuletzt, mit Strich davor */}
         {change && <MenuDivider />}
         {change && <MenuItem icon={<Delete20Regular />} secondaryContent={t('Entf')} onClick={() => remove(list)}>{t('Löschen')}</MenuItem>}
@@ -3071,7 +3524,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Chat: hier landet nur, was im Chat mit „Speichern“ abgelegt wird - kein Hochladen, Anlegen, Einfügen oder Hineinziehen
   const inChat = path !== null && (path === CHAT_DIR || path.startsWith(CHAT_DIR + '/'))
   const noAdd = readOnly || inChat || tresorShut
-  const emptyMenu = (
+  // [feature:filecmds]
+  const emptyMenu = featureOn('filecmds') ? ownEmptyMenu() : (
+  // [feature:filecmds:else]
+  // const emptyMenu = (
+  // [/feature:filecmds]
     <MenuList>
       {!noAdd && <>
         <MenuItem icon={<FolderAdd20Regular />} onClick={() => mkdir()}>{t('Neuer Ordner')}</MenuItem>
@@ -3092,7 +3549,23 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     </MenuList>
   )
   const folderItem = (p: string): Item => ({ path: p, name: nameOf(p), isDir: true, size: 0, mime: null, modified: '', favorite: favs.some(f => f.path === p) })
-  const folderMenu = (f: string) => (
+  // [feature:galexclctx]
+  /** Eintrag „Aus der Galerie ausschließen …“ bzw. „Wieder in die Galerie aufnehmen …“ für einen Ordner der Ablage oder einen Unterordner eines Galerie-Ordners. */
+  const galleryItem = (f: string) => {
+    if (!featureOn('galexclctx') || !galExcl || !f || isCmv(f)) return null
+    if (isExt({ path: f }) ? !extFolders(f + '/x').includes(f) : !ownPlace(f)) return null
+    const listed = galExcl.some(x => x.toLowerCase() === f.toLowerCase())
+    // Liegt nur unter einem ausgeschlossenen Ordner: dessen Ausnahme gilt, hier nichts zu tun
+    if (!listed && underExcluded(galExcl, f)) return null
+    return <MenuItem icon={listed ? <ImageArrowCounterclockwise20Regular /> : <ImageOff20Regular />} onClick={() => setGalFolder({ folder: f, include: listed })}>
+      {listed ? t('Wieder in die Galerie aufnehmen …') : t('Aus der Galerie ausschließen …')}</MenuItem>
+  }
+  // [/feature:galexclctx]
+  // [feature:filecmds]
+  const folderMenu = (f: string) => featureOn('filecmds') ? ownFolderMenu(f) : (
+  // [feature:filecmds:else]
+  // const folderMenu = (f: string) => (
+  // [/feature:filecmds]
     <MenuList>
       <MenuItem icon={<FolderOpen20Regular />} onClick={() => treeOpen(f)}>{t('Öffnen')}</MenuItem>
       {tabsOn && <MenuItem icon={<TabAdd20Regular />} onClick={() => newTab({ kind: 'folder', path: f })}>{t('In neuem Tab öffnen')}</MenuItem>}
@@ -3108,6 +3581,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         <MenuItem icon={<FolderArrowRight20Regular />} onClick={() => setPicker({ mode: 'move', paths: [f] })}>{t('Verschieben nach …')}</MenuItem>
         <MenuItem icon={<Copy20Regular />} onClick={() => setPicker({ mode: 'copy', paths: [f] })}>{t('Kopieren nach …')}</MenuItem>
       </>}
+      {galleryItem(f) /* [feature:galexclctx] */}
       {featureOn('folderprops') && !isCmv(f) && <MenuItem icon={<Info20Regular />} onClick={() => setProps(f)}>{t('Eigenschaften')}</MenuItem>}
       {/* Löschen zuletzt, mit Strich davor */}
       {f && <>
@@ -3142,10 +3616,20 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       else history.replaceState(history.state, '', '#/gallery')
     }
   }, [gallery, viewerPath]) // eslint-disable-line react-hooks/exhaustive-deps
-  useBackClose(!!editing, closeEditor)
+  // Dokument und Tabelle schließen selbst, nachdem sie gespeichert haben (Zurück auf dem Handy)
+  const ownEditor = [
+  ].some(Boolean)
+  useBackClose(!!editing && !ownEditor, closeEditor)
 
   // ---------------- Menueband ----------------
-  const curDir = null as Item | null
+  // [feature:ribbonfolder]
+  // Nichts markiert: Herunterladen, Umbenennen, Löschen, Ausschneiden, Kopieren, Verschieben nach wirken auf den geöffneten Ordner -
+  // nicht auf die Wurzel eines Bereichs (Meine Dateien, Tresor, Cryptomator-Tresor, Mit mir geteilt, Chat) und nur, wo er änderbar ist
+  const curDir = featureOn('ribbonfolder') && !sel.length && view.kind === 'folder' && !flat && !!path && path !== TRESOR && path !== TRESOR + '/'
+    && !isSharedRoot(path) && path !== CHAT_DIR && !(isCmv(path) && cmvRoots.get().some(r => path === CMV + '/' + r)) && canChange([folderItem(path)]) ? folderItem(path) : null
+  // [feature:ribbonfolder:else]
+  // const curDir = null as Item | null
+  // [/feature:ribbonfolder]
   const rsel = curDir ? [curDir] : sel
   /** Löschen des geöffneten Ordners: Rückfrage mit Namen (Papierkorb, Tresor und Geteiltes fragen in remove selbst) */
   const removeCur = async (f: Item) => {
@@ -3154,7 +3638,12 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   }
   // Externer Ordner: dieselben Befehle wie in „Meine Dateien“, ausgeführt im externen Ordner; was es dort nicht gibt, bleibt grau
   const xr = extRibbon.current
-  const extStart = xr &&
+  // [feature:filecmds]
+  const extStart = xr && featureOn('filecmds') && xr.cmds ? <CmdRibbon rows={layout('ribbon', { ...xr.cmds.avail, ...(xr.cmds.avail.undo !== undefined ? { undo: canUndo } : {}) })} run={xr.cmds.run} busy={xr.busy} />
+    : xr &&
+  // [feature:filecmds:else]
+  // const extStart = xr &&
+  // [/feature:filecmds]
   <>
     {!xr.readOnly && <>
       <Menu>
@@ -3189,21 +3678,23 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   /** Menüband „Start“ ab „Favorit“ */
   const startTail = <>
     <RibbonDivider />
-    <RibbonButton icon={one?.favorite ? <Star20Filled color="#E8A33D" /> : <Star20Regular />} label={t('Favorit')} disabled={!one || inWithMe(one.path, anyShared)} pressed={!!one?.favorite}
+    <RibbonButton icon={one?.favorite ? <Star20Filled color="#E8A33D" /> : <Star20Regular />} label={t('Favorit')} disabled={!one || inWithMe(one.path, anyShared) || isEncrypted(one.path)} pressed={!!one?.favorite}
       onClick={() => one && favorite(one, !one.favorite)} />
-    {toAblage.available && photosView && <RibbonButton icon={<CloudArrowUp20Regular />} label={t('In Ablage sichern')} disabled={!sel.some(onlyInFolder)} onClick={() => toAblage.save(sel)} />}
-    {!noEnhance && <RibbonButton icon={<Wand20Regular />} label={t('Verbessern')} disabled={!sel.some(isPhoto) || !(canChange(sel) || sel.every(extWritable))} onClick={() => setAutoFor(sel)} />}
+    {toAblage.available && photosView && <RibbonButton icon={<CloudArrowUp20Regular />} label={t('In Ablage sichern')} disabled={!sel.some(onlyInFolder)} onClick={() => toAblage.save(sel.map(stackJpg))} />}
+    {!noEnhance && <RibbonButton icon={<Wand20Regular />} label={t('Verbessern')} disabled={!sel.some(isPhoto) || !(canEdit(sel) || sel.every(extWritable))} onClick={() => setAutoFor(sel)} />}
     {/* [feature:photoexport] */}
     {featureOn('photoexport') && photosView && <RibbonButton icon={<ArrowExportLtr20Regular />} label={t('Exportieren')} disabled={!sel.some(isPhoto)}
-      onClick={() => setExportIds(selected.filter(p => sel.some(i => i.path === p && isPhoto(i))))} />}
+      onClick={() => setExportIds(selected.flatMap(p => sel.filter(i => i.path === p && isPhoto(i)).map(stackOut)).map(i => i.path))} />}
     {/* [/feature:photoexport] */}
-    {featureOn('filecats') && <RibbonButton icon={<Tag20Regular />} label={t('Kategorien')} disabled={!sel.some(i => !i.isDir) || sel.some(i => inWithMe(i.path, anyShared) || isAlb(i) || isExt(i))}
-      onClick={() => setLabelsFor(sel.filter(i => !i.isDir).map(i => i.path))} />}
+    {featureOn('filecats') && <RibbonButton icon={<Tag20Regular />} label={t('Kategorien')} disabled={!sel.some(i => !i.isDir) || sel.some(i => inWithMe(i.path, anyShared) || isAlb(i) || isExt(i) || isEncrypted(i.path))}
+      onClick={() => setLabelsFor(sel.filter(i => !i.isDir).map(i => stackJpg(i).path))} />}
     <RibbonButton icon={<Info20Regular />} label={t('Details')} pressed={detailsOpen} onClick={() => setDetails(!detailsOpen)} />
     <RibbonDivider />
-    <RibbonButton icon={<DocumentSearch20Regular />} label={t('Inhalte durchsuchen')} onClick={() => setContentSearch(true)} />
+    {/* Durchsucht den Text der Dateien in der Ablage, Fotos findet das Suchfeld der Galerie */}
+    {!photosView && <RibbonButton icon={<DocumentSearch20Regular />} label={t('Inhalte durchsuchen')} onClick={() => setContentSearch(true)} />}
     <BasketButton />
-    {inTresor && tresor?.open && <TresorDownloadButton />}
+    {inTresor && tresor?.open &&
+      <TresorDownloadButton />}
     {/* Tresor schließen: der System-Tresor oder der eigene Cryptomator-Tresor, in dem man gerade steht */}
     {((inTresor && tresor?.open) || cmvRoot) && <>
       <RibbonDivider />
@@ -3220,6 +3711,36 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       }} />
     </>}
   </>
+  // [feature:filecmds]
+  /** Menüband „Start“ in „Meine Dateien“: Befehle aus fileCmds.ts, was nur hier geht, in den Plätzen */
+  const ownStart = () => {
+    const a: Avail = {}
+    // Ordner nimmt nichts auf ([DMS], schreibgeschützt): Neu und Hochladen bleiben grau stehen
+    if (path !== null) { const ok = !noAdd; a.mkdir = ok; a.newText = ok; a.newMd = ok; a.uploadFiles = ok && !busy; a.uploadDir = ok && !busy }
+    a.open = !!one
+    a.download = !!rsel.length && keepable(rsel)
+    a.rename = !!(one && canRename(one)) || bulkable(sel) || !!(curDir && canRename(curDir))
+    a.remove = deletable(rsel)
+    a.cut = !!rsel.length && canChange(rsel)
+    a.copy = !!rsel.length && keepable(rsel)
+    a.paste = !!clip && path !== null && !noAdd
+    a.moveTo = !!rsel.length && canChange(rsel)
+    a.undo = canUndo
+    a.refresh = true
+    const slots = ['start', 'share', 'remove', 'end', ...(path !== null && !noAdd ? ['new'] : [])]
+    const slot = (n: string) => n === 'start' ? photosView && albumRibbon
+      : n === 'share' ? (featureOn('sharing') || featureOn('publiclinks')) && <RibbonButton icon={<Share20Regular />} label={t('Teilen')} disabled={!shareable} onClick={shareSel} />
+      : n === 'remove' ? photosView && (rejectAsk
+        ? <><RibbonButton primary icon={<DeleteDismiss20Regular />} label={rejectAsk.list.length === 1 ? t('1 Datei löschen') : t('{n} Dateien löschen', { n: rejectAsk.list.length })} onClick={confirmRejected} />
+          <RibbonButton icon={<Dismiss20Regular />} label={t('Abbrechen')} title={t('Abbrechen (Esc)')} onClick={() => setRejectAsk(null)} /></>
+        : <RibbonButton icon={<DeleteDismiss20Regular />} label={t('Abgelehnte löschen')} disabled={!tlOn || tl.state?.total === 0} onClick={removeRejected} />)
+      : n === 'new' ? officeNew.length > 0 && <>{<MenuDivider />}{officeNew}</>
+      : n === 'end' ? startTail : null
+    const list = rsel
+    return <CmdRibbon rows={layout('ribbon', a, slots)} slot={slot} busy={busy} primaryNew={!rejectAsk}
+      run={c => ownRun(c, c === 'open' ? (one ? [one] : []) : c === 'rename' && !one && !curDir ? sel : list, path ?? '', 'ribbon')} />
+  }
+  // [/feature:filecmds]
   const inFiles = view.kind !== 'trash' && view.kind !== 'shared'
   const start = view.kind === 'trash' ? <>
     <RibbonButton primary icon={<ArrowReset20Regular />} label={t('Wiederherstellen')} disabled={!trash.selected.length} onClick={() => trash.restore()} />
@@ -3256,8 +3777,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     {photosView && albumRibbon}
     <RibbonButton icon={<FolderOpen20Regular />} label={t('Öffnen')} disabled={!one} onClick={() => one && open(one)} />
     <RibbonButton icon={<ArrowDownload20Regular />} label={t('Herunterladen')} disabled={!rsel.length || !keepable(rsel)} onClick={() => download(rsel)} />
-    {(featureOn('sharing') || featureOn('publiclinks')) && <RibbonButton icon={<Share20Regular />} label={t('Teilen')} disabled={!sel.length || sel.some(i => inWithMe(i.path, anyShared) || isEncrypted(i.path))} onClick={() => one ? setShare(one) : setShareMany(sel)} />}
-    <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!(one && canChange([one])) && !bulkable(sel) && !curDir} onClick={() => one ? rename(one) : curDir ? rename(curDir) : setBulk(sel)} />
+    {(featureOn('sharing') || featureOn('publiclinks')) && <RibbonButton icon={<Share20Regular />} label={t('Teilen')} disabled={!shareable} onClick={shareSel} />}
+    <RibbonButton icon={<Rename20Regular />} label={t('Umbenennen')} disabled={!(one && canRename(one)) && !bulkable(sel) && !(curDir && canRename(curDir))} onClick={() => one ? rename(one) : curDir ? rename(curDir) : setBulk(sel)} />
     <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!deletable(rsel)} onClick={() => curDir ? removeCur(curDir) : remove(sel)} />
     {photosView && (rejectAsk
       // Zweiter Klick bestätigt: der Knopf steht dann in der Hervorhebungsfarbe
@@ -3352,7 +3873,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       </MenuPopover>
     </Menu>}
     {/* In der Galerie steht die Kachelgröße in der Leiste unten */}
-    {<Menu>
+    {/* [feature:galleryzoombar] */}
+    {!(photosView && !mobile && featureOn('galleryzoombar')) && <Menu>
+    {/* [feature:galleryzoombar:else] */}
+    {/* {<Menu> */}
+    {/* [/feature:galleryzoombar] */}
       <MenuTrigger disableButtonEnhancement><RibbonButton icon={<ZoomIn20Regular />} label={t('Kachelgröße')} disabled={viewMode !== 'tiles' && view.kind !== 'photos'} /></MenuTrigger>
       <MenuPopover>
         {/* Stufenlos wie in Lightroom */}
@@ -3414,12 +3939,20 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     onDrop: (e: React.DragEvent) => { e.stopPropagation(); dropOn(e, p) },
   })
   const markBadges = (i: Item) => (i.favorite || i.shared || i.sharedWith || i.owner || i.davHidden
+    // [feature:dmsinternal]
+    || i.locked
+    // [/feature:dmsinternal]
+    || (featureOn('filesalign') && isTresor(i.path)) // [feature:filesalign]
   ) && (
     <span className={s.badges}>
       {i.davHidden && <Tooltip content={t('Für WebDAV und Nextcloud ausgeblendet')} relationship="label"><CloudOff16Regular /></Tooltip>}
       {i.favorite && <Tooltip content={t('Favorit')} relationship="label"><Star16Filled color="#E8A33D" /></Tooltip>}
       {i.shared && <Tooltip content={t('Über Link geteilt')} relationship="label"><Link16Regular /></Tooltip>}
       {i.sharedWith && <Tooltip content={t('Mit Benutzern geteilt')} relationship="label"><People16Regular /></Tooltip>}
+      {/* [feature:dmsinternal] */}
+      {i.locked && <Tooltip content={t(DMS_LOCKED)} relationship="label">{featureOn('filesalign') ? <DocumentSettings16Regular /> : <LockClosed16Regular />}</Tooltip>}
+      {/* [/feature:dmsinternal] */}
+      {featureOn('filesalign') && isTresor(i.path) && <AreaLock />} {/* [feature:filesalign] */}
       {i.owner && <Tooltip content={i.showOnly ? t('Von {owner} gezeigt – nur ansehen', { owner: i.owner }) : i.canWrite ? t('Von {owner} geteilt – du darfst bearbeiten', { owner: i.owner }) : t('Von {owner} geteilt – nur lesen', { owner: i.owner })} relationship="label"><People16Regular /></Tooltip>}
     </span>
   )
@@ -3483,6 +4016,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           : view.kind === 'tag' ? t('Keine Dateien mit diesem Tag.')
           : filter ? t('Keine Einträge dieser Art in diesem Ordner.')
           : inChat ? t('Noch nichts gespeichert. Hier landen Fotos und Dateien, die du im Chat mit „Speichern“ ablegst.')
+          : noAdd ? t('Leer.')
           : t('Leer. Dateien hierher ziehen oder „Hochladen“.')
   const list = () => {
     if (view.kind === 'trash') return <TrashList trash={trash} tiles={viewMode === 'tiles'} search={search} onSearch={setSearch} />
@@ -3526,10 +4060,19 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
               <span data-tilecheck className={mergeClasses(s.tileCheck, photosView && !touch && !isSel && selected.length === 0 && s.tileCheckQuiet)} style={tileMode === 'full' ? { top: HEAD_H + 6, left: 6 } : undefined} onClick={e => { e.stopPropagation(); anchor.current = i.path; setSelected(sl => isSel ? sl.filter(p => p !== i.path) : [...sl, i.path]) }}>
                 <Checkbox checked={isSel} aria-label={t('Auswählen')} />
               </span>
-              {(i.favorite || i.shared || i.sharedWith || i.owner || (photosView && i.etag?.includes('~e'))) && <span className={s.tileBadge} style={{ ...(cloudOn(i) ? { right: 28 } : {}), ...(tileMode === 'full' ? { top: HEAD_H + 10 } : {}) }}>
+              {/* [feature:rawstack] */}
+              {(i.favorite || i.shared || i.sharedWith || i.owner || (photosView && stackShown(i).etag?.includes('~e'))) && <span className={s.tileBadge} style={{ ...(cloudOn(i) ? { right: 28 } : {}), ...(tileMode === 'full' ? { top: HEAD_H + 10 } : {}) }}>
+              {/* [feature:rawstack:else] */}
+              {/* {(i.favorite || i.shared || i.sharedWith || i.owner || (photosView && i.etag?.includes('~e'))) && <span className={s.tileBadge} style={{ ...(cloudOn(i) ? { right: 28 } : {}), ...(tileMode === 'full' ? { top: HEAD_H + 10 } : {}) }}> */}
+              {/* [/feature:rawstack] */}
                 {/* Bearbeitet (nicht-destruktiv): das Original ist unverändert */}
-                {photosView && i.etag?.includes('~e') && <Tooltip content={t('Bearbeitet')} relationship="label"><Edit16Regular className={s.editedBadge} /></Tooltip>}
+                {/* [feature:rawstack] */}
+                {photosView && stackShown(i).etag?.includes('~e') && <Tooltip content={t('Bearbeitet')} relationship="label"><Edit16Regular className={s.editedBadge} /></Tooltip>}
+                {/* [feature:rawstack:else] */}
+                {/* {photosView && i.etag?.includes('~e') && <Tooltip content={t('Bearbeitet')} relationship="label"><Edit16Regular className={s.editedBadge} /></Tooltip>} */}
+                {/* [/feature:rawstack] */}
                 {i.favorite && <Star16Filled color="#E8A33D" />}{i.shared && <Link16Regular />}{(i.sharedWith || i.owner) && <People16Regular />}</span>}
+              {featureOn('filesalign') && isTresor(i.path) && <span style={{ position: 'absolute', bottom: 6, right: 6, zIndex: 1, display: 'flex' }}><AreaLock /></span>} {/* [feature:filesalign] */}
               {tileMode === 'full' && <TileHead item={i} meta={metaOf(i)} templates={tileHead} />}
               <div className={mergeClasses(s.thumb, tileMode === 'full' && s.thumbFull, mosaic && s.thumbMosaic, photosView && metaOf(i)?.pick === -1 && s.rejected)}
                 style={photosView && (prefs.photoTileLabel || tileMode === 'full') && labelColor(metaOf(i)?.label) ? { boxShadow: `${mosaic ? 'inset ' : ''}0 0 0 ${tileMode === 'full' ? 2 : 3}px ${labelColor(metaOf(i)?.label)}` } : undefined}>
@@ -3541,10 +4084,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                     <Folder20Filled className={s.collageMark} />
                   </div>
                 ) : hasThumb(i) ? <Thumb item={i} source={galleryTileSource} size={thumbPxFor(tileNum, extOffline(i))} className={s.thumbImg} fallbackLarge={!extOffline(i)} fit={photosView && prefs.photoFit ? 'contain' : 'cover'} /> : <KindIcon item={i} large />}
-                {i.stack?.length || i.stackPos ? <span className={mergeClasses(s.stackBadge, s.stackBadgeClick, (i.favorite || i.shared || i.sharedWith || i.owner || (photosView && i.etag?.includes('~e'))) && s.stackBadgeLow)} style={cloudOn(i) ? { right: 26 } : undefined}
-                  title={i.stackPos ? t('Stapel zuklappen') : t('Stapel aufklappen') + ': ' + (i.stack ?? []).map(x => x.dupe ? t('Kopie: {name}', { name: x.name }) : x.name).join(', ')}
-                  onClick={e => { e.stopPropagation(); toggleStack(i.stackPos?.lead ?? i.path) }} onDoubleClick={e => e.stopPropagation()}>
-                  {i.stackPos ? `${i.stackPos.n}/${i.stackPos.of}` : stackLabel(i)}</span> : null}
+                {/* Stapel: fester Platz unten rechts; mit Bildinfos auf dem Bild steht das Kennzeichen über deren Leiste, im Mosaik neben den Sternen */}
+                {!mosaic && !(infoOnImage && tileInfo.length > 0) && <StackBadge item={i} className={s.stackBadge} onToggle={toggleStack} />}
                 {/* Mosaik: Auswahl/Ablehnen und Farbpunkt oben links, Sterne unten rechts, Details beim Überfahren unten */}
                 {mosaic && (() => {
                   const m = metaOf(i)
@@ -3555,8 +4096,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                       {m.pick === -1 && <span style={{ background: '#C4403A', borderRadius: 4, padding: '1px 4px' }} title={t('Abgelehnt')}>✕</span>}
                       {m.label && <span className={s.markDot} style={{ background: labelColor(m.label), border: '1.5px solid #fff' }} />}
                     </span>}
-                    {m?.rating ? <span data-mbr className={s.mosBR}>{'★'.repeat(m.rating)}</span> : null}
-                    {!i.isDir && <div data-mhover className={s.mosHover}>
+                    <span className={s.mosCorner}>
+                      {m?.rating ? <span data-mbr className={s.mosBR}>{'★'.repeat(m.rating)}</span> : null}
+                      <StackBadge item={i} className={s.stackBadgeIn} onToggle={toggleStack} />
+                    </span>
+                    {!i.isDir && <div data-mhover className={s.mosHover} style={i.stack?.length || i.stackPos ? { paddingRight: 64 } : undefined}>
                       <span className={s.mosHoverTitle}>{m?.title || i.name}</span>
                       <span className={s.mosHoverLine}>{[fmtDay(new Date(takenOf(i, m))), m?.camera].filter(Boolean).join(' · ')}</span>
                     </div>}
@@ -3571,6 +4115,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                   <span className={s.offBadge}><Prohibited16Filled /></span></Tooltip>}
                 {/* Große Kacheln: Bildinfos auf dem Bild, unten in einer hellen Leiste */}
                 {infoOnImage && tileInfo.length > 0 && <div className={s.tileOverlay}>
+                  <StackBadge item={i} className={mergeClasses(s.stackBadge, s.stackBadgeOver)} onToggle={toggleStack} />
                   {/* Markierung, Farbe, Sterne als eigene Zeile über den Bildinfos */}
                   {marksOf(i) && <div className={s.marksRow}>{marksOf(i)}</div>}
                   {tileInfo.map(k => {
@@ -3620,7 +4165,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                 {b.rows.map(r => <div key={r.start} data-mrow style={{ display: 'flex', gap: MOSAIC_GAP, height: r.h }}>
                   {b.items.slice(r.start, r.start + r.count).map((i, k) => tileOf(i, { w: r.widths[k], stretched: r.stretched }))}</div>)}
               </div>
-              : <div key={b.key} className={s.tiles} data-grid style={{ ['--tile' as any]: tilePx }}>{b.items.map(i => tileOf(i))}</div>)}
+              // Spalten wie beim Aufteilen in Blöcke gerechnet: jeder Block endet dann mit einer vollen Reihe
+              : <div key={b.key} className={s.tiles} data-grid style={{ ['--tile' as any]: tilePx, gridTemplateColumns: `repeat(${blocks.cols}, minmax(0, 1fr))` }}>{b.items.map(i => tileOf(i))}</div>)}
           <div style={{ height: Math.max(0, after) }} />
         </>
       )
@@ -3768,7 +4314,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     {nav === 'tresor' && (tresor?.open
       ? <MenuItem icon={<LockClosed20Regular />} onClick={() => { closeTresor().then(leaveTresor).catch(fail) }}>{t('Tresor sperren')}</MenuItem>
       : tresor?.exists && <MenuItem icon={<LockOpen20Regular />} onClick={() => openTresor(TRESOR)}>{t('Tresor entsperren …')}</MenuItem>)}
-    {nav === 'tresor' && tresor?.exists && !tresor.oldFormat && (
+    {nav === 'tresor' && tresor?.exists && !tresor.oldFormat
+      && (
       <MenuItem icon={tresor.settings?.dav ? <CloudOff20Regular /> : <Cloud20Regular />}
         onClick={() => davHide({ path: 'dmVAULT', name: t('Tresor'), isDir: true, size: 0, mime: null, modified: '' }, !!tresor.settings?.dav).then(() => window.dispatchEvent(new Event(TRESOR_EVENT)))}>
         {tresor.settings?.dav ? t('In WebDAV und Nextcloud ausblenden') : t('In WebDAV und Nextcloud zeigen')}</MenuItem>
@@ -3867,13 +4414,17 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   </>
   // Abschnitte im Inhalt (Archiv, Atlas, Personen) setzen ihre Knöpfe an den Anfang; im Archiv gelten nur dessen Befehle
   let ribbonEl = <RibbonHeader area="files" onMenu={toggleSide}
-    start={<><div ref={setSecSlot} style={{ display: 'contents' }} />{arc ? null : extMount ? extStart : start}{dualRibbon}</>}
+    // [feature:filecmds]
+    start={<><div ref={setSecSlot} style={{ display: 'contents' }} />{arc ? null : extMount ? extStart : featureOn('filecmds') && view.kind !== 'trash' && view.kind !== 'shared' ? ownStart() : start}{dualRibbon}</>}
+    // [feature:filecmds:else]
+    // start={<><div ref={setSecSlot} style={{ display: 'contents' }} />{arc ? null : extMount ? extStart : start}{dualRibbon}</>}
+    // [/feature:filecmds]
     view={<><div ref={setSecViewSlot} style={{ display: 'contents' }} />{viewRibbon}</>} />
   const contentSearchEl = contentSearch && <ContentSearch under={path ?? ''} onGo={p => { setContentSearch(false); openFolder(p) }} onClose={() => setContentSearch(false)} />
   const tabLabel = (e: TabEntry) => {
     if (e.ext) { const m = extMounts.find(x => x.id === e.ext!.mount); return e.ext.path ? nameOf(e.ext.path) : m?.name ?? t('Externer Ordner') }
     const v = e.view
-    return v.kind === 'folder' ? (v.path ? nameOf(v.path) : t('Meine Dateien')) : v.kind === 'tag' ? '#' + v.tag : v.kind === 'cat' ? t('Kategorie') : viewTitle(v.kind)
+    return v.kind === 'folder' ? (v.path === TRESOR ? t('Tresor') : v.path ? nameOf(v.path) : t('Meine Dateien')) : v.kind === 'tag' ? '#' + v.tag : v.kind === 'cat' ? t('Kategorie') : viewTitle(v.kind)
   }
   let tabIcons: (JSX.Element | undefined)[] | undefined
   const tabStrip = tabsOn && <FolderTabs labels={tabs.list.map(tabLabel)} external={tabs.list.map(e => !!e.ext)} icons={tabIcons} active={tabs.i} onPick={pickTab} onClose={closeTab} onNew={() => newTab(view, ext)} />
@@ -3887,10 +4438,13 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
             onVaultOpen={root => { cmvRoots.add(root); setExt(null); openFolder(CMV + '/' + root) }}
             dragMark={dual ? (pane ? DRAG_PANE2 : DRAG_PANE1) : undefined} otherMark={dual ? otherMark : undefined} reload={extTick}
             onChanged={() => { setTreeVersion(v => v + 1); otherChanged() }}
+            undo={extUndo.current} // [feature:filecmds]
+            newTab={tabsOn ? p => newTab(view, { mount: ext.mount, path: p }) : undefined} commander={cmdKeys} typeAhead={typeAhead} // [feature:filecmds]
             onListed={
+              accOn ? (p, dirs) => setExtListed({ mount: ext.mount, path: p, items: dirs.map((n): Item => ({ path: join(p, n), name: n, isDir: true, size: 0, mime: null, modified: '' })) }) : // [feature:navaccordion]
               undefined} />
           : tresorShut && tresor ? <TresorUnlock st={tresor} />
-          : lockedVault && path && !lockedVault.unlocked ? <VaultUnlock path={path} onOpen={p => { cmvRoots.add(path); openFolder(p) }} onRaw={() => setRawVaults(r => [...r, path])} /> : (
+          : lockedVault && path && !lockedVault.unlocked ? <VaultUnlock path={path} previous={lockedVault.previous} onOpen={p => { cmvRoots.add(path); openFolder(p) }} onRaw={() => setRawVaults(r => [...r, path])} /> : (
         <div ref={mainRef} className={mergeClasses(s.main, dragging && s.drop)} tabIndex={0} onKeyDown={keys}
           onClick={e => { if (e.target === e.currentTarget) setSelected([]) }}
           onDragOver={e => { if (path !== null && !noAdd && (outsideDrag(e) || (dual && e.dataTransfer.types.includes(otherMark))) && dragOkAt(e, path)) { e.preventDefault(); setDragging(true) } }}
@@ -3946,7 +4500,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                   <Breadcrumb>
                     {inTresor
                       ? <BreadcrumbItem><BreadcrumbButton icon={<LockOpen20Regular style={{ color: OPEN_COLOR }} />} onClick={() => openFolder(TRESOR)} current={parts.length <= 1}
-                          onDragOver={(e: React.DragEvent) => { if (ownDrag(e)) e.preventDefault() }} onDrop={(e: React.DragEvent) => dropOn(e, TRESOR)}>{t('Tresor')}</BreadcrumbButton></BreadcrumbItem>
+                          onDragOver={(e: React.DragEvent) => { if (ownDrag(e)) e.preventDefault() }} onDrop={(e: React.DragEvent) => dropOn(e, TRESOR)}>{
+                            t('Tresor')}</BreadcrumbButton></BreadcrumbItem>
                       : <BreadcrumbItem><BreadcrumbButton icon={<Home20Regular />} onClick={() => openFolder('')} current={!parts.length}
                       onDragOver={(e: React.DragEvent) => { if (ownDrag(e)) e.preventDefault() }} onDrop={(e: React.DragEvent) => dropOn(e, '')}>{t('Meine Dateien')}</BreadcrumbButton></BreadcrumbItem>}
                     {parts.map((p, i) => {
@@ -3971,7 +4526,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                   </Breadcrumb>
                 )}
             </div>
-            {inFiles && !searching && readOnly && inWithMe(path ?? '', anyShared) && path !== WITH_ME && <Text size={200} className={s.muted}>{shownAt(path ?? '') ? t('Nur ansehen') : t('Nur lesen')}</Text>}
+            {inFiles && !searching && readOnly && !writableAt(path!, 'write') && !writableAt(path!, 'delete') && inWithMe(path ?? '', anyShared) && !isSharedRoot(path ?? '') && <Text size={200} className={s.muted}>{shownAt(path ?? '') ? t('Nur ansehen') : t('Nur lesen')}</Text>}
             {inFiles && <>
               {photosView ? (() => {
                 const counts = new Map<string, number>()
@@ -4010,8 +4565,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
               {photosView && !mobile && <Tooltip content={full ? t('Vollbild beenden') : t('Vollbild')} relationship="label">
                 <Button size="small" appearance="subtle" icon={full ? <FullScreenMinimize20Regular /> : <FullScreenMaximize20Regular />} onClick={() => setFull(f => !f)} />
               </Tooltip>}
-              <Input className={s.search} size="small" value={search} onChange={(_, d) => setSearch(d.value)} placeholder={isEncrypted(path) ? t('Nach Namen filtern') : path ? t('In „{name}“ oder überall suchen', { name: nameOf(path) }) : t('Dateien suchen')}
-                contentBefore={<Search20Regular />} aria-label={t('Dateien suchen')}
+              <Input className={s.search} size="small" value={search} onChange={(_, d) => setSearch(d.value)} placeholder={isEncrypted(path) ? t('Nach Namen filtern') : path ? t('In „{name}“ oder überall suchen', { name: nameOf(path) }) : photosView ? t('Fotos suchen') : t('Dateien suchen')}
+                contentBefore={<Search20Regular />} aria-label={photosView ? t('Fotos suchen') : t('Dateien suchen')}
                 onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); mainRef.current?.focus() } }}
                 contentAfter={search ? <Button size="small" appearance="transparent" icon={<Dismiss20Regular />} onClick={() => setSearch('')} aria-label={t('Suche löschen')} /> : undefined} />
               {searching && path && (
@@ -4070,6 +4625,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           {excludeFrom && <ExcludeFolderDialog path={excludeFrom} onClose={changed => { setExcludeFrom(null); if (changed) load() }} />}
           {importProfiles && <ImportProfilesDialog onClose={changed => { setImportProfiles(false); if (changed) load() }} />}
           {excludes && <PhotoExcludesDialog onClose={changed => { setExcludes(false); if (changed) load() }} />}
+          {/* [feature:galexclctx] */}
+          {galFolder && <GalleryFolderDialog folder={galFolder.folder} include={galFolder.include} onClose={changed => { setGalFolder(null); if (changed) load() }} />}
+          {/* [/feature:galexclctx] */}
           {smartDialogEl}
           {linkAlbum && <AlbumLinksDialog album={linkAlbum} onClose={() => setLinkAlbum(null)} />}
           {albumDialog && albumDialog.kind !== 'share' && <AlbumNameDialog
@@ -4092,6 +4650,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           </div>}
           {photosView && data && !rejectAsk && <PhotoSetBar count={sel.filter(i => !i.isDir).length} onPick={p => markPhotos({ pick: p })} onRating={r => markPhotos({ rating: r })}
             onLabel={l => markPhotos({ label: l })} onDelete={deletable(sel) ? () => remove(sel) : undefined}
+            // [feature:galleryzoombar]
+            zoom={featureOn('galleryzoombar') && !mobile ? { value: tileNum, min: 72, max: 480, onChange: v => update({ fileTilePx: v }) } : undefined}
+            // [/feature:galleryzoombar]
           />}
           {props !== null && <FolderProps path={props} onClose={() => setProps(null)} />}
       {bulk && <BulkRename items={bulk} dir={path ?? ''} siblings={items.map(i => i.name)} onClose={() => setBulk(null)}
@@ -4121,7 +4682,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           {/* Rechtsklick-Menue an der Mausposition */}
           {ctx && (ctx.kind !== 'items' || ctx.item || sel.length > 0) && (
             <Menu open onOpenChange={(_, d) => !d.open && setCtx(null)} positioning={{ autoSize: 'height', target: { getBoundingClientRect: () => ({ x: ctx.x, y: ctx.y, top: ctx.y, left: ctx.x, bottom: ctx.y, right: ctx.x, width: 0, height: 0 }) } as any }}>
-              <MenuPopover onClick={() => setCtx(null)}>
+              {/* Ein Klick schließt das Menü, außer er öffnet ein Untermenü (am Handy der einzige Weg dorthin) */}
+              <MenuPopover onClick={e => { if (!(e.target as Element).closest('[role=menuitem][aria-haspopup]')) setCtx(null) }}>
                 {ctx.item ? menuItems([ctx.item]) : ctx.kind === 'items' ? menuItems(sel) : ctx.kind === 'empty' ? emptyMenu : ctx.kind === 'nav' && ctx.nav ? navMenu(ctx.nav) : folderMenu(ctx.folder ?? '')}
               </MenuPopover>
             </Menu>
@@ -4135,11 +4697,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         {detailsOpen && inFiles && !extMount && (
           <Details onMark={photosView ? (b, list) => { markPhotos(b, list) } : undefined} width={mobile ? undefined : detailsW.width} item={detailItem} meta={detailItem ? metaOf(detailItem) : undefined} metaOf={metaOf}
             onFilter={photosView && detailItem && (!prefs.photoFilter || (pickNext != null && pickNext < 4)) ? what => pickFilter(detailItem, metaOf(detailItem), what) : undefined} selection={sel} version={detailsVersion} onClose={() => setDetails(false)}
-            onOpen={open} onOpenFolder={(p, f) => { openPlace(p, f); if (mobile) setDetails(false) }} onShare={setShare}
+            onOpen={open} onOpenFolder={(p, f) => { openPlace(p, f); if (mobile) setDetails(false) }} onShare={i => setShare(stackJpg(i))}
             onFavorite={favorite} onDownload={keepable(detailItem ? [detailItem, ...sel] : sel) ? download : undefined} fail={fail} notify={m => notify(m)} onChanged={changed}
-            onLabelsMany={featureOn('filecats') ? items => { const own = items.filter(i => !inWithMe(i.path, anyShared) && !isAlb(i) && !isExt(i)); if (own.length) setLabelsFor(own.map(i => i.path)); else notify(t('Kategorien und Tags gibt es nur für eigene Dateien, nicht für Ordner.')) } : undefined}
+            onLabelsMany={featureOn('filecats') ? items => { const own = items.filter(i => !inWithMe(i.path, anyShared) && !isAlb(i) && !isExt(i)); if (own.length) setLabelsFor(own.map(i => stackJpg(i).path)); else notify(t('Kategorien und Tags gibt es nur für eigene Dateien, nicht für Ordner.')) } : undefined}
             labels={featureOn('filecats') && detailItem && !detailItem.isDir && !inWithMe(detailItem.path, anyShared) && !isAlb(detailItem) && !isExt(detailItem)
-              ? <LabelsDetail path={detailItem.path} version={detailsVersion} onEdit={() => setLabelsFor([detailItem.path])}
+              ? <LabelsDetail path={stackJpg(detailItem).path} version={detailsVersion} onEdit={() => setLabelsFor([stackJpg(detailItem).path])}
                   onOpenCat={id => go({ kind: 'cat', id })} onOpenTag={tag => go({ kind: 'tag', tag })} /> : undefined} />
         )}
   </>
@@ -4191,7 +4753,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         <ViewerWithEdit viewer={viewerShown ?? viewer} startEdit={startEdit} onIndex={i => setViewer(v => v && { ...v, index: i })}
           onSeen={i => { if (!isExt(i) && !isTresor(i.path)) api.post('/api/files/used', { path: i.path }).catch(() => {}) }}
           groupOf={grouping ? (i => groupOf(i)[1]) : undefined}
-          onSaveToAblage={toAblage.available ? (i => toAblage.save([i])) : undefined}
+          onSaveToAblage={toAblage.available ? (i => toAblage.save([stackJpg(i)])) : undefined}
           onEnhance={featureOn('enhancebtn') && !noEnhance ? (i => setAutoFor([i])) : undefined}
           onClose={() => { setViewer(null); setStartEdit(false); mainRef.current?.focus() }}
           onDownload={keepable(viewer.list) ? (i => download([i])) : undefined} onDetails={i => { setViewer(null); setSelected([i.path]); setViewerDetail(i); setDetails(true) }}
@@ -4233,15 +4795,21 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
               // Neuer Etag mit Fingerabdruck: Betrachter und Raster holen die bearbeitete Fassung
               const base = (i.etag ?? '').split('~e')[0]
               const etag = fp ? base + '~e' + fp : base
-              setViewer(v => v && { ...v, list: v.list.map(x => x.path === i.path ? { ...x, etag } : x) })
+              // [feature:rawstack]
+              // Auch das RAW in einem Stapel: dessen Bearbeitung zeigt der Stapel dann vorn
+              setViewer(v => v && { ...v, list: v.list.map(x => x.path === i.path ? { ...x, etag }
+                : x.stack?.some(y => y.path === i.path) ? { ...x, stack: x.stack.map(y => y.path === i.path ? { ...y, etag } : y) } : x) })
+              // [feature:rawstack:else]
+              // setViewer(v => v && { ...v, list: v.list.map(x => x.path === i.path ? { ...x, etag } : x) })
+              // [/feature:rawstack]
               notify(st ? t('Bearbeitung gespeichert - das Original bleibt unverändert.') : t('Bearbeitung entfernt.'))
               changed()
             } catch (e) { fail(e); throw e }
           }}
           side={mobile ? undefined : (i, close) => <Details inViewer onMark={photosView ? (b, list) => { markPhotos(b, list) } : undefined} item={i} meta={metaOf(i)} selection={[]} version={detailsVersion} onClose={close}
-            onOpen={() => { }} onOpenFolder={(p, f) => { setViewer(null); openPlace(p, f) }} onShare={setShare}
+            onOpen={() => { }} onOpenFolder={(p, f) => { setViewer(null); openPlace(p, f) }} onShare={i => setShare(stackJpg(i))}
             onFavorite={favorite} onDownload={keepable([i]) ? download : undefined} fail={fail} notify={m => notify(m)} onChanged={changed} />}
-          onChat={featureOn('chat') ? i => i.fileId && sendToChat([{ type: 'file', fileId: i.fileId }]) : undefined} onSave={saveText}
+          onChat={canSendToChat() ? i => { const x = stackJpg(i); if (x.fileId) sendToChat([{ type: 'file', fileId: x.fileId }]) } : undefined} onSave={saveText}
           // Galerie: markieren wie in der Liste; blendet der Filter das Foto dann aus, verschwindet es auch hier (das nächste rückt nach)
           markOf={photosView ? i => metaOf(i) : undefined}
           onMark={photosView ? (i, body) => {
@@ -4255,13 +4823,14 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
               return list.length ? { ...v, list, index: Math.min(v.index, list.length - 1) } : null
             })
           } : undefined}
-          onShare={(featureOn('sharing') || featureOn('publiclinks')) ? i => setShare(i) : undefined}
+          onShare={(featureOn('sharing') || featureOn('publiclinks')) ? i => setShare(stackJpg(i)) : undefined}
           onFavorite={i => !isExt(i) && favorite(i, !i.favorite)}
           onDelete={i => (canChange([i]) || extWritable(i)) && remove([i]).then(ok => ok && setViewer(v => {
             if (!v) return v
             const list = v.list.filter(x => x.path !== i.path)
             return list.length ? { ...v, list, index: Math.min(v.index, list.length - 1) } : null
-          }))} />
+          }))}
+        />
       )}
       {editing && (
         <OfficeEditor key={editing.path} name={editing.name} onClose={closeEditor}
@@ -4269,9 +4838,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       )}
       {share && <ShareDialog item={share} onClose={() => { setShare(null); changed() }} notify={m => notify(m)} fail={fail} />}
       {shareMany && <ShareManyDialog items={shareMany} onClose={() => { setShareMany(null); changed() }} notify={m => notify(m)} fail={fail} />}
-      {naming && <NameDialog title={naming.title} initial={naming.initial} label={naming.label} onDone={naming.done} onClose={() => setNaming(null)} />}
+      {naming && <NameDialog title={naming.title} initial={naming.initial} label={naming.label} ok={naming.ok} onDone={naming.done} onClose={() => setNaming(null)} />}
       {conflict.dialog}
       {xfer.dialog}
+      {extCtxEl} {/* [feature:navaccordion] */}
   </>
   // Zweites Fenster: eingebettet in den Bereich des linken - Menüband per Portal (nur aktiv), ohne Seitenleiste, Detailbereich nur aktiv
   if (pane) return (
@@ -4292,31 +4862,32 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     </>
   )
   // Bausteine der Seitenleiste; beide Anordnungen (bisher und nach Bereichen) setzen sie zusammen
-  const treeEl = <FolderTree showHidden={showHidden} current={dual && dualTreeOwn ? (ext || inTresor || isCmv(path) ? null : path) : navExt || isTresor(navPath) || isCmv(navPath) ? null : navPath}
-            onOpen={p => { treeOpen(p); if (mobile) closeSide() }} onDropOn={dropOn} canDrop={dragOkAt} version={treeVersion} listed={listed} exclude={[CHAT_DIR]}
+  // Teams und „Mit mir geteilt“ haben eigene Zweige darunter: Im Baum „Meine Dateien“ stünden sie sonst doppelt
+  const treeAt = dual && dualTreeOwn ? (ext || inTresor || isCmv(path) ? null : path) : navExt || isTresor(navPath) || isCmv(navPath) ? null : navPath
+  const apart = [...new Set(withMe.map(m => parentOf(m.path)))]
+  const treeEl = <FolderTree showHidden={showHidden} current={treeAt !== null && apart.some(r => inside(r, treeAt)) ? null : treeAt}
+            onOpen={p => { treeOpen(p); if (mobile) closeSide() }} onDropOn={dropOn} canDrop={dragOkAt} version={treeVersion} listed={listed} exclude={[CHAT_DIR, ...apart]}
             onPaste={f => { if (clip && writableAt(f)) paste(f) }}
             onContext={(e, f) => setCtx({ x: e.clientX, y: e.clientY, kind: 'folder', folder: f })} />
-  const withMeEl = anyShared && <>
-            <div className={mergeClasses(s.nav, inWithMe(navPath ?? '', anyShared) && navPath === WITH_ME && s.active)}
-              onClick={() => { sideFolder(WITH_ME); if (mobile) closeSide() }} onContextMenu={navCtx('withme')}>
-              <span className={s.twisty} /><People20Regular /><span className={s.navName}>{t(WITH_ME)}</span>
-            </div>
-            {/* In der Seitenleiste nur Ordner; geteilte Dateien stehen im Ordner „Mit mir geteilt“ */}
-            {withMe.filter(m => m.isDir !== false).map(m => (
-              <div key={m.id} className={mergeClasses(s.nav, navPath !== null && (navPath === m.path || navPath.startsWith(m.path + '/')) && s.active)} style={{ paddingLeft: 30 }}
-                title={t('Von {owner}', { owner: m.owner }) + (m.showOnly ? ' · ' + t('nur ansehen') : m.canWrite ? '' : ' · ' + t('nur lesen'))}
-                onClick={() => { sideFolder(m.path); if (mobile) closeSide() }}>
-                <Folder20Regular /><span className={s.navName}>{m.name}</span>
-              </div>
-            ))}
-          </>
+  /** Zweig für geteilte Ordner, bedient sich wie der Baum „Meine Dateien“. Nur Ordner; geteilte Dateien stehen im Ordner selbst. */
+  const sharedNav = (root: string, icon: JSX.Element, nav: 'withme' | NavTeams) => apart.includes(root) &&
+          <FolderTree key={root} root={root} rootLabel={t(root)} rootIcon={icon} showHidden={showHidden} current={treeAt !== null && inside(root, treeAt) ? treeAt : null}
+            onOpen={p => { treeOpen(p); if (mobile) closeSide() }} onDropOn={dropOn} canDrop={dragOkAt} version={treeVersion} listed={listed}
+            onPaste={f => { if (clip && writableAt(f)) paste(f) }}
+            hint={p => { const m = withMe.find(x => x.path === p); return m && (m.team ? m.owner : t('Von {owner}', { owner: m.owner })) + (m.showOnly ? ' · ' + t('nur ansehen') : m.canWrite ? '' : ' · ' + t('nur lesen')) }}
+            onContext={(e, f) => f === root ? navCtx(nav)(e) : setCtx({ x: e.clientX, y: e.clientY, kind: 'items', item: folderItem(f) })} />
+  const withMeEl = <>
+    {sharedNav(WITH_ME, <People20Regular />, 'withme')}
+  </>
   const chatEl = <div className={mergeClasses(s.nav, !navExt && navPath !== null && (navPath === CHAT_DIR || navPath.startsWith(CHAT_DIR + '/')) && s.active)} title={t('Fotos und Dateien aus dem Chat')}
             onClick={() => { sideFolder(CHAT_DIR); if (mobile) closeSide() }} onContextMenu={navCtx('chat')}>
             <span className={s.twisty} /><Chat20Regular /><span className={s.navName}>{t('Chat')}</span>
           </div>
-  const tresorEl = (withState: boolean) => tresor && featureOn('vault') && <>
+  const tresorEl = (withState: boolean) => tresor && featureOn('vault') &&
+          <>
             <div className={mergeClasses(s.nav, navPath === TRESOR && s.active, overRow === TRESOR && tresor.open && s.target)} onClick={() => openTresor(TRESOR)} onContextMenu={navCtx('tresor')} {...(tresor.open ? sideDrop(TRESOR) : {})}
-              title={tresor.open ? t('Tresor – entsperrt') : tresor.exists ? t('Tresor – gesperrt') : t('Tresor')}>
+              title={
+                tresor.open ? t('Tresor – entsperrt') : tresor.exists ? t('Tresor – gesperrt') : t('Tresor')}>
               <span className={s.twisty} />
               {/* Klick aufs Schloss: offen → schließen, geschlossen → öffnen (wie im DMS) */}
               <span role="button" title={tresor.open ? t('Tresor sperren') : t('Tresor entsperren')} style={{ display: 'inline-flex', cursor: 'pointer' }}
@@ -4328,7 +4899,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                 }}>
                 {tresor.open ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}
               </span>
-              <span className={s.navName}>{withState && tresor.exists && !tresor.open ? t('Tresor – gesperrt') : t('Tresor')}</span>
+              <span className={s.navName}>{
+                withState && tresor.exists && !tresor.open ? t('Tresor – gesperrt') : t('Tresor')}</span>
             </div>
             {tresor.open && tresorFolders.map(f => (
               <div key={f.path} className={mergeClasses(s.nav, (navPath === f.path || navPath?.startsWith(f.path + '/')) && s.active, overRow === f.path && s.target)} style={{ paddingLeft: 28 }} onClick={() => openTresor(f.path)} {...sideDrop(f.path)}
@@ -4343,6 +4915,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
             current={!navExt && navView.kind === 'cat' ? navView.id : null} currentTag={!navExt && navView.kind === 'tag' ? navView.tag : null}
             onOpen={id => { sideGo({ kind: 'cat', id }); if (mobile) closeSide() }} onOpenTag={tag => { sideGo({ kind: 'tag', tag }); if (mobile) closeSide() }}
             accepts={e => e.dataTransfer.types.includes(DRAG)} onDrop={dropOnCat} onManage={() => setManageCats(true)}
+            asRow={grouped} // [feature:navareas]
           /></>
   return (
     <div className={s.outer}>
@@ -4367,6 +4940,32 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         </SidePane>}
         {/* [/feature:gallerynav] */}
         {!gallery && <SidePane as="aside" className={s.side} open={sidePane} onClose={closeSide} width={{ key: 'files.side', def: 240 }}>
+          {/* [feature:navareas] */}
+          {/* Nach Bereichen (Kennung navareas): oben die Favoriten, dann Ablage und Tresor mit ihren Funktionsordnern */}
+          {areas && <>
+            {favBlock}
+            <div className={s.navSep} />
+            {areaHead('files', t('Ablage'), tokens.colorBrandForeground1)}
+            {!areaShut('files') && <>
+              {treeEl}
+              {navEntry('recent', <Clock20Regular />)}
+              {withMeEl}
+              {navEntry('shared', <LinkSquare20Regular />)}
+              {chatEl}
+              {catsEl(true)}
+              {navEntry('trash', <Delete20Regular />)}
+            </>}
+            {tresor && featureOn('vault') &&
+              <>
+              {areaHead('tresor',
+                t('Tresor'), OPEN_COLOR)}
+              {!areaShut('tresor') && tresorEl(true)}
+            </>}
+          </>}
+          {/* [/feature:navareas] */}
+          {/* [feature:navareas] */}
+          {!areas && <>
+          {/* [/feature:navareas] */}
           {/* Oberer Bereich (Kennung navtop): Einträge, die man öfter braucht, über „Meine Dateien“ - Vorgabe die Favoriten */}
           {top.length > 0 && <>{top.map(k => <Fragment key={k}>{k === 'favorites' ? favBlock : navEntry(k, NAV_ICONS[k])}</Fragment>)}<div className={s.navSep} /></>}
           {treeEl}
@@ -4379,6 +4978,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           {!top.includes('trash') && navEntry('trash', <Delete20Regular />)}
           {tresorEl(false)}
           {catsEl(false)}
+          </>} {/* [feature:navareas] */}
           {(extMounts.length > 0 || extCanAdd) && <>
             <div className={s.navSep} />
             <div className={nv.section} style={{ cursor: 'pointer', marginTop: 4 }}
@@ -4387,7 +4987,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
               <span style={{ flex: 1, marginLeft: 4 }}>{t('Externe Ordner')}</span>
               {extCanAdd && <Button size="small" appearance="subtle" icon={<Add16Regular />} aria-label={t('Externen Ordner einbinden')} title={t('Externen Ordner einbinden')} onClick={e => { e.stopPropagation(); setAddExt(true) }} />}
             </div>
-              {extShown.map(m => (
+            {/* [feature:navaccordion] */}
+            {extShown.map(m => accOn && m.available !== false ? extTreeEl(m) : (
+              // [feature:navaccordion:else]
+              // {extShown.map(m => (
+              // [/feature:navaccordion]
               <div key={m.id} className={mergeClasses(s.nav, navExt?.mount === m.id && s.active)} style={m.available === false ? { opacity: 0.5 } : undefined}
                 title={m.available === false ? (m.why ? t('Gerade nicht erreichbar: {reason}', { reason: tError(m.why) }) : t('Gerade nicht erreichbar')) : m.kind === 'webdav' ? (m.sftp ? t('SFTP-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('WebDAV-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen')) : m.kind === 'onedrive' ? t('OneDrive-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : m.kind === 'pcloud' ? t('pCloud-Ordner – Rechtsklick: umbenennen, Ordner auswählen oder entfernen') : t('Ordner auf dem Server')}
                 onClick={() => { if (m.available === false) { notify(t('Ordner nicht erreichbar'), m.why ? t('{name} ist gerade nicht erreichbar: {reason}', { name: m.name, reason: tError(m.why) }) : t('{name} ist gerade nicht erreichbar.', { name: m.name }), 'warning'); return } sideExt({ mount: m.id, path: '' }); if (mobile) closeSide() }}
@@ -4432,14 +5036,15 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
 }
 
 /** Gesperrter eigener Cryptomator-Tresor (Stufe 3b): Passwort statt der verschlüsselten Dateien. */
-function VaultUnlock({ path, onOpen, onRaw }: { path: string; onOpen: (p: string) => void; onRaw: () => void }) {
+function VaultUnlock({ path, previous, onOpen, onRaw }: { path: string; previous?: boolean; onOpen: (p: string) => void; onRaw: () => void }) {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const unlock = async () => {
     if (!password) return
     setBusy(true); setError(null)
-    try { onOpen((await api.post<{ path: string }>('/api/files/vault/unlock', { path, password })).path) }
+    // Erst die Kennung des Browsers (Cookie, am Umschlag vorbei), dann das Passwort im Umschlag
+    try { await api.post('/api/files/vault/device', {}); onOpen((await api.post<{ path: string }>('/api/files/vault/unlock', { path, password })).path) }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false); setPassword('') }
   }
@@ -4447,7 +5052,8 @@ function VaultUnlock({ path, onOpen, onRaw }: { path: string; onOpen: (p: string
     <div style={{ flex: 1, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '48px 16px' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 420, width: '100%' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><LockClosed20Regular /><Text weight="semibold">{nameOf(path)}</Text></div>
-        <Text>{t('Cryptomator-Tresor. Mit dem Passwort entsperren; die Dateien bleiben verschlüsselt gespeichert und lassen sich auch mit der Cryptomator-App öffnen.')}</Text>
+        <Text>{
+          t('Cryptomator-Tresor. Mit dem Passwort entsperren; die Dateien bleiben verschlüsselt gespeichert und lassen sich auch mit der Cryptomator-App öffnen.')}</Text>
         <Input type="password" autoFocus value={password} placeholder={t('Passwort')} onChange={(_, d) => setPassword(d.value)}
           onKeyDown={e => { if (e.key === 'Enter') unlock() }} />
         {error && <Text style={{ color: tokens.colorPaletteRedForeground1 }}>{error}</Text>}
@@ -4498,7 +5104,7 @@ function thumbPxFor(tile: number, offline: boolean) {
 
 function ViewerWithEdit({ viewer, startEdit, ...rest }: {
   viewer: { list: Item[]; index: number }; startEdit: boolean; onIndex: (i: number) => void; onClose: () => void; onSeen?: (i: Item) => void
-  onDownload?: (i: Item) => void; onDetails: (i: Item) => void; onChat?: (i: Item) => void; onSave: (i: Item, text: string, force: boolean) => Promise<Item>
+  onDownload?: (i: Item) => void; onDetails: (i: Item) => void; onChat?: (i: Item) => void; onSave?: (i: Item, text: string, force: boolean) => Promise<Item>
   side?: (i: Item, close: () => void) => React.ReactNode
   // [feature:lenscorr]
   onPhotoEdit?: (i: Item, rotate: number, crop: import('./PhotoEditor').CropRect | null, overwrite: boolean, adjust: import('./PhotoEditor').Adjust | null,
@@ -4516,6 +5122,7 @@ function ViewerWithEdit({ viewer, startEdit, ...rest }: {
 }) {
   return <Viewer items={viewer.list} index={viewer.index} source={gallerySource} startEdit={startEdit} {...rest} />
 }
+
 
 /**
  * „Ins DMS aufnehmen“ nur für Dateien, die noch kein Dokument sind (fragt beim Öffnen des Menüs nach). Ist eine einzelne Datei

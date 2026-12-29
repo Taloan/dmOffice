@@ -69,7 +69,11 @@ public static class DmsSources
 
     /// <summary>Liegen Quellordner und Zielordner des Profils am selben Ort ineinander?</summary>
     public static bool Overlap(string? mount, string folder, DmsProfile p) =>
-        SameTarget(mount, p) && (Within(folder, p.Folder) || Within(p.Folder, folder));
+        // [feature:dmsinternal]
+        SameTarget(mount, p) && (Within(folder, DmsFiling.RootOf(p)) || Within(DmsFiling.RootOf(p), folder));
+        // [feature:dmsinternal:else]
+        // SameTarget(mount, p) && (Within(folder, p.Folder) || Within(p.Folder, folder));
+        // [/feature:dmsinternal]
 
     public static DmsSource Save(UserSpace space, DmsSource s, IDmsSources sources)
     {
@@ -78,6 +82,7 @@ public static class DmsSources
         s.Mount ??= "";
         s.Folder = s.Mount.Length == 0 ? Dav.FileStore.Normalize(s.Folder ?? "") : Storage.StoragePath.Clean(s.Folder);
         if (s.Mount.Length == 0 && s.Folder.Length == 0) throw new ArgumentException("Bitte einen Ordner wählen.");
+        if (s.Mount.Length == 0 && Dav.DmsAreas.Raw(s.Folder)) throw new ArgumentException("Aus diesem Ordner kann das DMS nichts übernehmen."); // [feature:dmsinternal]
         if (s.Mount.Length > 0 && sources.Mounts(space).All(m => m.Id != s.Mount)) throw new KeyNotFoundException("Diesen externen Ordner gibt es nicht.");
         var profile = DmsFiling.Find(space, s.Profile) ?? DmsFiling.Default(space);
         s.Profile = profile.Id;
@@ -231,7 +236,11 @@ public static class DmsSources
                 ? db.Query("SELECT path, etag FROM dms_seen WHERE source = $s", r => (r.GetString(0), r.GetString(1)), ("$s", s.Id)).ToDictionary(x => x.Item1, x => x.Item2)
                 : [];
             var profile = DmsFiling.Find(space, s.Profile) ?? DmsFiling.Default(space);
-            var targets = DmsFiling.Of(space).Where(p => SameTarget(mount, p)).Select(p => p.Folder).ToList();
+            // [feature:dmsinternal]
+            var targets = DmsFiling.Of(space).Where(p => SameTarget(mount, p)).Select(DmsFiling.RootOf).ToList();
+            // [feature:dmsinternal:else]
+            // var targets = DmsFiling.Of(space).Where(p => SameTarget(mount, p)).Select(p => p.Folder).ToList();
+            // [/feature:dmsinternal]
             var settle = mount == null ? TimeSpan.FromTicks(Math.Min(Settle.Ticks, SettleOwn.Ticks)) : Settle;
             foreach (var f in files.Where(f => now - f.Modified >= settle && !(seen.TryGetValue(f.Path, out var e) && e == f.Etag))
                          .OrderBy(f => f.Modified).Take(MaxPerRun))
@@ -269,7 +278,8 @@ public static class DmsSources
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception e)
         {
-            error = e is KeyNotFoundException ? "Den Ordner gibt es nicht mehr."
+            error =
+                e is KeyNotFoundException ? "Den Ordner gibt es nicht mehr."
                 : e is IOException or UnauthorizedAccessException or HttpRequestException ? "Der Ordner ist gerade nicht erreichbar."
                 : Logged(e, "Diese Quelle ließ sich nicht prüfen.");
         }

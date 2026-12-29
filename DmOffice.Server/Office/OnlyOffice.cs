@@ -90,6 +90,7 @@ public static class OnlyOffice
         var withEtag = grant with { E = f.Etag };
         var (token, _) = WopiTokens.Issue(services, withEtag, WopiApi.GuestLifetime(grant), WopiTokens.OnlyOfficePurpose);
         var t = Uri.EscapeDataString(token);
+        var (callback, _) = WopiTokens.Issue(services, withEtag, WopiApi.GuestLifetime(grant) ?? WopiTokens.CallbackLifetime, WopiTokens.OnlyOfficeCallbackPurpose);
         var cfg = new JsonObject
         {
             ["document"] = new JsonObject
@@ -108,7 +109,7 @@ public static class OnlyOffice
             ["documentType"] = DocumentType(ext),
             ["editorConfig"] = new JsonObject
             {
-                ["callbackUrl"] = grant.B + "/onlyoffice/callback?t=" + t,
+                ["callbackUrl"] = grant.B + "/onlyoffice/callback?t=" + Uri.EscapeDataString(callback),
                 ["lang"] = WopiApi.LangOf(http),
                 ["mode"] = grant.W ? "edit" : "view",
                 ["user"] = new JsonObject { ["id"] = grant.L != null ? "guest-" + grant.L : grant.U, ["name"] = grant.N },
@@ -124,10 +125,12 @@ public static class OnlyOffice
     }
 
     /// <summary>File: bei Tresor-Dateien (Grant.T) der Stand beim Auflösen, null bei geschlossenem Tresor.</summary>
-    private static (WopiGrant Grant, UserSpace Space, FileEntry? File)? Resolve(HttpContext http, string? token)
+    private static (WopiGrant Grant, UserSpace Space, FileEntry? File)? Resolve(HttpContext http, string? token, bool callback = false)
     {
         var services = http.RequestServices;
-        var grant = WopiTokens.Read(services, token, WopiTokens.OnlyOfficePurpose);
+        // Der Callback nimmt auch das Token der Datei an: Vor einem Update geöffnete Dokumente tragen es in ihrer Callback-Adresse
+        var grant = (callback ? WopiTokens.Read(services, token, WopiTokens.OnlyOfficeCallbackPurpose) : null)
+            ?? WopiTokens.Read(services, token, WopiTokens.OnlyOfficePurpose);
         if (grant == null) return null;
         var user = services.GetRequiredService<UserStore>().ById(grant.V ?? grant.U);
         if (user == null || user.Stamp != grant.S) return null;
@@ -197,7 +200,7 @@ public static class OnlyOffice
         {
             var log = logs.CreateLogger("OnlyOffice");
             IResult Answer(int error) => Results.Json(new { error });
-            if (Resolve(http, t) is not { } r) return Results.StatusCode(401);
+            if (Resolve(http, t, callback: true) is not { } r) return Results.StatusCode(401);
             JsonObject? body;
             try { body = await JsonNode.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted) as JsonObject; }
             catch (JsonException) { return Results.BadRequest(); }
@@ -286,6 +289,14 @@ public static class OnlyOffice
                     try { Written[key] = FileStore.PutBlob(db, path, blob, mime, ifMatch: current.Etag).Etag; }
                     catch (Pim.PreconditionFailedException) { original = false; }
                 }
+                // [feature:dmsinternal]
+                if (!original && DmsAreas.Raw(opened.Path))
+                {
+                    // Nicht aufgenommen: Fehler melden, dann behält der Document Server das Ergebnis
+                    if (!await ImportConflictCopyAsync(r.Space, opened.Path, blob, mime, log)) return Answer(1);
+                }
+                else
+                // [/feature:dmsinternal]
                 if (!original) SaveConflictCopy(db, opened.Path, blob, mime, log);
             }
             catch (QuotaExceededException) { return Answer(1); }
@@ -304,6 +315,33 @@ public static class OnlyOffice
         log.LogInformation("ONLYOFFICE: {Path} wurde inzwischen geändert - gespeichert als {Copy}", path, copy);
         return copy;
     }
+
+    // [feature:dmsinternal]
+    /// <summary>
+    /// Wie <see cref="SaveConflictCopy"/>, für ein Dokument in der geschützten Ablage des DMS: Das Ergebnis wird ein eigenes Dokument im
+    /// selben Ablageprofil, statt am DMS vorbei in dessen Ordner zu liegen. false: nicht aufgenommen (Platz, Größe, Virenfund …).
+    /// </summary>
+    internal static async Task<bool> ImportConflictCopyAsync(UserSpace space, string path, BlobInfo blob, string? mime, ILogger log)
+    {
+        var title = Path.GetFileNameWithoutExtension(path) + " (Konflikt)";
+        // .dms/<Profil-Id>/…; gibt es das Profil nicht mehr, gilt das Standardprofil
+        var profile = path.Trim('/').Split('/') is { Length: > 2 } parts ? parts[1] : null;
+        try
+        {
+            await using Stream data = blob.Id == null ? new MemoryStream() : space.Db.Blobs.OpenRead(blob.Id);
+            await DmOffice.Dms.DmsImport.ImportAsync(space, data, title + Path.GetExtension(path), mime,
+                new DmOffice.Dms.DmsImport.Info("files", Subject: title, Profile: profile), CancellationToken.None);
+            log.LogInformation("ONLYOFFICE: Dokument des DMS wurde inzwischen geändert - Ergebnis als eigenes Dokument aufgenommen");
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            log.LogWarning("ONLYOFFICE: Ergebnis zu einem inzwischen geänderten Dokument des DMS nicht aufgenommen: {Error}", ex.GetType().Name);
+            return false;
+        }
+        finally { if (blob.Id != null) space.Db.Blobs.Delete(blob.Id); }
+    }
+    // [/feature:dmsinternal]
 
     /// <summary>Verbindung und Geheimnis pruefen: api.js da, CommandService "version" mit signierter Anfrage.</summary>
     public static async Task<(bool Ok, string? Error, string? Version)> Check(IHttpClientFactory clients, string baseUrl, string? secret, string? header, CancellationToken ct)

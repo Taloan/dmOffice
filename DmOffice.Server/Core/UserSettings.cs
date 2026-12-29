@@ -101,7 +101,7 @@ public sealed class RuleCondition
 {
     /// <summary>from | to | subject | body | any | header:&lt;Name&gt;</summary>
     public string Field { get; set; } = "from";
-    /// <summary>contains | equals | startsWith | endsWith | regex | notContains</summary>
+    /// <summary>contains | equals | startsWith | endsWith | regex | notContains | domain (Absender oder Empfänger dieser Domain, samt Unterdomains)</summary>
     public string Op { get; set; } = "contains";
     public string Value { get; set; } = "";
 }
@@ -231,6 +231,11 @@ public sealed class SpamSettings
     public bool LearnArchive { get; set; } = true;
     /// <summary>Beim gemeinsamen Junk-Wissen mitmachen (JunkPrints) - nur, wenn der Admin es eingeschaltet hat.</summary>
     public bool ShareJunk { get; set; } = true;
+    // [feature:fraudshare]
+    /// <summary>An „dmOffice Fraud &amp; Junk Prevention“ teilnehmen (Mail/FraudShare.cs): melden und die gemeinsame Liste nutzen. Geschaltet nur über
+    /// /api/settings/fraud, nicht mit den übrigen Junk-Einstellungen.</summary>
+    public bool FraudShare { get; set; }
+    // [/feature:fraudshare]
     /// <summary>Kennung junkread: Was der Filter nach Junk verschiebt, gilt dort als gelesen.</summary>
     public bool JunkMarkRead { get; set; }
     /// <summary>Kennung junkread: Was aus Junk in einen anderen Ordner kommt (auch „Kein Junk“ in den Posteingang), gilt dort als ungelesen.</summary>

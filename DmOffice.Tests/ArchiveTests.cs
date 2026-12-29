@@ -98,6 +98,24 @@ public class ArchiveTests : IClassFixture<FilesServerFixture>
     }
 
     [Fact]
+    public void TarGz_mit_zu_grossen_Angaben_wird_nicht_weiter_gelesen()
+    {
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.SmallestSize, true))
+        using (var tar = new TarWriter(gz))
+        {
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "klein.txt") { DataStream = new MemoryStream("x"u8.ToArray()) });
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "gross.bin") { DataStream = new Zeros(Archives.BombMinBytes * 2) });
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "danach.txt") { DataStream = new MemoryStream("y"u8.ToArray()) });
+        }
+        ms.Position = 0;
+        var l = Archives.Read(ms, "tgz", null);
+        Assert.True(l.Bomb);
+        // Nach dem zu großen Eintrag ist Schluss: sein Inhalt wird nicht entpackt, der nächste nicht mehr erreicht
+        Assert.Equal(["klein.txt", "gross.bin"], l.Entries.Select(e => e.Path));
+    }
+
+    [Fact]
     public async Task Aendern_und_speichern_altes_ZIP_bleibt_als_Version()
     {
         var c = _fx.Client();
@@ -202,8 +220,8 @@ public class ArchiveTests : IClassFixture<FilesServerFixture>
     private sealed class Zeros(long length) : Stream
     {
         private long _pos;
-        public override bool CanRead => true; public override bool CanSeek => false; public override bool CanWrite => false;
-        public override long Length => length; public override long Position { get => _pos; set => throw new NotSupportedException(); }
+        public override bool CanRead => true; public override bool CanSeek => true; public override bool CanWrite => false;
+        public override long Length => length; public override long Position { get => _pos; set => _pos = value; }
         public override int Read(byte[] buffer, int offset, int count)
         {
             var n = (int)Math.Min(count, length - _pos);

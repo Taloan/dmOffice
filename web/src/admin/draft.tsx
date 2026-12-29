@@ -3,6 +3,7 @@ import { ArrowUndo20Regular, Save20Regular } from '@fluentui/react-icons'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RibbonButton, RibbonDivider } from '../shell/Ribbon'
+import { RibbonSection } from '../shell/Ribbon' // [feature:ribbongroups]
 import { activeTheme, storedTheme } from '../theme'
 import { t } from '../i18n'
 import { featureOn } from '../api' // [feature:adminclean]
@@ -128,12 +129,17 @@ export function AdminSaveButtons({ host }: { host: AdminDraftHost }) {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
   if (!shown) return null // [feature:adminclean]
-  return <>
+  // [feature:ribbongroups]
+  const wrap = (content: React.ReactNode) => <RibbonSection>{content}</RibbonSection>
+  // [feature:ribbongroups:else]
+  // const wrap = (content: React.ReactNode) => content
+  // [/feature:ribbongroups]
+  return wrap(<>
     <RibbonButton icon={<Save20Regular />} label={t('Speichern')} primary={dirty} disabled={!dirty || busy}
       onClick={async () => { setBusy(true); try { await host.saveAll() } finally { setBusy(false) } }} />
     <RibbonButton icon={<ArrowUndo20Regular />} label={t('Verwerfen')} disabled={!dirty || busy} onClick={() => host.discardAll()} />
     <RibbonDivider />
-  </>
+  </>)
 }
 
 /** Verlassen mit offenen Änderungen: Änderungen speichern, Verwerfen oder Zurück (bleiben). */

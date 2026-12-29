@@ -29,7 +29,6 @@ The icons are the Fluent UI System Icons published by Microsoft under the MIT li
 | @floating-ui/* (4 packages) | 1.8.0 … | MIT | https://github.com/floating-ui/floating-ui |
 | @fluentui/react-components (73 packages) | 9.74.9 … | MIT | https://github.com/microsoft/fluentui |
 | @fluentui/react-icons | 2.0.344 | MIT | https://github.com/microsoft/fluentui-system-icons |
-| @fontsource/caveat-brush | 5.3.0 | OFL-1.1 | https://github.com/fontsource/font-files |
 | @fullcalendar/core (5 packages) | 6.1.22 | MIT | https://github.com/fullcalendar/fullcalendar |
 | @fullcalendar/react | 6.1.22 | MIT | https://github.com/fullcalendar/fullcalendar-react |
 | get-caller-file | 2.0.5 | ISC | https://github.com/stefanpenner/get-caller-file |
@@ -38,13 +37,8 @@ The icons are the Fluent UI System Icons published by Microsoft under the MIT li
 | js-tokens | 4.0.0 | MIT | https://github.com/lydell/js-tokens |
 | keyborg (2 packages) | 2.14.1 … | MIT | https://github.com/microsoft/keyborg |
 | leaflet | 1.9.4 | BSD-2-Clause | https://github.com/Leaflet/Leaflet |
-| libsodium-wrappers-sumo (2 packages) | 0.8.4 | ISC | https://github.com/jedisct1/libsodium.js |
 | locate-path | 5.0.0 | MIT | https://github.com/sindresorhus/locate-path |
 | loose-envify | 1.4.0 | MIT | https://github.com/zertosh/loose-envify |
-| @noble/ciphers | 2.4.0 | MIT | https://github.com/paulmillr/noble-ciphers |
-| @noble/curves | 2.4.0 | MIT | https://github.com/paulmillr/noble-curves |
-| @noble/hashes | 2.4.0 | MIT | https://github.com/paulmillr/noble-hashes |
-| @noble/post-quantum | 0.7.1 | MIT | https://github.com/paulmillr/noble-post-quantum |
 | p-limit | 2.3.0 | MIT | https://github.com/sindresorhus/p-limit |
 | p-locate | 4.1.0 | MIT | https://github.com/sindresorhus/p-locate |
 | p-try | 2.2.0 | MIT | https://github.com/sindresorhus/p-try |
@@ -85,7 +79,6 @@ The icons are the Fluent UI System Icons published by Microsoft under the MIT li
 | HtmlSanitizer | 11.0.26 | MIT | https://github.com/mganss/HtmlSanitizer |
 | Ical.Net | 5.2.4 | MIT | https://github.com/ical-org/ical.net |
 | Konscious.Security.Cryptography.Argon2 (2 packages) | 1.3.1 … | MIT | https://github.com/kmaragon/Konscious.Security.Cryptography |
-| libsodium | 1.0.22 | ISC | https://github.com/jedisct1/libsodium |
 | MailKit | 5.0.0 | MIT | https://github.com/jstedfast/MailKit |
 | MetadataExtractor | 2.8.1 | Apache-2.0 | https://github.com/drewnoakes/metadata-extractor-dotnet |
 | Microsoft.Data.Sqlite.Core (3 packages) | 11.0.0 … | MIT | https://github.com/dotnet/dotnet |
@@ -106,6 +99,7 @@ The icons are the Fluent UI System Icons published by Microsoft under the MIT li
 | SQLite – public domain, in SQLCipher | – | blessing | https://sqlite.org/copyright.html |
 | Skia – native in SkiaSharp | – | BSD-3-Clause | https://skia.org |
 | PDFium – native in bblanchon.PDFium | – | BSD-3-Clause | https://pdfium.googlesource.com/pdfium |
+| Bundeslebensmittelschlüssel (BLS) – nutritional values of foods; publisher: Max Rubner-Institut, DOI: 10.25826/Data20251217-134202-0. Changed: selection of columns, saved as a compressed TSV file | 4.0 | CC-BY-4.0 | https://www.blsdb.de |
 
 ## Android app (Gradle)
 

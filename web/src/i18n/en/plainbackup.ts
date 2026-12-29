@@ -94,6 +94,7 @@ export const plainbackup: Record<string, string> = {
   'Neues Ziel anlegen': 'Create new target',
   'Export angehalten': 'Data export stopped',
   'Angehalten.': 'Stopped.',
+  'Nicht gelesen, die Kopie am Ziel bleibt unverändert': 'Not read, the copy at the destination stays unchanged',
   'angehalten': 'stopped',
   // [feature:exportmore]
   // [feature:household]
@@ -105,4 +106,8 @@ export const plainbackup: Record<string, string> = {
   // [/feature:headlines]
   // [/feature:exportmore]
   'Mit dem Datenexport kann jeder Benutzer seine Daten entschlüsselt und lesbar an einem eigenen Ziel ablegen. Eingerichtet wird der [Datenexport] von jedem Benutzer in seinen Einstellungen.': 'With the data export, every user can store their data decrypted and readable at a target of their own. Each user sets up the [Data export] in their own settings.',
+  // [feature:exportfull]
+  'eine .md-Datei je Unterhaltung, ab deinem Beitritt; Anhänge nur mit Namen': 'one .md file per conversation, from when you joined; attachments by name only',
+  'Mail-Signaturen, Textbausteine, Mail-Regeln und Fotofilter als .json': 'Mail signatures, text snippets, mail rules and photo filters as .json',
+  // [/feature:exportfull]
 }

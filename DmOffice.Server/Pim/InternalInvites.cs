@@ -111,7 +111,7 @@ public static class InternalInvites
         {
             if (instance == null)
             {
-                var gone = RemoveCopy(services, user, uid, space.User.Id);
+                var gone = RemoveCopy(services, user, uid, space.User.Id, onlyMaster: true);
                 Say(services, user, $"{space.User.DisplayName} hat „{title}“ abgesagt. " + (gone ? "Der Termin ist aus deinem Kalender heraus." : StillThere));
             }
             else
@@ -146,14 +146,14 @@ public static class InternalInvites
             || Master(vcal).Text("UID") != t.Uid)
         {
             chat.SetActions(m.Id, null);
-            chat.Post(Pukki.Id, m.Room, "Diesen Termin gibt es nicht mehr.");
+            using (Pukki.ForAccount(me)) chat.Post(Pukki.Id, m.Room, "Diesen Termin gibt es nicht mehr.");
             return;
         }
         var mine = AddressesOf(me.User);
         if (!vcal.Of("VEVENT").SelectMany(e => e.All("ATTENDEE")).Any(a => Mail.Invites.Mailto(a)?.ToLowerInvariant() is { } x && mine.Contains(x)))
         {
             chat.SetActions(m.Id, null);
-            chat.Post(Pukki.Id, m.Room, "Zu diesem Termin bist du nicht mehr eingeladen.");
+            using (Pukki.ForAccount(me)) chat.Post(Pukki.Id, m.Room, "Zu diesem Termin bist du nicht mehr eingeladen.");
             return;
         }
         var partstat = key switch { Accept => "ACCEPTED", Tentative => "TENTATIVE", _ => "DECLINED" };
@@ -173,7 +173,7 @@ public static class InternalInvites
             if (PimStore.ByUid(me.Db, target.Id, t.Uid) != null)
             {
                 chat.SetActions(m.Id, null);
-                chat.Post(Pukki.Id, m.Room, "Das geht nicht: In deinem Kalender gibt es schon einen anderen Termin mit derselben Kennung.");
+                using (Pukki.ForAccount(me)) chat.Post(Pukki.Id, m.Room, "Das geht nicht: In deinem Kalender gibt es schon einen anderen Termin mit derselben Kennung.");
                 return;
             }
             PimStore.Put(me.Db, target, PimStore.NewUri(".ics"), CopyFor(obj.Data, mine, partstat, null, t.Org), zone: me.Zone);
@@ -193,7 +193,7 @@ public static class InternalInvites
 
         var title = Title(Master(vcal));
         var orgName = orgUser!.DisplayName;
-        chat.Post(Pukki.Id, m.Room, key switch
+        using (Pukki.ForAccount(me)) chat.Post(Pukki.Id, m.Room, key switch
         {
             Accept => $"Zugesagt – „{title}“ steht in deinem Kalender „{where}“. {orgName} weiß Bescheid.",
             Tentative => $"Mit Vorbehalt zugesagt – „{title}“ steht in deinem Kalender „{where}“. {orgName} weiß Bescheid.",
@@ -262,11 +262,14 @@ public static class InternalInvites
     }
 
     /// <summary>false: keine Kopie aus dieser Einladung gefunden.</summary>
-    private static bool RemoveCopy(IServiceProvider services, string user, string uid, string org)
+    /// <param name="onlyMaster">Abgesagt ist nur der Haupttermin, nicht die ganze Einladung.</param>
+    private static bool RemoveCopy(IServiceProvider services, string user, string uid, string org, bool onlyMaster = false)
     {
         var space = services.GetRequiredService<Spaces>().Get(user);
         if (Copy(services, space, uid, org) is not { } c) return false;
-        PimStore.Delete(space.Db, c.Coll, c.Obj.Uri);
+        // Weitere Termine ohne Wiederholung in derselben Kopie bleiben wie beim Organisator
+        if (onlyMaster) CalendarModel.DeleteEvent(space, c.Coll.Id, c.Obj.Uri, null);
+        else PimStore.Delete(space.Db, c.Coll, c.Obj.Uri);
         return true;
     }
 
@@ -327,6 +330,7 @@ public static class InternalInvites
                 actions = [new ChatAction(Accept, "Zusagen", data), new ChatAction(Tentative, "Mit Vorbehalt", data), new ChatAction(Decline, "Absagen", data)];
             }
         }
+        using var voice = Pukki.ForAccount(services.GetRequiredService<Spaces>().Get(to));
         chat.Post(Pukki.Id, room, text, refs: refs, actions: actions);
     }
 }

@@ -97,6 +97,31 @@ public class DmsExternalTests
         Assert.False(File.Exists(Disk(root, second.Path!)));
     }
 
+    /// <summary>Speichern und Hintergrundverarbeitung legen dasselbe Dokument zugleich ab: kein Fehler, es gilt nicht als von Hand abgelegt, und die Datei liegt am eingetragenen Ort.</summary>
+    [Fact]
+    public async Task Gleichzeitiges_Ablegen_im_externen_Ordner()
+    {
+        var (space, host, _, root) = NewSpace();
+        var profile = DmsFiling.Save(space, new DmsProfile { Name = "NAS", Target = "external", Mount = "nas", Folder = "Archiv", Folders = "", Names = "{title}" }, host, host);
+        var doc = await Import(space, host, "brief.txt", "Ein Brief", profile.Id);
+        D.Apply(space.Db, [doc.Id], new D.Change(Confirm: true));
+        DmsImport.Refile(space, host, doc.Id);
+        for (var round = 0; round < 25; round++)
+        {
+            D.Apply(space.Db, [doc.Id], new D.Change(Title: "Brief " + round));
+            using var start = new Barrier(3);
+            await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Task.Factory.StartNew(() =>
+            {
+                start.SignalAndWait();
+                DmsImport.Refile(space, host, doc.Id);
+            }, TaskCreationOptions.LongRunning)));
+            doc = D.Get(space.Db, doc.Id);
+            Assert.Equal($"Archiv/Brief {round}.txt", doc.Path);
+            Assert.False(doc.Manual);
+            Assert.True(File.Exists(Disk(root, doc.Path!)));
+        }
+    }
+
     [Fact]
     public void Original_im_Unterordner_und_Angaben_fuer_die_PDF()
     {

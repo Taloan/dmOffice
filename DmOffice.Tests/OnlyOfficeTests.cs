@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using DmOffice.Core;
 using DmOffice.Dav;
 using DmOffice.Office;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -76,7 +77,7 @@ public sealed class OnlyOfficeFixture : IDisposable
 
     public void Dispose()
     {
-        Factory.Dispose();
+        TestHost.Stop(Factory);
         try { _data.Delete(true); } catch (IOException) { /* Datenbank noch offen */ }
     }
 }
@@ -170,6 +171,38 @@ public class OnlyOfficeTests : IClassFixture<OnlyOfficeFixture>
     }
 
     [Fact]
+    public async Task Callback_gilt_laenger_als_das_Token_der_Datei()
+    {
+        var cfg = await Open("oo/Offen.docx");
+        var services = _fx.Factory.Services;
+        static string T(string url) => Uri.UnescapeDataString(url[(url.IndexOf("?t=", StringComparison.Ordinal) + 3)..]);
+        DateTimeOffset Until(string token, string purpose)
+        {
+            services.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose).ToTimeLimitedDataProtector().Unprotect(token, out var until);
+            return until;
+        }
+        var file = T((string)cfg["document"]!["url"]!);
+        var callback = T((string)cfg["editorConfig"]!["callbackUrl"]!);
+        Assert.InRange(Until(file, WopiTokens.OnlyOfficePurpose), DateTimeOffset.UtcNow.AddHours(9), DateTimeOffset.UtcNow.AddHours(11));
+        Assert.True(Until(callback, WopiTokens.OnlyOfficeCallbackPurpose) > DateTimeOffset.UtcNow.AddDays(7));
+
+        // Das Token vom Callback holt keine Datei
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _fx.Client(false).GetAsync("/onlyoffice/file?t=" + Uri.EscapeDataString(callback))).StatusCode);
+
+        // Vor dem Update geöffnet: die Callback-Adresse trägt noch das Token der Datei
+        cfg["editorConfig"]!["callbackUrl"] = "https://dm.test/onlyoffice/callback?t=" + Uri.EscapeDataString(file);
+        _fx.Docs.Result = Samples.Docx("Noch offen gewesen");
+        Assert.Equal(0, (await Json(await Callback(cfg, 2))).GetProperty("error").GetInt32());
+        Assert.Equal(_fx.Docs.Result, FileStore.Data(_fx.Berta.Db, "oo/Offen.docx"));
+
+        // Neuer Sicherheitsstempel (Passwort geändert, überall abgemeldet): auch der Callback endet
+        var grant = WopiTokens.Read(services, callback, WopiTokens.OnlyOfficeCallbackPurpose)!;
+        var old = WopiTokens.Issue(services, grant with { S = "frueher" }, WopiTokens.CallbackLifetime, WopiTokens.OnlyOfficeCallbackPurpose).Token;
+        cfg["editorConfig"]!["callbackUrl"] = "https://dm.test/onlyoffice/callback?t=" + Uri.EscapeDataString(old);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Callback(cfg, 2)).StatusCode);
+    }
+
+    [Fact]
     public async Task Aenderung_von_anderswo_wird_Konfliktkopie()
     {
         var cfg = await Open("oo/Plan.xlsx");
@@ -180,6 +213,56 @@ public class OnlyOfficeTests : IClassFixture<OnlyOfficeFixture>
         Assert.Equal(elsewhere, FileStore.Data(_fx.Berta.Db, "oo/Plan.xlsx"));
         Assert.Equal(_fx.Docs.Result, FileStore.Data(_fx.Berta.Db, "oo/Plan (Konflikt).xlsx"));
     }
+
+    // [feature:dmsinternal]
+    /// <summary>Dokument in der geschützten Ablage des DMS: Die Konfliktkopie wird ein eigenes Dokument im selben Profil, keine Datei daneben.</summary>
+    [Fact]
+    public async Task Konfliktkopie_eines_DMS_Dokuments_wird_ein_eigenes_Dokument()
+    {
+        Assert.True(DmsAreas.On);
+        var space = _fx.Berta;
+        var db = space.Db;
+        // Nicht das Standardprofil, damit das Profil wirklich aus dem Pfad kommt
+        var profiles = DmOffice.Dms.DmsFiling.Of(space);
+        db.SetJson(DmOffice.Dms.DmsFiling.Key, profiles.Append(new DmOffice.Dms.DmsProfile { Id = "zweit", Name = "Zweites", Folder = "Zweites" }).ToList());
+        var path = DmsAreas.DirOf("zweit") + "/2026/Plan.xlsx";
+        FileStore.EnsureDir(db, FileStore.Parent(path));
+        FileStore.Put(db, path, OfficeTemplates.Create("xlsx"), null);
+        DmOffice.Dms.Dms.Ensure(db);
+        db.Exec("INSERT INTO dms_docs(fileid, state, title, imported, original_name, sha256) VALUES($f, 'done', 'Plan', 0, 'Plan.xlsx', 'plan')", ("$f", FileStore.Get(db, path)!.FileId));
+        var s = await Json(await _fx.Client().PostAsJsonAsync("/api/office/open", new { path, dms = true }));
+        var cfg = Jwt.Read(s.GetProperty("config").GetProperty("token").GetString(), FakeDocs.Secret)!;
+
+        var elsewhere = Samples.Xlsx("im DMS geändert", "a", "1");
+        FileStore.Put(db, path, elsewhere, null);
+        _fx.Docs.Result = Samples.Xlsx("aus ONLYOFFICE am DMS-Dokument", "a", "1");
+        Assert.Equal(0, (await Json(await Callback(cfg, 2, FakeDocs.Url + "/cache/files/data/d/output.xlsx"))).GetProperty("error").GetInt32());
+
+        Assert.Equal(elsewhere, FileStore.Data(db, path));
+        Assert.Null(FileStore.Get(db, DmsAreas.DirOf("zweit") + "/2026/Plan (Konflikt).xlsx"));
+        var sha = FileStore.Hex(System.Security.Cryptography.SHA256.HashData(_fx.Docs.Result));
+        Assert.Equal(("Plan (Konflikt).xlsx", "zweit"), db.Query("SELECT original_name, profile FROM dms_docs WHERE sha256 = $s", r => (r.GetString(0), r.GetString(1)), ("$s", sha)).Single());
+    }
+
+    /// <summary>Nimmt das DMS das Ergebnis nicht an, bekommt der Document Server einen Fehler und behält es; der Zwischenstand ist weg.</summary>
+    [Fact]
+    public async Task Nicht_aufgenommene_Konfliktkopie_meldet_einen_Fehler_und_laesst_nichts_liegen()
+    {
+        var db = _fx.Berta.Db;
+        var log = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        var before = db.Blobs.List().Select(b => b.Id).ToHashSet();
+        var gone = await db.Blobs.WriteAsync(new MemoryStream(Samples.Xlsx("weg", "a", "1")));
+        db.Blobs.Delete(gone.Id!);
+        Assert.False(await OnlyOffice.ImportConflictCopyAsync(_fx.Berta, DmsAreas.DirOf("p1") + "/x/Plan.xlsx", gone, null, log));
+
+        var data = Samples.Xlsx("bleibt als Dokument", "a", "1");
+        var temp = await db.Blobs.WriteAsync(new MemoryStream(data));
+        Assert.True(await OnlyOffice.ImportConflictCopyAsync(_fx.Berta, DmsAreas.DirOf("p1") + "/x/Plan.xlsx", temp, null, log));
+        Assert.False(db.Blobs.Exists(temp.Id!));
+        Assert.Equal(1L, db.Scalar("SELECT COUNT(*) FROM dms_docs WHERE sha256 = $s", ("$s", FileStore.Hex(temp.Sha256))));
+        Assert.DoesNotContain(gone.Id!, db.Blobs.List().Select(b => b.Id).Except(before));
+    }
+    // [/feature:dmsinternal]
 
     [Fact]
     public async Task Ergebnis_nur_vom_eingestellten_Server()

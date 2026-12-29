@@ -56,7 +56,7 @@ public static class PluginApi
                 on = PluginHost.On(e.Key),
             }),
         });
-        admin.MapPut("/{key}", (string key, SwitchBody body, ServerConfig config) =>
+        admin.MapPut("/{key}", (string key, SwitchBody body, ServerConfig config, IServiceProvider sp) =>
         {
             if (PluginHost.All.FirstOrDefault(e => e.Key == key) is not { Loaded: true } entry) return Results.NotFound(new { error = "Dieses Plugin ist nicht geladen." });
             config.Update(s =>

@@ -47,6 +47,7 @@
   </ItemGroup>
 
 
+
   <ItemGroup>
     <!-- Tresor im Cryptomator-Format -->
     <ProjectReference Include="..\DmOffice.Cryptomator\DmOffice.Cryptomator.csproj" />
@@ -60,6 +61,9 @@
   <ItemGroup>
     <EmbeddedResource Include="Chat\wissen\*.json" />
     <!-- Richtlinie für ImageMagick beim Wandeln von HEIC (Ocr.ConvertHeif; holen.sh legt sie auch neben magick.exe) -->
+    <!-- [feature:searchbots] -->
+    <EmbeddedResource Include="Core\searchbots.txt" LogicalName="DmOffice.Core.searchbots.txt" />
+    <!-- [/feature:searchbots] -->
     <EmbeddedResource Include="Search\magick-policy.xml" LogicalName="DmOffice.Search.magick-policy.xml" />
     <!-- Naehrwerte (Notizen): Bundeslebensmittelschluessel 4.0 (Max Rubner-Institut, CC BY 4.0), aufbereitet -->
     <EmbeddedResource Include="Notes\Nutrition\bls40.tsv.gz" LogicalName="DmOffice.Notes.Data.bls40.tsv.gz" />

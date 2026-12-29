@@ -311,6 +311,11 @@ public static class Invites
         return before == null || after == null || Key(before) != Key(after);
     }
 
+    /// <summary>Ein eigener Termin, keine Einladung eines anderen?</summary>
+    public static bool Mine(UserSpace space, string ics) =>
+        Ics.Parse(ics).FirstOrDefault(c => c.Name == "VCALENDAR") is { } vcal && Mailto(Master(vcal)?.Get("ORGANIZER")) is var org
+        && (org == null || MyAddresses(space).Contains(org.ToLowerInvariant()));
+
     /// <summary>Teilnehmer eines gespeicherten Termins (Kleinbuchstaben), ohne die eigenen Adressen.</summary>
     public static HashSet<string> Attendees(UserSpace space, string? ics)
     {

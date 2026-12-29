@@ -12,10 +12,18 @@ Streifen. Bis GUIDE_EDGE ist das Ergebnis exakt, darüber praktisch gleich.
 
 from __future__ import annotations
 
+# [feature:photoprocess]
+# Zwei Stufen. Zuerst das Licht: Weißabgleich, Belichtung, Tiefen, Lichter und
+# Klarheit wirken auf lineares Licht (tonemap.py) - bei einem RAW auf die Daten
+# vor der Wiedergabekurve der Kamera, sonst auf das zurückgerechnete sRGB-Bild.
+# Danach die Wiedergabe: Schwarz, Weiß, Kontrast, Dunst und Farbe.
 import math
 
 import cv2
 import numpy as np
+
+from . import dehaze as dz
+from . import tonemap as tm
 
 GUIDE_EDGE = 1600   # Auflösung der großflächigen Ebenen
 STRIP = 256         # Zeilen pro Streifen
@@ -133,7 +141,7 @@ def _upsample_rows(small: np.ndarray, w: int, h: int, y0: int, y1: int) -> np.nd
 class _Plan:
     """Vorberechnete Parameter einer Korrektur."""
 
-    def __init__(self, corr: dict, img: np.ndarray):
+    def __init__(self, corr: dict, img: np.ndarray, scene: "tm.Scene | None" = None):
         g = self.g = corr["global"]
         sa = corr.get("subject_adjustments") or {}
         self.h, self.w = img.shape[:2]
@@ -150,6 +158,7 @@ class _Plan:
             self.gains = gains / float(_LUMA[0] @ gains)
         self.linear = bool(self.gains is not None or self.sub_ev)
         self.ev_lut = _exposure_lut(g["exposure_ev"]) if g["exposure_ev"] else None
+        self.exposure = _Exposure(g["exposure_ev"], self.ev_lut) if g["exposure_ev"] else None
 
         # Schulter nur, wenn irgendein Pixel über Weiß geschoben wird (global entschieden)
         self.shoulder = False
@@ -159,16 +168,34 @@ class _Plan:
                 peak = peak * self.gains
             self.shoulder = float(peak.max()) * 2.0 ** max(self.sub_ev, 0.0) > 1.0
 
-        self.bp = -0.06 * g["blacks"] / 100.0 + 0.035 * max(g["dehaze"], 0) / 100.0
+        self.bp = -0.06 * g["blacks"] / 100.0
         self.wp = 1.0 - 0.06 * g["whites"] / 100.0
         self.dehaze = g["dehaze"] / 100.0
-        self.sat = g["saturation"] / 100.0 + 0.15 * max(self.dehaze, 0)
+        self.sat = g["saturation"] / 100.0
         self.vib = g["vibrance"] / 100.0
         # Kräftig zurückgenommene Lichter bei angehobener Belichtung: helle Stellen gar nicht erst über Weiß
         # schieben (siehe _light); der Rest der Lichter-Regel wirkt dafür schwächer.
         hl = g["highlights"] / 100.0
         self.hl_hold = float(smoothstep(0.3, 0.75, np.float32(-hl))) if g["exposure_ev"] > 0 else 0.0
         self.hl_tone = hl * (1.0 - 0.7 * self.hl_hold)
+
+        # Licht: Tiefen, Lichter und Klarheit als lokale Tonwertanpassung
+        self.tone_sh = g["shadows"] / 100.0
+        self.clarity = g["clarity"] / 100.0
+        self.local = bool(self.tone_sh or hl or self.clarity or self.sub_sh)
+        # Szenendaten nur, wenn am Licht etwas geändert wird - sonst ist das Grundbild schon das Ergebnis
+        self.scene = scene if scene is not None and (self.local or self.linear or g["exposure_ev"] or self.dehaze) else None
+        self.tone_hl = hl if self.scene is not None else self.hl_tone
+        self.anchor, self.white = float(np.log2(tm.MID_GREY)), 0.0
+        self.scene_shoulder = False
+        if self.scene is not None:
+            # Die Belichtung kommt nach der Wiedergabekurve (Kurve wie Lightroom, siehe _exposure_lut). Tiefen und Lichter
+            # sollen aber das belichtete Bild meinen: ihr Bezug wandert um die Belichtung mit.
+            self.anchor, self.white = scene.anchor - g["exposure_ev"], scene.white - g["exposure_ev"]
+            peak = tm._lut16_lin()[scene.base16.reshape(-1, 3).max(axis=0)]
+            if self.gains is not None:
+                peak = peak * self.gains
+            self.scene_shoulder = float(peak.max()) * 2.0 ** max(self.sub_ev, 0.0) > 1.0
         # Hautschutz nur, wenn etwas aufgehellt wird (Belichtung, Tiefen, Motiv)
         self.skin_guard = bool(g["exposure_ev"] > 0 or g["shadows"] > 0 or self.sub_ev > 0 or self.sub_sh > 0)
 
@@ -195,6 +222,26 @@ def _exposure_lut(ev: float) -> np.ndarray:
     return _film(scene * 2.0 ** ev).astype(np.float32)
 
 
+class _Exposure:
+    """Die Belichtungskurve für die Wiedergabe der Szenendaten (tonemap.Scene.display)."""
+
+    def __init__(self, ev: float, lut: np.ndarray):
+        self.ev, self.lut = float(ev), lut
+
+    def channels(self, out: np.ndarray) -> np.ndarray:
+        """Die Kurve je Farbkanal auf sRGB-Werte (float 0…1)."""
+        return self.lut[(np.clip(out * np.float32(4096.0), 0.0, 4096.0) + 0.5).astype(np.int32)]
+
+    @staticmethod
+    def scene_of(shown: np.ndarray) -> np.ndarray:
+        """Belichtungswert der Filmkurve (0…1, 1 = Weiß), der eine Helligkeit des fertigen Bildes ergibt."""
+        return np.interp(shown, _EV_FILM, _EV_GRID).astype(np.float32)
+
+    def shown(self, scene: np.ndarray) -> np.ndarray:
+        """Helligkeit im fertigen Bild für einen Belichtungswert, nach der Belichtung."""
+        return np.interp(np.clip(scene * 2.0 ** self.ev, 0.0, 1.0), _EV_GRID, _EV_FILM).astype(np.float32)
+
+
 def _light(p: _Plan, img: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
     """Weißabgleich (linear) + Belichtung (Kurve wie Lightroom) → sRGB float 0…1."""
     if not p.linear:
@@ -211,36 +258,80 @@ def _light(p: _Plan, img: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
             mx = lin.max(axis=2)
             lin *= (shoulder(mx) / np.maximum(mx, 1e-6))[..., None]
         out = lin_to_srgb(lin)
-    if p.ev_lut is not None:
-        idx = np.clip(out * np.float32(4096.0), 0.0, 4096.0)
-        lit = p.ev_lut[(idx + 0.5).astype(np.int32)]
-        if p.hl_hold:
-            # je heller die Stelle im Original, desto weniger Anhebung: Zeichnung und Farbe im Fenster bleiben
-            hold = np.float32(0.78 * p.hl_hold) * smoothstep(0.3, 1.0, luma(out))[..., None]
-            lit = lit + (out - lit) * hold
-        out = lit
-    return out
+    return _expose(p, out, p.hl_hold)
 
 
-def _tone(p: _Plan, L: np.ndarray, base: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
-    """Tonwerte auf der Basisebene + Klarheit → Luminanz vor Dunst."""
-    g = p.g
+def _expose(p: _Plan, out: np.ndarray, hl_hold: float = 0.0) -> np.ndarray:
+    """Belichtung als Kurve auf sRGB-Werten (float 0…1), je Kanal gleich."""
+    if p.ev_lut is None:
+        return out
+    idx = np.clip(out * np.float32(4096.0), 0.0, 4096.0)
+    lit = p.ev_lut[(idx + 0.5).astype(np.int32)]
+    if hl_hold:
+        # je heller die Stelle im Original, desto weniger Anhebung: Zeichnung und Farbe im Fenster bleiben
+        hold = np.float32(0.78 * hl_hold) * smoothstep(0.3, 1.0, luma(out))[..., None]
+        lit = lit + (out - lit) * hold
+    return lit
+
+
+def _light_scene(p: _Plan, lin: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
+    """Weißabgleich und Motivaufhellung auf den Szenendaten eines RAW (lineares Licht, 1,0 = Sättigung des Sensors)."""
+    if p.gains is not None:
+        lin = lin * p.gains
+    if mask is not None and p.sub_ev:
+        # nur Dunkles im Motivbereich anheben – heller Hintergrund (Himmel) bekommt keinen Lichthof
+        dark = 1.0 - smoothstep(-1.0, 1.5, tm.log_luma(lin) - np.float32(p.anchor))
+        lin = lin * np.exp2(mask * dark * np.float32(p.sub_ev))[..., None]
+    if p.scene_shoulder:
+        # In den Farben des Sensors gespeichert reichen kräftige Farben von sich aus über 1: Dort zählt die Helligkeit
+        mx = lin.max(axis=2) if p.scene.matrix is None else np.maximum(luma(lin), 0.0)
+        lin = lin * (shoulder(mx) / np.maximum(mx, 1e-6))[..., None]
+    return lin
+
+
+class _Local:
+    """Lokale Tonwertanpassung eines Bildes: Verstärkung in Blendenstufen je Pixel (Tiefen, Lichter, Klarheit)."""
+
+    def __init__(self, p: _Plan, lin_small: np.ndarray):
+        self.main = tm.LocalTone(lin_small, p.tone_sh, p.tone_hl, p.clarity, p.anchor, p.white)
+        # Motivbereich mit eigener Tiefen-Anhebung: zweite Karte, über die Maske eingeblendet
+        self.sub = (tm.LocalTone(lin_small, float(np.clip(p.tone_sh + p.sub_sh, -1.0, 1.0)), p.tone_hl, p.clarity, p.anchor, p.white)
+                    if p.sub_sh else None)
+
+    def gain(self, lin: np.ndarray, w: int, h: int, y0: int, y1: int, mask: np.ndarray | None) -> np.ndarray | None:
+        if not self.main.active and (self.sub is None or mask is None or not self.sub.active):
+            return None
+        l = tm.log_luma(lin)
+        g = self.main.gain_rows(l, w, h, y0, y1) if self.main.active else np.zeros_like(l)
+        if self.sub is not None and mask is not None and self.sub.active:
+            g = g + mask * (self.sub.gain_rows(l, w, h, y0, y1) - g)
+        return g
+
+
+def _lit(p: _Plan, local: "_Local | None", img: np.ndarray, y0: int, y1: int, mask: np.ndarray | None,
+         haze: "dz.Haze | None" = None) -> np.ndarray:
+    """Stufe Licht für die Zeilen y0…y1 von img (ganzes Bild oder kleine Fassung) → sRGB float 0…1."""
+    scene = p.scene if p.scene is None or p.scene.shape == img.shape[:2] else p.scene_small
+    if local is None and scene is None and haze is None:
+        return _light(p, img[y0:y1], mask)
+    h, w = img.shape[:2]
+    lin = _light_scene(p, scene.lin_rows(y0, y1), mask) if scene is not None else tm.lin_from_srgb(_light(p, img[y0:y1], mask))
+    if haze is not None:
+        lin = haze.apply_rows(lin, w, h, y0, y1)
+    gain = local.gain(lin, w, h, y0, y1, mask) if local is not None else None
+    if gain is not None:
+        lin = tm.apply_gain(lin, gain)
+    return scene.display(lin, y0, y1, img[y0:y1], p.exposure) if scene is not None else tm._enc_lut(tm.to_gamut(lin))
+
+
+def _tone(p: _Plan, L: np.ndarray, base: np.ndarray) -> np.ndarray:
+    """Schwarz, Weiß und Kontrast auf der Basisebene, das Feine bleibt → Luminanz vor Dunst."""
     detail = L - base
     b = (base - np.float32(p.bp)) * np.float32(1.0 / max(p.wp - p.bp, 1e-3))
-    shadows = np.float32(g["shadows"] / 100.0)
-    if mask is not None and p.sub_sh:
-        shadows = shadows + mask * np.float32(p.sub_sh)
-    ws = 1.0 - smoothstep(0.05, 0.6, b)
-    wh = smoothstep(0.45, 0.9, b)
-    if g["highlights"] < 0:
-        # ausgebranntes Weiß enthält keine Zeichnung → weiß lassen statt grau ziehen
-        wh *= 1.0 - smoothstep(0.94, 0.99, base)
-    b = b + np.float32(0.25) * shadows * ws * (1.0 - b) + np.float32(0.25 * p.hl_tone) * wh * b
     b = np.clip(b, 0.0, 1.0)
-    if g["contrast"]:
-        b = contrast_curve(b, g["contrast"] / 100.0)
-    k = g["clarity"] / 100.0
-    return b + detail * (1.0 + np.float32(1.2 * k) * (4.0 * b * (1.0 - b)))
+    if p.g["contrast"]:
+        b = contrast_curve(b, p.g["contrast"] / 100.0)
+    return b + detail
 
 
 SKIN_LIFT = (1.3, 2.2)   # Aufhellung (Faktor auf die Luminanz), ab der der Hautschutz greift … voll wirkt
@@ -300,17 +391,72 @@ def _sharpen_inplace(out: np.ndarray, amount: float, long_edge: int) -> None:
 
 # ---------------------------------------------------------------- Pipeline
 
+def _uses_scene(corr: dict) -> bool:
+    """Greift etwas auf die Szenendaten zu? Dieselbe Frage wie in _Plan, vor dem Aufwand für Entzerren und Kopieren."""
+    g, sa = corr["global"], corr.get("subject_adjustments") or {}
+    keys = ("exposure_ev", "highlights", "shadows", "clarity", "dehaze", "temperature_shift", "tint_shift")
+    return any(g[k] for k in keys) or bool(sa.get("apply") and (sa.get("exposure_ev") or sa.get("shadows")))
+
+
+def process_of(corr: dict) -> int:
+    """Fassung der Entwicklung, für die die Werte in corr gedacht sind (1, wenn nichts dabei steht)."""
+    try:
+        return 2 if int(corr.get("process") or 1) >= 2 else 1
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
 def apply_corrections(img_rgb: np.ndarray, corr: dict, *, simulate: bool = False,
-                      inplace: bool = False) -> np.ndarray:
+                      inplace: bool = False, scene: "tm.Scene | None" = None) -> np.ndarray:
     """Wendet die Korrekturen an. simulate=True überspringt Schärfen/Drehen (nur Tonwerte).
-    inplace=True schreibt das Ergebnis in img_rgb (spart bei großen Bildern ein Vollbild)."""
+    inplace=True schreibt das Ergebnis in img_rgb (spart bei großen Bildern ein Vollbild).
+    scene: Szenendaten zu img_rgb (RAW, gleiche Größe) - dann greifen Belichtung, Tiefen und Lichter auf sie zu.
+    Ohne "process": 2 in corr rechnet die Fassung 1 (develop_v1): schon bearbeitete Fotos behalten ihr Aussehen."""
+    if process_of(corr) < 2:
+        from . import develop_v1
+        return develop_v1.apply_corrections(img_rgb, corr, simulate=simulate, inplace=inplace)
+    # [feature:lenscorr]
+    if scene is not None and corr.get("lens") and not simulate:
+        from . import lens
+        if lens.active(corr["lens"]):
+            # Beim RAW gehört die Objektivkorrektur vor die Wiedergabekurve: Aufgehellte Ecken laufen dann in dieselbe weiche
+            # Schulter wie jede helle Stelle, statt im fertigen Bild auszubrennen. Das Grundbild entsteht danach neu, so passen
+            # Bild und Szenendaten genau zusammen und kein Regler bringt nachträglich andere Lichter hervor.
+            if scene.shape != img_rgb.shape[:2]:
+                scene = scene.resampled(img_rgb.shape[1], img_rgb.shape[0])
+            # In voller Größe gehören die Szenendaten uns und werden überschrieben (bei 45 MP sind das 270 MB); aus dem
+            # Zwischenspeicher sind sie schreibgeschützt
+            shared = scene.base16.view()
+            shared.flags.writeable = scene.private
+            scene = scene.with_data(lens.apply(shared, corr["lens"], inplace=scene.private))
+            img_rgb = scene.image(img_rgb if inplace and img_rgb.flags.writeable else None)
+            inplace = True
+            corr = {**corr, "lens": None}
+    # [/feature:lenscorr]
+    if scene is not None and scene.shape != img_rgb.shape[:2]:
+        scene = scene.resized(img_rgb.shape[1], img_rgb.shape[0])
     # [feature:lenscorr]
     if corr.get("lens") and not simulate:
         from . import lens
-        img_rgb = lens.apply(img_rgb, corr["lens"])  # neues Bild gleicher Größe → darf überschrieben werden
-        inplace = True
+        # Ohne wirksame Einstellung (etwa nur "camera": false) bleibt alles, wie es ist
+        if lens.active(corr["lens"]):
+            img_rgb = lens.apply(img_rgb, corr["lens"], inplace=inplace)  # gehört danach uns → darf überschrieben werden
+            inplace = True
     # [/feature:lenscorr]
-    p = _Plan(corr, img_rgb)
+    # [feature:retouch]
+    if corr.get("retouch") and not simulate:
+        from . import retouch
+        if not (inplace and img_rgb.flags.writeable):
+            img_rgb = img_rgb.copy()
+        if scene is not None and not _uses_scene(corr):
+            scene = None
+        if scene is not None:
+            scene = scene.with_data(scene.base16 if scene.private else scene.base16.copy())
+        # vor den Tonwerten: Masken sehen die Haut wie aufgenommen; die Szenendaten ändern sich im selben Verhältnis
+        retouch.apply(img_rgb, corr["retouch"], scene=scene)
+        inplace = True
+    # [/feature:retouch]
+    p = _Plan(corr, img_rgb, scene)
     h, w, long_edge = p.h, p.w, p.long_edge
 
     # 1) Großflächige Ebenen auf kleiner Fassung (bis GUIDE_EDGE exakt = Vollbild)
@@ -318,12 +464,22 @@ def apply_corrections(img_rgb: np.ndarray, corr: dict, *, simulate: bool = False
     small = img_rgb if f == 1.0 else cv2.resize(img_rgb, (round(w * f), round(h * f)), interpolation=cv2.INTER_AREA)
     hs, ws_ = small.shape[:2]
     mask_s = subject_mask(hs, ws_, p.region) if p.region else None
-    L_s = luma(_light(p, small, mask_s))
-    A_s, B_s = guided_coeffs(L_s, long_edge / 100.0 * f)
-    big_s = None
+    p.scene_small = p.scene.resized(ws_, hs) if p.scene is not None else None
+    local = haze = lin_s = None
+    if p.local or p.dehaze:
+        lin_s = (_light_scene(p, p.scene_small.lin_rows(), mask_s) if p.scene_small is not None
+                 else tm.lin_from_srgb(_light(p, small, mask_s)))
     if p.dehaze:
-        Ln_s = _tone(p, L_s, A_s * L_s + B_s, mask_s)
-        big_s = cv2.GaussianBlur(Ln_s, (0, 0), long_edge / 25.0 * f)
+        # Dunst zuerst: Tiefen und Lichter sollen das Bild ohne Dunst beurteilen
+        haze = dz.Haze(lin_s, p.dehaze)
+        lin_s = haze.apply_rows(lin_s, ws_, hs, 0, hs)
+    if p.local:
+        # Die Pyramide braucht nur die großen Helligkeitsverläufe; die Kanten kommen beim Übertragen aus dem Bild selbst
+        ft = min(1.0, tm.LLF_EDGE / max(hs, ws_))
+        local = _Local(p, lin_s if ft == 1.0 else cv2.resize(lin_s, (round(ws_ * ft), round(hs * ft)), interpolation=cv2.INTER_AREA))
+    del lin_s
+    L_s = luma(_lit(p, local, small, 0, hs, mask_s, haze))
+    A_s, B_s = guided_coeffs(L_s, long_edge / 100.0 * f)
     del small, L_s
 
     # 2) Vollauflösung streifenweise
@@ -334,12 +490,10 @@ def apply_corrections(img_rgb: np.ndarray, corr: dict, *, simulate: bool = False
         mask = subject_mask(h, w, p.region, y0, y1) if p.region else None
         L_in = (luma(img_rgb[y0:y1].astype(np.float32) * np.float32(1 / 255.0))
                 if p.skin_guard else None)
-        rgb = _light(p, img_rgb[y0:y1], mask)
+        rgb = _lit(p, local, img_rgb, y0, y1, mask, haze)
         L = luma(rgb)
         base = _upsample_rows(A_s, w, h, y0, y1) * L + _upsample_rows(B_s, w, h, y0, y1)
-        Ln = _tone(p, L, base, mask)
-        if big_s is not None:
-            Ln = Ln + np.float32(0.5 * p.dehaze) * (Ln - _upsample_rows(big_s, w, h, y0, y1))
+        Ln = _tone(p, L, base)
         Ln = np.clip(Ln, 0.0, 1.0)
         ratio = np.clip(Ln / np.maximum(L, 1e-4), 0.0, 4.0)
         rgb = np.clip(rgb * ratio[..., None], 0.0, 1.0)
@@ -352,3 +506,6 @@ def apply_corrections(img_rgb: np.ndarray, corr: dict, *, simulate: bool = False
             _sharpen_inplace(out, amt, long_edge)
         out = straighten(out, corr.get("crop", {}).get("straighten_deg", 0.0))
     return out
+# [feature:photoprocess:else]
+# from .develop_v1 import apply_corrections, lin_to_srgb, srgb_u8_to_lin  # noqa: F401
+# [/feature:photoprocess]

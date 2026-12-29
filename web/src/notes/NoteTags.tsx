@@ -10,10 +10,10 @@ export const tagLabel = (tag: string) => (tag.toLowerCase() === 'recipe' ? t('Re
  * Schlagwoerter einer Notiz (Version 2): als Chips mit x zum Entfernen, darunter ein Feld zum Hinzufuegen mit Vorschlaegen
  * aus den Schlagwoertern der anderen Notizen. Enter oder Komma fuegt hinzu. Die Tags gehen beim Abgleich auch an notizi.
  */
-export function NoteTags({ tags, known, readOnly, onChange,
+export function NoteTags({ tags, known, readOnly, onChange, inputRef,
   lead, // [feature:notefolderlabel]
 }: {
-  tags: string[]; known: string[]; readOnly?: boolean; onChange: (tags: string[]) => void
+  tags: string[]; known: string[]; readOnly?: boolean; onChange: (tags: string[]) => void; inputRef?: React.Ref<HTMLInputElement>
   lead?: React.ReactNode // [feature:notefolderlabel]
 }) {
   const [text, setText] = useState('')
@@ -38,7 +38,7 @@ export function NoteTags({ tags, known, readOnly, onChange,
         </TagGroup>
       )}
       {!readOnly && (
-        <Combobox size="small" appearance="underline" freeform style={{ minWidth: 140, width: 160 }} placeholder={t('Tag hinzufügen')}
+        <Combobox ref={inputRef} size="small" appearance="underline" freeform style={{ minWidth: 140, width: 160 }} placeholder={t('Tag hinzufügen')}
           value={text} selectedOptions={[]}
           onChange={e => { const v = e.target.value; if (v.endsWith(',')) add(v.slice(0, -1)); else setText(v) }}
           onOptionSelect={(_, d) => { if (d.optionValue) add(d.optionValue) }}

@@ -61,6 +61,7 @@ export const mail: Record<string, string> = {
   'Als gelesen markieren': 'Mark as read',
   'Als ungelesen markieren': 'Mark as unread',
   'Mehr': 'More',
+  'Mit Anhängen antworten': 'Reply with attachments',
   'Als Anlage weiterleiten': 'Forward as attachment',
   'Termin aus E-Mail': 'Create event from email',
   'Als Notiz speichern': 'Save as note',
@@ -173,6 +174,8 @@ export const mail: Record<string, string> = {
     'Pictures from the internet were blocked – they let the sender know that you have read the message.',
   'Bilder anzeigen': 'Show pictures',
   'Externe Bilder blockiert': 'External pictures blocked',
+  'Diese Mail ist zu umfangreich aufgebaut. Angezeigt wird nur ihr Text, ohne Bilder und Links.':
+    'The layout of this message is too complex. Only its text is shown, without pictures and links.',
   'Nur diesmal': 'Just this once',
   'Immer für {who}': 'Always for {who}',
   'Vom Server geladen – zu groß für die Datenbank, oder der Sync ist noch nicht so weit.':
@@ -539,6 +542,7 @@ export const mail: Record<string, string> = {
   'Über {service} weitergeleitet': 'Forwarded via {service}',
   'Von dir als sicherer Absender eingetragen': 'Added by you as a safe sender',
   'Bekannter Absender (Adressbuch oder schon von dir angeschrieben)': 'Known sender (address book or you have written to them)',
+  'Sicherheitsmail, die dmOffice selbst verschickt hat': 'Security email sent by dmOffice itself',
   'Unbekannter Absender': 'Unknown sender',
   'Newsletter oder Verteiler mit Abmeldelink': 'Newsletter or mailing list with unsubscribe link',
   '{n}× von anderen auf diesem Server als Junk gemeldet': 'Reported as junk {n}× by others on this server',
@@ -588,6 +592,7 @@ export const mail: Record<string, string> = {
   'hoch': 'high',
   'sehr hoch': 'very high',
   // Spamfilter: Echtheit und Markenimitation (SpamSignals)
+  'Diese Sicherheitsmail hat dmOffice selbst an dich verschickt – darum gilt sie als gut ({p} %).': 'dmOffice itself sent you this security email – so it counts as good ({p} %).',
   'Der Absender steht in deinem Adressbuch oder hat schon Post von dir bekommen – darum gilt die Mail als gut ({p} %).': 'The sender is in your address book or has received mail from you – so the email counts as good ({p} %).',
   'Dein Mailserver hat bestätigt, dass die Mail wirklich von {domain} kommt – darum gilt sie als gut ({p} %).': 'Your mail server confirmed that the email really comes from {domain} – so it counts as good ({p} %).',
   'Die Absenderadresse ist vermutlich gefälscht (DMARC gescheitert) – darum mindestens unsicher ({p} %).': 'The sender address is probably forged (DMARC failed) – so it is at least uncertain ({p} %).',
@@ -600,8 +605,7 @@ export const mail: Record<string, string> = {
   'Zufallskennung im Betreff': 'Random ID in the subject',
   // [feature:phish23]
   'Versteckter Text unter vielen leeren Zeilen': 'Hidden text below many blank lines',
-  'Die Mail ist mit „{name}“ unterschrieben, kommt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.': 'The email is signed “{name}” but comes from {sender}. This address does not match the name “{name}”.',
-  'Der Absender nennt sich „{name}“, schreibt aber von {sender}. Diese Adresse passt nicht zum Namen „{name}“.': 'The sender calls itself “{name}” but writes from {sender}. This address does not match the name “{name}”.',
+  'Absender und Name passen möglicherweise nicht zusammen.': 'Sender and name may not match.',
   'Die Mail zeigt ein Bild von {target} und gibt sich als {name} aus, kommt aber von {sender}. Echte Logos lassen sich leicht in fremde Mails einbinden.': 'The email shows an image from {target} and claims to be {name}, but comes from {sender}. Genuine logos are easy to embed in other people’s emails.',
   'Der Link „{shown}“ führt über einen Weiterleitungsdienst ({target}). Wohin er am Ende führt, ist erst nach dem Klicken zu sehen.': 'The link “{shown}” goes through a redirect service ({target}). Where it finally leads only becomes visible after clicking.',
   'Ein Link führt über einen Weiterleitungsdienst ({target}). Wohin er am Ende führt, ist erst nach dem Klicken zu sehen.': 'A link goes through a redirect service ({target}). Where it finally leads only becomes visible after clicking.',
@@ -611,6 +615,9 @@ export const mail: Record<string, string> = {
   // [feature:phishreplyto]
   'Antworten auf diese Mail gehen an {target}, nicht an den Absender {sender}. Sicherer ist es, nicht auf diese Mail zu antworten.': 'Replies to this email go to {target}, not to the sender {sender}. It is safer not to reply to this email.',
   // [/feature:phishreplyto]
+  // [feature:mailtoself]
+  'In „An“ steht nur die Adresse des Absenders.': '“To” contains only the sender’s address.',
+  // [/feature:mailtoself]
   'Verteiler mit Abmeldelink': 'Mailing list with unsubscribe link',
   // Sichere Absender, Lernen aus dem Junk-Ordner, gemeinsames Junk-Wissen
   '„{entry}“ ist jetzt ein sicherer Absender.': "\"{entry}\" is now a safe sender.",
@@ -793,6 +800,7 @@ export const mail: Record<string, string> = {
   "Basistext": "Basic text",
   "Datei anfügen": "Attach file",
   "Entwurf speichern": "Save draft",
+  "Entwurf verwerfen? Der gespeicherte Entwurf wird endgültig gelöscht.": "Discard draft? The saved draft will be deleted permanently.",
   "Lese­bestätigung": "Read receipt",
   "Nachricht": "Message",
   "Rückgängig (Strg+Z)": "Undo (Ctrl+Z)",

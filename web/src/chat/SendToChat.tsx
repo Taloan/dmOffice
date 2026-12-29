@@ -4,7 +4,7 @@ import {
 } from '@fluentui/react-components'
 import { People20Regular, Search20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { ChatMode, ChatRoom, chatSettings, chatStatusChanged, Person } from './store'
@@ -18,6 +18,14 @@ export type ChatRefInput =
   | { type: 'event' | 'task' | 'contact'; collection: number; item: string }
 
 const EVENT = 'dmoffice:sendtochat'
+interface Sending {
+  refs: ChatRefInput[]; text?: string
+}
+
+/** „Im Chat …“ anbieten: nur mit möglichen Empfängern. In dmOffice Desktop gibt es einen Benutzer, dort entfällt es überall. */
+export const canSendToChat = (): boolean => {
+  return featureOn('chat')
+}
 
 /** "Im Chat …" aus einem Bereich (Dateiablage, Notizen): oeffnet den Dialog in der Shell. */
 export function sendToChat(refs: ChatRefInput[], text?: string) {
@@ -26,7 +34,7 @@ export function sendToChat(refs: ChatRefInput[], text?: string) {
   // [feature:journal:else]
   // // text: vorausgefüllte Nachricht (etwa ein Text) - dann auch ohne Verweise
   // [/feature:journal]
-  if (refs.length || text) window.dispatchEvent(new CustomEvent<{ refs: ChatRefInput[]; text?: string }>(EVENT, { detail: { refs, text } }))
+  if (refs.length || text) window.dispatchEvent(new CustomEvent<Sending>(EVENT, { detail: { refs, text } }))
 }
 
 const useStyles = makeStyles({
@@ -45,13 +53,14 @@ type Target = { key: string; title: string; group: boolean; room?: number; perso
 
 /** In der Shell eingehaengt: wartet auf sendToChat() und zeigt den Dialog. */
 export function SendToChatHost() {
-  const [refs, setRefs] = useState<{ refs: ChatRefInput[]; text?: string } | null>(null)
+  const [refs, setRefs] = useState<Sending | null>(null)
   useEffect(() => {
-    const on = (e: Event) => setRefs((e as CustomEvent<{ refs: ChatRefInput[]; text?: string }>).detail)
+    const on = (e: Event) => setRefs((e as CustomEvent<Sending>).detail)
     window.addEventListener(EVENT, on)
     return () => window.removeEventListener(EVENT, on)
   }, [])
-  return refs ? <SendToChatDialog refs={refs.refs} initialText={refs.text} onClose={() => setRefs(null)} /> : null
+  return refs ? <SendToChatDialog refs={refs.refs} initialText={refs.text}
+    onClose={() => setRefs(null)} /> : null
 }
 
 function SendToChatDialog({ refs, initialText, onClose }: { refs: ChatRefInput[]; initialText?: string; onClose: () => void }) {

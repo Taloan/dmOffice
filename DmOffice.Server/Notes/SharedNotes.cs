@@ -41,7 +41,11 @@ public static class SharedNotes
         var s = http.Space();
         if (VaultOf(http) is not { } vault) return new(s, NotesDb.Of(s), null, true, null);
         if (!Tresor.IsOpen(http)) throw new TresorClosedException();
-        return new(s, TresorNotes.Of(s, vault) ?? throw new KeyNotFoundException("Die Datenbank liegt nicht im Tresor."), null, true, null, Vault: vault);
+        // Anhänge von hier stammen aus dem Tresor (PDF als Seitenbilder: nicht zwischenspeichern, nur im Arbeitsspeicher rechnen)
+        DmOffice.Dav.PdfPages.MarkSealed(http);
+        return new(s, TresorNotes.Of(s, vault) ?? throw new KeyNotFoundException("Die Datenbank liegt nicht im Tresor."), null,
+            true,
+            null, Vault: vault);
     }
 
     public static string? VaultOf(HttpContext http) => http.GetRouteValue("vault") as string;

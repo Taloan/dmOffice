@@ -83,6 +83,184 @@ public class SmartMailTests
         Assert.Equal(1, SmartMail.Scan(space, acc));
     }
 
+    // [feature:smarthold]
+    private static (UserSpace Space, MailAccount Account) Inbox()
+    {
+        var dir = Directory.CreateTempSubdirectory("dmsmart");
+        var db = new UserDb(Path.Combine(dir.FullName, "u.db"), new byte[32], "t");
+        var space = new UserSpace(new UserRecord { Login = "t" }, db);
+        var acc = new MailAccount { Id = "a", Email = "ich@x.de", ImapHost = "imap.x.de" };
+        space.UpdateSettings(s => s.MailAccounts.Add(acc));
+        MailStore.ReplaceFolders(db, "a", [("INBOX", "INBOX", "/", "inbox", true)]);
+        return (space, acc);
+    }
+
+    private static MimeMessage Parcel(UserSpace space, uint uid, string text = "", double? spam = null, uint? number = null)
+    {
+        var m = Mail("noreply@dhl.de", "DHL Paket", "Ihre Sendung kommt heute",
+            html: $"<p>Hallo, Ihre Sendung 0034043416123456789{number ?? uid} kommt heute zwischen 10:30 und 13:30 Uhr.</p>{text}", date: DateTime.UtcNow);
+        m.MessageId = $"paket-{uid}@x.de";
+        space.Db.Exec("INSERT INTO mail(account,folder,uid,message_id,subject,from_name,from_addr,date,size) VALUES('a','INBOX',$u,$m,'s','DHL','noreply@dhl.de',$d,100)",
+            ("$u", (long)uid), ("$m", m.MessageId), ("$d", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        using var ms = new MemoryStream();
+        m.WriteTo(ms);
+        MailStore.StoreRaw(space.Db, "a", "INBOX", uid, ms.ToArray(), m);
+        if (spam is double s) MailStore.SetSpamScore(space.Db, "a", "INBOX", uid, s);
+        return m;
+    }
+
+    private static int Entries(UserSpace space) => PimStore.Objects(space.Db, SmartMail.CalendarFor(space.Db).Id).Count();
+
+    [Fact]
+    public void Unsicher_kein_Eintrag_bis_Kein_Junk()
+    {
+        var (space, acc) = Inbox();
+        Parcel(space, 1, spam: 0.85);
+        Parcel(space, 2, spam: 0.1);
+        Assert.Equal(1, SmartMail.Scan(space, acc)); // nur die unauffällige
+        Assert.Equal(0, SmartMail.Scan(space, acc)); // zurückgehalten, nicht bei jedem Abgleich neu geprüft
+        Assert.Equal(0, SmartMail.Confirmed(space)); // immer noch unsicher
+        Assert.Equal(1, Entries(space));
+        MailStore.SetSpamScore(space.Db, "a", "INBOX", 1, 0); // „Kein Junk“
+        Assert.Equal(1, SmartMail.Confirmed(space));
+        Assert.Equal(2, Entries(space));
+        Assert.Equal(0, SmartMail.Confirmed(space));
+    }
+
+    [Fact]
+    public void Betrugshinweis_kein_Eintrag_bis_Kein_Betrug()
+    {
+        var (space, acc) = Inbox();
+        // Angezeigt wird die Bank, der Link führt woandershin
+        var m = Parcel(space, 1, "<p><a href=\"https://konto.boese.example/login\">www.sparkasse.de</a></p>", spam: 0.1);
+        Assert.NotEmpty(PhishCheck.Check(space, acc, m));
+        Assert.Equal(0, SmartMail.Scan(space, acc));
+        Assert.Equal(0, Entries(space));
+        PhishDismissed.Mark(space.Db, MailVirus.KeyOf(m, "a", "INBOX", 1)); // „Kein Betrug“
+        Assert.Equal(1, SmartMail.Confirmed(space));
+        Assert.Equal(1, Entries(space));
+    }
+
+    [Fact]
+    public void Kein_Betrug_gibt_Junk_und_Virenfund_nicht_frei()
+    {
+        var (space, acc) = Inbox();
+        var junk = Parcel(space, 1, spam: 0.97);
+        var virus = Parcel(space, 2, spam: 0.1);
+        MailVirus.Mark(space.Db, MailVirus.KeyOf(virus, "a", "INBOX", 2), "EICAR");
+        Assert.Equal(0, SmartMail.Scan(space, acc));
+        PhishDismissed.Mark(space.Db, MailVirus.KeyOf(junk, "a", "INBOX", 1));
+        PhishDismissed.Mark(space.Db, MailVirus.KeyOf(virus, "a", "INBOX", 2));
+        Assert.Equal(0, SmartMail.Confirmed(space));
+        Assert.Equal(0, Entries(space));
+    }
+
+    [Fact]
+    public void Rueckgaengig_nimmt_den_durch_die_Bestaetigung_entstandenen_Eintrag_zurueck()
+    {
+        var (space, acc) = Inbox();
+        Parcel(space, 1, spam: 0.85);
+        Parcel(space, 2, spam: 0.1);
+        SmartMail.Scan(space, acc);
+        MailStore.SetSpamScore(space.Db, "a", "INBOX", 1, 0);
+        Assert.Equal(1, SmartMail.Confirmed(space));
+        // Der Eintrag der anderen Mail entstand ohne Bestätigung
+        Assert.Equal(0, SmartMail.Unconfirmed(space, "a", ["paket-2@x.de"]));
+        MailStore.SetSpamScore(space.Db, "a", "INBOX", 1, 0.85);
+        Assert.Equal(1, SmartMail.Unconfirmed(space, "a", ["paket-1@x.de"]));
+        Assert.Equal(1, Entries(space));
+        Assert.Equal(0, SmartMail.Scan(space, acc));
+        Assert.Equal(0, SmartMail.Unconfirmed(space, "a", ["paket-1@x.de"]));
+        // Wieder bestätigt: Der Eintrag kommt wieder
+        MailStore.SetSpamScore(space.Db, "a", "INBOX", 1, 0);
+        Assert.Equal(1, SmartMail.Confirmed(space));
+        Assert.Equal(2, Entries(space));
+    }
+
+    [Fact]
+    public void Rueckgaengig_laesst_geaenderte_und_aeltere_Eintraege_stehen()
+    {
+        var (space, acc) = Inbox();
+        var coll = SmartMail.CalendarFor(space.Db);
+        // Vom Benutzer geändert: bleibt, auch nach einer weiteren Bestätigung
+        Parcel(space, 1, spam: 0.85);
+        SmartMail.Scan(space, acc);
+        MailStore.SetSpamScore(space.Db, "a", "INBOX", 1, 0);
+        SmartMail.Confirmed(space);
+        var mine = Assert.Single(PimStore.Objects(space.Db, coll.Id));
+        PimStore.Put(space.Db, coll, mine.Uri, mine.Data.Replace("SUMMARY:", "SUMMARY:Mein "));
+        Assert.Equal(0, SmartMail.Unconfirmed(space, "a", ["paket-1@x.de"]));
+        SmartMail.Confirmed(space);
+        Assert.Contains("SUMMARY:Mein ", Assert.Single(PimStore.Objects(space.Db, coll.Id)).Data);
+
+        // Der Eintrag stammte aus einer anderen Mail zur selben Sendung: danach steht wieder deren Fassung da
+        Parcel(space, 2, spam: 0.1);
+        SmartMail.Scan(space, acc);
+        var before = PimStore.Objects(space.Db, coll.Id).Single(o => o.Uri != mine.Uri);
+        space.Db.Exec("UPDATE objects SET data=$d WHERE id=$i", ("$i", before.Id), // die frühere Mail kam gestern
+            ("$d", System.Text.RegularExpressions.Regex.Replace(before.Data, @"X-DM-MAIL-DATE:\d{8}", "X-DM-MAIL-DATE:" + DateTime.UtcNow.AddDays(-1).ToString("yyyyMMdd"))));
+        before = PimStore.Object(space.Db, coll.Id, before.Uri)!;
+        Parcel(space, 3, spam: 0.85, number: 2);
+        SmartMail.Scan(space, acc);
+        MailStore.SetSpamScore(space.Db, "a", "INBOX", 3, 0);
+        SmartMail.Confirmed(space);
+        Assert.Contains("paket-3", PimStore.Object(space.Db, coll.Id, before.Uri)!.Data.Replace("\r\n ", ""));
+        Assert.Equal(1, SmartMail.Unconfirmed(space, "a", ["paket-3@x.de"]));
+        Assert.Equal(before.Data, PimStore.Object(space.Db, coll.Id, before.Uri)!.Data);
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public void Mehrere_Termine_einer_Mail_Rueckgaengig_und_wieder_bestaetigt(bool deleted)
+    {
+        var (space, acc) = Inbox();
+        var coll = SmartMail.CalendarFor(space.Db);
+        string Flight(string number, int days) => $$$"""
+            <script type="application/ld+json">{"@context":"http://schema.org","@type":"FlightReservation","reservationNumber":"XB12CD","reservationFor":{"@type":"Flight","flightNumber":"{{{number}}}","airline":{"@type":"Airline","name":"Lufthansa","iataCode":"LH"},
+            "departureAirport":{"@type":"Airport","name":"Frankfurt","iataCode":"FRA"},"departureTime":"{{{DateTime.UtcNow.AddDays(days):yyyy-MM-dd}}}T08:30:00Z","arrivalAirport":{"@type":"Airport","name":"Berlin","iataCode":"BER"},"arrivalTime":"{{{DateTime.UtcNow.AddDays(days):yyyy-MM-dd}}}T09:40:00Z"}}</script>
+            """;
+        var m = Mail("info@reise.example", "Reise", "Buchung", html: $"<html><head>{Flight("123", 5)}{Flight("456", 9)}</head><body>Buchung</body></html>", date: DateTime.UtcNow);
+        m.MessageId = "reise-1@x.de";
+        space.Db.Exec("INSERT INTO mail(account,folder,uid,message_id,subject,from_name,from_addr,date,size) VALUES('a','INBOX',1,$m,'s','Reise','info@reise.example',$d,100)",
+            ("$m", m.MessageId), ("$d", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        using var ms = new MemoryStream();
+        m.WriteTo(ms);
+        MailStore.StoreRaw(space.Db, "a", "INBOX", 1, ms.ToArray(), m);
+        MailStore.SetSpamScore(space.Db, "a", "INBOX", 1, 0.85);
+        SmartMail.Scan(space, acc);
+        Assert.Equal(0, Entries(space));
+
+        void Confirm(double score = 0) { MailStore.SetSpamScore(space.Db, "a", "INBOX", 1, score); SmartMail.Confirmed(space); }
+        Confirm();
+        Assert.Equal(2, Entries(space));
+        // Den Hinflug hat der Benutzer geändert oder gelöscht: Nur der Rückflug geht und kommt wieder, auch beim zweiten Mal
+        var mine = PimStore.Objects(space.Db, coll.Id).Single(o => o.Data.Contains("LH123"));
+        if (deleted) PimStore.Delete(space.Db, coll, mine.Uri);
+        else PimStore.Put(space.Db, coll, mine.Uri, mine.Data.Replace("SUMMARY:", "SUMMARY:Mein "));
+        var kept = deleted ? 0 : 1;
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(1, SmartMail.Unconfirmed(space, "a", ["reise-1@x.de"]));
+            Assert.Equal(kept, Entries(space));
+            Confirm(0.85); // noch unsicher: bleibt zurückgehalten
+            Assert.Equal(kept, Entries(space));
+            Confirm();
+            Assert.Equal(kept + 1, Entries(space));
+            Assert.Equal(kept, PimStore.Objects(space.Db, coll.Id).Count(o => o.Data.Contains("SUMMARY:Mein ")));
+        }
+    }
+
+    [Fact]
+    public void Aus_Junk_bestaetigt_entsteht_der_Eintrag_erst_im_Posteingang_und_laesst_sich_zuruecknehmen()
+    {
+        var (space, acc) = Inbox();
+        SmartMail.Release(space, "a", "paket-1@x.de");
+        Parcel(space, 1, spam: 0);
+        Assert.Equal(1, SmartMail.Scan(space, acc));
+        Assert.Equal(1, SmartMail.Unconfirmed(space, "a", ["paket-1@x.de"]));
+        Assert.Equal(0, Entries(space));
+    }
+
+    // [/feature:smarthold]
     [Fact]
     public void Amazon_ueber_Alias_mit_Datum()
     {

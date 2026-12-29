@@ -19,6 +19,7 @@ import { PdfPagesView } from '../files/Viewer'
 import { useInventoryTake } from './InventoryDialogs' // [feature:hhitems]
 import { useFilePreview } from '../files/FilePreview'
 import { RibbonDivider } from '../shell/Ribbon'
+import { RibbonSection } from '../shell/Ribbon' // [feature:ribbongroups]
 import {
   Brief, Category, Entry, HOME, Item, Member, Party, ReceiptInfo, Recurring, Settings, briefText, categoryName, fmtMoney, inReceipts, itemsSum, kindOf, today,
   fmtDay, partyName, sourceLabel, // [feature:hhdouble]
@@ -196,6 +197,7 @@ function DoubleDialog({ hid, found, members, settings, names, onDone }: {
 export const ActionSlot = createContext<HTMLElement | null>(null)
 export function PageActions({ children }: { children: React.ReactNode }) {
   const el = useContext(ActionSlot)
+  if (el) return createPortal(<RibbonSection slot={el} divider>{children}</RibbonSection>, el) // [feature:ribbongroups]
   return el ? createPortal(<>{children}<RibbonDivider /></>, el) : null
 }
 
@@ -603,7 +605,11 @@ type RecTab = 'entry' | 'plan' | 'bank'
 /** Wiederkehrende Buchung: Betrag, Zahler, Empfänger, Kategorie; Zeitplan mit Intervall, Start und Ende. */
 export function RecurringDialog({ hid, initial, members, settings, names, onSave, onClose }: {
   hid: number; initial: Recurring; members: Member[]; settings: Settings; names: string[]
-  onSave: (r: Recurring) => Promise<void>
+  // [feature:hhseries]
+  onSave: (r: Recurring, apply?: SeriesApply) => Promise<void>
+  // [feature:hhseries:else]
+  // onSave: (r: Recurring) => Promise<void>
+  // [/feature:hhseries]
   onClose: () => void
 }) {
   const s = useStyles()
@@ -612,12 +618,23 @@ export function RecurringDialog({ hid, initial, members, settings, names, onSave
   const [tab, setTab] = useState<RecTab>('entry')
   const { cats: recCats, create: createRecCat } = useDialogCategories(hid, settings)
   const [busy, setBusy] = useState(false)
+  // [feature:hhseries]
+  // Bestehende Serie: Geltung der Änderung für schon gebuchte Buchungen (wie bei einer Terminserie)
+  const series = !!initial.id && featureOn('hhseries')
+  const [scope, setScope] = useState<SeriesApply['apply']>('future')
+  const [from, setFrom] = useState(today())
+  // [/feature:hhseries]
   const set = (p: Partial<Recurring>) => setR(x => ({ ...x, ...p }))
   const save = async () => {
     if (!(r.amount > 0)) { setTab('entry'); fail(new Error(t('Der Betrag muss größer als 0 sein.'))); return }
+    if (series && scope === 'from' && !from) { fail(new Error(t('Bitte ein Datum wählen.'))); return } // [feature:hhseries]
     setBusy(true)
     try {
-      await onSave(r)
+      // [feature:hhseries]
+      await onSave(r, series ? { apply: scope, from: scope === 'from' ? from : undefined } : undefined)
+      // [feature:hhseries:else]
+      // await onSave(r)
+      // [/feature:hhseries]
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
   return (
@@ -661,6 +678,21 @@ export function RecurringDialog({ hid, initial, members, settings, names, onSave
                 <div className={s.muted}>{r.bankLink ? t('Gebucht wird, sobald die Lastschrift auf dem Bankkonto erscheint (Bankkonten → Vorschlag übernehmen).')
                   : t('Fällige Buchungen bucht dmOffice automatisch, sobald jemand den Haushalt öffnet – auch rückwirkend ab dem Start.')}</div>
               </div>}
+              {/* [feature:hhseries] */}
+              {series && tab !== 'bank' && <div className={s.form}>
+                <div className={s.two}>
+                  <Field label={t('Änderung gilt für')}>
+                    <Select value={scope} onChange={(_, d) => setScope(d.value as SeriesApply['apply'])}>
+                      <option value="future">{t('Nur künftige Buchungen')}</option>
+                      <option value="from">{t('Buchungen ab einem Datum')}</option>
+                      <option value="all">{t('Alle Buchungen, auch bereits gebuchte')}</option>
+                    </Select>
+                  </Field>
+                  {scope === 'from' && <Field label={t('Ab')} required><Input type="date" value={from} onChange={(_, d) => setFrom(d.value)} /></Field>}
+                </div>
+                {scope !== 'future' && <div className={s.muted}>{t('Bereits gebuchte Buchungen der Serie werden nach den neuen Angaben neu erzeugt. Von Hand geänderte und mit einem Bankumsatz verknüpfte Buchungen bleiben unverändert.')}</div>}
+              </div>}
+              {/* [/feature:hhseries] */}
             </div>
           </DialogContent>
           <DialogActions>
@@ -673,6 +705,10 @@ export function RecurringDialog({ hid, initial, members, settings, names, onSave
   )
 }
 
+// [feature:hhseries]
+/** Geltung einer Änderung an einer Serie für schon gebuchte Buchungen. */
+export type SeriesApply = { apply: 'future' | 'from' | 'all'; from?: string }
+// [/feature:hhseries]
 
 export const newRecurring = (): Recurring => ({ id: 0, amount: 0, payer: HOME, payee: { type: 'external', name: '' }, category: null, note: '', unit: 'month', every: 1, start: today(), end: null })
 

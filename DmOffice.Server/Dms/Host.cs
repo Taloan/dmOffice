@@ -20,7 +20,9 @@ public interface IDmsFiles
     /// <summary>Verschieben bzw. umbenennen unter freiem Namen; gibt den neuen Pfad zurück.</summary>
     string Move(UserSpace space, DmsStore store, long fileId, string to);
     /// <summary>Offener Bereich: in den Papierkorb (purge: endgültig); Tresor: endgültig.</summary>
-    void Delete(UserSpace space, DmsStore store, long fileId, bool purge = false);
+    /// <param name="expected">Bekannter Stand (ETag aus <see cref="Find"/>): Ist die Datei inzwischen eine andere oder weg, bleibt alles
+    /// stehen (<see cref="Pim.PreconditionFailedException"/>).</param>
+    void Delete(UserSpace space, DmsStore store, long fileId, bool purge = false, string? expected = null);
     Stream OpenRead(UserSpace space, DmsStore store, long fileId);
     /// <summary>Ordner aus der Galerie ausnehmen (Ablageordner vom DMS).</summary>
     void ExcludeFromGallery(UserSpace space, string folder);
@@ -42,9 +44,11 @@ public interface IDmsText
     /// <summary>Ganze Mail (.eml) als PDF; null, wenn es nicht ging.</summary>
     byte[]? MailPdf(byte[] eml, CancellationToken ct);
     /// <summary>Seitenzahl einer PDF; 0, wenn sie sich nicht lesen lässt.</summary>
-    int PdfPageCount(byte[] pdf);
+    /// <param name="inMemory">Dokument aus dem Tresor-Bereich: nur im Arbeitsspeicher rechnen, keine Datei im Arbeitsordner.</param>
+    int PdfPageCount(byte[] pdf, bool inMemory = false);
     /// <summary>Eine Seite als JPEG in der Breite <paramref name="width"/>; null, wenn es nicht ging.</summary>
-    byte[]? PdfPage(byte[] pdf, int page, int width);
+    /// <param name="inMemory">Dokument aus dem Tresor-Bereich: nur im Arbeitsspeicher rechnen, keine Datei im Arbeitsordner.</param>
+    byte[]? PdfPage(byte[] pdf, int page, int width, bool inMemory = false);
 }
 
 /// <summary>KI beim Import.</summary>
@@ -117,6 +121,16 @@ public interface IDmsMail
     void After(UserSpace space, string account, string folder, uint uid, string action, string? target);
 }
 
+/// <summary>Nicht abgelegt, und die Kopie am Ziel ließ sich nicht wieder entfernen: nennt, was dort noch liegt.</summary>
+public sealed class DmsCopyLeftException(IEnumerable<string> paths, Exception? inner) : InvalidOperationException(Text + ": " + string.Join(", ", paths), inner)
+{
+    public const string Text = "Am Ziel ist eine Kopie liegen geblieben, bitte dort löschen";
+}
+
+/// <summary>Verschoben und geprüft, im Ursprung ließ sich das Dokument aber nicht löschen: Es liegt in beiden Bereichen.</summary>
+public sealed class DmsStillThereException(Exception inner)
+    : InvalidOperationException("Liegt jetzt in beiden Bereichen, am bisherigen Ort ließ es sich nicht löschen. Bitte noch einmal verschieben.", inner);
+
 /// <summary>Umsetzung der Schnittstellen in dmOffice.</summary>
 public sealed class DmsHost(ServerConfig config) : IDmsFiles, IDmsText, IDmsAi, IDmsSources, IDmsExternal
 {
@@ -163,6 +177,7 @@ public sealed class DmsHost(ServerConfig config) : IDmsFiles, IDmsText, IDmsAi, 
         var db = space.Db;
         var e = FileStore.ById(db, fileId) ?? throw new KeyNotFoundException("Die Datei gibt es nicht mehr.");
         if (e.Path == to) return to;
+        FileStore.GuardMove(db, e.Path, to, copy: false, null); // vor den Ordnern: Auch deren Namen gehören nicht in einen geteilten
         var dir = FileStore.Parent(to) ?? "";
         if (dir.Length > 0) FileStore.EnsureDir(db, dir);
         to = FileStore.FreeName(db, to);
@@ -170,11 +185,19 @@ public sealed class DmsHost(ServerConfig config) : IDmsFiles, IDmsText, IDmsAi, 
         return to;
     }
 
-    public void Delete(UserSpace space, DmsStore store, long fileId, bool purge = false)
+    public void Delete(UserSpace space, DmsStore store, long fileId, bool purge = false, string? expected = null)
     {
-        if (store.Tresor) { if (store.TresorDb.Files.Find(fileId) is { IsDir: false }) store.TresorDb.Files.Delete(fileId); return; }
-        if (FileStore.ById(space.Db, fileId) is not { } e) return;
-        FileStore.Delete(space.Db, e.Path, out var trash);
+        if (Find(space, store, fileId) is not { } e)
+        {
+            if (expected != null) throw new Pim.PreconditionFailedException();
+            return;
+        }
+        if (store.Tresor)
+        {
+            store.TresorDb.Files.Delete(fileId, expected: expected == null ? null : long.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+            return;
+        }
+        FileStore.Delete(space.Db, e.Path, out var trash, expected);
         // Verschoben in den Tresor: im offenen Bereich bleibt nichts zurück
         if (purge && trash != 0) FileStore.PurgeTrash(space.Db, [trash]);
     }
@@ -214,10 +237,10 @@ public sealed class DmsHost(ServerConfig config) : IDmsFiles, IDmsText, IDmsAi, 
     /// <summary>HTML einer Mail als Text (Absätze, Listen, Links).</summary>
     public string HtmlToText(string html) => DmOffice.Mail.MailHtml.ToText(html);
 
-    public int PdfPageCount(byte[] pdf) => Dav.PdfPages.Count(pdf);
+    public int PdfPageCount(byte[] pdf, bool inMemory = false) => Dav.PdfPages.Count(pdf, inMemory);
 
     // Wie in der Dateiablage, mit derselben Grenze für sehr hohe Seiten
-    public byte[]? PdfPage(byte[] pdf, int page, int width) => Dav.PdfPages.Page(pdf, page, width);
+    public byte[]? PdfPage(byte[] pdf, int page, int width, bool inMemory = false) => Dav.PdfPages.Page(pdf, page, width, inMemory);
 
     public byte[]? MailPdf(byte[] eml, CancellationToken ct)
     {
@@ -348,10 +371,23 @@ public sealed class DmsHost(ServerConfig config) : IDmsFiles, IDmsText, IDmsAi, 
     {
         using var d = Writable(space, mount);
         path = await FreeAsync(d, StoragePath.Clean(path), ct);
-        await d.WriteAsync(path, new MemoryStream(data), ct);
-        ExternalFolders.Changed(space, mount, StoragePath.Parent(path));
-        return (path, await d.StatAsync(path, ct) is { } e ? Etag(e) : "");
+        try
+        {
+            await d.WriteAsync(path, new MemoryStream(data), ct);
+            ExternalFolders.Changed(space, mount, StoragePath.Parent(path));
+            return (path, await d.StatAsync(path, ct) is { } e ? Etag(e) : "");
+        }
+        catch (Exception e)
+        {
+            // Der Name war frei: Was dort jetzt liegt, ist der Rest dieses Versuchs
+            try { await d.DeleteAsync(path, CancellationToken.None); }
+            catch (Exception) { throw new DmsCopyLeftException([Shown(space, mount, path)], e); }
+            throw;
+        }
     }
+
+    /// <summary>Pfad im externen Ordner für Meldungen: mit dem Namen des Ordners davor.</summary>
+    internal string Shown(UserSpace space, string mount, string path) => MountInfo(space, mount) is { } m ? StoragePath.Join(m.Name, path) : path;
 
     public async Task<string> ReplaceAsync(UserSpace space, string mount, string path, byte[] data, CancellationToken ct)
     {

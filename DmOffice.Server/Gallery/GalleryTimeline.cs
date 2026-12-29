@@ -37,6 +37,7 @@ public static class GalleryTimeline
     /// </summary>
     public sealed record Query(string Sort, bool Desc, bool Stack, string Ext, string? Filter, string Group = ""
         , string Nav = "" // [feature:gallerynav]
+        , bool RawFirst = false // [feature:rawfront]
         );
 
     public sealed class Bucket(string key, List<Entry> items, string hash, string? label = null)
@@ -130,6 +131,7 @@ public static class GalleryTimeline
         return "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..20].ToLowerInvariant() + "\"";
     }
 
+
     private static HashSet<long> People(HttpContext http, UserSpace space) =>
         http.RequestServices.GetRequiredService<FolderShareStore>().All().Where(s => s.Owner == space.User.Id).Select(s => s.Folder).ToHashSet();
 
@@ -153,7 +155,7 @@ public static class GalleryTimeline
         var root = SharedFiles.Resolve(http, "");
         var areas = mounts.Select(m => new FileLoc(m.Owner, m.Dir.Path, m)).ToList();
         if (!root.Virtual) areas.Insert(0, root);
-        bool InWithMe(string p) => mounts.Count > 0 && (p == SharedFiles.Folder || p.StartsWith(SharedFiles.Folder + "/", StringComparison.Ordinal));
+        bool InWithMe(string p) => mounts.Any(m => p == m.Root || p.StartsWith(m.Root + "/", StringComparison.Ordinal));
         foreach (var a in areas)
         {
             var meta = FileMeta.List(a.Db, null).ToDictionary(m => m.Path, StringComparer.Ordinal);
@@ -170,13 +172,18 @@ public static class GalleryTimeline
                     // Hinzugefügt: Zeitpunkt, an dem die Datei in die Ablage kam; bearbeitet: gespeicherte Bildbearbeitung
                     , Added: Ms(f.Created), Edited: edits.ContainsKey(DmOffice.Dav.PhotoEdits.KeyOf(f))
                     // [/feature:gallerynav]
-                    ));
+                    )
+                    );
             }
         }
         var extEdits = DmOffice.Dav.PhotoEdits.Fingerprints(space.Db);
         var extFav = Features.On(Features.GalExtFav) ? ExtFavorites.All(space.Db) : null; // [feature:galextfav]
         var added = Features.On(Features.GalleryNav) ? GalleryFolders.AddedTimes(space.Db) : null; // [feature:gallerynav]
-        foreach (var e in GalleryFolders.List(space, config))
+        // [feature:galexclctx]
+        foreach (var e in GalleryFolders.Shown(space, config))
+        // [feature:galexclctx:else]
+        // foreach (var e in GalleryFolders.List(space, config))
+        // [/feature:galexclctx]
             list.Add(new Entry("ext:" + e.Source + "/" + e.Path, e.Path[(e.Path.LastIndexOf('/') + 1)..], e.Size, e.Mime, e.Modified,
                 GalleryFolders.TileTag(e, extEdits), 0, e.Meta, e.Description,
                 Favorite: extFav?.Contains("ext:" + e.Source + "/" + e.Path) == true, // [feature:galextfav]
@@ -272,6 +279,50 @@ public static class GalleryTimeline
         return outList;
     }
 
+    // [feature:rawfront]
+    /// <summary>Die Weboberfläche fragt mit front=raw nach Stapeln mit dem RAW vorn; Handy-App und dmOffice Drive stapeln selbst.</summary>
+    public static Query WithFront(Query q, HttpContext http) => q with { RawFirst = q.Stack && http.Request.Query["front"] == "raw" && Features.On(Features.RawFront) };
+
+    /// <summary>
+    /// Das RAW nach vorn, das JPG dahinter (wie web/src/files/common.tsx rawFront). Was nur am JPG steht - Bewertung, Aufnahmezeit, Favorit, Freigaben -
+    /// zeigt der Stapel weiter. Doppelte an anderer Stelle kommen nie nach vorn.
+    /// </summary>
+    public static List<Entry> RawToFront(List<Entry> list) => [.. list.Select(e =>
+    {
+        if (e.Stack == null || RawExt.Contains(e.Ext) || e.Stack.FirstOrDefault(x => !x.Dupe && RawExt.Contains(x.Ext)) is not { } raw) return e;
+        return raw with
+        {
+            Stack = [e with { Stack = null }, .. e.Stack.Where(x => !ReferenceEquals(x, raw))],
+            Meta = Joined(raw.Meta, e.Meta), Description = raw.Description ?? e.Description, Unread = raw.Unread && e.Unread,
+            Favorite = raw.Favorite || e.Favorite, Link = raw.Link || e.Link, People = raw.People || e.People,
+        };
+    })];
+
+    private static FileMeta.Row? Joined(FileMeta.Row? raw, FileMeta.Row? jpg)
+    {
+        if (raw == null || jpg == null) return raw ?? jpg;
+        // Maße und Ort je als Paar, sonst passten sie nicht zusammen
+        var size = raw is { Width: not null, Height: not null } ? raw : jpg;
+        var place = raw is { Lat: not null, Lon: not null } ? raw : jpg;
+        return raw with
+        {
+            Taken = raw.Taken ?? jpg.Taken, Camera = raw.Camera ?? jpg.Camera, Lens = raw.Lens ?? jpg.Lens, Focal = raw.Focal ?? jpg.Focal,
+            Aperture = raw.Aperture ?? jpg.Aperture, Exposure = raw.Exposure ?? jpg.Exposure, Iso = raw.Iso ?? jpg.Iso,
+            Lat = place.Lat, Lon = place.Lon, Width = size.Width, Height = size.Height, Rating = raw.Rating ?? jpg.Rating, Title = raw.Title ?? jpg.Title,
+            Keywords = raw.Keywords ?? jpg.Keywords, Label = raw.Label ?? jpg.Label, Description = raw.Description ?? jpg.Description, Pick = raw.Pick ?? jpg.Pick,
+        };
+    }
+
+    /// <summary>Favoriten: Ist nur das JPG markiert, gehört das RAW dazu - sonst stünde das JPG dort allein.</summary>
+    private static List<Entry> WithRaws(List<Entry> list, List<Entry> all)
+    {
+        static string Key(Entry e) => e.Id[..^e.Ext.Length].ToLowerInvariant();
+        var ids = list.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        var keys = list.Where(e => LeadExt.Contains(e.Ext)).Select(Key).ToHashSet(StringComparer.Ordinal);
+        return all.Where(e => ids.Contains(e.Id) || RawExt.Contains(e.Ext) && keys.Contains(Key(e))).ToList();
+    }
+    // [/feature:rawfront]
+
     /// <summary>Abschnitt der noch nicht ausgelesenen Fotos (Kennung galunread), am Ende der Zeitleiste.</summary>
     public const string UnreadKey = "unread";
 
@@ -283,11 +334,13 @@ public static class GalleryTimeline
         var rule = AlbumApi.ParseRule(q.Filter);
         var byExt = q.Ext.Length == 0 ? ix.Items : ix.Items.Where(e => e.Ext == q.Ext).ToList();
         if (q.Nav.Length > 0) byExt = byExt.Where(NavFilter(q.Nav)).ToList(); // [feature:gallerynav]
+        if (q.RawFirst && q.Nav == "fav") byExt = WithRaws(byExt, q.Ext.Length == 0 ? ix.Items : ix.Items.Where(e => e.Ext == q.Ext).ToList()); // [feature:rawfront]
         var types = ix.Items.GroupBy(e => e.Ext).ToDictionary(g => g.Key, g => g.Count());
         var list = rule == null ? byExt : byExt.Where(e => Passes(e, rule, zone, int.MaxValue)).ToList();
         if (q.Stack) list = StackPhotos(list);
         // Doppelte (Ablage und Galerie-Ordner) zusätzlich stapeln, die Ablage oben
         if (q.Stack && Features.On(Features.GalleryDupes)) list = GalleryDupes.Stack(list, ix.Hashes);
+        if (q.RawFirst) list = RawToFront(list); // [feature:rawfront]
         Func<Entry, Entry, int> by = q.Sort switch
         {
             "name" => (a, b) => Names.Compare(a.Name, b.Name, NameOrder),
@@ -336,7 +389,7 @@ public static class GalleryTimeline
         {
             sb.Append(e.Id).Append('|').Append(e.Etag).Append('|').Append(e.Meta).Append('|').Append(e.Description).Append(e.Favorite ? 'f' : '-').Append(e.Link ? 'l' : '-')
                 .Append(e.People ? 'p' : '-').Append(e.Owner).Append(e.CanWrite).Append(e.ShowOnly ? 's' : '-');
-            if (e.Stack != null) foreach (var x in e.Stack) sb.Append('+').Append(x.Id).Append(x.Etag).Append(x.Dupe ? 'd' : '-');
+            if (e.Stack != null) foreach (var x in e.Stack) sb.Append('+').Append(x.Id).Append(x.Etag).Append('|').Append(x.Meta).Append(x.Favorite ? 'f' : '-').Append(x.Dupe ? 'd' : '-');
             sb.Append('\n');
         }
         return "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..16].ToLowerInvariant() + "\"";
@@ -444,6 +497,8 @@ public static class GalleryTimeline
             var none = cats ? "Ohne Kategorie" : "Ohne Tag";
             (string, string) GroupOf(Entry e)
             {
+                // Kategorien und Tags trägt im Stapel das JPG
+                if (q.RawFirst && e.Stack?.FirstOrDefault(x => !x.Dupe && LeadExt.Contains(x.Ext)) is { } jpg && RawExt.Contains(e.Ext)) e = jpg; // [feature:rawfront]
                 if (e.FileId > 0 && e.Owner == null && !e.Id.StartsWith("ext:", StringComparison.Ordinal) && of.TryGetValue(e.FileId, out var x))
                 {
                     var name = cats
@@ -645,6 +700,16 @@ public static class GalleryTimeline
             w.WriteStartArray();
             w.WriteStringValue(e.Id); w.WriteNumberValue(la); w.WriteNumberValue(lo); w.WriteStringValue(e.Etag);
             if (e.Mime != null) w.WriteStringValue(e.Mime); else w.WriteNullValue();
+            // [feature:rawfront]
+            // Stapel mit dem RAW vorn: das JPG dazu, die Karte teilt und vergrößert es
+            if (RawExt.Contains(e.Ext) && e.Stack?.FirstOrDefault(x => !x.Dupe && LeadExt.Contains(x.Ext)) is { } jpg)
+            {
+                w.WriteStartArray();
+                w.WriteStringValue(jpg.Id); w.WriteStringValue(jpg.Etag);
+                if (jpg.Mime != null) w.WriteStringValue(jpg.Mime); else w.WriteNullValue();
+                w.WriteEndArray();
+            }
+            // [/feature:rawfront]
             w.WriteEndArray();
         }
         w.WriteEndArray();

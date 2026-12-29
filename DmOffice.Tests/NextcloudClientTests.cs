@@ -42,7 +42,7 @@ public sealed class NextcloudServerFixture : IDisposable
 
     public void Dispose()
     {
-        Factory.Dispose();
+        TestHost.Stop(Factory);
         try { _data.Delete(true); } catch (IOException) { /* Datenbank noch offen */ }
     }
 }

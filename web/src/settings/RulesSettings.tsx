@@ -7,6 +7,7 @@ import { clearAll } from '../mail/messageCache'
 import { Add20Regular, Delete20Regular, ArrowUp20Regular, ArrowDown20Regular, Dismiss16Regular, Add16Regular, Play16Regular, ChevronDown20Regular, ChevronRight20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { Account, api, ApiError, featureOn, Folder } from '../api'
+import { FraudSettings, useFraudState } from './FraudSettings' // [feature:fraudshare]
 import { useApp } from '../App'
 import { CategoryDot, useCategories } from '../mail/Categories'
 import { RuleSource, sourceValue, takeRuleSource } from '../mail/ruleFromMail'
@@ -36,7 +37,8 @@ interface Action { type: string; value: string; read?: boolean }
 interface Rule { id: string; name: string; enabled: boolean; accountId: string | null; match: 'all' | 'any'; conditions: Condition[]; actions: Action[] }
 
 const fields = [['from', t('Von')], ['to', t('An/Cc')], ['subject', t('Betreff')], ['body', t('mail|Text')], ['any', t('irgendwo')], ['header:List-Id', t('Kopfzeile List-Id')]]
-const ops = [['contains', t('enthält')], ['notContains', t('enthält nicht')], ['equals', t('ist genau')], ['startsWith', t('beginnt mit')], ['endsWith', t('endet mit')], ['regex', t('passt auf (Regex)')]]
+const ops = [['contains', t('enthält')], ['notContains', t('enthält nicht')], ['equals', t('ist genau')], ['startsWith', t('beginnt mit')], ['endsWith', t('endet mit')],
+  ['regex', t('passt auf (Regex)')]]
 const actions = [['move', t('Verschieben nach')], ['copy', t('Kopieren nach')], ['forward', t('Weiterleiten an')], ['redirect', t('Umleiten an')], ['markRead', t('Als gelesen markieren')],
   ['flag', t('Kennzeichnen')], ['category', t('Kategorie zuweisen')], ['delete', t('Löschen (Papierkorb)')],
   ['trashAfter', t('In den Papierkorb nach … Tagen')], ['destroyAfter', t('Vernichten nach … Tagen')],
@@ -151,17 +153,18 @@ export function RulesSettings() {
   const shown = rules.map((r, i) => ({ r, i })).filter(x => !tabbed || tabOf(x.r) === current)
   const isOpen = (r: Rule) => !tabbed || open.has(r.id)
   const update = (i: number, p: Partial<Rule>) => { setRules(rules.map((r, j) => (j === i ? { ...r, ...p } : r))); setDirty(true) }
+  const put = async (sent: Rule[], auth?: { password: string; code?: string }) => { await api.put('/api/settings/rules', auth ? { rules: sent, ...auth } : sent); saved.current = sent; return true }
   // Nach dem Speichern: neue Ziele warten, die Bestätigungsmail geht im Hintergrund raus - Stand gleich und kurz danach holen
   const afterSave = () => { loadTargets(); if (fwd) setTimeout(loadTargets, 3000) }
   const save = async () => {
     if (invalid) return false
-    try { await api.put('/api/settings/rules', rules); saved.current = rules; setDirty(false); afterSave(); if (!auto) notify(t('Regeln gespeichert')); return true }
+    try { if (await put(rules)) setDirty(false); afterSave(); if (!auto) notify(t('Regeln gespeichert')); return true }
     catch (e) {
       // Neue Weiterleitung: nur mit dem Anmelde-Passwort, bei Zwei-Faktor auch dem Code
       if (e instanceof ApiError && e.status === 403 && e.data?.confirm) {
         const c = await askPassword(t('Neues Ziel bestätigen'), !!me?.twoFactor)
         if (!c) return false
-        try { await api.put('/api/settings/rules', { rules, password: c.password, code: c.code }); saved.current = rules; setDirty(false); afterSave(); if (!auto) notify(t('Regeln gespeichert')); return true }
+        try { if (await put(rules, { password: c.password, code: c.code })) setDirty(false); afterSave(); if (!auto) notify(t('Regeln gespeichert')); return true }
         catch (e2) { fail(e2); return false }
       }
       fail(e); return false
@@ -252,9 +255,7 @@ export function RulesSettings() {
     if (!was) { setDirty(true); return }
     const next = saved.current.map(r => r.id === id ? { ...r, enabled } : r)
     try {
-      await api.put('/api/settings/rules', next)
-      saved.current = next
-      if (onlySwitch) setDirty(false)
+      if (await put(next) && onlySwitch) setDirty(false)
       notify(enabled ? t('Regel eingeschaltet') : t('Regel ausgeschaltet'))
     } catch (e) { fail(e); setRules(rs => rs ? rs.map(r => r.id === id ? { ...r, enabled: was.enabled } : r) : rs) }
   }
@@ -267,9 +268,9 @@ export function RulesSettings() {
   }
   /** Verschieben: mit Reitern zur Nachbarregel im selben Reiter (die Reihenfolge auf dem Server bleibt eine Liste). */
   const neighbour = (i: number, d: number) => {
-    if (!tabbed) return i + d
     const k = shown.findIndex(x => x.i === i) + d
-    return k >= 0 && k < shown.length ? shown[k].i : -1
+    const j = !tabbed ? i + d : k >= 0 && k < shown.length ? shown[k].i : -1
+    return j
   }
   const move = (i: number, d: number) => {
     const j = neighbour(i, d)
@@ -330,15 +331,19 @@ export function RulesSettings() {
                   <Dropdown style={{ minWidth: 150 }} value={label(fields, c.field)} selectedOptions={[c.field]} onOptionSelect={(_, d) => setField(d.optionValue!)}>
                     {fields.map(([k, l]) => <Option key={k} value={k}>{l}</Option>)}
                   </Dropdown>
-                  <Dropdown style={{ minWidth: 160 }} value={label(ops, c.op)} selectedOptions={[c.op]} onOptionSelect={(_, d) => setC({ op: d.optionValue! })}>
-                    {ops.map(([k, l]) => <Option key={k} value={k}>{l}</Option>)}
+                  <Dropdown style={{ minWidth: 160 }} value={label(ops, c.op)} selectedOptions={[c.op]} onOptionSelect={(_, d) => setC({
+                    op: d.optionValue!,
+                  })}>
+                    {ops
+                      .map(([k, l]) => <Option key={k} value={k}>{l}</Option>)}
                   </Dropdown>
                   <Input style={{ flex: 1, minWidth: 200 }} value={c.value} onChange={(_, d) => setC({ value: d.value })} />
                   <Button appearance="subtle" icon={<Dismiss16Regular />} onClick={() => update(i, { conditions: r.conditions.filter((_, k) => k !== ci) })} aria-label={t('Entfernen')} />
                 </div>
               )
             })}
-            <div><Button size="small" appearance="subtle" icon={<Add16Regular />} onClick={() => update(i, { conditions: [...r.conditions, { field: 'subject', op: 'contains', value: sources[r.id] ? sourceValue(sources[r.id], 'subject') : '' }] })}>{t('Bedingung')}</Button></div>
+            <div><Button size="small" appearance="subtle" icon={<Add16Regular />} onClick={() => update(i, { conditions: [...r.conditions,
+              { field: 'subject', op: 'contains', value: sources[r.id] ? sourceValue(sources[r.id], 'subject') : '' }] })}>{t('Bedingung')}</Button></div>
             <Text>{t('dann:')}</Text>
             {r.actions.map((a, ai) => {
               const setA = (p: Partial<Action>) => update(i, { actions: r.actions.map((x, k) => (k === ai ? { ...x, ...p } : x)) })
@@ -441,9 +446,12 @@ export function SpamSettings() {
   const [data, setData] = useState<any>(null)
   const load = () => api.get('/api/settings/spam').then(setData).catch(fail)
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [fraud, setFraud] = useFraudState() // [feature:fraudshare]
   const tabs: [string, string][] = [['filter', t('Filter')], ['lists', t('Spamlisten')], ['images', t('Sichere Absender für Bilder')]]
+  if (fraud) tabs.splice(1, 0, ['fraud', 'dmOffice Fraud & Junk Prevention']) // [feature:fraudshare]
   const [tab, tabBar] = usePageTab('junk', tabs)
   if (!data) return null
+  if (fraud === undefined) return null // [feature:fraudshare]
   const st = data.settings
   const save = async (p: any) => {
     const next = { ...st, ...p }
@@ -524,6 +532,7 @@ export function SpamSettings() {
       </Field>
       </Section>
       </>}
+      {tab === 'fraud' && fraud && <FraudSettings state={fraud} onChange={setFraud} />} {/* [feature:fraudshare] */}
       {tab === 'lists' && <Section title={t('Spamlisten')} last>
       <Text className={s.muted}>{t('Abgefragt werden nur Server und Domain des Absenders.')}</Text>
       {/* Spamhaus antwortet nur mit dem Zugangsschlüssel aus der Verwaltung, ohne ihn bleiben die Listen ausgeblendet */}
@@ -578,6 +587,7 @@ function SafeSenders({ list, onChange }: { list: string[]; onChange: () => void 
     </div>
   )
 }
+
 
 /** Absender und Domains, deren Bilder aus dem Netz immer geladen werden. */
 function TrustedImages() {

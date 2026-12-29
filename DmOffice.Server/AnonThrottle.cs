@@ -158,7 +158,9 @@ public sealed class AnonThrottle
             if (key == null) { await next(); return; }
             // Gesperrt: nur noch Angemeldete durch. Der Umschlag hat eine eigene Sperre (Auth.Blocked) und
             // ist erst nach dem Entschluesseln als legitim erkennbar - ihn hier nicht vorab abweisen.
-            if (throttle.Blocked(key) is { } wait && !IsEnvelope(ctx.Request.Path) && !await PreAuthenticated(ctx))
+            // Anmelden selbst bleibt offen: es hat eine eigene Sperre nach Fehlversuchen (Auth.Blocked). Sonst sperrte eine
+            // abgelaufene Sitzung, deren Oberfläche weiter abruft, am Ende auch die Neuanmeldung.
+            if (throttle.Blocked(key) is { } wait && !IsEnvelope(ctx.Request.Path) && !IsAuth(ctx.Request.Path) && !await PreAuthenticated(ctx))
             {
                 await Reject(ctx, wait);
                 return;
@@ -172,6 +174,9 @@ public sealed class AnonThrottle
                     key, (int)o.Block.TotalSeconds, o.Level);
         });
     }
+
+    /// <summary>Anmelden, Anmeldestand, Zweitfaktor und Anmeldung über einen Anbieter (/api/auth/...).</summary>
+    internal static bool IsAuth(PathString path) => path.StartsWithSegments("/api/auth");
 
     private static bool IsEnvelope(PathString path)
     {

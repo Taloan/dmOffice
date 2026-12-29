@@ -63,7 +63,7 @@ function fullText(e: React.MouseEvent<HTMLElement>) {
 
 /**
  * Tabelle der Verwaltung wie im Explorer: Kopf anklicken sortiert, Kante ziehen ändert die Breite, Kopf ziehen ändert die
- * Reihenfolge, Rechtsklick auf den Kopf wählt die Spalten. Breiten, Reihenfolge und Auswahl merkt sich der Browser.
+ * Reihenfolge, Rechtsklick auf den Kopf wählt die Spalten. Breiten, Reihenfolge, Auswahl und Sortierung merkt sich der Browser.
  */
 export function AdminTable<R>({ id, cols, rows, rowKey, initialSort, max = 1000, onRowContextMenu, onRowClick, active, empty,
   onRowOpen, // [feature:rowdblopen]
@@ -90,7 +90,7 @@ export function AdminTable<R>({ id, cols, rows, rowKey, initialSort, max = 1000,
   // [/feature:rowdblopen]
   /** Weitere Eigenschaften je Zeile (etwa Ziehen und Ablegen) */
   rowProps?: (r: R) => React.HTMLAttributes<HTMLTableRowElement>
-  /** Sortierung von außen (etwa gemerkt oder im Menüband gewählt); ohne: initialSort, nur für jetzt */
+  /** Sortierung von außen (etwa im Menüband gewählt); ohne: gemerkte Sortierung, sonst initialSort */
   sorted?: { col: string; desc: boolean }
   onSorted?: (s: { col: string; desc: boolean }) => void
 }) {
@@ -113,9 +113,19 @@ export function AdminTable<R>({ id, cols, rows, rowKey, initialSort, max = 1000,
     return defaults
   })
   const save = (l: typeof layout) => { setLayout(l); try { localStorage.setItem(store, JSON.stringify(l)) } catch { /* nur für jetzt */ } }
-  const [ownSort, setOwnSort] = useState(initialSort ?? { col: '', desc: false })
+  // Gewählte Sortierung merkt sich der Browser wie Breiten und Reihenfolge der Spalten
+  const [ownSort, setOwnSort] = useState<{ col: string; desc: boolean }>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(store + '.sort') ?? 'null')
+      if (v && typeof v.col === 'string' && typeof v.desc === 'boolean' && (v.col === '' || cols.some(c => c.key === v.col && c.sort))) return v
+    } catch { /* Vorgabe */ }
+    return initialSort ?? { col: '', desc: false }
+  })
   const sort = sorted ?? ownSort
-  const setSort = (f: (x: typeof sort) => typeof sort) => { const n = f(sort); setOwnSort(n); onSorted?.(n) }
+  const setSort = (f: (x: typeof sort) => typeof sort) => {
+    const n = f(sort); setOwnSort(n); onSorted?.(n)
+    if (sorted === undefined) try { localStorage.setItem(store + '.sort', JSON.stringify(n)) } catch { /* nur für jetzt */ }
+  }
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const byKey = (k: string) => cols.find(c => c.key === k)!
   // [feature:hhitems]

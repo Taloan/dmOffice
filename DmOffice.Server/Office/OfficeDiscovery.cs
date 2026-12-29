@@ -31,7 +31,7 @@ public sealed class Discovery
     {
         // Keine DTD: die Discovery kommt vom Office-Server ueber das Netz (Entity-Expansion, Laufzeit)
         using var reader = System.Xml.XmlReader.Create(new StringReader(xml), new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });
-        var doc = XDocument.Load(reader);
+        var doc = DmOffice.Core.XmlDepth.Checked(XDocument.Load(reader));
         var root = doc.Root ?? throw new FormatException("Leere Antwort.");
         if (root.Name.LocalName != "wopi-discovery") throw new FormatException("Keine WOPI-Discovery (Wurzel <wopi-discovery> fehlt).");
         var proof = root.Descendants().FirstOrDefault(e => e.Name.LocalName == "proof-key");

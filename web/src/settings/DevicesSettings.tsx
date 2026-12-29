@@ -10,7 +10,7 @@ import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn } from '../api'
 import { useApp } from '../App'
-import { copyText } from '../shell/browser'
+import { copySecret, copyText, onCopySecret } from '../shell/browser'
 import { useSort } from '../shell/sort'
 import { t, tError } from '../i18n'
 import { ContextMenu, askConfirm, askPassword, askText, useContextMenu } from '../shell/context'
@@ -97,8 +97,8 @@ export function DevicesSettings() {
     if (!await askConfirm('', t('„{name}“ widerrufen? Das Gerät kann danach nicht mehr synchronisieren.', { name: p.name }))) return
     try { await api.del(`/api/settings/app-passwords/${p.id}`); load() } catch (e) { fail(e) }
   }
-  const copy = async (text: string) => {
-    if (await copyText(text)) notify(t('Kopiert'))
+  const copy = async (text: string, secret = false) => {
+    if (await (secret ? copySecret : copyText)(text)) notify(t('Kopiert'))
     else notify(t('Kopieren ging nicht'), t('Bitte markieren und mit Strg+C kopieren.'), 'warning')
   }
 
@@ -107,6 +107,28 @@ export function DevicesSettings() {
       <Text>{label}</Text><span className={s.mono}>{url}</span>
       <Button appearance="subtle" size="small" icon={<Copy16Regular />} onClick={() => copy(url)} aria-label={t('Kopieren')} title={t('Kopieren')} />
     </>
+  )
+
+  const listFrame = (
+        <TableFrame empty={list.length === 0 && t('Noch keine App-Passwörter.')}>
+        <Table size="small">
+          <TableHeader><TableRow><TableHeaderCell {...header('name')}>{t('Gerät')}</TableHeaderCell><TableHeaderCell {...header('created')}>{t('Erstellt')}</TableHeaderCell><TableHeaderCell {...header('lastUsed')}>{t('Zuletzt benutzt')}</TableHeaderCell><TableHeaderCell /></TableRow></TableHeader>
+          <TableBody>
+            {sorted.map(p => (
+              <TableRow key={p.id} {...dblOpen(() => rename(p))} onContextMenu={ctxall ? e => menu.open(e, p) : undefined}>
+                <TableCell>{p.name}{p.scope === 'notizi' && <Text size={200} className={s.muted}> · {t('nur notizi-Ordner')}</Text>}
+                </TableCell>
+                <TableCell>{fmtIsoDay(p.created)}</TableCell>
+                <TableCell>{p.lastUsed ? fmtStamp(p.lastUsed) : t('noch nie')}</TableCell>
+                <TableCell style={{ whiteSpace: 'nowrap' }}>
+                  <Button appearance="subtle" icon={<Edit20Regular />} onClick={() => rename(p)} title={t('Umbenennen')} aria-label={t('Umbenennen')} />
+                  <Button appearance="subtle" icon={<Delete20Regular />} onClick={() => revoke(p)} title={t('Widerrufen')} aria-label={t('Widerrufen')} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        </TableFrame>
   )
 
   return (
@@ -161,25 +183,7 @@ export function DevicesSettings() {
         <Input placeholder={t('Name, z. B. Pixel 8 oder Laptop')} value={name} onChange={(_, d) => setName(d.value)} style={{ flex: 1 }} />
         <Button appearance="primary" icon={<Key20Regular />} type="submit">{t('Erstellen')}</Button>
       </form>
-        <TableFrame empty={list.length === 0 && t('Noch keine App-Passwörter.')}>
-        <Table size="small">
-          <TableHeader><TableRow><TableHeaderCell {...header('name')}>{t('Gerät')}</TableHeaderCell><TableHeaderCell {...header('created')}>{t('Erstellt')}</TableHeaderCell><TableHeaderCell {...header('lastUsed')}>{t('Zuletzt benutzt')}</TableHeaderCell><TableHeaderCell /></TableRow></TableHeader>
-          <TableBody>
-            {sorted.map(p => (
-              <TableRow key={p.id} {...dblOpen(() => rename(p))} onContextMenu={ctxall ? e => menu.open(e, p) : undefined}>
-                <TableCell>{p.name}{p.scope === 'notizi' && <Text size={200} className={s.muted}> · {t('nur notizi-Ordner')}</Text>}
-                </TableCell>
-                <TableCell>{fmtIsoDay(p.created)}</TableCell>
-                <TableCell>{p.lastUsed ? fmtStamp(p.lastUsed) : t('noch nie')}</TableCell>
-                <TableCell style={{ whiteSpace: 'nowrap' }}>
-                  <Button appearance="subtle" icon={<Edit20Regular />} onClick={() => rename(p)} title={t('Umbenennen')} aria-label={t('Umbenennen')} />
-                  <Button appearance="subtle" icon={<Delete20Regular />} onClick={() => revoke(p)} title={t('Widerrufen')} aria-label={t('Widerrufen')} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        </TableFrame>
+        {listFrame}
       </Section>}
       {menu.ctx && <ContextMenu at={menu.ctx.at} onClose={menu.close}>
         <MenuItem icon={<Edit20Regular />} onClick={() => rename(menu.ctx!.data)}>{t('Umbenennen')}</MenuItem>
@@ -201,11 +205,11 @@ export function DevicesSettings() {
                 <div className={s.manual}>
                   <span>{t('Adresse')}</span><span className={s.mono}>{String(dav.server).replace(/\/dav\/?$/, '')}</span>
                   <span>{t('Anmeldename')}</span><span className={s.mono}>{dav.login}</span>
-                  <span>{t('App-Passwort')}</span><span className={s.mono}>{pair.token}</span>
+                  <span>{t('App-Passwort')}</span><span className={s.mono} onCopy={onCopySecret}>{pair.token}</span>
                 </div>
               </DialogContent>
               <DialogActions>
-                <Button onClick={() => copy(pair.token)}>{t('App-Passwort kopieren')}</Button>
+                <Button onClick={() => copy(pair.token, true)}>{t('App-Passwort kopieren')}</Button>
                 <Button appearance="primary" onClick={() => setPair(null)}>{t('Erledigt')}</Button>
               </DialogActions>
             </DialogBody>
@@ -219,10 +223,10 @@ export function DevicesSettings() {
               <DialogTitle>{t('App-Passwort')}</DialogTitle>
               <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <Text>{t('Jetzt im Gerät eintragen – es wird nur dieses eine Mal gezeigt. Bindestriche dürfen wegfallen.')}</Text>
-                <div className={s.token}>{created}</div>
+                <div className={s.token} onCopy={onCopySecret}>{created}</div>
               </DialogContent>
               <DialogActions>
-                <Button onClick={() => copy(created)}>{t('Kopieren')}</Button>
+                <Button onClick={() => copy(created, true)}>{t('Kopieren')}</Button>
                 <Button appearance="primary" onClick={() => setCreated(null)}>{t('Erledigt')}</Button>
               </DialogActions>
             </DialogBody>
@@ -252,7 +256,7 @@ export function NotesSettings() {
   }).catch(fail)
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const copy = async (text: string) => { if (await copyText(text)) notify(t('Kopiert')) }
+  const copy = async (text: string, secret = false) => { if (await (secret ? copySecret : copyText)(text)) notify(t('Kopiert')) }
   // Eigenes App-Passwort fuer notizi - einmal anzeigen, unter "Geraete & Sync" widerrufbar
   // Eigener notizi-Zugang: sieht nur den Abgleichordner; QR-Code bzw. Link liest notizi ein
   const connect = async () => {
@@ -290,11 +294,11 @@ export function NotesSettings() {
 
   if (!data) return null
   const dbs: any[] = data.databases ?? []
-  const row = (label: string, value: string) => (
+  const row = (label: string, value: string, secret = false) => (
     <>
       <Text>{label}</Text>
-      <span className={s.mono}>{value}</span>
-      <Button size="small" appearance="subtle" icon={<Copy16Regular />} onClick={() => copy(value)} aria-label={t('Kopieren')} title={t('Kopieren')} />
+      <span className={s.mono} onCopy={secret ? onCopySecret : undefined}>{value}</span>
+      <Button size="small" appearance="subtle" icon={<Copy16Regular />} onClick={() => copy(value, secret)} aria-label={t('Kopieren')} title={t('Kopieren')} />
     </>
   )
   return (
@@ -314,11 +318,11 @@ export function NotesSettings() {
           <div className={s.pairBox}>
             <Text>{t('In notizi unter Einstellungen → Sync → Verbindung → WebDAV den QR-Code scannen oder den Link einfügen – oder die drei Angaben eintragen:')}</Text>
             <img className={s.qr} src={conn.qr} alt={t('QR-Code für notizi')} />
-            <div><Button size="small" icon={<Copy16Regular />} onClick={() => copy(conn.link)}>{t('Link kopieren')}</Button></div>
+            <div><Button size="small" icon={<Copy16Regular />} onClick={() => copy(conn.link, true)}>{t('Link kopieren')}</Button></div>
             <div className={s.urls} style={{ padding: 0 }}>
               {row(t('Adresse'), conn.url)}
               {row(t('login|Benutzer'), conn.login)}
-              {row(t('Passwort'), conn.password)}
+              {row(t('Passwort'), conn.password, true)}
             </div>
             <Text size={200} className={s.muted}><LinkedText text={t('Der QR-Code bleibt hier stehen, bis die Seite verlassen wird, und kann mit allen Geräten gescannt werden, auf denen notizi läuft. Jeder Code ist ein eigener Zugang; ältere bleiben gültig und lassen sich bei den [App-Passwörtern] einzeln entfernen.')} href="#/settings/devices/passwords" /></Text>
             <Text size={200} className={s.muted}>{t('Sobald sich ein notizi-Zugang angemeldet hat, sehen andere Zugänge (Explorer, Nextcloud, DAVx⁵) den Notizen-Ordner nicht mehr – auch ein allgemeines App-Passwort, das notizi bisher benutzt hat.')}</Text>
@@ -326,7 +330,7 @@ export function NotesSettings() {
           </div>
         </Card>
       )}
-      <Text>{t('Dort wird auch ein E2EE-Passwort festgelegt; damit sind die Notizen verschlüsselt, bevor sie dmOffice erreichen. Das E2EE-Passwort wird in Schritt 3 noch einmal gebraucht. Danach in notizi einmal abgleichen.')}</Text>
+      <Text>{t('Dort wird auch ein E2EE-Passwort festgelegt. Damit liegen die Notizen im Abgleichordner nur verschlüsselt. In Schritt 3 wird das E2EE-Passwort noch einmal gebraucht. dmOffice ist dann selbst ein Gerät des Abgleichs. Dieser Server kann die Notizen deshalb lesen und im Browser zeigen. Danach muss in notizi einmal abgeglichen werden.')}</Text>
 
       <AdminHeading>{t('3. Hier einschalten')}</AdminHeading>
       <form className={s.form} onSubmit={e => { e.preventDefault(); if (!auto) save() }}>

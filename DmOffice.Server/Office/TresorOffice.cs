@@ -55,7 +55,8 @@ public static class TresorOffice
     /// </summary>
     public static long Save(string userId, long id, byte[] content, long? baseStamp)
     {
-        if (Tresor.DbOf(userId) is { } db) return Write(db, id, content, baseStamp, null);
+        if (Tresor.DbOf(userId) is { } db)
+            return Write(db, id, content, baseStamp, null);
         // Neuer Stand: mindestens eins über dem alten, damit der nächste Speichervorgang des Editors darauf aufbaut
         var stamp = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), (baseStamp ?? 0) + 1);
         var head = JsonSerializer.SerializeToUtf8Bytes(new Header(id, baseStamp, stamp));
@@ -70,12 +71,14 @@ public static class TresorOffice
         var files = db.Files;
         var e = files.Find(id);
         // Synchron: Übernehmen beim Öffnen und WOPI rufen ohne await; der Inhalt liegt schon ganz im Speicher
-        if (e is { IsDir: false } && (baseStamp == null || baseStamp == e.Modified))
+        if (e is { IsDir: false } && (baseStamp == null || baseStamp == e.Modified)
+        )
             return files.ReplaceAsync(id, new MemoryStream(content), null, now, CancellationToken.None).GetAwaiter().GetResult();
         // Inzwischen geändert oder gelöscht: nichts überschreiben, das Gespeicherte daneben (bzw. in die oberste Ebene)
         var name = e?.Name ?? "Office";
         var ext = Path.GetExtension(name);
         var parent = e != null && (e.Parent == 0 || files.Find(e.Parent) is { IsDir: true }) ? e.Parent : 0;
+        // Den Ordner der geschützten Ablage ändert nur das DMS: Dort ließe sich die Kopie weder bearbeiten noch löschen
         files.CreateAsync(parent, name[..^ext.Length] + " (Konflikt)" + ext, new MemoryStream(content), e?.Mime ?? DavServer.Mime(name), CancellationToken.None, stamp: now)
             .GetAwaiter().GetResult();
         return now;

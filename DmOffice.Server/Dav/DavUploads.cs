@@ -15,7 +15,7 @@ namespace DmOffice.Dav;
 /// <item>DELETE .../{transfer} - abbrechen</item>
 /// </list>
 /// Teile liegen verschluesselt als Blobs, die Sitzung im Schluessel/Wert-Speicher der Benutzerdatenbank - kein neues
-/// Schema. Sitzungen verfallen nach einem Tag.
+/// Schema. Sitzungen verfallen einen Tag nach dem letzten Teil.
 /// </summary>
 public static partial class DavServer
 {
@@ -27,6 +27,8 @@ public static partial class DavServer
     private sealed class DavUpload
     {
         public DateTime Created { get; set; }
+        /// <summary>Letzter angekommener Teil (null: noch keiner).</summary>
+        public DateTime? Touched { get; set; }
         /// <summary>Teil-Name -> Blob und Laenge.</summary>
         public Dictionary<string, FilesApi.UploadChunk> Chunks { get; set; } = new();
         public long Received => Chunks.Values.Sum(c => c.Length);
@@ -45,10 +47,16 @@ public static partial class DavServer
         db.Set(DavUploadPrefix + transfer, null);
     }
 
+    /// <summary>Inhalte, die als Teile noch nicht fertiger Uploads liegen.</summary>
+    public static IEnumerable<string> UploadParts(UserDb db) =>
+        db.Query("SELECT key FROM kv WHERE key LIKE $p", r => r.GetString(0), ("$p", DavUploadPrefix + "%"))
+            .Select(k => LoadUpload(db, k[DavUploadPrefix.Length..])).OfType<DavUpload>()
+            .SelectMany(u => u.Chunks.Values).Select(c => c.Blob).OfType<string>().ToList();
+
     public static void SweepUploads(UserDb db)
     {
         foreach (var key in db.Query("SELECT key FROM kv WHERE key LIKE $p", r => r.GetString(0), ("$p", DavUploadPrefix + "%")).ToList())
-            if (LoadUpload(db, key[DavUploadPrefix.Length..]) is { } u && DateTime.UtcNow - u.Created > TimeSpan.FromDays(1)) DropUpload(db, key[DavUploadPrefix.Length..], u);
+            if (LoadUpload(db, key[DavUploadPrefix.Length..]) is { } u && DateTime.UtcNow - (u.Touched ?? u.Created) > TimeSpan.FromDays(1)) DropUpload(db, key[DavUploadPrefix.Length..], u);
     }
 
     /// <summary>Teile der Reihe nach: Nummern nach Zahl, sonst nach Namen.</summary>
@@ -159,6 +167,7 @@ public static partial class DavServer
                     }
                     if (u.Chunks.TryGetValue(part, out var old) && old.Blob != null) try { db.Blobs.Delete(old.Blob); } catch (IOException) { }
                     u.Chunks[part] = new FilesApi.UploadChunk(blob.Id, blob.Size);
+                    u.Touched = DateTime.UtcNow;
                     SaveUpload(db, transfer, u);
                 }
                 finally { gate.Release(); }

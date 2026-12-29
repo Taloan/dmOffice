@@ -490,41 +490,50 @@ public sealed class GraphSync : BackgroundService
         try { await Task.Delay(TimeSpan.FromSeconds(30), stop); } catch (OperationCanceledException) { return; }
         while (!stop.IsCancellationRequested)
         {
-            foreach (var space in _spaces.Working())
+            await RoundAsync(stop);
+            if (stop.IsCancellationRequested) return;
+            try { await _kick.WaitAsync(TimeSpan.FromSeconds(30), stop); } catch (OperationCanceledException) { break; }
+        }
+    }
+
+    /// <summary>Eine Runde über alle Konten. Was bei einem Konto scheitert, hält weder die übrigen noch den Dienst auf.</summary>
+    internal async Task RoundAsync(CancellationToken stop)
+    {
+        foreach (var space in _spaces.Working())
+        {
+            List<MailAccount> accounts;
+            try
             {
-                List<MailAccount> accounts;
+                // Mit Graph-Token immer: die Mail-Kategorien gehen darueber (Mail/GraphCategories.cs)
+                accounts = space.Settings.ActiveMailAccounts().Where(GraphCategories.Uses).ToList();
+            }
+            catch { continue; }
+            foreach (var account in accounts)
+            {
+                bool pull;
+                lock (_pulled) pull = !_pulled.TryGetValue(account.Id, out var last) || DateTime.UtcNow - last >= PullEvery;
+                // Ist die Datenbank gerade zu (Reparatur, Datenänderung), kommt das Konto in der nächsten Runde dran; der Dienst läuft weiter
+                try { if (!pull && !Graph.All(space.Db).Where(l => l.Account == account.Id).Any(l => Graph.Waiting(space.Db, l.Collection).Pending > 0)) continue; }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { _log.LogWarning("Microsoft-Abgleich {Account}: {Error}", LogNames.Of(space, account), ex.Message); continue; }
+                if (pull) lock (_pulled) _pulled[account.Id] = DateTime.UtcNow;
+                using var activity = Activity.Start(space.User.Id, Activity.Graph, account.Email);
                 try
                 {
-                    // Mit Graph-Token immer: die Mail-Kategorien gehen darueber (Mail/GraphCategories.cs)
-                    accounts = space.Settings.ActiveMailAccounts().Where(GraphCategories.Uses).ToList();
-                }
-                catch { continue; }
-                foreach (var account in accounts)
-                {
-                    bool pull;
-                    lock (_pulled) pull = !_pulled.TryGetValue(account.Id, out var last) || DateTime.UtcNow - last >= PullEvery;
-                    if (!pull && !Graph.All(space.Db).Where(l => l.Account == account.Id).Any(l => Graph.Waiting(space.Db, l.Collection).Pending > 0)) continue;
-                    if (pull) lock (_pulled) _pulled[account.Id] = DateTime.UtcNow;
-                    using var activity = Activity.Start(space.User.Id, Activity.Graph, account.Email);
-                    try
+                    if (account.GraphCalendars || account.GraphContacts || account.GraphTasks || Graph.All(space.Db).Any(l => l.Account == account.Id))
+                        await new GraphEngine(space, account, Client(account)) { Log = _log, Progress = d => activity.Progress(0, detail: account.Email + ": " + d) }
+                            .RunAsync(pull, stop);
+                    if (pull)
                     {
-                        if (account.GraphCalendars || account.GraphContacts || account.GraphTasks || Graph.All(space.Db).Any(l => l.Account == account.Id))
-                            await new GraphEngine(space, account, Client(account)) { Log = _log, Progress = d => activity.Progress(0, detail: account.Email + ": " + d) }
-                                .RunAsync(pull, stop);
-                        if (pull)
-                        {
-                            activity.Progress(0, detail: account.Email + ": Mail-Kategorien");
-                            var watch = System.Diagnostics.Stopwatch.StartNew();
-                            await GraphCategories.PullAsync(space, account, stop);
-                            var state = GraphCategories.StateOf(space.Db, account.Id);
-                            if (state.LastError != null) _log.LogWarning("Microsoft-Abgleich {Account} Mail-Kategorien: {Error}", LogNames.Of(space, account), state.LastError);
-                        }
+                        activity.Progress(0, detail: account.Email + ": Mail-Kategorien");
+                        var watch = System.Diagnostics.Stopwatch.StartNew();
+                        await GraphCategories.PullAsync(space, account, stop);
+                        var state = GraphCategories.StateOf(space.Db, account.Id);
+                        if (state.LastError != null) _log.LogWarning("Microsoft-Abgleich {Account} Mail-Kategorien: {Error}", LogNames.Of(space, account), state.LastError);
                     }
-                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-                    catch (Exception ex) { activity.Fail(ex.Message); _log.LogWarning(ex, "Microsoft-Abgleich {Account}", LogNames.Of(space, account)); }
                 }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+                catch (Exception ex) { activity.Fail(ex.Message); _log.LogWarning(ex, "Microsoft-Abgleich {Account}", LogNames.Of(space, account)); }
             }
-            try { await _kick.WaitAsync(TimeSpan.FromSeconds(30), stop); } catch (OperationCanceledException) { break; }
         }
     }
 }

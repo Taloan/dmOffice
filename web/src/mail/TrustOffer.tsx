@@ -1,14 +1,21 @@
-import { Button, MessageBar, MessageBarActions, MessageBarBody } from '@fluentui/react-components'
+import { Button } from '@fluentui/react-components'
 import { Dismiss16Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
+import { PaneNotice } from './PaneNotice'
 
 /** Prüfung des Servers vor „Kein Junk“: was sich als sicherer Absender eintragen ließe (Mail/SpamTrust.cs, SafeList). */
 export interface TrustCheck {
   address: string; domain: string; verified: boolean; freemail: boolean; addressListed: boolean; domainListed: boolean; token: string
 }
+
+/** Angebot über der Liste; mail: Message-ID der Mail, zu der es gehört. */
+export interface TrustOffered { check: TrustCheck; lead?: string; onTrusted?: () => void; mail?: string | null }
+
+/** Nach „Rückgängig“: Das Angebot zu einer dieser Mails entfällt, das zu einer anderen bleibt. */
+export const withoutOffer = (ids: string[]) => (o: TrustOffered | null) => o?.mail && ids.includes(o.mail) ? null : o
 
 /** Vor „Kein Junk“ prüfen lassen (danach wandert die Mail weiter und bekommt eine neue Nummer). */
 export const checkTrust = (account: string, folder: string, uid: number) =>
@@ -39,18 +46,12 @@ export function TrustOffer({ check, onClose, onTrusted, lead = t('Als „Kein Ju
   }
   const close = <Button appearance="transparent" size="small" icon={<Dismiss16Regular />} aria-label={t('Schließen')} onClick={onClose} />
   if (!check.verified) return (
-    <MessageBar intent="info" layout="multiline" style={{ margin: '4px 8px' }}>
-      <MessageBarBody>{lead} {t('Mails von dieser Domain lassen sich nicht verifizieren – ein Eintrag hilft hier nicht.')}</MessageBarBody>
-      <MessageBarActions containerAction={close} />
-    </MessageBar>
+    <PaneNotice inList close={close}>{lead} {t('Mails von dieser Domain lassen sich nicht verifizieren – ein Eintrag hilft hier nicht.')}</PaneNotice>
   )
   return (
-    <MessageBar intent="success" layout="multiline" style={{ margin: '4px 8px' }}>
-      <MessageBarBody>{lead} {t('Diesem Absender immer vertrauen?')}</MessageBarBody>
-      <MessageBarActions containerAction={close}>
-        <Button size="small" disabled={busy} onClick={() => add('address')}>{check.address}</Button>
-        {!check.freemail && <Button size="small" disabled={busy} onClick={() => add('domain')}>{t('Alle von @{domain}', { domain: check.domain })}</Button>}
-      </MessageBarActions>
-    </MessageBar>
+    <PaneNotice intent="success" inList close={close} actions={<>
+      <Button size="small" disabled={busy} onClick={() => add('address')}>{check.address}</Button>
+      {!check.freemail && <Button size="small" disabled={busy} onClick={() => add('domain')}>{t('Alle von @{domain}', { domain: check.domain })}</Button>}
+    </>}>{lead} {t('Diesem Absender immer vertrauen?')}</PaneNotice>
   )
 }

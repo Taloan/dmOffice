@@ -82,7 +82,7 @@ public sealed record ChatPosted(long Room, long Message, string Sender, IReadOnl
 /// Geraete holen mit <see cref="Changes"/> alles seit ihrem letzten Stand und warten mit <see cref="WaitAsync"/>
 /// auf Neues (Long-Poll - geht auch durch den verschluesselten Umschlag).
 /// </summary>
-public sealed class ChatStore
+public sealed partial class ChatStore
 {
     public const string Direct = "direct";
     public const string Group = "group";
@@ -109,8 +109,10 @@ public sealed class ChatStore
     public ChatStore(string path, byte[] key)
     {
         _connectionString = DmOffice.Core.UserDb.ConnectionStringOf(path, key);
+        _door = DbDoor.Of(path);
         Migrate();
     }
+
 
     /// <summary>Schluessel der Chat-Datenbank: beim ersten Start zufaellig, eingepackt mit dem Hauptschluessel.
     /// Wurde der Hauptschluessel gewechselt (Variable statt Datei), mit dem frueheren auspacken und neu einpacken.</summary>
@@ -138,15 +140,8 @@ public sealed class ChatStore
     public void SnapshotTo(string file) => S3Backup.Vacuum(_connectionString, file);
     internal string ConnectionString => _connectionString;
 
-    private SqliteConnection Open()
-    {
-        var conn = new SqliteConnection(_connectionString);
-        conn.Open();
-        using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL;";
-        pragma.ExecuteNonQuery();
-        return conn;
-    }
+    private SqliteConnection Open() => UserDb.Open(_connectionString, _door, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL;");
+    private readonly DbDoor _door;
 
     private void Migrate()
     {
@@ -290,9 +285,11 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
     private static void Touch(SqliteConnection conn, long room, long seq) =>
         UserDb.Exec(conn, "UPDATE rooms SET seq=$s WHERE id=$r", ("$s", seq), ("$r", room));
 
-    private static ChatMember? Member(SqliteConnection conn, long room, string user) =>
-        UserDb.Query(conn, "SELECT user, admin, last_read, muted, color, delivered FROM members WHERE room=$r AND user=$u",
+    private static ChatMember? Member(SqliteConnection conn, long room, string user)
+    {
+        return UserDb.Query(conn, "SELECT user, admin, last_read, muted, color, delivered FROM members WHERE room=$r AND user=$u",
             r => new ChatMember(r.GetString(0), r.GetInt64(1) != 0, r.GetInt64(2), r.GetInt64(3) != 0, r.IsDBNull(4) ? null : r.GetString(4), r.GetInt64(5)), ("$r", room), ("$u", user)).FirstOrDefault();
+    }
 
     private static ChatMember RequireMember(SqliteConnection conn, long room, string user) =>
         Member(conn, room, user) ?? throw new KeyNotFoundException("Unterhaltung nicht gefunden.");
@@ -539,15 +536,33 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
             foreach (var room in UserDb.Query(conn, "SELECT room FROM members WHERE user=$u", r => r.GetInt64(0), ("$u", user)))
                 wake.AddRange(LeaveIn(conn, room, user, user));
             UserDb.Exec(conn, "DELETE FROM user_seq WHERE user=$u", ("$u", user));
+            UserDb.Exec(conn, "DELETE FROM kv WHERE key >= $a AND key < $b", ("$a", SentPrefix + user + ":"), ("$b", SentPrefix + user + ";"));
             return wake.Where(u => u != user);
         });
     }
 
     // ---------------- Nachrichten ----------------
 
-    public long Post(string me, long room, string? text, long? replyTo = null, IReadOnlyList<ChatRef>? refs = null, IReadOnlyList<string>? mentions = null,
-        IReadOnlyList<ChatAction>? actions = null, string? mood = null)
+    // Schon gesendete Nachrichten nach Kennung (SendId): kv „sent:<Benutzer>:<Kennung>“ = „<Unixzeit>:<Nachricht>“
+    private const string SentPrefix = "sent:";
+
+    private static long? SentAs(SqliteConnection conn, string me, string id) =>
+        UserDb.Query(conn, "SELECT value FROM kv WHERE key=$k", r => r.GetString(0), ("$k", SentPrefix + me + ":" + id)).FirstOrDefault()?.Split(':') is [_, var m]
+            && long.TryParse(m, out var message) ? message : null;
+
+    /// <summary>Nachricht, die me unter dieser Kennung schon gesendet hat; sonst null.</summary>
+    public long? SentAs(string me, string? sendId)
     {
+        if (SendId.Of(sendId) is not { } id) return null;
+        using var conn = Open();
+        return SentAs(conn, me, id);
+    }
+
+    /// <param name="sendId">Kennung des Versuchs (<see cref="SendId"/>): Gibt es dazu schon eine Nachricht, entsteht keine zweite; zurück kommt die vorhandene.</param>
+    public long Post(string me, long room, string? text, long? replyTo = null, IReadOnlyList<ChatRef>? refs = null, IReadOnlyList<string>? mentions = null,
+        IReadOnlyList<ChatAction>? actions = null, string? mood = null, IReadOnlyCollection<string>? also = null, string? sendId = null)
+    {
+        sendId = SendId.Of(sendId);
         text = text?.Trim();
         if (string.IsNullOrEmpty(text)) text = null;
         refs ??= Array.Empty<ChatRef>();
@@ -560,8 +575,10 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         if (me == Pukki.Id && Pukki.EnglishOn) (text, actions) = Pukki.EnglishPost(text, actions); // [feature:pukkien]
         List<string> recipients = new();
         string? mentioned = null;
+        var repeated = false;
         var id = Write(conn =>
         {
+            if (sendId != null && SentAs(conn, me, sendId) is { } sent) { repeated = true; return (sent, Enumerable.Empty<string>()); }
             // Pukki (Stufe 5) ist kein Mitglied von Gruppen und schreibt doch hinein (Antwort auf „@Pukki“)
             if (me != Pukki.Id) RequireMember(conn, room, me);
             if (replyTo is { } rt && UserDb.Query(conn, "SELECT 1 FROM messages WHERE id=$i AND room=$r AND id>$s",
@@ -583,8 +600,18 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
             // Stumm geschaltet bekommt trotzdem Bescheid, wer erwaehnt ist
             recipients = UserDb.Query(conn, "SELECT user FROM members WHERE room=$r AND user<>$u AND (muted=0 OR instr($n, ','||user||',')>0)",
                 r => r.GetString(0), ("$r", room), ("$u", me), ("$n", mentioned ?? ""));
-            return (id, all);
+            if (also != null) recipients = recipients.Union(also.Where(u => u != me && all.Contains(u))).ToList(); // wer die Aufgabe beobachtet, auch bei stummem Chat
+            if (sendId != null)
+            {
+                // In einem Schritt mit der Nachricht: Entweder gibt es beides oder nichts
+                var now = DateTimeOffset.UtcNow;
+                UserDb.Exec(conn, "DELETE FROM kv WHERE key >= $a AND key < $b AND CAST(value AS INTEGER) < $t",
+                    ("$a", SentPrefix), ("$b", SentPrefix[..^1] + ';'), ("$t", (now - SendId.Keep).ToUnixTimeSeconds()));
+                UserDb.Exec(conn, "INSERT INTO kv(key, value) VALUES($k,$v)", ("$k", SentPrefix + me + ":" + sendId), ("$v", now.ToUnixTimeSeconds() + ":" + id));
+            }
+            return (id, (IEnumerable<string>)all);
         });
+        if (repeated) return id;
         Posted?.Invoke(new ChatPosted(room, id, me, recipients, mentioned?.Split(',', StringSplitOptions.RemoveEmptyEntries)));
         return id;
     }
@@ -914,8 +941,8 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
     {
         using var conn = Open();
         return Convert.ToInt32(UserDb.Query(conn, @"SELECT COUNT(*) FROM messages m JOIN members b ON b.room=m.room AND b.user=$u
-                WHERE b.hidden=0 AND (b.muted=0 OR instr(m.mentions, ','||$u||',')>0) AND m.id>b.last_read AND m.id>b.since AND m.sender<>$u AND m.kind='text' AND m.deleted=0",
-            r => r.GetInt64(0), ("$u", me)).First());
+                WHERE b.hidden=0 AND (b.muted=0 OR instr(m.mentions, ','||$u||',')>0) AND ($on=1 OR NOT EXISTS (SELECT 1 FROM kv WHERE key='teamroom:'||m.room)) AND m.id>b.last_read AND m.id>b.since AND m.sender<>$u AND m.kind='text' AND m.deleted=0",
+            r => r.GetInt64(0), ("$u", me), ("$on", 1)).First());
     }
 
     public sealed record ChangeSet(long Seq, List<ChatRoom> Rooms, List<ChatMessage> Messages, bool More);
@@ -1062,6 +1089,7 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         using var conn = Open();
         UserDb.Exec(conn, "INSERT INTO kv(key, value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=excluded.value", ("$k", key), ("$v", value));
     }
+
 
     // ---------------- Gruppenraeume (Stufe 4) ----------------
 

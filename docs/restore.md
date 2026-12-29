@@ -19,7 +19,7 @@ Steps:
 2. On the sign-in page choose **Restore from core backup**.
 3. Read in the recovery key or enter the target by hand, **Find core backups**, pick a backup.
 4. dmOffice states beforehand how many files of the backup are missing at the target. The server then restarts.
-5. dmOffice fetches the files itself, from the configured storage and from the files backup.
+5. dmOffice fetches the files itself, from the configured storage and from the files backup. If the files backup cannot be reached or storage space is low, dmOffice tries again. **Fetch again** under **Backup status** starts it right away.
 
 Files that reached the configured storage after the chosen backup end up without names in the folder "Nach Wiederherstellung gefunden".
 
@@ -41,7 +41,7 @@ Every person has their own database, plus chat, albums and push. The nightly che
 - **Try to repair:** dmOffice copies everything readable into a new database and checks it. Often only single entries are missing afterwards.
 - **Replace from backup:** only this database, from a chosen core backup. Changes in it since that backup are lost. For a person, files uploaded afterwards are kept: they are placed without names in the folder “Nach Wiederherstellung gefunden”.
 
-Both only affect the damaged database, all others stay unchanged. The previous file is kept as a copy next to the new one (`<name>.beschaedigt-<time>`).
+Both only affect the damaged database, all others stay unchanged. It is locked during the repair; dmOffice rejects anything saved in that time with a message. The previous file is kept as a copy next to the new one (`<name>.beschaedigt-<time>`).
 
 ## Fetch individual files
 

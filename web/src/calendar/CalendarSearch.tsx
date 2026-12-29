@@ -1,7 +1,7 @@
 import { Checkbox, Spinner, Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { AlertOn20Regular, CheckboxChecked20Regular, CheckboxUnchecked20Regular, Location16Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
-import { api, CalEvent, Collection, featureOn, q } from '../api'
+import { api, CalEvent, Collection, featureOn, may, q } from '../api'
 import { useApp } from '../App'
 import { locale, t } from '../i18n'
 import { usePrefs } from '../prefs'
@@ -76,7 +76,7 @@ export function CalendarSearch({ query, calendars, onOpen, onContext, taskLists 
   const ended = (e: CalEvent) => new Date(e.allDay ? e.end + 'T00:00:00' : e.end).getTime() <= now
 
   // Nur Termine, deren Erinnerungen sich ändern lassen: eigene, abonnierte, mit Bearbeitungsrecht geteilte
-  const pickable = (e: CalEvent) => { const c = cal(e.calendar); return !!c && (c.canWrite !== false || (!!c.subscription && c.id > 0)) }
+  const pickable = (e: CalEvent) => { const c = cal(e.calendar); return !!c && (may(c, 'write') || (!!c.subscription && c.id > 0)) }
   const all = (hits ?? []).filter(pickable)
   const chosen = all.filter(e => picked.has(e.id))
   const toggle = (e: CalEvent) => setPicked(p => { const n = new Set(p); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n })

@@ -2,6 +2,7 @@ using System.Text;
 using DmOffice.Core;
 using DmOffice.Dav;
 using DmOffice.Dms;
+using DmOffice.Storage;
 using D = DmOffice.Dms.Dms;
 
 namespace DmOffice.Tests;
@@ -17,8 +18,13 @@ public class DmsTests
         return (new UserSpace(new UserRecord { Login = "t", Id = "u" + Guid.NewGuid().ToString("N")[..6] }, db), host);
     }
 
-    /// <summary>Wurzel der Ablage des Standardprofils (Zielordner).</summary>
-    private static string Root(UserSpace space) => "Dokumente";
+    // [feature:dmsinternal]
+    /// <summary>Wurzel der Ablage des Standardprofils (intern .dms/&lt;Id&gt;).</summary>
+    private static string Root(UserSpace space) => DmsFiling.RootOf(DmsFiling.Of(space).Single(p => p.Default));
+    // [feature:dmsinternal:else]
+    // /// <summary>Wurzel der Ablage des Standardprofils (Zielordner).</summary>
+    // private static string Root(UserSpace space) => "Dokumente";
+    // [/feature:dmsinternal]
 
     [Fact]
     public async Task Baum_nimmt_jede_Ebene_nur_einmal()
@@ -48,7 +54,14 @@ public class DmsTests
         Assert.False(DmsSources.Overlap(null, "Scan", new DmsProfile { Target = "external", Mount = "m1", Folder = "Scan" }));
         Assert.False(DmsSources.Overlap("m1", "Scan", new DmsProfile { Target = "files", Folder = "Scan" }));
         Assert.False(DmsSources.Overlap(null, "Scan", new DmsProfile { Target = "tresor", Folder = "Scan" }));
-        Assert.True(DmsSources.Overlap(null, "Scan", new DmsProfile { Target = "files", Folder = "Scan/Ablage" }));
+        // [feature:dmsinternal]
+        Assert.True(DmsSources.Overlap("m1", "Scan", new DmsProfile { Target = "external", Mount = "m1", Folder = "Scan/Ablage" }));
+        // Intern liegt die Ablage unter .dms/<Id>; der Zielordner zählt nicht mehr
+        Assert.False(DmsSources.Overlap(null, "Scan", new DmsProfile { Target = "files", Folder = "Scan/Ablage" }));
+        Assert.True(DmsSources.Overlap(null, ".dms", new DmsProfile { Id = "p1", Target = "files" }));
+        // [feature:dmsinternal:else]
+        // Assert.True(DmsSources.Overlap(null, "Scan", new DmsProfile { Target = "files", Folder = "Scan/Ablage" }));
+        // [/feature:dmsinternal]
     }
 
     [Fact]
@@ -336,12 +349,20 @@ public class DmsTests
     public async Task Altes_Ablageprofil_legt_nichts_im_Systemordner_ab()
     {
         var (space, host) = NewSpace();
-        Assert.Throws<ArgumentException>(() => DmsFiling.Save(space, new DmsProfile { Name = "x", Folder = "dmVAULT" }, host, host));
-        var profile = new DmsProfile { Default = true, Name = "Alt", Folder = "dmVAULT/x" };
-        space.Db.SetJson(DmsFiling.Key, new List<DmsProfile> { profile });
+        // [feature:dmsinternal]
+        // Intern zählt der alte Zielordner nicht mehr: abgelegt wird unter .dms/<Id>, nie im Systemordner
+        var profile = DmsFiling.Save(space, new DmsProfile { Default = true, Name = "Alt", Folder = "dmVAULT/x" }, host, host);
         var doc = await Import(space, host, "a.txt", "Inhalt");
-        Assert.Equal(0, doc.FileId);
-        Assert.NotNull(doc.Error);
+        Assert.NotEqual(0, doc.FileId);
+        Assert.StartsWith(DmsAreas.DirOf(profile.Id) + "/", doc.Path);
+        // [feature:dmsinternal:else]
+        // Assert.Throws<ArgumentException>(() => DmsFiling.Save(space, new DmsProfile { Name = "x", Folder = "dmVAULT" }, host, host));
+        // var profile = new DmsProfile { Default = true, Name = "Alt", Folder = "dmVAULT/x" };
+        // space.Db.SetJson(DmsFiling.Key, new List<DmsProfile> { profile });
+        // var doc = await Import(space, host, "a.txt", "Inhalt");
+        // Assert.Equal(0, doc.FileId);
+        // Assert.NotNull(doc.Error);
+        // [/feature:dmsinternal]
         Assert.Null(FileStore.Get(space.Db, "dmVAULT/x"));
     }
 
@@ -463,7 +484,11 @@ public class DmsTests
         doc = D.Get(space.Db, doc.Id);
         // Ohne Archivfassung ist die Datei das Original; der Ordner ist aus der Galerie genommen
         Assert.False(doc.HasOriginal);
-        Assert.Contains("Dokumente", space.Settings.PhotoExcludes);
+        // [feature:dmsinternal]
+        Assert.Contains(DmsAreas.Root, space.Settings.PhotoExcludes);
+        // [feature:dmsinternal:else]
+        // Assert.Contains("Dokumente", space.Settings.PhotoExcludes);
+        // [/feature:dmsinternal]
 
         // Doppelt: gleicher Inhalt wird nicht neu angelegt
         var again = await DmsImport.ImportAsync(space, new MemoryStream(Encoding.UTF8.GetBytes("Finanzamt Musterstadt\nEinkommensteuerbescheid Bescheid für 2025\nDatum: 14.03.2026\nBitte zahlen Sie")),
@@ -476,6 +501,39 @@ public class DmsTests
         Assert.Empty(D.Docs(space.Db, new D.Filter(Query: "urlaub")).Items);
     }
 
+    // [feature:dmsinternal]
+    [Fact]
+    public async Task Wiederhergestelltes_Dokument_ohne_Profil_kommt_in_die_Ablage_des_Standardprofils()
+    {
+        var (space, host) = NewSpace();
+        DmsAreas.Profiles ??= DmsInternal.Areas;
+        var doc = await Import(space, host, "Strom.txt", "Jahresabrechnung vom 02.01.2026");
+        FileStore.Delete(space.Db, doc.Path!, out var trash);
+        // Das Profil gibt es inzwischen nicht mehr, ein anderes ist Standard
+        var other = DmsFiling.Of(space).Single(p => p.Default);
+        other.Id = "anderes"; other.Name = "Anderes";
+        space.Db.SetJson(DmsFiling.Key, new List<DmsProfile> { other });
+
+        var path = DmsInternal.Restored(space, FileStore.Restore(space.Db, trash));
+        Assert.StartsWith(DmsAreas.DirOf("anderes") + "/", path);
+        Assert.Equal(path, D.Get(space.Db, doc.Id).Path);
+        Assert.Equal(doc.Title, D.Get(space.Db, doc.Id).Title);
+    }
+
+    [Fact]
+    public async Task Datenexport_zeigt_Ablagebereich_unter_seinem_Namen()
+    {
+        var (space, host) = NewSpace();
+        DmsAreas.Profiles ??= DmsInternal.Areas;
+        var doc = await Import(space, host, "Strom.txt", "Jahresabrechnung vom 02.01.2026");
+        var profile = DmsFiling.Of(space).Single(p => p.Default);
+        var s = new DmOffice.Storage.PlainBackupSettings { Areas = [DmOffice.Storage.PlainBackup.Files] };
+        var targets = DmOffice.Storage.PlainBackupAreas.Items(space, s, null).Select(i => i.Path).ToList();
+        var tail = doc.Path![DmsAreas.DirOf(profile.Id).Length..];
+        Assert.Contains(targets, t => t.EndsWith(DmsAreas.Prefix + profile.Name + tail, StringComparison.Ordinal));
+        Assert.DoesNotContain(targets, t => t.Contains(DmsAreas.Root + "/", StringComparison.Ordinal));
+    }
+    // [/feature:dmsinternal]
 
     [Fact]
     public async Task Aendern_legt_neu_ab_und_von_Hand_verschobene_bleiben()
@@ -515,6 +573,29 @@ public class DmsTests
         FileStore.PurgeTrash(space.Db, null);
         DmsImport.Cleanup(space, host, default);
         Assert.Null(space.Db.Scalar("SELECT 1 FROM dms_docs WHERE id = $d", ("$d", doc.Id)));
+    }
+
+    /// <summary>Unvollständig reparierte Datenbank: Fehlt nur der Eintrag der Datei, bleiben Dokument und Original so lange wie die Dateiinhalte.</summary>
+    [Fact]
+    public async Task Nach_unvollstaendiger_Reparatur_wird_kein_Dokument_vergessen()
+    {
+        var (space, host) = NewSpace();
+        var doc = await Import(space, host, "strom.txt", "Stadtwerke Rechnung");
+        var original = space.Db.Blobs.Write(Encoding.UTF8.GetBytes("Original")).Id!;
+        space.Db.Exec("UPDATE dms_docs SET original_blob = $b WHERE id = $d", ("$b", original), ("$d", doc.Id));
+        space.Db.Exec("DELETE FROM files WHERE fileid = (SELECT fileid FROM dms_docs WHERE id = $d)", ("$d", doc.Id));
+        FileStore.HoldBlobs(space.Db, Core.DbRescue.RepairHold);
+        bool Known() => space.Db.Scalar("SELECT 1 FROM dms_docs WHERE id = $d", ("$d", doc.Id)) != null;
+
+        DmsImport.Cleanup(space, host, default);
+        Assert.Equal(0, DmsImport.ForgetGone(space.Db));
+        Assert.True(Known());
+        Assert.True(space.Db.Blobs.Exists(original));
+
+        // Frist vorbei: wie üblich
+        space.Db.Set("blobs_hold", DateTime.UtcNow.AddMinutes(-1).ToString("o"));
+        DmsImport.Cleanup(space, host, default);
+        Assert.False(Known());
     }
 
     [Fact]
@@ -1050,16 +1131,6 @@ public class DmsTests
         public Task<string?> WriteAsync(string system, string prompt, CancellationToken ct, int maxTokens = 1024) { Prompt = prompt; return Task.FromResult<string?>(answer); }
     }
 
-    [Theory]
-    [InlineData("1,5", "1.5")]
-    [InlineData("1.5", "1.5")]
-    [InlineData("1.234,5", "1234.5")]
-    [InlineData("1,234.5", "1234.5")]
-    [InlineData("-0,75", "-0.75")]
-    [InlineData("12 000", "12000")]
-    public void Zahlenfeld_liest_Komma_und_Punkt(string eingabe, string gespeichert) =>
-        Assert.Equal(gespeichert, DmsFields.Normalize(new DmsFields.Field("x", "Menge", DmsFields.Number, [], 0), eingabe));
-
     [Fact]
     public async Task Eigene_Felder_pruefen_Werte_suchen_und_sortieren()
     {
@@ -1095,4 +1166,305 @@ public class DmsTests
         D.Apply(space.Db, [a.Id], new D.Change(Fields: new() { [betrag.Id] = "600" }));
         Assert.DoesNotContain(steuer.Id, D.Get(space.Db, a.Id).Fields!.Keys);
     }
+    // [feature:dmsfieldsexport]
+    // ---------------- Datenexport: eigene Felder (Schalter dmsfieldsexport) ----------------
+
+    private static async Task<T> FieldsExport<T>(bool on, Func<Task<T>> run)
+    {
+        var before = Features.InReleaseOff.ToList();
+        Features.Set(before.Where(x => x is not (Features.DmsFields or Features.DmsFieldsExport)).Concat(on ? [] : [Features.DmsFieldsExport]));
+        try { return await run(); }
+        finally { Features.Set(before); }
+    }
+
+    /// <summary>Die Datei im Ziel ohne die älteren Versionen unter .trash</summary>
+    private static string Current(string target, string pattern) =>
+        Directory.GetFiles(target, pattern, SearchOption.AllDirectories).Where(f => !f.Contains(Path.DirectorySeparatorChar + PlainBackup.Trash + Path.DirectorySeparatorChar) && Path.GetFileName(f) != "Lists.json").Single();
+
+    private static PlainBackupSettings DmsSettings() => new() { Enabled = true, Target = PlainBackup.WebDav, Url = "https://ziel.example/", Areas = [PlainBackup.Dms] };
+
+    /// <summary>DMS/Dokumente.csv und .json, wie sie in den Export geschrieben werden</summary>
+    private static async Task<(string Csv, string Json)> Listed(UserSpace space)
+    {
+        string csv = "", json = "";
+        foreach (var item in PlainBackupAreas.Items(space, DmsSettings(), null).Where(x => x.Write != null))
+        {
+            using var ms = new MemoryStream();
+            await item.Write!(ms);
+            var text = new UTF8Encoding(false).GetString(ms.ToArray()).TrimStart('\uFEFF');
+            if (item.Path.EndsWith(".csv")) csv = text; else if (item.Path.EndsWith(".json") && !item.Path.EndsWith("/Lists.json")) json = text;
+        }
+        return (csv, json);
+    }
+
+    [Theory]
+    [InlineData("1,5", "1.5")]
+    [InlineData("1.5", "1.5")]
+    [InlineData("1.234,5", "1234.5")]
+    [InlineData("1,234.5", "1234.5")]
+    [InlineData("-0,75", "-0.75")]
+    [InlineData("12 000", "12000")]
+    public void Zahlenfeld_liest_Komma_und_Punkt(string eingabe, string gespeichert) =>
+        Assert.Equal(gespeichert, DmsFields.Normalize(new DmsFields.Field("x", "Menge", DmsFields.Number, [], 0), eingabe));
+
+    [Fact]
+    public async Task Datenexport_eigene_Felder_aller_Arten_in_CSV_und_JSON()
+    {
+        var (space, host) = NewSpace();
+        var steuer = DmsFields.Save(space.Db, null, new DmsFields.Input("Steuernummer", DmsFields.Text, ["dt1"]));
+        var anzahl = DmsFields.Save(space.Db, null, new DmsFields.Input("Menge", DmsFields.Number, null));
+        var bis = DmsFields.Save(space.Db, null, new DmsFields.Input("Kündbar bis", DmsFields.Date, null));
+        var betrag = DmsFields.Save(space.Db, null, new DmsFields.Input("Vorauszahlung", DmsFields.Money, null));
+        var link = DmsFields.Save(space.Db, null, new DmsFields.Input("Quelle", DmsFields.Url, null));
+        var a = await Import(space, host, "a.txt", "Erstes Dokument");
+        var b = await Import(space, host, "b.txt", "Zweites Dokument");
+        D.Apply(space.Db, [a.Id], new D.Change(Fields: new()
+        {
+            [steuer.Id] = "12;3 \"x\"\nzweite Zeile", [anzahl.Id] = "1.5", [bis.Id] = "2027-03-31", [betrag.Id] = "125000", [link.Id] = "example.org/a",
+        }));
+        D.Apply(space.Db, [b.Id], new D.Change(Fields: new() { [betrag.Id] = "-900", [steuer.Id] = "=1+1" }));
+        var (csv, json) = await FieldsExport(true, () => Listed(space));
+
+        // Spalten hinter den bestehenden, in der Reihenfolge der Felder; Überschrift = Feldname
+        var lines = CsvRecords(csv);
+        Assert.Equal("Pfad;Externer Ordner;Original;Titel;Dokumentdatum;Korrespondent;Dokumenttyp;Tags;Originalname;Importiert;Inbox;Typ;Rolle;Frühere Version;Ersetzt am;Steuernummer;Menge;Kündbar bis;Vorauszahlung;Quelle", lines[0]);
+        var first = lines.First(l => l.Contains("a.txt"));
+        Assert.EndsWith(";\"12;3 \"\"x\"\"\nzweite Zeile\";1,5;2027-03-31;1250,00;https://example.org/a", first);
+        // Formelschutz wie bei den übrigen Spalten
+        Assert.EndsWith(";'=1+1;;;-9,00;", lines.First(l => l.Contains("b.txt")));
+        Console.WriteLine("BEISPIEL-CSV:\n" + lines[0] + "\n" + first.Replace("\n", "<NL>"));
+
+        // JSON: nur gefüllte Felder, Werte wie gespeichert (Datum ISO, Betrag in Cent)
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var rows = doc.RootElement.EnumerateArray().ToList();
+        var fa = rows.First(r => r.GetProperty("originalName").GetString() == "a.txt").GetProperty("fields").EnumerateArray().Select(f => (f.GetProperty("name").GetString(), f.GetProperty("type").GetString(), f.GetProperty("value").GetString())).ToList();
+        Assert.Equal([("Steuernummer", "text", "12;3 \"x\"\nzweite Zeile"), ("Menge", "number", "1.5"), ("Kündbar bis", "date", "2027-03-31"), ("Vorauszahlung", "money", "1250.00"), ("Quelle", "url", "https://example.org/a")], fa);
+        var fb = rows.First(r => r.GetProperty("originalName").GetString() == "b.txt").GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("name").GetString()).ToList();
+        Assert.Equal(["Steuernummer", "Vorauszahlung"], fb);
+        Console.WriteLine("BEISPIEL-JSON: " + rows.First(r => r.GetProperty("originalName").GetString() == "a.txt").GetProperty("fields").ToString());
+        // Dokument ohne Werte: kein Eintrag „fields“
+        var c = await Import(space, host, "c.txt", "Drittes Dokument");
+        var (_, json2) = await FieldsExport(true, () => Listed(space));
+        using var doc2 = System.Text.Json.JsonDocument.Parse(json2);
+        Assert.False(doc2.RootElement.EnumerateArray().First(r => r.GetProperty("originalName").GetString() == "c.txt").TryGetProperty("fields", out _));
+    }
+
+    /// <summary>CSV-Datensätze (Zeilenumbrüche in Anführungszeichen bleiben im Datensatz)</summary>
+    private static List<string> CsvRecords(string csv)
+    {
+        var list = new List<string>();
+        var sb = new StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < csv.Length; i++)
+        {
+            var ch = csv[i];
+            if (ch == '"') quoted = !quoted;
+            if (!quoted && ch == '\r' && i + 1 < csv.Length && csv[i + 1] == '\n') { list.Add(sb.ToString()); sb.Clear(); i++; continue; }
+            sb.Append(ch);
+        }
+        if (sb.Length > 0) list.Add(sb.ToString());
+        return list;
+    }
+
+    [Fact]
+    public async Task Datenexport_Feldname_wie_Spalte_oder_anderes_Feld_wird_eindeutig()
+    {
+        var (space, host) = NewSpace();
+        DmsFields.Save(space.Db, null, new DmsFields.Input("Titel", DmsFields.Text, null));
+        DmsFields.Save(space.Db, null, new DmsFields.Input("Titel (Feld)", DmsFields.Text, null));
+        DmsFields.Save(space.Db, null, new DmsFields.Input("tags", DmsFields.Text, null));
+        DmsFields.Save(space.Db, null, new DmsFields.Input("a;b", DmsFields.Text, null));
+        await Import(space, host, "a.txt", "Text");
+        var (csv, _) = await FieldsExport(true, () => Listed(space));
+        Assert.StartsWith("Pfad;Externer Ordner;Original;Titel;Dokumentdatum;Korrespondent;Dokumenttyp;Tags;Originalname;Importiert;Inbox;Typ;Rolle;Frühere Version;Ersetzt am;Titel (Feld);Titel (Feld) (Feld);tags (Feld);\"a;b\"\r\n", csv.TrimStart('\uFEFF'));
+        var heads = CsvRecords(csv)[0].Split(';').Length;
+        Assert.Equal(15 + 4 + 1, heads); // „a;b“ steht in Anführungszeichen und wird hier mitgeteilt
+    }
+
+    [Fact]
+    public async Task Datenexport_geloeschtes_Feld_entfaellt_Dokumenttyp_Bindung_verliert_nichts()
+    {
+        var (space, host) = NewSpace();
+        var steuer = DmsFields.Save(space.Db, null, new DmsFields.Input("Steuernummer", DmsFields.Text, ["gibt-es-nicht"]));
+        var alt = DmsFields.Save(space.Db, null, new DmsFields.Input("Altes Feld", DmsFields.Text, null));
+        var a = await Import(space, host, "a.txt", "Text");
+        D.Apply(space.Db, [a.Id], new D.Change(Fields: new() { [steuer.Id] = "123", [alt.Id] = "weg" }));
+        DmsFields.Delete(space.Db, alt.Id);
+        var (csv, json) = await FieldsExport(true, () => Listed(space));
+        Assert.DoesNotContain("Altes Feld", csv);
+        Assert.DoesNotContain("weg", csv + json);
+        // Das Dokument hat den gebundenen Dokumenttyp nicht: der Wert wird trotzdem ausgegeben
+        Assert.Contains("Steuernummer", csv);
+        Assert.Contains(";123", csv);
+        Assert.Contains("\"value\": \"123\"", json);
+    }
+
+    [Fact]
+    public async Task Datenexport_Schalter_aus_ergibt_die_bisherige_Ausgabe()
+    {
+        var (space, host) = NewSpace();
+        var steuer = DmsFields.Save(space.Db, null, new DmsFields.Input("Steuernummer", DmsFields.Text, null));
+        var a = await Import(space, host, "a.txt", "Text");
+        D.Apply(space.Db, [a.Id], new D.Change(Fields: new() { [steuer.Id] = "123" }));
+        foreach (var (csv, json) in new[] { await FieldsExport(false, () => Listed(space)) })
+        {
+            Assert.Equal("Pfad;Externer Ordner;Original;Titel;Dokumentdatum;Korrespondent;Dokumenttyp;Tags;Originalname;Importiert;Inbox;Typ", CsvRecords(csv)[0]);
+            Assert.DoesNotContain("123", csv + json);
+            Assert.DoesNotContain("\"fields\"", json);
+        }
+        // Auch ohne dmsfields (nur der Export eingeschaltet)
+        var before = Features.InReleaseOff.ToList();
+        Features.Set(before.Where(x => x != Features.DmsFieldsExport).Concat([Features.DmsFields]));
+        try
+        {
+            var (csv, json) = await Listed(space);
+            Assert.DoesNotContain("Steuernummer", csv);
+            Assert.DoesNotContain("\"fields\"", json);
+        }
+        finally { Features.Set(before); }
+    }
+
+    [Fact]
+    public async Task Datenexport_erkennt_Aenderung_nur_eines_Feldwerts_Namens_oder_der_Reihenfolge()
+    {
+        var (space, host) = NewSpace();
+        var f1 = DmsFields.Save(space.Db, null, new DmsFields.Input("Erstes", DmsFields.Text, null));
+        var f2 = DmsFields.Save(space.Db, null, new DmsFields.Input("Zweites", DmsFields.Text, null));
+        var a = await Import(space, host, "a.txt", "Text");
+        D.Apply(space.Db, [a.Id], new D.Change(Fields: new() { [f1.Id] = "eins", [f2.Id] = "zwei" }));
+        var target = Directory.CreateTempSubdirectory("dmplain-ziel").FullName;
+        var tmp = Directory.CreateTempSubdirectory("dmplain-tmp").FullName;
+        var now = new DateTime(2026, 10, 31, 2, 0, 0, DateTimeKind.Utc);
+        var s = DmsSettings();
+        try
+        {
+            async Task<string> Run()
+            {
+                var before = Features.InReleaseOff.ToList();
+                Features.Set(before.Where(x => x is not (Features.DmsFields or Features.DmsFieldsExport)));
+                try
+                {
+                    var r = await PlainBackup.RunAsync(space.Db, s, new FolderDriver(target), PlainBackupAreas.Items(space, s, null), tmp, () => "x", null, CancellationToken.None, () => now);
+                    Assert.Null(r.Error);
+                    now = now.AddDays(1);
+                }
+                finally { Features.Set(before); }
+                return File.ReadAllText(Current(target, "*.csv")) + File.ReadAllText(Current(target, "*.json"));
+            }
+            var v1 = await Run();
+            Assert.Contains("eins", v1);
+            D.Apply(space.Db, [a.Id], new D.Change(Fields: new() { [f1.Id] = "EINS" }));
+            var v2 = await Run();
+            Assert.Contains("EINS", v2);
+            Assert.DoesNotContain("eins", v2.Replace("EINS", ""));
+            DmsFields.Save(space.Db, f2.Id, new DmsFields.Input("Zweites Feld", DmsFields.Text, null));
+            var v3 = await Run();
+            Assert.Contains("Zweites Feld", v3);
+            DmsFields.Order(space.Db, [f2.Id, f1.Id]);
+            var v4 = await Run();
+            Assert.True(v4.IndexOf("Zweites Feld", StringComparison.Ordinal) < v4.IndexOf("Erstes", StringComparison.Ordinal));
+            Assert.StartsWith("Pfad", CsvRecords(File.ReadAllText(Current(target, "*.csv")).TrimStart('\uFEFF'))[0]);
+            Assert.Contains(";Zweites Feld;Erstes", File.ReadAllText(Current(target, "*.csv")));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var d in new[] { target, tmp }) try { Directory.Delete(d, true); } catch (IOException) { }
+        }
+    }
+    [Fact]
+    public async Task Datenexport_Rolle_und_fruehere_Version_in_CSV_und_JSON()
+    {
+        var (space, host) = NewSpace();
+        var role = D.Create(space.Db, D.Role, "Testament", null, null, null, null, false);
+        var alt = await Import(space, host, "alt.txt", "Altes Testament");
+        var neu = await Import(space, host, "neu.txt", "Neues Testament");
+        await Import(space, host, "ohne.txt", "Ohne Rolle");
+        D.Apply(space.Db, [alt.Id], new D.Change(Role: role.Id));
+        D.Apply(space.Db, [neu.Id], new D.Change(Role: role.Id));
+        var (csv, json) = await FieldsExport(true, () => Listed(space));
+        var lines = CsvRecords(csv);
+        var cols = (string l) => l.Split(';');
+        var head = cols(lines[0]);
+        var iRole = Array.IndexOf(head, "Rolle");
+        Assert.Equal(12, iRole);
+        Assert.Equal("Frühere Version", head[iRole + 1]);
+        Assert.Equal("Ersetzt am", head[iRole + 2]);
+        var altRow = cols(lines.First(l => l.Contains("alt.txt")));
+        Assert.Equal("Testament", altRow[iRole]);
+        Assert.Equal("ja", altRow[iRole + 1]);
+        Assert.Matches(@"^\d{4}-\d\d-\d\d \d\d:\d\d$", altRow[iRole + 2]);
+        var neuRow = cols(lines.First(l => l.Contains("neu.txt")));
+        Assert.Equal(["Testament", "", ""], neuRow[iRole..(iRole + 3)]);
+        Assert.Equal(["", "", ""], cols(lines.First(l => l.Contains("ohne.txt")))[iRole..(iRole + 3)]);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var rows = doc.RootElement.EnumerateArray().ToDictionary(r => r.GetProperty("originalName").GetString()!);
+        Assert.Equal("Testament", rows["alt.txt"].GetProperty("role").GetString());
+        Assert.True(rows["alt.txt"].GetProperty("earlierVersion").GetBoolean());
+        Assert.True(rows["alt.txt"].TryGetProperty("roleReplaced", out _));
+        Assert.Equal("Testament", rows["neu.txt"].GetProperty("role").GetString());
+        Assert.False(rows["neu.txt"].TryGetProperty("earlierVersion", out _));
+        Assert.False(rows["neu.txt"].TryGetProperty("roleReplaced", out _));
+        Assert.False(rows["ohne.txt"].TryGetProperty("role", out _));
+        // Schalter aus: weder Rolle noch frühere Version
+        var (csv0, json0) = await FieldsExport(false, () => Listed(space));
+        Assert.DoesNotContain("Testament", csv0 + json0);
+        Assert.DoesNotContain("earlierVersion", json0);
+        Console.WriteLine("BEISPIEL-ROLLE: " + lines[0] + "\n" + string.Join(";", altRow));
+    }
+
+    [Fact]
+    public async Task Datenexport_englische_Ueberschriften_bei_englischem_Export()
+    {
+        var (space, host) = NewSpace();
+        DmsFields.Save(space.Db, null, new DmsFields.Input("Steuernummer", DmsFields.Text, null));
+        await Import(space, host, "a.txt", "Text");
+        string csv = "", json = "";
+        async Task Read(string lang, bool on)
+        {
+            var s = DmsSettings();
+            s.Lang = lang;
+            var before = Features.InReleaseOff.ToList();
+            Features.Set(before.Where(x => x is not (Features.DmsFields or Features.DmsFieldsExport)).Concat(on ? [] : [Features.DmsFieldsExport]));
+            try
+            {
+                foreach (var item in PlainBackupAreas.Items(space, s, null).Where(x => x.Write != null))
+                {
+                    using var ms = new MemoryStream();
+                    await item.Write!(ms);
+                    var text = new UTF8Encoding(false).GetString(ms.ToArray());
+                    if (item.Path.EndsWith(".csv")) csv = text; else if (!item.Path.EndsWith("/Lists.json")) json = text;
+                }
+            }
+            finally { Features.Set(before); }
+        }
+        await Read("en", true);
+        var lines = CsvRecords(csv.TrimStart('\uFEFF'));
+        Assert.Equal("Path;External folder;Original;Title;Document date;Correspondent;Document type;Tags;Original name;Imported;Inbox;Type;Role;Earlier version;Replaced on;Steuernummer", lines[0]);
+        Assert.Contains(";yes;", lines[1]); // Inbox
+        Assert.DoesNotContain(";ja;", lines[1]);
+        Assert.Contains("\"originalName\"", json); // JSON-Schlüssel bleiben
+        // Deutscher Export bleibt deutsch, mit „ja“
+        await Read("de", true);
+        Assert.Contains(";ja;", CsvRecords(csv)[1]);
+        // Schalter aus: auch englisch wie bisher (deutsche Überschriften)
+        await Read("en", false);
+        Assert.StartsWith("Pfad;Externer Ordner;", csv.TrimStart('\uFEFF'));
+        Assert.Contains(";ja;", CsvRecords(csv)[1]);
+        // LIESMICH nennt Rolle und eigene Felder nur bei eingeschaltetem Schalter
+        var before2 = Features.InReleaseOff.ToList();
+        try
+        {
+            var st = DmsSettings(); st.Lang = "en";
+            Features.Set(before2.Where(x => x is not (Features.DmsFields or Features.DmsFieldsExport)));
+            Assert.Contains("including role and custom fields", PlainBackupReadMe.Text(space, st, DateTime.UtcNow));
+            Features.Set(before2.Where(x => x is not (Features.DmsFields or Features.DmsFieldsExport)).Concat([Features.DmsFieldsExport]));
+            Assert.DoesNotContain("custom fields", PlainBackupReadMe.Text(space, st, DateTime.UtcNow));
+            st.Lang = "de";
+            Features.Set(before2.Where(x => x is not (Features.DmsFields or Features.DmsFieldsExport)));
+            Assert.Contains("Tags, Rolle, eigene Felder je Dokument", PlainBackupReadMe.Text(space, st, DateTime.UtcNow));
+        }
+        finally { Features.Set(before2); }
+    }
+    // [/feature:dmsfieldsexport]
 }

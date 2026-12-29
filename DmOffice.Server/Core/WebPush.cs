@@ -19,7 +19,11 @@ namespace DmOffice.Core;
 /// </summary>
 public sealed class WebPush
 {
-    public sealed record Subscription(string User, string Endpoint, string P256dh, string Auth, string Created, string? Agent);
+    /// <param name="Session">Sitzung des Browsers (CookieSessions), in der das Abo angelegt wurde; null bei Abos von vor dieser Bindung.</param>
+    public sealed record Subscription(string User, string Endpoint, string P256dh, string Auth, string Created, string? Agent, string? Session = null);
+
+    /// <summary>Gilt die Sitzung (Benutzer, Kennung) noch? Vor dem Senden gefragt: Abos beendeter Sitzungen fallen weg. Null: nicht prüfen.</summary>
+    public Func<string, string, bool>? SessionAlive { get; set; }
 
     private static readonly string[] Services =
         ["fcm.googleapis.com", "updates.push.services.mozilla.com", ".notify.windows.com", ".push.apple.com"];
@@ -32,13 +36,22 @@ public sealed class WebPush
     /// <summary>Öffentlicher VAPID-Schlüssel (unkomprimierter Punkt, Base64url) - für pushManager.subscribe.</summary>
     public string PublicKey { get; }
 
-    public WebPush(DataPaths paths, Vault vault, IHttpClientFactory http, ILogger<WebPush> log)
-        : this(Path.Combine(paths.Root, "push.db"), LoadKey(paths, vault), LoadVapid(paths, vault), http.CreateClient("webpush"), log) { }
+    public WebPush(DataPaths paths, Vault vault, IHttpClientFactory http, ILogger<WebPush> log, IServiceProvider services)
+        : this(Path.Combine(paths.Root, "push.db"), LoadKey(paths, vault), LoadVapid(paths, vault), http.CreateClient("webpush"), log)
+    {
+        // Lässt sich die Sitzungsliste gerade nicht lesen (Datenänderung läuft), bleibt das Abo: nur ein sicheres Nein löscht es
+        SessionAlive = (user, sid) =>
+        {
+            try { return CookieSessions.Alive(services, user, sid); }
+            catch (Exception) { return true; }
+        };
+    }
 
     /// <summary>Für Tests: Datei, Schlüssel und Client direkt.</summary>
     public WebPush(string path, byte[] key, ECDsa vapid, HttpClient http, ILogger<WebPush>? log = null)
     {
         _connectionString = DmOffice.Core.UserDb.ConnectionStringOf(path, key);
+        _door = DbDoor.Of(path);
         _vapid = vapid;
         _http = http;
         _log = log;
@@ -47,6 +60,10 @@ public sealed class WebPush
         Exec(conn, @"CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, user TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
                      created TEXT NOT NULL, agent TEXT); CREATE INDEX IF NOT EXISTS subs_user ON subs(user);
                      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);");
+        // Bindung an die Sitzung kam später dazu: Abos von davor haben keine (session NULL)
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM pragma_table_info('subs') WHERE name='session'";
+        if (cmd.ExecuteScalar() == null) Exec(conn, "ALTER TABLE subs ADD COLUMN session TEXT");
     }
 
     // ---------------- Schlüssel ----------------
@@ -104,13 +121,8 @@ public sealed class WebPush
     public void SnapshotTo(string file) => S3Backup.Vacuum(_connectionString, file);
     internal string ConnectionString => _connectionString;
 
-    private SqliteConnection Open()
-    {
-        var conn = new SqliteConnection(_connectionString);
-        conn.Open();
-        Exec(conn, "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=30000;");
-        return conn;
-    }
+    private SqliteConnection Open() => UserDb.Open(_connectionString, _door, "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=30000;");
+    private readonly DbDoor _door;
 
     private static int Exec(SqliteConnection conn, string sql, params (string Name, object? Value)[] args)
     {
@@ -125,7 +137,8 @@ public sealed class WebPush
         Uri.TryCreate(endpoint, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.IsDefaultPort &&
         Services.Any(s => s.StartsWith('.') ? u.Host.EndsWith(s, StringComparison.OrdinalIgnoreCase) : u.Host.Equals(s, StringComparison.OrdinalIgnoreCase));
 
-    public void Subscribe(string user, string endpoint, string p256dh, string auth, string? agent)
+    /// <param name="session">Sitzung des Browsers: endet sie (Abmelden, aus der Ferne, Passwort geändert, abgelaufen), endet das Abo.</param>
+    public void Subscribe(string user, string endpoint, string p256dh, string auth, string? agent, string? session = null)
     {
         if (!Allowed(endpoint)) throw new ArgumentException("Unbekannter Push-Dienst.");
         if (Unb64(p256dh).Length != 65 || Unb64(auth).Length != 16 || !OnCurve(Unb64(p256dh))) throw new ArgumentException("Ungültiges Abo.");
@@ -133,9 +146,32 @@ public sealed class WebPush
         // Hoechstens 20 Geraete je Benutzer - die aeltesten fallen heraus
         Exec(conn, "DELETE FROM subs WHERE user=$u AND endpoint NOT IN (SELECT endpoint FROM subs WHERE user=$u ORDER BY created DESC LIMIT 19) AND endpoint<>$e",
             ("$u", user), ("$e", endpoint));
-        Exec(conn, "INSERT INTO subs(endpoint, user, p256dh, auth, created, agent) VALUES($e,$u,$p,$a,$c,$g) " +
-                   "ON CONFLICT(endpoint) DO UPDATE SET user=excluded.user, p256dh=excluded.p256dh, auth=excluded.auth, agent=excluded.agent",
-            ("$e", endpoint), ("$u", user), ("$p", p256dh), ("$a", auth), ("$c", DateTime.UtcNow.ToString("o")), ("$g", agent?.Length > 300 ? agent[..300] : agent));
+        Exec(conn, "INSERT INTO subs(endpoint, user, p256dh, auth, created, agent, session) VALUES($e,$u,$p,$a,$c,$g,$s) " +
+                   "ON CONFLICT(endpoint) DO UPDATE SET user=excluded.user, p256dh=excluded.p256dh, auth=excluded.auth, agent=excluded.agent, session=excluded.session",
+            ("$e", endpoint), ("$u", user), ("$p", p256dh), ("$a", auth), ("$c", DateTime.UtcNow.ToString("o")), ("$g", agent?.Length > 300 ? agent[..300] : agent),
+            ("$s", session));
+    }
+
+    /// <summary>Sitzung beendet: ihre Abos weg.</summary>
+    public void EndSession(string user, string session)
+    {
+        using var conn = Open();
+        Exec(conn, "DELETE FROM subs WHERE user=$u AND session=$s", ("$u", user), ("$s", session));
+    }
+
+    /// <summary>Alle Sitzungen beendet außer keep (Überall abmelden, Passwort geändert, Konto gesperrt): die Abos der beendeten weg.
+    /// Abos ohne Sitzung (von vor der Bindung) bleiben - sie enden mit <see cref="EndUnbound"/>.</summary>
+    public void EndSessions(string user, string? keep)
+    {
+        using var conn = Open();
+        Exec(conn, "DELETE FROM subs WHERE user=$u AND session IS NOT NULL AND ($k IS NULL OR session<>$k)", ("$u", user), ("$k", keep));
+    }
+
+    /// <summary>Abos ohne Sitzung (von vor der Bindung) weg: beim Abmelden - wem sie gehören, lässt sich nicht mehr sagen.</summary>
+    public void EndUnbound(string user)
+    {
+        using var conn = Open();
+        Exec(conn, "DELETE FROM subs WHERE user=$u AND session IS NULL", ("$u", user));
     }
 
     public void Unsubscribe(string user, string endpoint)
@@ -155,11 +191,12 @@ public sealed class WebPush
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT user, endpoint, p256dh, auth, created, agent FROM subs WHERE user=$u";
+        cmd.CommandText = "SELECT user, endpoint, p256dh, auth, created, agent, session FROM subs WHERE user=$u";
         cmd.Parameters.AddWithValue("$u", user);
         using var r = cmd.ExecuteReader();
         var list = new List<Subscription>();
-        while (r.Read()) list.Add(new Subscription(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5)));
+        while (r.Read()) list.Add(new Subscription(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5),
+            r.IsDBNull(6) ? null : r.GetString(6)));
         return list;
     }
 
@@ -202,6 +239,8 @@ public sealed class WebPush
         var sent = 0;
         foreach (var s in Of(user))
         {
+            // Sitzung des Abos beendet (aus der Ferne abgemeldet, Passwort geändert, abgelaufen): nichts mehr dorthin, Abo weg
+            if (s.Session != null && SessionAlive is { } alive && !alive(s.User, s.Session)) { Unsubscribe(s.User, s.Endpoint); continue; }
             try
             {
                 using var req = Request(s, payload, urgent);
@@ -254,7 +293,7 @@ public sealed class WebPush
             using var k = ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = p[1..33], Y = p[33..65] } });
             return true;
         }
-        catch (CryptographicException) { return false; }
+        catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException) { return false; }   // Windows meldet einen Punkt außerhalb der Kurve als PlatformNotSupportedException
     }
 
     /// <summary>Inhalt verschlüsseln nach RFC 8291 (aes128gcm, ein Datensatz).</summary>
@@ -301,7 +340,11 @@ public sealed class WebPush
         // Body wie PushSubscription.toJSON(): { endpoint, keys: { p256dh, auth } }
         api.MapPost("/subscribe", (SubscribeBody body, HttpContext http, WebPush push) =>
         {
-            push.Subscribe(http.Space().User.Id, body.Endpoint, body.Keys?.P256dh ?? "", body.Keys?.Auth ?? "", http.Request.Headers.UserAgent.ToString());
+            // Eine Notfallsitzung hat keinen Eintrag in der Sitzungsliste: ihr Abo liefe über das Ende des Notfallzugangs hinaus
+            if (http.User.FindFirst(DmOffice.Emergency.EmergencyApi.SessionClaim) != null)
+                return Results.Json(new { error = "Im Notfallzugang nicht erlaubt." }, statusCode: 403);
+            push.Subscribe(http.Space().User.Id, body.Endpoint, body.Keys?.P256dh ?? "", body.Keys?.Auth ?? "", http.Request.Headers.UserAgent.ToString(),
+                CookieSessions.Of(http.User));
             // Absender fuer VAPID: nur beim ersten Abo festlegen - nicht von jedem beliebigen Host-Kopf ueberschreiben lassen
             if (http.Request.IsHttps && push.Contact == null) push.Contact = $"https://{http.Request.Host}";
             return Results.Ok();

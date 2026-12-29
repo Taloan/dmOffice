@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { api, featureOn, fmtSize } from '../api'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { useApp } from '../App'
-import { t } from '../i18n'
+import { t, tDetail } from '../i18n'
 import { askConfirm } from '../shell/context'
 import { fmtStamp } from '../shell/hooks'
 
@@ -40,7 +40,7 @@ export function DbHealthAdmin({ dataDir }: { dataDir?: string }) {
   // Der Server meldet den Lauf sofort - neu laden, dann fragt die Seite nach, bis er fertig ist
   const run = () => api.post('/api/admin/health/run').then(() => { notify(t('Prüfung gestartet')); load() }).catch(fail)
   const repair = async (i: Result) => {
-    if (!await askConfirm(t('Reparieren versuchen'), t('dmOffice übernimmt alles Lesbare aus „{name}“ in eine neue Datenbank und prüft sie. Die beschädigte Datei bleibt als Kopie erhalten. Alle anderen Datenbanken bleiben unverändert.', { name: nameOf(i) }), t('Reparieren'))) return
+    if (!await askConfirm(t('Reparieren versuchen'), t('dmOffice übernimmt alles Lesbare aus „{name}“ in eine neue Datenbank und prüft sie. Die beschädigte Datei bleibt als Kopie erhalten. Alle anderen Datenbanken bleiben unverändert.', { name: nameOf(i) }) + ' ' + t('Bis das fertig ist, ist diese Datenbank gesperrt: Öffnen und Speichern gehen in dieser Zeit nicht.'), t('Reparieren'))) return
     setBusy(i.name)
     try { const x = await api.post<{ message: string }>('/api/admin/health/repair', { name: i.name }); notify(t('Repariert'), x.message); load() }
     catch (e) { fail(e) } finally { setBusy(null) }
@@ -96,7 +96,7 @@ function ReplaceDialog({ item, onClose, onDone }: { item: Result; onClose: () =>
   const go = async () => {
     if (!pick) return
     setBusy(true)
-    try { const x = await api.post<{ message: string }>('/api/admin/health/replace', { name: item.name, stand: pick }); onDone(x.message) }
+    try { const x = await api.post<{ parts: string[] }>('/api/admin/health/replace', { name: item.name, stand: pick }); onDone(x.parts.map(tDetail).join(' ')) }
     catch (e) { fail(e); setBusy(false) }
   }
   return <Dialog open onOpenChange={(_, d) => { if (!d.open && !busy) onClose() }}>

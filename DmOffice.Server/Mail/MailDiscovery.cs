@@ -120,7 +120,7 @@ public static class MailDiscovery
     {
         if (string.IsNullOrWhiteSpace(xml)) return null;
         XDocument doc;
-        try { doc = XDocument.Parse(xml); } catch (Exception) { return null; }
+        try { doc = DmOffice.Core.XmlDepth.Checked(XDocument.Parse(xml)); } catch (Exception) { return null; }
         var provider = doc.Descendants("emailProvider").FirstOrDefault();
         if (provider == null) return null;
         Server? Pick(string element, string type) => provider.Elements(element)

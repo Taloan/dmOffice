@@ -41,6 +41,10 @@ public static partial class SpamSignals
         /// <summary>Viele leere Absätze, dahinter weiterer Inhalt (Tarntext gegen Spamfilter, PhishCheck.FillerStart).</summary>
         public bool HiddenFiller { get; init; }
         // [/feature:phish23]
+        // [feature:fraudshare]
+        /// <summary>Was die gemeinsame Liste aller Installationen zu dieser Mail sagt (FraudShare). Nur in <see cref="Judge"/> gesetzt.</summary>
+        public FraudShare.Verdict Fraud { get; init; } = FraudShare.Verdict.Nothing;
+        // [/feature:fraudshare]
         public SpamRule? StrongestRule => Rules.FirstOrDefault(x => x.Action == "junk") ?? Rules.FirstOrDefault(x => x.Action == "uncertain");
     }
 
@@ -96,11 +100,15 @@ public static partial class SpamSignals
     /// bei „Sichere Absender nie Junk“ - dann auch nicht „unsicher“. own: die Mail kommt von einem eigenen Konto (etwa die
     /// Push-Mail der eigenen FRITZ!Box) - dann keine Prüfung auf verdächtige Absender. Rule: welche Regel gegriffen hat (für „Warum?“).
     /// </summary>
-    /// <param name="trustRule">Woher das Vertrauen kommt: „trusted“ (Adressbuch, Gesendet) oder „safe-list“ (selbst eingetragen)</param>
+    /// <param name="trustRule">Woher das Vertrauen kommt: „trusted“ (Adressbuch, Gesendet), „safe-list“ (selbst eingetragen) oder „own-notice“ (eigene Sicherheitsmail dieses Servers)</param>
     public static (double Score, string? Rule) Adjust(double score, Result r, bool trusted, bool own, SpamSettings settings, string trustRule = "trusted")
     {
         var sure = Math.Max(0, settings.HamCutoff - 0.01);
         if (trusted) return score > sure ? (sure, trustRule) : (score, null);
+        // [feature:fraudshare]
+        // Von anderen Installationen gemeldet, eindeutig (vier Textabschnitte, ein Anhang oder zwei Arten von Merkmalen)
+        if (r.Fraud.Level == FraudShare.Rating.Junk) return (Math.Max(score, Math.Max(0.97, settings.SpamCutoff)), "fraud-junk");
+        // [/feature:fraudshare]
         // Verschleierter Name („G E W I N N !“, unsichtbare Zeichen): mindestens unsicher, mit Zufallskennung im Betreff eindeutig
         if (r.Obfuscated && !own)
             return r.RandomId
@@ -114,6 +122,10 @@ public static partial class SpamSignals
             return custom.Action == "junk"
                 ? (Math.Max(score, Math.Max(0.97, settings.SpamCutoff)), "custom-junk")
                 : (Math.Max(score, Math.Max(0.85, settings.HamCutoff)), "custom-uncertain");
+        // [feature:fraudshare]
+        // Nur Absender, Link oder Telefonnummer von anderen Installationen gemeldet: höchstens unsicher - was der Filter selbst als Junk sieht, bleibt es
+        if (r.Fraud.Level == FraudShare.Rating.Uncertain) return (Math.Max(score, Math.Min(Math.Max(0.85, settings.HamCutoff), Math.Max(settings.HamCutoff, settings.SpamCutoff - 0.01))), "fraud-uncertain");
+        // [/feature:fraudshare]
         // Der eigene Mailserver hält sie für Spam: mindestens unsicher
         if (r.ServerSpam && !own) return (Math.Max(score, Math.Max(0.85, settings.HamCutoff)), "server-spam");
         // [feature:spamsrvscore]
@@ -156,6 +168,7 @@ public static partial class SpamSignals
         var spam = space.Settings.Spam;
         var r = Of(m, [account.ImapHost, PhishCheck.DomainOf(account.Email)]);
         if (JunkPrints.Shared is { } prints) r = r with { SharedReports = prints.Reports(space, m) };
+        if (FraudShare.Shared is { } fraud) r = r with { Fraud = fraud.Check(space, m, r) }; // [feature:fraudshare]
         r = r with { NotToMe = NotToMe(m, space.Settings.MailAccounts.Select(a => a.Email)) };
         var from = m.From.Mailboxes.FirstOrDefault()?.Address?.ToLowerInvariant() ?? "";
         var own = from.Length > 0 && space.Settings.MailAccounts.Any(a => a.Email.Equals(from, StringComparison.OrdinalIgnoreCase));
@@ -174,6 +187,7 @@ public static partial class SpamSignals
         // Ohne genug Gelerntes nur die eindeutigen Regeln (Markenimitation, Meldungen anderer, Erkennungsregeln mit fester Wirkung)
         if ((!own && (r.Obfuscated || r.ServerSpam || r.FreemailOrg && r.NotToMe
             || r.ServerScore >= ServerSure // [feature:spamsrvscore]
+            || r.Fraud.Level != FraudShare.Rating.None // [feature:fraudshare]
             ) || r.SharedReports > 0 || r.StrongestRule != null) && !trusted)
         {
             var (score, rule) = Adjust(0, r, false, own, spam);
@@ -185,13 +199,15 @@ public static partial class SpamSignals
     /// <summary>
     /// Sicherer Absender? Adressbuch und Gesendet (bei „Sichere Absender“) - aber nie, wenn die Absenderadresse nachweislich gefälscht
     /// ist (DMARC gescheitert, typisch beim Chef-Betrug mit der Adresse eines Kontakts); dazu die selbst eingetragenen sicheren Absender,
-    /// die nur mit bestätigter Absenderdomain gelten (SafeList).
+    /// die nur mit bestätigter Absenderdomain gelten (SafeList). Eigene Sicherheitsmails dieses
+    /// Servers (<see cref="SecurityMails"/>) gehen vor.
     /// </summary>
     /// <param name="verifiedOnly">Adressbuch und Gesendet nur, wenn der eigene Mailserver die Absenderdomain bestätigt hat (DMARC
     /// oder passende DKIM-Signatur) - für Entscheidungen, die eine Mail aus Junk zurückholen: Ohne DMARC der Domain kann jeder
     /// die Adresse eines Kontakts als Absender eintragen.</param>
     public static (bool Trusted, string Rule) Trusted(UserSpace space, MimeMessage m, Result r, bool verifiedOnly = false)
     {
+        if (SecurityMails.Is(space.Db, m)) return (true, "own-notice");
         if (SafeList.Trusts(space.Db, m, r)) return (true, "safe-list");
         if (space.Settings.Spam.TrustKnown && !r.DmarcFailed && (!verifiedOnly || r.VerifiedDomain != null) && SafeSenders.IsKnown(space, m))
             return (true, "trusted");

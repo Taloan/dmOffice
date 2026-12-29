@@ -96,7 +96,10 @@ export async function smallImage(file: File): Promise<string> {
     const f = Math.min(1, 1600 / Math.max(img.width, img.height))
     const c = document.createElement('canvas')
     c.width = Math.round(img.width * f); c.height = Math.round(img.height * f)
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+    const ctx = c.getContext('2d')!
+    // JPEG kennt keine Durchsichtigkeit: ohne weißen Grund würden solche Stellen schwarz
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height)
+    ctx.drawImage(img, 0, 0, c.width, c.height)
     return c.toDataURL('image/jpeg', 0.85)
   } finally { URL.revokeObjectURL(url) }
 }

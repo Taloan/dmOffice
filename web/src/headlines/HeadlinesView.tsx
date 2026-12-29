@@ -8,7 +8,7 @@ import {
   makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
 import {
-  Add20Regular, ArrowDown20Regular, ArrowLeft20Regular, ArrowUp20Regular, ArrowSync20Regular, Delete20Regular, News20Regular, Open20Regular, PanelLeft20Regular, ReadingModeMobile20Regular,
+  Add20Regular, ArrowDown20Regular, ArrowLeft20Regular, ArrowUp20Regular, ArrowSync20Regular, Delete20Regular, Dismiss20Regular, News20Regular, Open20Regular, PanelLeft20Regular, ReadingModeMobile20Regular,
   Rename20Regular, Rss20Regular, Rss24Regular, ShieldCheckmark20Regular, Warning20Regular,
   Archive20Regular, Filter20Regular, ThumbDislike16Filled, ThumbDislike16Regular, ThumbDislike20Regular, ThumbLike16Filled, ThumbLike16Regular, ThumbLike20Regular,
 } from '@fluentui/react-icons'
@@ -75,6 +75,8 @@ const useStyles = makeStyles({
   summary: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   muted: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
   reader: { flex: 1, minWidth: 0, overflow: 'auto', backgroundColor: tokens.colorNeutralBackground1 },
+  // Bleibt beim Blättern oben rechts stehen, ohne Platz über dem Artikel zu brauchen
+  close: { position: 'sticky', top: '8px', height: 0, zIndex: 1, display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', paddingRight: '8px', '& button': { flexShrink: 0, backgroundColor: tokens.colorNeutralBackground1 } },
   article: {
     maxWidth: '720px', margin: '0 auto', padding: '20px 24px 48px', fontSize: '17px', lineHeight: 1.65, color: tokens.colorNeutralForeground1,
     '& img': { maxWidth: '100%', height: 'auto', borderRadius: tokens.borderRadiusMedium, display: 'block', margin: '12px auto' },
@@ -191,6 +193,8 @@ export default function HeadlinesView() {
       .then(page => { if (seq === readSeq.current) setReading({ item, page }) })
       .catch(e => { if (seq === readSeq.current) setReading({ item, page: null, error: tError(e instanceof Error ? e.message : String(e)) }) })
   }
+  /** Eine Antwort, die noch unterwegs ist, öffnet die Leseansicht nicht wieder */
+  const closeReader = () => { readSeq.current++; setReading(null) }
   const original = (item: Item) => { markRead(item); window.open(item.link, '_blank', 'noopener,noreferrer') }
   /** Klick auf eine Schlagzeile: in der installierten App die Leseansicht, im Browser ein neuer Tab. */
   const open = (item: Item) => installed ? read(item) : original(item)
@@ -265,11 +269,11 @@ export default function HeadlinesView() {
   // Bewerten im Menüband: die ausgewählten Schlagzeilen, sonst die in der Leseansicht
   const rateTargets = picked.length ? picked : reading ? (items ?? []).filter(i => i.link === reading.item.link) : []
   const startItems = <>
-    {reading && (mobile || !wideEnough()) && <><RibbonButton icon={<ArrowLeft20Regular />} label={t('Zurück zur Liste')} onClick={() => setReading(null)} /><RibbonDivider /></>}
+    {reading && (mobile || !wideEnough()) && <><RibbonButton icon={<ArrowLeft20Regular />} label={t('Zurück zur Liste')} onClick={closeReader} /><RibbonDivider /></>}
     <RibbonButton icon={<Add20Regular />} label={t('Quelle hinzufügen')} primary onClick={() => setAdding(true)} />
     <RibbonButton icon={<ArrowSync20Regular />} label={t('Aktualisieren')} disabled={loading} onClick={() => { load(); loadItems(true) }} />
     <RibbonDivider />
-    <RibbonButton icon={<ReadingModeMobile20Regular />} label={t('Leseansicht')} disabled={!current} onClick={() => current && read(current)} />
+    <RibbonButton icon={<ReadingModeMobile20Regular />} label={t('Leseansicht')} pressed={!!reading} disabled={!current && !reading} onClick={() => { if (reading) closeReader(); else if (current) read(current) }} />
     <RibbonButton icon={<Open20Regular />} label={t('Original öffnen')} disabled={!current && !reading} onClick={() => { const i = current ?? reading?.item; if (i) original(i) }} />
     <RibbonDivider />
     <RibbonButton icon={<ThumbLike20Regular />} label={t('Passt')} disabled={!rateTargets.length} pressed={ratedAll(rateTargets, 1)}
@@ -418,7 +422,7 @@ export default function HeadlinesView() {
   </div>
 
   const readingItem = reading ? (items ?? []).find(i => i.link === reading.item.link) ?? reading.item : null
-  const reader = reading && readingItem && <Reader key={reading.item.link} reading={reading} fit={readingItem.fit ?? 0} onRate={f => toggleFit([readingItem], f)} />
+  const reader = reading && readingItem && <Reader key={reading.item.link} reading={reading} onClose={closeReader} fit={readingItem.fit ?? 0} onRate={f => toggleFit([readingItem], f)} />
 
   return (
     <div className={s.outer}>
@@ -471,7 +475,7 @@ export default function HeadlinesView() {
 const wideEnough = () => window.innerWidth >= 1100
 
 /** Bereinigte Leseansicht eines Artikels; Links darin öffnen in einem neuen Tab. */
-function Reader({ reading, fit, onRate }: { reading: { item: Item; page: Page | null; error?: string }; fit: number; onRate: (fit: number) => void }) {
+function Reader({ reading, fit, onRate, onClose }: { onClose: () => void; reading: { item: Item; page: Page | null; error?: string }; fit: number; onRate: (fit: number) => void }) {
   const s = useStyles()
   const ref = useRef<HTMLDivElement>(null)
   const { item, page, error } = reading
@@ -480,6 +484,7 @@ function Reader({ reading, fit, onRate }: { reading: { item: Item; page: Page | 
     for (const img of ref.current?.querySelectorAll('img') ?? []) img.loading = 'lazy'
   }, [page])
   return <div className={s.reader}>
+    <div className={s.close}><Button appearance="subtle" icon={<Dismiss20Regular />} title={t('Schließen')} aria-label={t('Schließen')} onClick={onClose} /></div>
     <article className={s.article}>
       <div className={s.meta}>{page?.site ?? item.sourceName}{item.at ? ' · ' + fmtAt(item.at) : ''}{page?.byline ? ' · ' + page.byline : ''}</div>
       <h1 className={s.head}>{page?.title || item.title}</h1>

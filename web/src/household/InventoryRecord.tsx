@@ -21,6 +21,7 @@ import { tableFrameLook } from '../shell/GridColumns'
 import { useIsMobile } from '../shell/mobile'
 import { useNavStyles } from '../shell/nav'
 import { RibbonButton, RibbonDivider } from '../shell/Ribbon'
+import { RibbonSection } from '../shell/Ribbon' // [feature:ribbongroups]
 import { AblagePicker } from '../shell/AblagePicker'
 import { PageActions } from './HouseholdDialogs'
 import {
@@ -40,6 +41,7 @@ function ItemActions({ children }: { children: React.ReactNode }) {
   const el = useContext(ItemSlot)
   const mobile = useIsMobile()
   if (mobile) return <PageActions>{children}</PageActions>
+  if (el) return createPortal(<RibbonSection slot={el}>{children}</RibbonSection>, el) // [feature:ribbongroups]
   return el ? createPortal(children, el) : null
 }
 

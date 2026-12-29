@@ -117,15 +117,19 @@ public static class Auth
         // Gesperrtes Konto (Verwaltung): keine Sitzung mehr, auch keine Notfallsitzung
         if (u == null || u.LockedOut || (p!.FindFirstValue(StampClaim) ?? "") != u.Stamp
             || (sid != null && !CookieSessions.Valid(ctx.HttpContext, u.Id, sid))
-            || (emergency != null && !ctx.HttpContext.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().MayEnter(emergency, u.Id))
+            || (emergency != null && !(Features.On(Features.Emergency) && ctx.HttpContext.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().MayEnter(emergency, u.Id)))
             )
         {
+            // Echtes, nur abgelaufenes Cookie (vom Server ausgestellt, nicht fälschbar): keine Anfrage eines Fremden,
+            // zählt bei der Bremse für Anfragen ohne Anmeldung nicht mit
+            ctx.HttpContext.Items[AnonThrottle.TrustedItem] = true;
             ctx.RejectPrincipal();
             await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return;
         }
-        // Notfallsitzung: nie Admin, auch wenn der Besitzer es ist
-        if (p!.IsInRole("admin") != (u.IsAdmin && emergency == null) || p.FindFirstValue(ClaimTypes.Name) != u.Login)
+        // Notfallsitzung: nie Admin, auch wenn der Besitzer es ist. Ebenso eingeschränkte Sitzungen
+        var admin = u.IsAdmin && emergency == null;
+        if (p!.IsInRole("admin") != admin || p.FindFirstValue(ClaimTypes.Name) != u.Login)
         {
             var fresh = WithSession(Principal(u, CookieAuthenticationDefaults.AuthenticationScheme), sid);
             if (emergency != null) DmOffice.Emergency.EmergencyApi.AsEmergency(fresh, emergency);
@@ -228,6 +232,7 @@ public static class Auth
     }
 
 
+
     /// <summary>
     /// Schranke fuer Geraete- und Umschlag-Anfragen, auf dem bereits von Kestrel normalisierten Pfad - als
     /// zweite Verteidigungslinie hinter der Pfadpruefung im Umschlag (E2e). Faengt ab, falls ein Pfad die
@@ -269,9 +274,10 @@ public static class Auth
         if (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method) || HttpMethods.IsOptions(http.Request.Method)) return false;
         if (http.User.Identity is not { IsAuthenticated: true, AuthenticationType: CookieAuthenticationDefaults.AuthenticationScheme }) return false;
         // Die Oberfläche ruft die Schnittstelle per fetch auf; ein abgeschicktes Formular (Seitenwechsel) ändert dort
-        // nichts - auch nicht von der eigenen Seite aus. Ausnahme: die beiden Downloads, die bewusst so laufen.
+        // nichts - auch nicht von der eigenen Seite aus. Ausnahme: die Downloads, die bewusst so laufen.
         if (http.Request.Headers["Sec-Fetch-Mode"].ToString() == "navigate" && http.Request.Path.StartsWithSegments("/api")
-            && !http.Request.Path.StartsWithSegments("/api/files/zip") && !http.Request.Path.StartsWithSegments("/api/dms/docs/download"))
+            && !http.Request.Path.StartsWithSegments("/api/files/zip")
+            && !http.Request.Path.StartsWithSegments("/api/files/external/zip") && !http.Request.Path.StartsWithSegments("/api/dms/docs/download"))
             return true;
         var site = http.Request.Headers["Sec-Fetch-Site"].ToString();
         if (site.Length > 0) return site is "cross-site" or "same-site";
@@ -408,7 +414,7 @@ public static class Auth
     /// </summary>
     private static string? DeviceKey(HttpContext http, UserRecord? u)
     {
-        if (u == null || http.Request.Cookies[KnownCookie] is not { Length: >= 20 } token) return null;
+        if (u == null || HttpCookies.Token(http.Request, KnownCookie) is not { } token) return null;
         try
         {
             var stored = http.RequestServices.GetRequiredService<Spaces>().Get(u.Id).Db.Get(KnownKey);
@@ -434,7 +440,7 @@ public static class Auth
             var db = http.RequestServices.GetRequiredService<Spaces>().Get(u.Id).Db;
             var stored = db.Get(KnownKey);
             var list = stored == null ? [] : System.Text.Json.JsonSerializer.Deserialize<List<string>>(stored) ?? [];
-            var token = http.Request.Cookies[KnownCookie] is { Length: >= 20 } c ? c : E2e.Base64Url(RandomNumberGenerator.GetBytes(24));
+            var token = HttpCookies.Token(http.Request, KnownCookie) ?? E2e.Base64Url(RandomNumberGenerator.GetBytes(24));
             var hash = Passwords.TokenHash(token);
             if (!list.Contains(hash))
             {
@@ -445,7 +451,7 @@ public static class Auth
                 if (list.Count > 30) list.RemoveRange(0, list.Count - 30);
                 db.Set(KnownKey, System.Text.Json.JsonSerializer.Serialize(list));
             }
-            http.Response.Cookies.Append(KnownCookie, token, new CookieOptions
+            HttpCookies.Append(http, KnownCookie, token, new CookieOptions
             {
                 HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = HttpsForCookies(http.Request), Path = "/", IsEssential = true,
                 Expires = DateTimeOffset.UtcNow.AddYears(1),
@@ -470,7 +476,7 @@ public static class Auth
     /// Bestätigung mit dem Anmelde-Passwort (und bei Zwei-Faktor dem Code, wenn needCode) für Heikles aus einer laufenden Sitzung -
     /// mit derselben Fehlversuchsbremse wie die Anmeldung. Null: in Ordnung, sonst die Fehlermeldung.
     /// </summary>
-    private static bool LastAdmin(UserStore users, UserRecord u) => u.IsAdmin && users.All().Count(x => x.IsAdmin) <= 1;
+    internal static bool LastAdmin(UserStore users, UserRecord u) => u.IsAdmin && !users.All().Any(x => x.Id != u.Id && x.IsAdmin && !x.LockedOut);
 
     /// <summary>Wie ein Konto heikle Änderungen bestätigt: Passwort (und Code), ohne eigenes Passwort (über OIDC angelegt) nur
     /// mit Code oder - ohne Zwei-Faktor - mit einer frischen Anmeldung beim Anbieter.</summary>
@@ -647,15 +653,25 @@ public static class Auth
                 var file = Path.Combine(raw, stand.Name + ".dmb");
                 await remote.DownloadAsync(stand.Key, file, ct);
                 var key = Environment.GetEnvironmentVariable("DMOFFICE_MASTER_KEY");
-                if (string.IsNullOrWhiteSpace(key)) return Results.Ok(new { checkedFiles = false, total = 0L, missing = 0L, reason = "Ohne DMOFFICE_MASTER_KEY lässt sich das nicht vorab prüfen." });
+                if (string.IsNullOrWhiteSpace(key)) return Results.Ok(new { checkedFiles = false, total = 0L, missing = 0L, reason = "Ohne DMOFFICE_MASTER_KEY lässt sich das nicht vorab prüfen.", damaged = Array.Empty<string>() });
                 using var reader = StandReader.Open(file, key);
-                var (total, missing) = await RestoreCheck.CountAsync(reader, ct);
-                return Results.Ok(new { checkedFiles = true, total, missing, reason = (string?)null });
+                // Datenbanken, die beim Sichern beschädigt waren und in diesem Stand fehlen: vor dem Wiederherstellen nennen
+                var damaged = reader.Manifest.Missing.ToArray();
+                try
+                {
+                    var (total, missing) = await RestoreCheck.CountAsync(reader, ct);
+                    return Results.Ok(new { checkedFiles = true, total, missing, reason = (string?)null, damaged });
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logs.CreateLogger("DmOffice.Restore").LogWarning("Prüfung vor dem Wiederherstellen: {Error}", e.Message);
+                    return Results.Ok(new { checkedFiles = false, total = 0L, missing = 0L, reason = (string?)S3Remote.Describe(e), damaged });
+                }
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 logs.CreateLogger("DmOffice.Restore").LogWarning("Prüfung vor dem Wiederherstellen: {Error}", e.Message);
-                return Results.Ok(new { checkedFiles = false, total = 0L, missing = 0L, reason = (string?)S3Remote.Describe(e) });
+                return Results.Ok(new { checkedFiles = false, total = 0L, missing = 0L, reason = (string?)S3Remote.Describe(e), damaged = Array.Empty<string>() });
             }
             finally { try { Directory.Delete(raw, recursive: true); } catch (IOException) { } }
         });
@@ -670,10 +686,12 @@ public static class Auth
                     ?? throw new KeyNotFoundException("Diesen Stand gibt es dort nicht.");
                 var manifest = await S3Backup.RestoreAsync(paths, vault, remote, stand, ct);
                 logs.CreateLogger("DmOffice.Restore").LogWarning("Aus S3-Sicherung {Name} wiederhergestellt ({Users} Benutzer) - der Server startet neu", stand.Name, manifest.Users.Count);
+                // Datenbanken, die beim Sichern beschädigt waren, stecken nicht in diesem Stand, nur in einem älteren
+                if (manifest.Missing.Count > 0) logs.CreateLogger("DmOffice.Restore").LogWarning("Im Stand {Name} fehlen Datenbanken, die beim Sichern beschädigt waren: {Missing}", stand.Name, string.Join(", ", manifest.Missing));
                 SetupCodeUsed();
                 // Neu starten, damit Benutzer, Einstellungen und Schluessel aus der Sicherung geladen werden (Docker startet neu)
                 _ = Task.Run(async () => { await Task.Delay(1500); life.StopApplication(); });
-                return Results.Ok(new { users = manifest.Users.Select(x => x.Login), manifest.AppVersion, created = manifest.Created });
+                return Results.Ok(new { users = manifest.Users.Select(x => x.Login), manifest.AppVersion, created = manifest.Created, missing = manifest.Missing });
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -826,6 +844,10 @@ public static class Auth
             Tresor.Close(http);
             CryptomatorPaths.LockAccess(http);
             if (http.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } me && CookieSessions.Of(http.User) is { } sid) CookieSessions.End(http.RequestServices, me, sid);
+            // Web-Push-Abos von vor der Bindung an die Sitzung enden mit dem nächsten Abmelden (die übrigen mit ihrer Sitzung)
+            if (http.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } who && http.User.FindFirst(DeviceClaim) == null
+                && http.User.FindFirst(DmOffice.Emergency.EmergencyApi.SessionClaim) == null)
+                http.RequestServices.GetService<WebPush>()?.EndUnbound(who);
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             // Über den Identitätsanbieter angemeldet: auf Wunsch auch dort abmelden (die Oberfläche leitet dorthin weiter)
             return Results.Ok(new { redirect = await Oidc.EndSessionUrl(http, config, factory, dp) });
@@ -838,7 +860,8 @@ public static class Auth
             var mine = CookieSessions.Of(http.User);
             var stamp = http.RequestServices.GetRequiredService<UserStore>().ById(id)!.Stamp;
             return Results.Ok(CookieSessions.List(http.RequestServices, id, stamp)
-                .Select(e => new { e.Id, e.Created, e.Seen, e.Browser, e.Address, current = e.Id == mine }));
+                .Select(e => new { e.Id, e.Created, e.Seen, e.Browser, e.Address, current = e.Id == mine,
+                }));
         }).RequireAuthorization();
         api.MapDelete("/sessions/{sid}", (string sid, HttpContext http) =>
         {
@@ -901,6 +924,7 @@ public static class Auth
             users.Update(id, x => x.NewStamp());
             CryptomatorPaths.LockAll(id);
             await Reissue(http, users, id);
+            http.RequestServices.GetService<WebPush>()?.EndUnbound(id); // Web-Push-Abos von vor der Bindung an die Sitzung
             http.RequestServices.GetRequiredService<DmOffice.Emergency.EmergencyStore>().ForgetBioKeys(id); // [feature:emergrant]
             SecurityNotice.Own(http.RequestServices, id, "überall abgemeldet");
             return Results.Ok();
@@ -918,18 +942,41 @@ public sealed class SecureForwardedCookies : ICookieManager
 {
     private readonly ChunkingCookieManager _inner = new();
 
-    public string? GetRequestCookie(HttpContext context, string key) => _inner.GetRequestCookie(context, key);
+    public string? GetRequestCookie(HttpContext context, string key) =>
+        _inner.GetRequestCookie(context, key) ?? _inner.GetRequestCookie(context, key + HttpCookies.Suffix);
 
     public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options)
     {
         if (Auth.HttpsForCookies(context.Request)) options.Secure = true;
         _inner.AppendResponseCookie(context, key, value, options);
+        if (!options.Secure) _inner.AppendResponseCookie(context, key + HttpCookies.Suffix, value, options);
     }
 
     public void DeleteCookie(HttpContext context, string key, CookieOptions options)
     {
         if (Auth.HttpsForCookies(context.Request)) options.Secure = true;
         _inner.DeleteCookie(context, key, options);
+        _inner.DeleteCookie(context, key + HttpCookies.Suffix, options);
+    }
+}
+
+/// <summary>
+/// Cookies über reines HTTP zusätzlich unter einem zweiten Namen. Cookies gelten für alle Ports einer Adresse: Liegt im Browser ein
+/// Secure-Cookie desselben Namens (dmOffice dort auch über HTTPS geöffnet), nimmt er das Cookie über HTTP nicht an und schickt das
+/// vorhandene auch nicht mit - die Anmeldung bliebe ohne Wirkung. Der erste Name bleibt für alles, was ihn schon kennt.
+/// </summary>
+internal static class HttpCookies
+{
+    public const string Suffix = "_http";
+
+    /// <summary>Kennung aus dem Cookie, sonst aus dem zweiten; zu kurze zählen nicht.</summary>
+    public static string? Token(HttpRequest r, string name) =>
+        r.Cookies[name] is { Length: >= 20 } a ? a : r.Cookies[name + Suffix] is { Length: >= 20 } b ? b : null;
+
+    public static void Append(HttpContext http, string name, string value, CookieOptions options)
+    {
+        http.Response.Cookies.Append(name, value, options);
+        if (!options.Secure) http.Response.Cookies.Append(name + Suffix, value, options);
     }
 }
 
@@ -1079,6 +1126,7 @@ public static class AppPasswords
 
 
 
+
     public record Entry(string Id, string Name, string Created, string? LastUsed, string? Scope = null);
 
     public static List<Entry> List(UserDb db) =>
@@ -1097,15 +1145,38 @@ public static class AppPasswords
         return db.Scalar("SELECT name FROM app_password_revoked WHERE hash=$h", ("$h", Passwords.TokenHash(token))) as string;
     }
 
-    public static string Create(UserDb db, string name, string? scope = null)
+    private static readonly object ParentGate = new();
+
+    /// <summary>Spalte parent (kam später dazu): Id des App-Passworts, über das dieses angelegt wurde - etwa der notizi-Zugang,
+    /// den sich dmOffice Drive holt. Wird das Eltern-Passwort gelöscht, gehen die abgeleiteten mit (<see cref="Delete"/>).</summary>
+    private static void EnsureParent(UserDb db)
+    {
+        lock (ParentGate)
+            if (db.Scalar("SELECT 1 FROM pragma_table_info('app_passwords') WHERE name = 'parent'") == null)
+                db.Exec("ALTER TABLE app_passwords ADD COLUMN parent TEXT NULL");
+    }
+
+    /// <summary>Ids der App-Passwörter, die über dieses angelegt wurden (optional nur ein Bereich).</summary>
+    public static List<string> Children(UserDb db, string parent, string? scope = null)
+    {
+        EnsureParent(db);
+        return db.Query("SELECT id FROM app_passwords WHERE parent=$p AND ($s IS NULL OR scope=$s)", r => r.GetString(0),
+            ("$p", parent), ("$s", (object?)scope ?? DBNull.Value));
+    }
+
+
+    /// <summary>parent: Id des App-Passworts, über das dieses angelegt wird - es endet mit ihm. withoutRaw: ohne Zugriff auf /api/tresor/raw.</summary>
+    public static string Create(UserDb db, string name, string? scope = null, string? parent = null, bool withoutRaw = false)
     {
         EnsureRevoked(db);
+        EnsureParent(db);
         var token = Passwords.NewToken();
         // Nie ein früheres wieder vergeben (bei 120 Bit Zufall ohnehin kaum möglich)
         while (db.Scalar("SELECT 1 FROM app_password_revoked WHERE hash=$h", ("$h", Passwords.TokenHash(token))) != null) token = Passwords.NewToken();
-        db.Exec("INSERT INTO app_passwords(id,name,hash,created,scope) VALUES($i,$n,$h,$c,$s)",
+        db.Exec("INSERT INTO app_passwords(id,name,hash,created,scope,parent) VALUES($i,$n,$h,$c,$s,$p)",
             ("$i", Guid.NewGuid().ToString("N")), ("$n", string.IsNullOrWhiteSpace(name) ? "Gerät" : name.Trim()),
-            ("$h", Passwords.TokenHash(token)), ("$c", DateTime.UtcNow.ToString("o")), ("$s", (object?)scope ?? DBNull.Value));
+            ("$h", Passwords.TokenHash(token)), ("$c", DateTime.UtcNow.ToString("o")), ("$s", (object?)scope ?? DBNull.Value),
+            ("$p", (object?)parent ?? DBNull.Value));
         return token;
     }
 
@@ -1146,6 +1217,8 @@ public static class AppPasswords
     public static void Delete(UserDb db, string id)
     {
         EnsureRevoked(db);
+        // Abgeleitete Zugänge enden mit: sonst gälte etwa der notizi-Zugang eines gesperrten Drive-Geräts weiter
+        foreach (var child in Children(db, id)) Delete(db, child);
         db.Exec("INSERT OR IGNORE INTO app_password_revoked(hash, name, revoked) SELECT hash, name, $t FROM app_passwords WHERE id=$i",
             ("$t", DateTime.UtcNow.ToString("o")), ("$i", id));
         E2e.DeleteForAppPassword(db, id);

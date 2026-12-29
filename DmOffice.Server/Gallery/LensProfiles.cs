@@ -332,6 +332,11 @@ public static class LensProfiles
     /// <param name="user">Person, deren eigene Profile und Regeln gelten (Besitzerin des Fotos)</param>
     public static JsonObject? Block(LensSettings? s, FileMeta.Row? meta, string? user = null)
     {
+        // [feature:photoprocess]
+        // RAW in Fassung 2 korrigiert die Engine von sich aus nach dem Kamerabild: abgeschaltet oder „Ohne Profil“ muss sie das wissen
+        var noCamera = s != null && (s.Off || s.Profile == "-") && meta != null && Thumbs.IsRaw(meta.Path) && PhotoEngine.ProcessFor(2) >= 2;
+        if (s is { Off: true } && noCamera) return new JsonObject { ["camera"] = false };
+        // [/feature:photoprocess]
         if (s == null || s.Off) return null;
         s = s.Clamped();
         var profile = s.Profile switch
@@ -342,10 +347,15 @@ public static class LensProfiles
                 : null,
             var id => Profile(id, user),
         };
-        if (profile == null && Math.Abs(s.ManualDistortion) < 0.01 && Math.Abs(s.ManualVignetting) < 0.01) return null;
+        // [feature:photoprocess]
+        if (profile == null && Math.Abs(s.ManualDistortion) < 0.01 && Math.Abs(s.ManualVignetting) < 0.01) return noCamera ? new JsonObject { ["camera"] = false } : null;
+        // [feature:photoprocess:else]
+        // if (profile == null && Math.Abs(s.ManualDistortion) < 0.01 && Math.Abs(s.ManualVignetting) < 0.01) return null;
+        // [/feature:photoprocess]
         profile?.Remove("id");
         return new JsonObject
         {
+            ["camera"] = !noCamera, // [feature:photoprocess]
             ["profile"] = profile,
             ["focal"] = meta?.Focal,
             ["aperture"] = meta?.Aperture,

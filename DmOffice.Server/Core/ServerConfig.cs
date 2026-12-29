@@ -109,6 +109,8 @@ public sealed class ServerSettings
 
     /// <summary>Frühere Ziele mit alten Daten (FormerTargets): bis gelöscht oder vergessen.</summary>
     public List<FormerTarget> FormerTargets { get; set; } = new();
+    /// <summary>Konten, deren Dateien am damaligen Storage Extender liegen bleiben, bis sich ihre Datenbank wieder öffnen lässt (HeldAccounts).</summary>
+    public List<HeldAccount> HeldAccounts { get; set; } = new();
     /// <summary>Früher: Schalter der Audiothek - nur noch für die einmalige Übernahme in <see cref="ModulesOff"/>.</summary>
     public bool Audio { get; set; }
     /// <summary>Vom Admin ausgeschaltete Module (Features.Modules): weg aus der Leiste, API 404, Hintergrundarbeit ruht.
@@ -122,6 +124,10 @@ public sealed class ServerSettings
     public Dictionary<string, DmOffice.Plugins.PluginSetting>? Plugins { get; set; }
     /// <summary>Gemeinsames Junk-Wissen: „Junk“-Klicks als Fingerabdrücke für alle (Mail/JunkPrints.cs) - aus, bis der Admin es einschaltet.</summary>
     public bool SharedJunk { get; set; }
+    // [feature:fraudshare]
+    /// <summary>„dmOffice Fraud &amp; Junk Prevention“ für den ganzen Server abgeschaltet (Mail/FraudShare.cs). Vorgabe: Benutzer dürfen teilnehmen.</summary>
+    public bool FraudShareOff { get; set; }
+    // [/feature:fraudshare]
     /// <summary>Zusätzliche Erkennungsregeln (Mail/SpamRules.cs) verwenden - aus, bis der Admin sie einschaltet.</summary>
     public bool SpamRulesOn { get; set; }
     /// <summary>Die Erkennungsregeln; null: die mitgelieferten Startregeln (SpamRules.Defaults).</summary>
@@ -226,6 +232,8 @@ public sealed class ServerSettings
     public int S3MinFreePercent { get; set; } = 10;
     /// <summary>So viele GB bleiben auf dem lokalen Speichervolumen immer frei. Null: frueher in Prozent eingestellt (<see cref="S3MinFreePercent"/>).</summary>
     public double? S3MinFreeGb { get; set; }
+    /// <summary>War der Storage Extender am eingestellten Ort schon eingeschaltet? Null: unbekannt (Einstellungen von früher), dort kann also etwas liegen.</summary>
+    public bool? StorageUsed { get; set; }
     /// <summary>Belegung des Storage Extender: min, opt oder max (S3Mirror.UsageOf). Null: max - so verhielt er sich bis 2.0, alles wird übertragen.</summary>
     public string? S3Usage { get; set; }
     /// <summary>Speicherbegrenzung des Storage Extender in GB; null: unbegrenzt.</summary>

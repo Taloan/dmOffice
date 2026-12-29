@@ -12,8 +12,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, publicOrigin, q } from '../api'
 import { t } from '../i18n'
 import { Item } from './common'
+import { type Choice, type Sticky, losesFolder, replaceNote, stickyFor } from './conflictSticky'
 import { loadFileSettings } from '../settings/FilesSettings'
 import { askConfirm, askText } from '../shell/context'
+
 
 const useStyles = makeStyles({
   links: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px' },
@@ -32,23 +34,27 @@ const useStyles = makeStyles({
 
 // ---------------- Konflikt ----------------
 
-export type Choice = 'replace' | 'rename' | 'skip'
+export type { Choice }
 
-/** Fragt bei belegtem Namen nach; "fuer alle" merkt sich die Antwort fuer den Rest des Vorgangs. */
+/** Fragt bei belegtem Namen nach; "fuer alle" merkt sich die Antwort fuer den Rest des Vorgangs.
+ *  noBin: das Ziel hat keinen Papierkorb (externer Ordner, Tresor), folder: dort liegt ein Ordner. */
 export function useConflict() {
-  const [ask, setAsk] = useState<{ name: string; folder: boolean; more: boolean; resolve: (c: Choice | null, all: boolean) => void } | null>(null)
-  const sticky = useRef<Choice | null>(null)
+  const [ask, setAsk] = useState<{ name: string; folder: boolean; more: boolean; noBin: boolean; resolve: (c: Choice | null, all: boolean) => void } | null>(null)
+  const sticky = useRef<Sticky | null>(null)
   const start = useCallback(() => { sticky.current = null }, [])
-  const resolve = useCallback((name: string, folder: boolean, more: boolean) => new Promise<Choice | null>(res => {
-    if (sticky.current) { res(sticky.current); return }
-    setAsk({ name, folder, more, resolve: (c, all) => { if (all && c) sticky.current = c; setAsk(null); res(c) } })
+  const resolve = useCallback((name: string, folder: boolean, more: boolean, noBin = false) => new Promise<Choice | null>(res => {
+    const known = stickyFor(sticky.current, folder, noBin)
+    if (known) { res(known); return }
+    setAsk({ name, folder, more, noBin, resolve: (c, all) => { if (all && c) sticky.current = { choice: c, folderLoss: losesFolder(folder, noBin) }; setAsk(null); res(c) } })
   }), [])
   const dialog = ask && <ConflictDialog {...ask} />
   return { start, resolve, dialog }
 }
 
-function ConflictDialog({ name, folder, more, resolve }: { name: string; folder: boolean; more: boolean; resolve: (c: Choice | null, all: boolean) => void }) {
+function ConflictDialog({ name, folder, more, noBin, resolve }: { name: string; folder: boolean; more: boolean; noBin: boolean; resolve: (c: Choice | null, all: boolean) => void }) {
   const [all, setAll] = useState(false)
+  // Endgültiger Verlust oder ein ganzer Ordner: sagen und „Ersetzen“ nicht als Vorgabe hervorheben
+  const { forGood, wholeFolder, keepBoth } = replaceNote(folder, noBin)
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && resolve(null, false)}>
       <DialogSurface style={{ maxWidth: 460 }}>
@@ -56,11 +62,13 @@ function ConflictDialog({ name, folder, more, resolve }: { name: string; folder:
           <DialogTitle>{folder ? t('Ordner gibt es schon') : t('Datei gibt es schon')}</DialogTitle>
           <DialogContent>
             <Text block>{t('Am Ziel gibt es bereits „{name}“. Was soll passieren?', { name })}</Text>
+            {wholeFolder && <Text block style={{ marginTop: 8 }}>{t('„Ersetzen“ tauscht den ganzen Ordner aus. Die Inhalte werden nicht zusammengeführt.')}</Text>}
+            {forGood && <Text block style={{ marginTop: 8 }}>{t('Der bisherige Inhalt wird beim Ersetzen endgültig gelöscht. Hier gibt es keinen Papierkorb.')}</Text>}
             {more && <Checkbox style={{ marginTop: 12 }} checked={all} onChange={(_, d) => setAll(!!d.checked)} label={t('Für alle weiteren Konflikte übernehmen')} />}
           </DialogContent>
           <DialogActions fluid>
-            <Button appearance="primary" onClick={() => resolve('replace', all)}>{t('Ersetzen')}</Button>
-            <Button onClick={() => resolve('rename', all)}>{t('Beide behalten')}</Button>
+            <Button appearance={keepBoth ? 'secondary' : 'primary'} onClick={() => resolve('replace', all)}>{t('Ersetzen')}</Button>
+            <Button appearance={keepBoth ? 'primary' : 'secondary'} onClick={() => resolve('rename', all)}>{t('Beide behalten')}</Button>
             <Button onClick={() => resolve('skip', all)}>{t('Überspringen')}</Button>
             <Button appearance="subtle" onClick={() => resolve(null, false)}>{t('Abbrechen')}</Button>
           </DialogActions>
@@ -73,8 +81,8 @@ function ConflictDialog({ name, folder, more, resolve }: { name: string; folder:
 // ---------------- Name eingeben ----------------
 
 /** Statt prompt(): Feld mit markiertem Namen ohne Endung (wie im Explorer). */
-export function NameDialog({ title, initial, label, onDone, onClose }: {
-  title: string; initial: string; label?: string; onDone: (name: string) => void; onClose: () => void
+export function NameDialog({ title, initial, label, ok, onDone, onClose }: {
+  title: string; initial: string; label?: string; /** Beschriftung des Hauptknopfs, sonst „OK“ */ ok?: string; onDone: (name: string) => void; onClose: () => void
 }) {
   const [name, setName] = useState(initial)
   const ref = useRef<HTMLInputElement>(null)
@@ -100,7 +108,7 @@ export function NameDialog({ title, initial, label, onDone, onClose }: {
             </DialogContent>
             <DialogActions>
               <Button onClick={onClose}>{t('Abbrechen')}</Button>
-              <Button appearance="primary" type="submit" disabled={!name.trim() || bad}>{t('OK')}</Button>
+              <Button appearance="primary" type="submit" disabled={!name.trim() || bad}>{ok ?? t('OK')}</Button>
             </DialogActions>
           </DialogBody>
         </form>

@@ -52,6 +52,42 @@ public class JournalTresorTests : IClassFixture<ChatFixture>
 
     private static async Task<List<JsonElement>> Journals(HttpClient c) => (await Json(await c.GetAsync("/api/journal/journals"))).EnumerateArray().ToList();
 
+    /// <summary>Ein Tagebuch wechselt den Bereich erst, wenn seine Fotos dort zurückgelesen und gleich sind.</summary>
+    [Fact]
+    public async Task Verschieben_behaelt_das_Tagebuch_wenn_ein_Foto_nicht_gleich_ankommt()
+    {
+        var id = _fx.Id("ben");
+        Tresor.Delete(id);
+        var c = _fx.As("ben");
+        var user = _fx.Space("ben").Db;
+        await Json(await c.PostAsJsonAsync("/api/tresor/setup", new { password = "tresor-pass-1", name = "Testhandy" }));
+        var inside = Tresor.DbOf(id)!;
+        async Task<bool> Fails(object to, long journal) { try { return !(await c.PostAsJsonAsync($"/api/journal/journals/{journal}/move", to)).IsSuccessStatusCode; } catch (Exception) { return true; } }
+        async Task<byte[]> Shown(long journal)
+        {
+            var path = (await Json(await c.GetAsync($"/api/journal/entries?journal={journal}"))).EnumerateArray().Single().GetProperty("media")[0].GetProperty("path").GetString()!;
+            var r = await c.GetAsync($"/api/journal/file?journal={journal}&path={Uri.EscapeDataString(path)}");
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            return await r.Content.ReadAsByteArrayAsync();
+        }
+
+        var open = (await Json(await c.PostAsJsonAsync("/api/journal/journals", new { name = "Wanderung" }))).GetProperty("id").GetInt64();
+        await Entry(c, open, "Gipfel", await Photo(c, "gipfel.png", open));
+        var photo = await Shown(open);
+        Assert.NotEmpty(photo);
+        inside.Exec("CREATE TRIGGER zl AFTER INSERT ON journal_media BEGIN UPDATE journal_media SET blob = '' WHERE path = NEW.path; END");
+        try { Assert.True(await Fails(new { to = "tresor" }, open)); }
+        finally { inside.Exec("DROP TRIGGER zl"); }
+        Assert.Equal(photo, await Shown(open));
+
+        var vault = (await Json(await c.PostAsJsonAsync($"/api/journal/journals/{open}/move", new { to = "tresor" }))).GetProperty("id").GetInt64();
+        FileStore.Put(user, "fremd.txt", "fremd"u8.ToArray(), "text/plain");
+        user.Exec("CREATE TRIGGER zl AFTER INSERT ON files WHEN NEW.path LIKE '%gipfel%' BEGIN UPDATE files SET blob = (SELECT blob FROM files WHERE path = 'fremd.txt') WHERE path = NEW.path; END");
+        try { Assert.True(await Fails(new { to = "open" }, vault)); }
+        finally { user.Exec("DROP TRIGGER zl"); }
+        Assert.Equal(photo, await Shown(vault));
+    }
+
     [Fact]
     public async Task Tagebuch_im_Tresor_anlegen_verschieben_und_geschlossen()
     {

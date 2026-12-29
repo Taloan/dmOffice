@@ -31,6 +31,7 @@ PAIRS = {
     'notizi-verbinden.md': 'connecting-notizi.md',
     'galerie-fotos.md': 'photos.md',
     'audiothek.md': 'music-library.md',
+    'finanzen.md': 'finance.md',
 }
 STOP = {'und', 'oder', 'mit', 'der', 'die', 'das', 'für', 'von', 'den', 'dem', 'des', 'ein', 'eine', 'im', 'in', 'auf', 'aus', 'zu',
         'and', 'or', 'with', 'the', 'for', 'from', 'of', 'a', 'an', 'in', 'on', 'to', 'by', 'via', 'dmoffice'}

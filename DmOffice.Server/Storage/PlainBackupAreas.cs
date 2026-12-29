@@ -26,7 +26,8 @@ public static partial class PlainBackupAreas
 
     /// <summary>Welche Bereiche es für diese Person gibt (Module der Verwaltung).</summary>
     /// <param name="services">Für Bereiche, die vom Stand außerhalb der Datenbank des Benutzers abhängen (Rechte in Modulen und Plugins)</param>
-    public static List<string> Available(UserSpace space, IServiceProvider? services = null)
+    /// <param name="broken">Nimmt die Plugin-Bereiche auf, die sich nicht fragen ließen (sie fehlen in der Liste)</param>
+    public static List<string> Available(UserSpace space, IServiceProvider? services = null, List<(string Key, DmOffice.Sdk.LocalText Label)>? broken = null)
     {
         var list = new List<string>();
         foreach (var a in PlainBackup.AllAreas)
@@ -47,7 +48,7 @@ public static partial class PlainBackupAreas
             };
             if (on) list.Add(a);
         }
-        list.AddRange(PluginAreas(space.User.Id, services).Select(a => a.Key));
+        list.AddRange(PluginAreas(space.User.Id, services, broken).Select(a => a.Key));
         return list;
     }
 
@@ -59,7 +60,7 @@ public static partial class PlainBackupAreas
     public static List<string> PluginAreaKeys() => PluginAreas().Select(a => a.Key).ToList();
 
     /// <summary>Die Plugin-Bereiche, die es für diesen Benutzer gibt. Ein Fehler im Plugin blendet nur seinen Bereich aus.</summary>
-    public static List<(string Key, DmOffice.Sdk.LocalText Label, DmOffice.Sdk.IExportArea Area)> PluginAreas(string userId, IServiceProvider? services)
+    public static List<(string Key, DmOffice.Sdk.LocalText Label, DmOffice.Sdk.IExportArea Area)> PluginAreas(string userId, IServiceProvider? services, List<(string Key, DmOffice.Sdk.LocalText Label)>? broken = null)
     {
         var all = PluginAreas();
         // [feature:exportmore]
@@ -67,14 +68,21 @@ public static partial class PlainBackupAreas
             all.RemoveAll(a =>
             {
                 try { return !a.Area.Offered(userId, services); }
-                catch (Exception) { return true; }
+                catch (Exception) { broken?.Add((a.Key, a.Label)); return true; }
             });
         // [/feature:exportmore]
         return all;
     }
 
+    /// <summary>Ein Bereich ließ sich nicht lesen: ins Protokoll, und der Lauf erfährt, welcher Ordner am Ziel stehen bleiben muss.</summary>
+    private static void Gap(List<PlainGap>? gaps, IServiceProvider? services, string area, string folder, Exception? e)
+    {
+        (services?.GetService(typeof(ILoggerFactory)) as ILoggerFactory)?.CreateLogger("PlainBackup").LogWarning(e, "Datenexport: Bereich {Area} nicht gelesen", area);
+        gaps?.Add(new PlainGap(area, PlainBackup.Join(folder)));
+    }
+
     /// <summary>Dateien der gewählten Plugin-Bereiche, im Ordner mit dem Namen des Bereichs. Ein Fehler im Plugin bricht nur seinen Bereich ab.</summary>
-    private static IEnumerable<PlainItem> PluginItems(UserSpace space, HashSet<string> on, PlainBackup.Names names, string lang, IServiceProvider? services)
+    private static IEnumerable<PlainItem> PluginItems(UserSpace space, HashSet<string> on, PlainBackup.Names names, string lang, IServiceProvider? services, List<PlainGap>? gaps)
     {
         var user = new DmOffice.Plugins.UserDataAdapter(space);
         foreach (var (key, label, area) in PluginAreas().Where(a => on.Contains(a.Key)))
@@ -85,17 +93,21 @@ public static partial class PlainBackupAreas
             // [feature:exportmore:else]
             // try { items = area.Items(user).ToList(); }
             // [/feature:exportmore]
-            catch (Exception) { continue; }
+            catch (Exception e) { Gap(gaps, services, key, label.In(lang), e); continue; }
             foreach (var i in items)
                 yield return new PlainItem(names.Take(PlainBackup.Join(label.In(lang), i.Path)), null, 0, null, i.Write, Collection: i.Collection);
         }
     }
 
     /// <summary>Alle Einträge für das Ziel, in fester Reihenfolge (damit gleiche Namen bei jedem Lauf gleich aufgelöst werden).</summary>
-    public static List<PlainItem> Items(UserSpace space, PlainBackupSettings s, IServiceProvider? services)
+    /// <param name="gaps">Nimmt die gewählten Bereiche auf, die sich nicht lesen ließen: Ihre Einträge fehlen in der Liste, ohne dass
+    /// es sie in dmOffice nicht mehr gäbe. Der Lauf lässt ihre Ordner am Ziel stehen und meldet sie.</param>
+    public static List<PlainItem> Items(UserSpace space, PlainBackupSettings s, IServiceProvider? services, List<PlainGap>? gaps = null)
     {
         var db = space.Db;
-        var on = Available(space, services).Where(s.Areas.Contains).ToHashSet();
+        var broken = new List<(string Key, DmOffice.Sdk.LocalText Label)>();
+        var on = Available(space, services, broken).Where(s.Areas.Contains).ToHashSet();
+        foreach (var (key, label) in broken.Where(b => s.Areas.Contains(b.Key))) Gap(gaps, services, key, label.In(s.Lang == "en" ? "en" : "de"), null);
         var skip = s.Skip.ToHashSet(StringComparer.Ordinal);
         var names = new PlainBackup.Names(PlainLang.For(s.Lang));
         var items = new List<PlainItem>();
@@ -108,12 +120,21 @@ public static partial class PlainBackupAreas
         // Nicht unter „Dateien“: der Abgleichordner von notizi (dieselben Notizen stehen als .md unter „Notizen“) und die Kopien
         // von Mail-Anhängen zum Ansehen im Office-Editor (nach drei Tagen wieder weg). Der Tresor (dmVAULT) geht unverändert mit.
         var notiziRoot = space.Settings.Notizi.Root ?? "";
+        // [feature:dmsinternal]
+        // Ablagebereiche des DMS (intern .dms/<Id>) stehen im Ziel unter „[DMS] Profilname“, wie überall sonst
+        var dmsAreas = DmOffice.Dav.DmsAreas.Of(space, "files");
+        // [/feature:dmsinternal]
         foreach (var f in FileStore.Descendants(db, ""))
         {
             // Medien des Tagebuchs kommen mit dem Tagebuch in dessen Ordner, nicht unter „Dateien“
             if (f.IsDir || FileStore.InRoot(f.Path, FileStore.ReservedRoot)) continue;
             if (FileStore.InRoot(f.Path, DmOffice.Mail.MailAttachmentCopy.Root) || FileStore.InRoot(f.Path, notiziRoot)) continue;
-            var target = names.Take(PlainBackup.Join(names.L.Files, f.Path));
+            // [feature:dmsinternal]
+            var target = names.Take(PlainBackup.Join(names.L.Files,
+                DmOffice.Dav.DmsAreas.ByDir(dmsAreas, f.Path) is { } area ? DmOffice.Dav.DmsAreas.Show(area, f.Path) : f.Path));
+            // [feature:dmsinternal:else]
+            // var target = names.Take(PlainBackup.Join(names.L.Files, f.Path));
+            // [/feature:dmsinternal]
             fileMap[f.Path] = target;
             if (!on.Contains(PlainBackup.Files) || Skipped(skip, f.Path)) continue;
             var path = f.Path;
@@ -149,9 +170,12 @@ public static partial class PlainBackupAreas
         if (on.Contains(PlainBackup.Journal)) items.AddRange(JournalItems(space, skip, names));
         // [/feature:journal]
         // [feature:exportmore]
-        items.AddRange(MoreItems(space, on, names, fileMap, items.Select(i => i.Path).ToHashSet(StringComparer.Ordinal), s.Lang == "en", services));
+        items.AddRange(MoreItems(space, on, names, fileMap, items.Select(i => i.Path).ToHashSet(StringComparer.Ordinal), s.Lang == "en", services, gaps));
         // [/feature:exportmore]
-        items.AddRange(PluginItems(space, on, names, s.Lang == "en" ? "en" : "de", services));
+        // [feature:exportfull]
+        items.AddRange(FullItems(space, on, names, fileMap, services, gaps));
+        // [/feature:exportfull]
+        items.AddRange(PluginItems(space, on, names, s.Lang == "en" ? "en" : "de", services, gaps));
         return items;
     }
 
@@ -295,7 +319,9 @@ public static partial class PlainBackupAreas
                 }
                 var note = n;
                 var arch = archived;
-                yield return new PlainItem(md, "n:" + n.Modified.ToString("o") + ":" + n.Folder + ":" + arch + ":" + string.Join(',', n.Tags ?? []), 0, null,
+                var stamp = "n:" + n.Modified.ToString("o") + ":" + n.Folder + ":" + arch + ":" + string.Join(',', n.Tags ?? []);
+                if (Features.On(Features.ExportFull)) stamp += ":" + n.Color; // [feature:exportfull]
+                yield return new PlainItem(md, stamp, 0, null,
                     o => { NoteMarkdown(o, note, arch, images, files.Where(f => !images.ContainsValue(f.Path)).Select(f => f.Path), md); return Task.CompletedTask; });
                 foreach (var (blob, path) in files)
                 {
@@ -334,6 +360,7 @@ public static partial class PlainBackupAreas
         sb.Append("created: ").Append(n.Created.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append('\n');
         sb.Append("modified: ").Append(n.Modified.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append('\n');
         if (n.Tags is { Count: > 0 } tags) sb.Append("tags: [").Append(string.Join(", ", tags.Select(Q))).Append("]\n");
+        if (Features.On(Features.ExportFull) && !string.IsNullOrEmpty(n.Color)) sb.Append("color: ").Append(n.Color).Append('\n'); // [feature:exportfull]
         if (n.Important) sb.Append("important: true\n");
         if (archived) sb.Append("archived: true\n");
         sb.Append("---\n\n").Append(text.Trim()).Append('\n');
@@ -403,20 +430,49 @@ public static partial class PlainBackupAreas
             var b = blob;
             yield return new PlainItem(path, "o:" + b, size, () => db.Blobs.OpenRead(b), null);
         }
+        // [feature:dmsfieldsexport]
+        // Eigene Felder (dmsfields): je definiertem Feld eine Spalte; Werte gelöschter Felder gibt es nicht mehr, die Bindung an Dokumenttypen spielt hier keine Rolle
+        var withRole = Features.On(Features.DmsFieldsExport);
+        var defs = Features.On(Features.DmsFields) && Features.On(Features.DmsFieldsExport) ? DmOffice.Dms.DmsFields.All(db) : [];
+        List<DmsFieldOut>? FieldValues(DmOffice.Dms.DmsDoc d)
+        {
+            var l = defs.Where(f => d.Fields?.GetValueOrDefault(f.Id) is { Length: > 0 }).Select(f => new DmsFieldOut(f.Name, f.Type, FieldText(f, d.Fields![f.Id], CultureInfo.InvariantCulture)!)).ToList();
+            return l.Count > 0 ? l : null;
+        }
+        // [/feature:dmsfieldsexport]
         var all = DmOffice.Dms.Dms.Entries(db);
         string? Full(string? id) => id == null ? null : string.Join(" › ", DmOffice.Dms.Dms.PathOf(all, id));
         var rows = docs.Select(d => new DmsRow(
             d.Mount == null && d.Path != null ? fileMap.GetValueOrDefault(d.Path) : null,
             d.Mount != null ? d.Path : null,
             originals.GetValueOrDefault(d.Id), d.Title, d.DocDate, Full(d.Correspondent), Full(d.Doctype),
-            d.Tags.Select(t => Full(t.Id)!).ToList(), d.OriginalName, d.Imported, d.Inbox, d.Mime)).ToList();
+            d.Tags.Select(t => Full(t.Id)!).ToList(), d.OriginalName, d.Imported, d.Inbox, d.Mime)
+            // [feature:dmsfieldsexport]
+            { Role = withRole ? Full(d.Role) : null, EarlierVersion = withRole && d.Role != null && d.RoleReplaced != null ? true : null, RoleReplaced = withRole && d.Role != null ? d.RoleReplaced : null, Fields = FieldValues(d), FieldCells = defs.Select(f => FieldText(f, d.Fields?.GetValueOrDefault(f.Id), CultureInfo.GetCultureInfo(names.L == PlainLang.En ? "en-GB" : "de-DE"))).ToArray() }
+            // [/feature:dmsfieldsexport]
+            ).ToList();
         yield return new PlainItem(names.Take(PlainBackup.Join(names.L.Dms, names.L.DmsList + ".csv")), null, 0, null, o =>
         {
             using var w = new StreamWriter(o, new UTF8Encoding(true), 65536, leaveOpen: true) { NewLine = "\r\n" };
-            w.WriteLine("Pfad;Externer Ordner;Original;Titel;Dokumentdatum;Korrespondent;Dokumenttyp;Tags;Originalname;Importiert;Inbox;Typ");
+            // Überschriften in der Sprache des Exports
+            var heads = new List<string> { "Pfad", "Externer Ordner", "Original", "Titel", "Dokumentdatum", "Korrespondent", "Dokumenttyp", "Tags", "Originalname", "Importiert", "Inbox", "Typ" };
+            var yes = "ja";
+            // [feature:dmsfieldsexport]
+            if (Features.On(Features.DmsFieldsExport)) { heads = [.. names.L.DmsHeads]; yes = names.L.Yes; }
+            heads.AddRange(FieldHeads(defs, heads));
+            // [/feature:dmsfieldsexport]
+            w.WriteLine(string.Join(';', heads.Select(Csv)));
             foreach (var r in rows)
-                w.WriteLine(string.Join(';', new[] { r.Path, r.External, r.Original, r.Title, r.DocDate, r.Correspondent, r.Doctype, string.Join(", ", r.Tags),
-                    r.OriginalName, r.Imported.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), r.Inbox ? "ja" : "", r.Mime }.Select(Csv)));
+            {
+                var cells = new List<string?> { r.Path, r.External, r.Original, r.Title, r.DocDate, r.Correspondent, r.Doctype, string.Join(", ", r.Tags),
+                    r.OriginalName, r.Imported.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), r.Inbox ? yes : "", r.Mime };
+                // [feature:dmsfieldsexport]
+                if (Features.On(Features.DmsFieldsExport))
+                    cells.AddRange([r.Role, r.EarlierVersion == true ? yes : "", r.RoleReplaced?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)]);
+                cells.AddRange(r.FieldCells);
+                // [/feature:dmsfieldsexport]
+                w.WriteLine(string.Join(';', cells.Select(Csv)));
+            }
             return Task.CompletedTask;
         }, Collection: true);
         yield return new PlainItem(names.Take(PlainBackup.Join(names.L.Dms, names.L.DmsList + ".json")), null, 0, null,
@@ -424,13 +480,59 @@ public static partial class PlainBackupAreas
     }
 
     private sealed record DmsRow(string? Path, string? External, string? Original, string Title, string? DocDate, string? Correspondent, string? Doctype,
-        List<string> Tags, string OriginalName, DateTime Imported, bool Inbox, string? Mime);
+        List<string> Tags, string OriginalName, DateTime Imported, bool Inbox, string? Mime)
+    {
+        // [feature:dmsfieldsexport]
+        /// <summary>Rolle des Dokuments (Name); bei einer früheren Version (die Rolle hat inzwischen ein anderes Dokument) auch earlierVersion und roleReplaced</summary>
+        public string? Role { get; init; }
+        public bool? EarlierVersion { get; init; }
+        public DateTime? RoleReplaced { get; init; }
+        /// <summary>Gefüllte eigene Felder in der Reihenfolge der Felddefinitionen; ohne Werte null (entfällt im JSON)</summary>
+        public List<DmsFieldOut>? Fields { get; init; }
+        /// <summary>Wert je definiertem Feld (null: leer) für die Spalten der CSV</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string?[] FieldCells { get; init; } = [];
+        // [/feature:dmsfieldsexport]
+    }
+
+    // [feature:dmsfieldsexport]
+    /// <param name="Value">Zahl und Betrag (in Euro, zwei Nachkommastellen) mit Punkt, Datum yyyy-MM-dd, Link mit http(s)</param>
+    private sealed record DmsFieldOut(string Name, string Type, string Value);
+
+    /// <summary>Gespeicherter Wert zum Lesen: Betrag in Euro statt Cent, Zahl und Betrag mit dem Dezimalzeichen der Sprache, alles andere unverändert.</summary>
+    private static string? FieldText(DmOffice.Dms.DmsFields.Field f, string? v, CultureInfo c) =>
+        f.Type is DmOffice.Dms.DmsFields.Money or DmOffice.Dms.DmsFields.Number && decimal.TryParse(v, NumberStyles.Number, CultureInfo.InvariantCulture, out var n)
+            ? f.Type == DmOffice.Dms.DmsFields.Money ? (n / 100m).ToString("0.00", c) : n.ToString(c) : v;
+
+    /// <summary>Spaltenüberschriften der eigenen Felder: der Feldname; trifft er eine vorhandene Überschrift (ohne Beachtung der Schreibweise), steht „(Feld)“ dahinter, nötigenfalls mit Nummer.</summary>
+    private static List<string> FieldHeads(List<DmOffice.Dms.DmsFields.Field> defs, List<string> taken)
+    {
+        var used = new HashSet<string>(taken, StringComparer.OrdinalIgnoreCase);
+        var heads = new List<string>();
+        foreach (var f in defs)
+        {
+            var h = f.Name;
+            for (var n = 1; !used.Add(h); n++) h = n == 1 ? f.Name + " (Feld)" : $"{f.Name} (Feld {n})";
+            heads.Add(h);
+        }
+        return heads;
+    }
+    // [/feature:dmsfieldsexport]
+
+    /// <summary>Alle Zeilen in fester Reihenfolge: nach rowid, bei Tabellen ohne rowid (WITHOUT ROWID, z. B. fin_series) nach dem Primärschlüssel.</summary>
+    private static string SelectAll(SqliteConnection conn, string table)
+    {
+        static string Quote(string n) => $"\"{n.Replace("\"", "\"\"")}\"";
+        var bare = UserDb.Query(conn, "SELECT wr FROM pragma_table_list WHERE schema='main' AND name=$n", r => r.GetInt64(0), ("$n", table)).FirstOrDefault() != 0;
+        var order = bare ? string.Join(", ", UserDb.Query(conn, "SELECT name FROM pragma_table_info($n) WHERE pk>0 ORDER BY pk", r => Quote(r.GetString(0)), ("$n", table))) : "rowid";
+        return $"SELECT * FROM {Quote(table)} ORDER BY {order}";
+    }
 
     private static string Csv(string? v)
     {
         if (string.IsNullOrEmpty(v)) return "";
-        // Formeln in Tabellenprogrammen nicht ausführen lassen
-        if (v[0] is '=' or '+' or '-' or '@') v = "'" + v;
+        // Formeln in Tabellenprogrammen nicht ausführen lassen; eine reine negative Zahl bleibt eine Zahl
+        if (v[0] is '=' or '+' or '-' or '@' && !(v[0] == '-' && v.Length > 1 && v.AsSpan(1).IndexOfAnyExcept("0123456789.,") < 0)) v = "'" + v;
         return v.IndexOfAny([';', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
     }
 

@@ -34,7 +34,12 @@ export function SecurityProxies({ ribbon }: { ribbon: boolean }) {
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   if (!data) return null
   const picked = data.list.find(p => p.address === sel) ?? null
-  const envOnly = !!data.env
+  // [feature:proxystrict]
+  // Kennung proxystrict: die Liste gilt auch neben DMOFFICE_TRUSTED_PROXIES
+  const envOnly = !!data.env && !data.active
+  // [feature:proxystrict:else]
+  // const envOnly = !!data.env
+  // [/feature:proxystrict]
 
   const confirm = async (p: Proxy) => {
     if (!(await askConfirm(t('Als Reverse-Proxy bestätigen?'), t('Von {address} gelten danach die Kopfzeilen X-Forwarded-For, -Proto und -Host: Die Adresse, die dieser Absender nennt, gilt als Adresse des Besuchers. Nur bestätigen, wenn es dein eigener Reverse-Proxy ist.', { address: p.address }), t('Bestätigen')))) return
@@ -74,8 +79,12 @@ export function SecurityProxies({ ribbon }: { ribbon: boolean }) {
       : !data.active ? <Text size={200} className={s.muted}>{t('Die Liste ist nicht aktiv.')}</Text>
       : <>
         <Text size={200} className={s.muted}>{t('Steht dmOffice hinter einem Reverse-Proxy, nennt dieser die Adresse des Besuchers in X-Forwarded-For. Das gilt nur von bestätigten Proxys und von dieser Maschine selbst; bei allen anderen Absendern zählt ihre eigene Adresse, auch für Sperren und Bremsen.')}</Text>
+        {/* [feature:proxystrict] */}
+        {data.env && <Text size={200} className={s.muted}>{t('Zusätzlich gelten die Netze aus DMOFFICE_TRUSTED_PROXIES als Proxy: {nets}', { nets: data.env })}</Text>}
+        {data.list.some(p => p.state === 'seen') && <Text size={200}>{t('Ein nicht bestätigter Absender kann als Reverse-Proxy bestätigt werden. Die Bestätigung wirkt sofort.')}</Text>}
+        {/* [/feature:proxystrict] */}
         {data.learning && data.learnUntil && <Text size={200}>{t('Bis {time} werden Proxys, die schon vor dem Update galten, automatisch übernommen.', { time: when(data.learnUntil) })}</Text>}
-        {<AdminTable empty={t('Bisher hat kein Absender X-Forwarded-*-Kopfzeilen geschickt.')} id="security.proxies" cols={cols} rows={data.list} rowKey={p => p.address} initialSort={{ col: 'last', desc: true }}
+        {<AdminTable empty={data.env ? t('Kein weiterer Absender hat X-Forwarded-*-Kopfzeilen geschickt.') : t('Bisher hat kein Absender X-Forwarded-*-Kopfzeilen geschickt.')} id="security.proxies" cols={cols} rows={data.list} rowKey={p => p.address} initialSort={{ col: 'last', desc: true }}
             onRowClick={ribbon ? p => setSel(p.address) : undefined} active={ribbon ? picked?.address ?? null : undefined} />}
       </>}
   </AdminCards>

@@ -442,7 +442,7 @@ public static partial class Pukki
         // „Zahnarzttermin“ → „Zahnarzt“
         var terms = PukkiSearch.Terms(Regex.Replace(q, @"(?<=\p{L}{3})termin(e)?\b", "", I));
         if (terms.Count == 0) return [];
-        var now = DateTime.UtcNow + Shift;
+        var now = UtcNow;
         var hits = new List<Hit>();
         foreach (var (owner, coll, shared) in Calendars(c.Services, c.Space))
             foreach (var e in CalendarModel.Events(owner, now.AddDays(-400), now.AddDays(400), [coll.Id]))
@@ -540,7 +540,7 @@ public static partial class Pukki
     {
         var mem = c.Mem;
         var canWrite = !h.Shared || SharedLists.For(c.Services.GetRequiredService<ShareStore>(), c.Services.GetRequiredService<Spaces>(), c.Space.User.Id)
-            .Any(x => x.Owner.User.Id == h.Owner.User.Id && x.Coll.Id == h.Coll.Id && !x.Share.ReadOnly.Contains(c.Space.User.Id));
+            .Any(x => x.Owner.User.Id == h.Owner.User.Id && x.Coll.Id == h.Coll.Id && SharedLists.MayEdit(c.Services.GetRequiredService<Spaces>(), x.Share, c.Space.User.Id));
         mem.Event = (h.Owner.User.Id, h.Coll.Id, h.E.Uri, h.E.Start, h.E.Title);
         mem.EventReminder = h.E.Reminder != null;
         mem.EventWritable = canWrite && h.E.CanWrite;
@@ -578,12 +578,13 @@ public static partial class Pukki
     private static string SetReminder(UserSpace owner, long calendar, string uri, string start, int? minutes)
     {
         var at = CalendarModel.ParseIso(start, out _).ToUniversalTime();
-        var e = CalendarModel.Events(owner, at.AddDays(-2), at.AddDays(2), [calendar]).FirstOrDefault(x => x.Uri == uri)
+        var near = CalendarModel.Events(owner, at.AddDays(-2), at.AddDays(2), [calendar]).Where(x => x.Uri == uri).ToList();
+        var e = near.FirstOrDefault(x => x.Start == start) ?? near.FirstOrDefault()
             ?? throw new KeyNotFoundException("Den Termin gibt es nicht mehr.");
         CalendarModel.SaveEvent(owner, new EventInput
         {
             Calendar = calendar, Uri = uri, Title = e.Title, Location = e.Location, Description = e.Description, Start = e.Start, End = e.End, AllDay = e.AllDay,
-            Busy = e.Busy, Categories = e.Categories, Reminder = minutes, Notify = false, Instance = e.Recurring ? e.Start : null,
+            Busy = e.Busy, Categories = e.Categories, Reminder = minutes, Notify = false, Instance = e.RecurrenceId,
         });
         return e.Start;
     }
@@ -591,7 +592,7 @@ public static partial class Pukki
     /// <summary>Der nächste Termin überhaupt (eigene und geteilte Kalender).</summary>
     private static Reply NextEvent(Ctx c)
     {
-        var now = DateTime.UtcNow + Shift;
+        var now = UtcNow;
         Hit? best = null;
         foreach (var (owner, coll, shared) in Calendars(c.Services, c.Space))
             foreach (var e in CalendarModel.Events(owner, now, now.AddDays(366), [coll.Id]))

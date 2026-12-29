@@ -45,6 +45,7 @@ public sealed class AlbumStore
     public AlbumStore(string path, byte[] key)
     {
         _connectionString = DmOffice.Core.UserDb.ConnectionStringOf(path, key);
+        _door = DbDoor.Of(path);
         using var conn = Open();
         UserDb.Exec(conn, @"CREATE TABLE IF NOT EXISTS albums (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
                 rule TEXT NULL, created TEXT NOT NULL);
@@ -78,15 +79,8 @@ public sealed class AlbumStore
         }
     }
 
-    private SqliteConnection Open()
-    {
-        var conn = new SqliteConnection(_connectionString);
-        conn.Open();
-        using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL;";
-        pragma.ExecuteNonQuery();
-        return conn;
-    }
+    private SqliteConnection Open() => UserDb.Open(_connectionString, _door, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL;");
+    private readonly DbDoor _door;
 
     /// <summary>Konsistente, gleich verschlüsselte Kopie (Core-Backup).</summary>
     public void SnapshotTo(string file) => S3Backup.Vacuum(_connectionString, file);

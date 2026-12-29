@@ -36,11 +36,32 @@ public static class TresorPaths
         return t == s || t.Length == 0 || s.StartsWith(t + "/", StringComparison.Ordinal);
     }
 
-    // Ohne geschützte Ablage: Pfade unverändert, nichts gesperrt
-    public static string Rel(HttpContext http, string path) => Rel(path);
-    public static string Show(HttpContext http, string rel) => Show(rel);
-    internal static bool Locked(string rel) => false;
-    internal static void Changeable(HttpContext http, string rel) { }
+    // [feature:dmsinternal]
+    /// <summary>Ablagebereiche des DMS im Tresor (Ablageprofile mit Ziel Tresor).</summary>
+    private static IReadOnlyList<Dav.DmsArea> Areas(HttpContext http) => Dav.DmsAreas.Of(http, "tresor");
+
+    /// <summary>Wie der Benutzer ihn sieht („tresor:/[DMS] Rechnungen/…“) → Pfad im Tresor („.dms/&lt;Id&gt;/…“). Roh unter .dms: 404.</summary>
+    public static string Rel(HttpContext http, string path) => Dav.DmsAreas.Map(Areas(http), Rel(path));
+
+    /// <summary>Pfad im Tresor → wie der Benutzer ihn sieht.</summary>
+    public static string Show(HttpContext http, string rel) =>
+        Dav.DmsAreas.ByDir(Areas(http), rel) is { } a ? Show(Dav.DmsAreas.Show(a, rel)) : Show(rel);
+
+    /// <summary>Liegt rel (Pfad im Tresor) in der Ablage des DMS? Darin ändert nur das DMS.</summary>
+    internal static bool Locked(string rel) => Dav.DmsAreas.Raw(rel);
+
+    /// <summary>Anlegen, hochladen, überschreiben, umbenennen, verschieben, löschen an rel: nicht in der Ablage des DMS.</summary>
+    internal static void Changeable(HttpContext http, string rel)
+    {
+        if (Locked(rel)) throw new UnauthorizedAccessException(Dav.DmsAreas.Locked);
+    }
+    // [feature:dmsinternal:else]
+    // // Ohne geschützte Ablage: Pfade unverändert, nichts gesperrt
+    // public static string Rel(HttpContext http, string path) => Rel(path);
+    // public static string Show(HttpContext http, string rel) => Show(rel);
+    // internal static bool Locked(string rel) => false;
+    // internal static void Changeable(HttpContext http, string rel) { }
+    // [/feature:dmsinternal]
 
     private static string Join(string dir, string name) => dir.Length == 0 ? name : dir + "/" + name;
     private static string? ParentOf(string rel) => rel.Length == 0 ? null : rel.Contains('/') ? rel[..rel.LastIndexOf('/')] : "";
@@ -52,7 +73,7 @@ public static class TresorPaths
         long id = 0;
         foreach (var part in rel.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            var next = files.Children(id).FirstOrDefault(c => string.Equals(c.Name, part, StringComparison.OrdinalIgnoreCase));
+            var next = files.Child(id, part);
             if (next == null) return null;
             id = next.Id;
         }
@@ -85,7 +106,11 @@ public static class TresorPaths
         return new FileEntry(Show(http, rel), e.IsDir, e.Size, e.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture), e.Mime, at, at, e.Id);
     }
 
-    private static object Item(HttpContext http, TresorFiles.Entry e, string rel) => FilesApi.Item(ToFileEntry(http, e, rel));
+    // [feature:dmsinternal]
+    private static object Item(HttpContext http, TresorFiles.Entry e, string rel) => FilesApi.Item(ToFileEntry(http, e, rel), locked: Locked(rel));
+    // [feature:dmsinternal:else]
+    // private static object Item(HttpContext http, TresorFiles.Entry e, string rel) => FilesApi.Item(ToFileEntry(http, e, rel));
+    // [/feature:dmsinternal]
 
     private static TresorFileStore Files(HttpContext http) => Tresor.Db(http).Files;
 
@@ -100,6 +125,12 @@ public static class TresorPaths
             ? throw new ArgumentException("Kein Ordner.") : throw new KeyNotFoundException("Ordner nicht gefunden."));
         var db = http.Space().Db;
         var items = files.Children(id).Where(c => !Locked(Join(rel, c.Name)) || Locked(rel)).Select(c => Item(http, c, Join(rel, c.Name)));
+        // [feature:dmsinternal]
+        // In der Wurzel: die Ablagebereiche des DMS als „[DMS] Profilname“, nur lesbar
+        if (rel.Length == 0)
+            foreach (var a in Areas(http))
+                if (IdOf(files, a.Dir) is { } aid and > 0 && files.Find(aid) is { IsDir: true } ae) items = items.Append(Item(http, ae, a.Dir));
+        // [/feature:dmsinternal]
         return new
         {
             path = Show(http, rel),
@@ -109,7 +140,9 @@ public static class TresorPaths
             quota = FileStore.Quota(db),
             used = UserStorage.Used(db),
             favorite = false,
-            canWrite = !Locked(rel),
+            canWrite = !Locked(rel)
+            ,
+            locked = Locked(rel) ? true : (bool?)null, // [feature:dmsinternal]
             owner = (string?)null,
             mount = (string?)null,
             showOnly = false,
@@ -136,7 +169,8 @@ public static class TresorPaths
         {
             item = Item(http, e, rel), sha256 = (string?)null, size, files = nFiles, folders = nFolders,
             versions = Array.Empty<object>(), links = Array.Empty<object>(), people = Array.Empty<object>(),
-            canWrite = !Locked(rel), showOnly = false, owner = (string?)null, tresor = true,
+            canWrite = !Locked(rel)
+            , showOnly = false, owner = (string?)null, tresor = true,
         };
     }
 
@@ -146,6 +180,8 @@ public static class TresorPaths
         var e = files.Find(IdOfAny(http, path) ?? 0) ?? throw new KeyNotFoundException("Nicht gefunden.");
         if (e.IsDir) throw new ArgumentException("Ordner lassen sich nicht herunterladen.");
         http.Response.Headers.CacheControl = "no-store";
+        // Seitenbilder einer PDF von hier: nicht zwischenspeichern, nur im Arbeitsspeicher rechnen
+        PdfPages.MarkSealed(http);
         var (mime, download) = FilesApi.Shown(http, e.Mime, e.Name, inline);
         return Results.Stream(files.OpenRead(e.Id), mime, download, enableRangeProcessing: true);
     }
@@ -213,9 +249,10 @@ public static class TresorPaths
         if (create)
         {
             if (id != null) return Results.Conflict(new { error = "Gibt es schon.", conflict = true });
-            var (_, error) = await StoreOne(http, Show(http, parent), NameOf(rel), new MemoryStream(data), "text/plain", "fail", ct);
+            var (made, error) = await Store(http, Show(http, parent), NameOf(rel), new MemoryStream(data), "text/plain", "fail", ct);
             if (error != null) return error;
-            tag = files.Find(IdOf(files, rel)!.Value)!.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            rel = files.PathOf(made!.Id)!;
+            tag = made.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         else
         {
@@ -249,6 +286,13 @@ public static class TresorPaths
     public static async Task<(object? Entry, IResult? Error)> StoreOne(HttpContext http, string dirPath, string fileName, Stream body, string? contentType,
         string? conflict, CancellationToken ct)
     {
+        var (entry, error) = await Store(http, dirPath, fileName, body, contentType, conflict, ct);
+        return (entry == null ? null : Item(http, entry, Files(http).PathOf(entry.Id)!), error);
+    }
+
+    private static async Task<(TresorFiles.Entry? Entry, IResult? Error)> Store(HttpContext http, string dirPath, string fileName, Stream body, string? contentType,
+        string? conflict, CancellationToken ct)
+    {
         var files = Files(http);
         var space = http.Space();
         var dirRel = Rel(http, dirPath);
@@ -257,7 +301,7 @@ public static class TresorPaths
         var leaf = TresorFiles.CleanName(NameOf(name));
         Changeable(http, Join(Join(dirRel, sub), leaf));
         var parent = files.EnsureFolder(Join(dirRel, sub));
-        var existing = files.Children(parent).FirstOrDefault(c => string.Equals(c.Name, leaf, StringComparison.OrdinalIgnoreCase));
+        var existing = await files.SyncedChildAsync(parent, leaf, ct);
         var quota = FileStore.Quota(space.Db);
         var left = quota > 0 ? Math.Max(0, quota - UserStorage.Counted(space.Db)) : long.MaxValue;
         var mime = contentType is { Length: > 0 } c && !c.StartsWith("application/octet-stream") ? c : DavServer.Mime(leaf);
@@ -275,12 +319,13 @@ public static class TresorPaths
             var (id, _) = await files.CreateAsync(parent, leaf, body, mime, ct, left, () => new QuotaExceededException(quota));
             result = files.Find(id)!;
         }
-        return (Item(http, result, files.PathOf(result.Id)!), null);
+        return (result, null);
     }
 
     /// <summary>
     /// Verschieben oder kopieren mit mindestens einer Seite im Tresor. In den Tresor verschoben: das Original wird erst entfernt,
     /// wenn alles im Tresor liegt, und dann endgültig (nicht in den Papierkorb - dort läge es unverschlüsselt).
+    /// „Ersetzen“ löscht das Vorhandene erst, wenn das Neue vollständig daneben liegt und seinen Platz hat (<see cref="TresorFileStore.Swap"/>).
     /// </summary>
     public static async Task<IResult> Move(HttpContext http, string from, string to, bool copy, string? conflict, CancellationToken ct)
     {
@@ -290,7 +335,8 @@ public static class TresorPaths
         var space = http.Space();
 
         // Ziel klären: Ordner, in den es kommt, und Name
-        string toDir, toName;
+        string toDir = "", toName;
+        FileLoc? outside = null; // Ziel in der Ablage, beim Besitzer gesehen
         if (toTresor)
         {
             var rel = Rel(http, to);
@@ -300,32 +346,51 @@ public static class TresorPaths
         else
         {
             var target = FilesApi.Loc(http, to).Creatable();
-            toDir = FileStore.Parent(target.Path) ?? throw new ArgumentException("Ungültiges Ziel.");
-            toName = target.Path[(target.Path.LastIndexOf('/') + 1)..];
+            if (FileStore.Parent(target.Path) == null) throw new ArgumentException("Ungültiges Ziel.");
+            outside = target;
+            toName = "";
         }
 
         if (fromTresor && !copy) Changeable(http, Rel(http, from));
         if (toTresor) Changeable(http, Join(toDir, toName));
 
         // Ziel schon belegt?
-        bool exists = toTresor ? IdOf(files, Join(toDir, toName)) != null : FileStore.Get(FilesApi.Loc(http, to).Db, FilesApi.Loc(http, to).Path) != null;
-        if (exists)
+        long? replacedId = null;      // „Ersetzen“ im Tresor: das Vorhandene, das zuletzt geht
+        string? replacedPath = null;  // „Ersetzen“ in der Ablage: der Name, unter dem das Neue am Ende liegt
+        var finalName = toName;
+        long? source = fromTresor ? SyncedIdOf(files, Rel(http, from)) : null;
+        long? existing = toTresor && files.ExistingFolder(toDir) is long into ? (await files.SyncedChildAsync(into, toName, ct))?.Id : null;
+        // Nur Groß- und Kleinschreibung ändert sich: Das Vorhandene ist die Quelle selbst, es wird umbenannt und nichts ersetzt
+        if (!copy && existing != null && existing == source && files.Find(existing.Value)?.Name != toName) existing = null;
+        if (outside is { } there ? FileStore.Get(there.Db, there.Path) != null : existing != null)
         {
             switch (conflict)
             {
                 case "skip": return Results.Ok(new { path = to, skipped = true });
                 case "rename":
-                    if (toTresor) toName = files.FreeName(IdOf(files, toDir) ?? 0, toName);
-                    else { var l = FilesApi.Loc(http, to); var free = FileStore.FreeName(l.Db, l.Path); toName = free[(free.LastIndexOf('/') + 1)..]; }
+                    if (outside != null) outside = outside with { Path = FileStore.FreeName(outside.Db, outside.Path) };
+                    else toName = files.FreeName(IdOf(files, toDir) ?? 0, toName);
                     break;
                 case "replace":
                     // Ziel = Quelle oder ein Ordner, der die Quelle enthält: Ersetzen würde die Quelle selbst löschen
-                    if (fromTresor && toTresor && SelfOrAncestor(Join(toDir, toName), Rel(http, from)))
+                    if (existing is long hit && source is long self && files.Inside(self, hit))
                         return Results.BadRequest(new { error = "Quelle und Ziel sind dieselbe Datei oder der Zielordner enthält die Quelle. Nichts ersetzt." });
-                    if (toTresor) files.Delete(IdOf(files, Join(toDir, toName))!.Value);
-                    else { var l = FilesApi.Loc(http, to).Changeable(); FileStore.Delete(l.Db, l.Path); }
+                    if (outside != null)
+                    {
+                        outside.Changeable();
+                        replacedPath = outside.Path;
+                        outside = outside with { Path = FileStore.FreeName(outside.Db, outside.Path) };
+                    }
+                    else
+                    {
+                        files.CheckReplace(existing!.Value);
+                        replacedId = existing;
+                        toName = files.FreeName(IdOf(files, toDir) ?? 0, toName);
+                    }
                     break;
-                default: return Results.Conflict(new { error = "Am Ziel gibt es das schon.", conflict = true, path = to });
+                default:
+                    var folder = outside != null ? FileStore.Get(outside.Db, outside.Path) is { IsDir: true } : files.Find(existing!.Value) is { IsDir: true };
+                    return Results.Conflict(new { error = "Am Ziel gibt es das schon.", conflict = true, folder, path = to });
             }
         }
 
@@ -334,105 +399,166 @@ public static class TresorPaths
         {
             var e = EntryAt(files, Rel(http, from));
             var parent = IdOf(files, toDir) ?? throw new KeyNotFoundException("Zielordner nicht gefunden.");
-            var name = files.Move(e.Id, parent, toName);
+            var name = replacedId is long replaced ? files.Swap(e.Id, parent, replaced, finalName) : files.Move(e.Id, parent, toName);
             return Results.Ok(new { path = Show(http, Join(toDir, name)), skipped = false, replaced = (long?)null, copied = false });
         }
 
-        // Sonst Inhalt für Inhalt kopieren, danach (beim Verschieben) die Quelle entfernen. Bricht das Kopieren ab,
+        // Sonst Inhalt für Inhalt kopieren, danach (beim Verschieben) die Quelle entfernen. Bevor dafür etwas gelöscht wird, liest jede
+        // neue Datei sich zurück und muss gleich sein. Bricht das Kopieren ab,
         // kommt die schon geschriebene Teilkopie am Ziel wieder weg; die Quelle bleibt unverändert.
         string result;
+        long? made = null;   // was das Kopieren im Tresor angelegt hat - über die Kennung, ein Name könnte auch das Vorhandene treffen
+        var written = new Dictionary<string, string?>();   // was das Kopieren in der Ablage angelegt hat (Pfad → ETag, Ordner null)
+        var copiedOut = false;
+        List<string> kept = [];   // beim Verschieben: was an der Quelle geblieben ist
         if (fromTresor)
         {
             var e = EntryAt(files, Rel(http, from));
-            try { result = toTresor ? Show(http, await CopyWithin(files, e, toDir, toName, ct)) : await CopyOut(http, files, e, toDir, toName, ct); }
-            catch (Exception) { RemovePartial(http, files, toTresor, toDir, toName); throw; }
-            if (!copy) files.Delete(e.Id);
+            // Ein fixiertes Dokument bleibt im Tresor: vor dem Kopieren fragen, sonst läge die Kopie schon entschlüsselt draußen
+            if (!copy) files.CheckReplace(e.Id);
+            var taken = await files.TakeAsync(e, ct);
+            if (files.Find(e.Id) == null) throw new KeyNotFoundException("Nicht gefunden.");   // inzwischen verschoben oder gelöscht
+            try
+            {
+                if (outside == null)
+                {
+                    var id = await CopyWithin(files, e, files.EnsureFolder(toDir), toName, ct, replacedId != null, x => made = x);
+                    result = Show(http, Placed(id));
+                }
+                else
+                {
+                    await CopyOut(files, e, outside, !copy || replacedPath != null, taken, written, ct);
+                    // Das Ersetzte geht in den Papierkorb, das Neue rückt an seine Stelle - in einem Schritt
+                    if (replacedPath != null) FileStore.MoveOrCopy(outside.Db, outside.Path, replacedPath, overwrite: true, copy: false);
+                    result = outside.Show(replacedPath ?? outside.Path);
+                }
+            }
+            catch (Exception) { RemovePartial(files, outside, made, written); throw; }
+            if (!copy) kept = files.DeleteCopied(taken).Select(p => Show(http, p)).ToList();
         }
         else
         {
             var src = FilesApi.Loc(http, from);
+            // Aus einem geteilten Ordner heraus wird kopiert - das Original bleibt beim Besitzer
+            copiedOut = !copy && src.Shared;
+            copy |= copiedOut;
             if (copy) src.NotShowOnly("kopieren"); else src.Changeable();
             var entry = FileStore.Get(src.Db, src.Path) ?? throw new KeyNotFoundException("Nicht gefunden.");
-            try { result = Show(http, await CopyIn(files, src.Db, entry, toDir, toName, ct)); }
-            catch (Exception) { RemovePartial(http, files, true, toDir, toName); throw; }
-            if (!copy)
+            var taken = new Dictionary<string, string?>();
+            try
             {
-                // Endgültig, nicht in den Papierkorb: dort läge das Original unverschlüsselt
-                if (FileStore.Delete(src.Db, src.Path, out var trash) && trash > 0) FileStore.PurgeTrash(src.Db, [trash]);
+                var id = await CopyIn(files, src, entry, files.EnsureFolder(toDir), toName, ct, !copy || replacedId != null, taken, x => made = x);
+                result = Show(http, Placed(id));
             }
+            catch (Exception) { RemovePartial(files, null, made, written); throw; }
+            // Endgültig, nicht in den Papierkorb: dort läge das Original unverschlüsselt
+            if (!copy) kept = FileStore.DeleteCopied(src.Db, src.Path, taken).Select(src.Show).ToList();
         }
         UserStorage.Refresh(space.Db);
-        return Results.Ok(new { path = result, skipped = false, replaced = (long?)null, copied = false });
+        if (kept.Count > 0) return Kept(result, kept);
+        return Results.Ok(new { path = result, skipped = false, replaced = (long?)null, copied = copiedOut });
+
+        // Das Neue liegt vollständig im Tresor. Bei „Ersetzen“ nimmt es jetzt den Platz des Vorhandenen ein; scheitert das, ist das
+        // Vorhandene unverändert und das Neue kommt wie eine Teilkopie wieder weg. Pfad des Neuen
+        string Placed(long id)
+        {
+            var e = files.Find(id)!;
+            return Join(toDir, replacedId is long previous ? files.Swap(id, e.Parent, previous, finalName) : e.Name);
+        }
     }
 
+    /// <summary>Antwort nach dem Verschieben, wenn an der Quelle inzwischen etwas geändert wurde: Das Neue liegt vollständig am Ziel (path),
+    /// kept sind die Dateien, die an der Quelle geblieben sind.</summary>
+    internal static IResult Kept(string path, List<string> kept) => Results.Conflict(new
+    {
+        error = "An der Quelle wurde während des Verschiebens etwas geändert. Das Geänderte bleibt dort, die Kopie liegt am Ziel.", path, kept,
+    });
+
     /// <summary>
-    /// Teilkopie nach einem Abbruch entfernen: der Eintrag, den das Kopieren unter diesem Namen angelegt hat (vorher war der Name
-    /// frei, siehe Konfliktprüfung). In der Ablage endgültig - eine Teilkopie aus dem Tresor gehört nicht in den Papierkorb.
+    /// Teilkopie nach einem Abbruch entfernen: im Tresor der Eintrag, den das Kopieren angelegt hat (made, null: noch keiner). In der
+    /// Ablage nur, was das Kopieren dort geschrieben hat (written): Der Name kann inzwischen jemand anderem gehören. Endgültig - eine
+    /// Teilkopie aus dem Tresor gehört nicht in den Papierkorb.
     /// </summary>
-    private static void RemovePartial(HttpContext http, TresorFileStore files, bool inTresor, string toDir, string toName)
+    private static void RemovePartial(TresorFileStore files, FileLoc? outside, long? made, Dictionary<string, string?> written)
     {
         try
         {
-            if (inTresor)
+            if (outside == null)
             {
-                if (IdOf(files, Join(toDir, toName)) is long id) files.Delete(id);
+                if (made is long id) files.Delete(id, discard: true);
             }
-            else
-            {
-                var target = FilesApi.Loc(http, toDir.Length == 0 ? toName : toDir + "/" + toName);
-                if (FileStore.Get(target.Db, target.Path) != null && FileStore.Delete(target.Db, target.Path, out var trash) && trash > 0)
-                    FileStore.PurgeTrash(target.Db, [trash]);
-            }
+            else if (written.Count > 0) FileStore.DeleteCopied(outside.Db, outside.Path, written);
         }
         catch (Exception) { /* Aufräumen ist Zugabe - der ursprüngliche Fehler zählt */ }
     }
 
-    private static async Task<string> CopyWithin(TresorFileStore files, TresorFiles.Entry e, string toDir, string toName, CancellationToken ct)
+    /// <summary>Datei im Tresor anlegen; check: danach zurücklesen und vergleichen, ein Unterschied ist ein Fehler. made meldet die Kennung vor dem Vergleich.</summary>
+    private static async Task<long> CreateChecked(TresorFileStore files, long parent, string name, Stream s, string? mime, bool check, CancellationToken ct, Action<long>? made)
     {
-        var parent = files.EnsureFolder(toDir);
+        using var read = new CryptomatorPaths.HashingStream(s);
+        var (id, _) = await files.CreateAsync(parent, name, check ? read : s, mime, ct);
+        made?.Invoke(id);
+        if (check) await CryptomatorPaths.RequireSame(read, () => files.OpenRead(id), ct);
+        return id;
+    }
+
+    /// <summary>Gibt die Kennung der Kopie zurück; made meldet sie, sobald sie angelegt ist (ein Ordner also vor seinem Inhalt).
+    /// check: siehe <see cref="CreateChecked"/>.</summary>
+    private static async Task<long> CopyWithin(TresorFileStore files, TresorFiles.Entry e, long parent, string toName, CancellationToken ct, bool check, Action<long>? made = null)
+    {
         if (e.IsDir)
         {
-            var (_, name) = files.CreateFolder(parent, toName);
-            var at = Join(toDir, name);
-            foreach (var c in files.Children(e.Id)) await CopyWithin(files, c, at, c.Name, ct);
+            var (at, _) = files.CreateFolder(parent, toName);
+            made?.Invoke(at);
+            foreach (var c in files.Children(e.Id)) await CopyWithin(files, c, at, c.Name, ct, check);
             return at;
         }
         await using var s = files.OpenRead(e.Id);
-        var (_, n) = await files.CreateAsync(parent, toName, s, e.Mime, ct);
-        return Join(toDir, n);
+        return await CreateChecked(files, parent, toName, s, e.Mime, check, ct, made);
     }
 
-    private static async Task<string> CopyIn(TresorFileStore files, UserDb db, FileEntry e, string toDir, string toName, CancellationToken ct)
+    /// <summary>Aus der Ablage hinein. src: der Ort, wie der Benutzer ihn anspricht (seine Rechte gelten auch für alles darunter).
+    /// Rückgabe, check und made wie bei <see cref="CopyWithin"/>. taken: was gelesen wurde (Pfad → ETag davor, Ordner null).</summary>
+    private static async Task<long> CopyIn(TresorFileStore files, FileLoc src, FileEntry e, long parent, string toName, CancellationToken ct, bool check, Dictionary<string, string?> taken, Action<long>? made = null)
     {
-        var parent = files.EnsureFolder(toDir);
+        taken[e.Path] = e.IsDir ? null : e.Etag;
         if (e.IsDir)
         {
-            var (_, name) = files.CreateFolder(parent, toName);
-            var at = Join(toDir, name);
-            foreach (var c in FileStore.Children(db, e.Path)) await CopyIn(files, db, c, at, c.Path[(c.Path.LastIndexOf('/') + 1)..], ct);
+            var (at, _) = files.CreateFolder(parent, toName);
+            made?.Invoke(at);
+            foreach (var c in FileStore.Children(src.Db, e.Path))
+            {
+                await CopyIn(files, src, c, at, c.Path[(c.Path.LastIndexOf('/') + 1)..], ct, check, taken);
+            }
             return at;
         }
-        await using var s = FileStore.OpenRead(db, e.Path);
-        var (_, n) = await files.CreateAsync(parent, toName, s, e.Mime, ct);
-        return Join(toDir, n);
+        await using var s = FileStore.OpenRead(src.Db, e.Path);
+        return await CreateChecked(files, parent, toName, s, e.Mime, check, ct, made);
     }
 
-    /// <summary>Aus dem Tresor in die Dateiablage (bewusstes Herausnehmen, die Oberfläche fragt vorher).</summary>
-    private static async Task<string> CopyOut(HttpContext http, TresorFileStore files, TresorFiles.Entry e, string toDir, string toName, CancellationToken ct)
+    /// <summary>Aus dem Tresor in die Dateiablage (bewusstes Herausnehmen, die Oberfläche fragt vorher).
+    /// target: beim Besitzer gesehen - bei einem geteilten Ordner oder Teamspeicher also in dessen Ablage.
+    /// check: jede Datei danach zurücklesen und vergleichen, ein Unterschied ist ein Fehler. taken: was gelesen wurde, wie es davor dalag.
+    /// written: was hier geschrieben wurde (Pfad → ETag, Ordner null).</summary>
+    private static async Task CopyOut(TresorFileStore files, TresorFiles.Entry e, FileLoc target, bool check, TresorFileStore.Taken taken, Dictionary<string, string?> written, CancellationToken ct)
     {
-        var target = FilesApi.Loc(http, toDir.Length == 0 ? toName : toDir + "/" + toName).Creatable();
+        taken.Entries.Add(e);
+        target.Creatable();
         if (e.IsDir)
         {
             FileStore.Mkcol(target.Db, target.Path);
-            foreach (var c in files.Children(e.Id)) await CopyOut(http, files, c, target.Path, c.Name, ct);
+            written[target.Path] = null;
+            foreach (var c in await files.SyncedChildrenAsync(e.Id, taken, ct)) await CopyOut(files, c, target with { Path = target.Path + "/" + c.Name }, check, taken, written, ct);
         }
         else
         {
             await using var s = files.OpenRead(e.Id);
-            await FileStore.PutAsync(target.Db, target.Path, s, e.Mime, ct: ct);
+            using var read = new CryptomatorPaths.HashingStream(s);
+            written[target.Path] = await FileStore.PutFreshAsync(target.Db, target.Path, check ? read : s, e.Mime, ct);
+            if (check) await CryptomatorPaths.RequireSame(read, () => FileStore.OpenRead(target.Db, target.Path), ct);
         }
-        return target.Show(target.Path);
     }
+
 
     /// <summary>Mehrere Einträge als ZIP (Inhalte entschlüsselt) - gestreamt wie <see cref="Zip.Write"/>.</summary>
     public static async Task Zip(HttpContext http, IReadOnlyList<string> paths, string fileName)

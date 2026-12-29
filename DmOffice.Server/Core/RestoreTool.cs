@@ -55,6 +55,7 @@ public sealed class StandReader : IDisposable
     public ServerConfig Config() => new(Paths, Vault);
     public UserStore Users() => new(Paths, Vault);
 
+
     /// <summary>Datenbank eines Benutzers auf der Kopie im Arbeitsordner; Inhalte legt sie nur dort ab.</summary>
     public UserDb Db(UserStore users, UserRecord user) => new(Paths.UserDb(user.Id), users.DbKey(user), user.Id, Paths.UserBlobs(user.Id));
 
@@ -92,14 +93,18 @@ public static class RestoreCheck
             foreach (var user in users.All())
             {
                 if (!File.Exists(reader.Paths.UserDb(user.Id))) continue;
-                var wanted = S3Mirror.Referenced(reader.Db(users, user));
-                total += wanted.Count;
+                var db = reader.Db(users, user);
+                var wanted = S3Mirror.Referenced(db).ToHashSet(StringComparer.Ordinal);
+                var lost = Dms.DmsImport.LostOriginals(db);
                 var there = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (remote, sourcePrefix) in sources)
                 {
                     var prefix = S3Mirror.Prefix(sourcePrefix) + user.Id + "/";
                     foreach (var key in await remote.ListAsync(prefix, ct)) if (key.StartsWith(prefix, StringComparison.Ordinal)) there.Add(key[prefix.Length..]);
                 }
+                // Schon beim Sichern nirgends mehr vorhandene Originale: das Wiederherstellen verliert sie nicht
+                wanted.RemoveWhere(id => lost.Contains(id) && !there.Contains(id[..2] + "/" + id));
+                total += wanted.Count;
                 missing += wanted.Count(id => !there.Contains(id[..2] + "/" + id));
             }
         }
@@ -110,7 +115,8 @@ public static class RestoreCheck
 
 /// <summary>
 /// Kommandozeilenwerkzeug: einzelne Dateien aus einem Core-Stand und dem Files-Backup herausholen, ohne einen Server zu starten.
-/// Es liest am Ziel nur, startet keine Hintergrunddienste und baut außer zum Ziel keine Verbindung auf. Der Tresor bleibt außen vor.
+/// Es liest am Ziel nur, startet keine Hintergrunddienste und baut außer zum Ziel keine Verbindung auf. Den Tresor entschlüsselt es
+/// nicht: Seine Dateien (Ordner dmVAULT) kommen so mit, wie sie in der Ablage liegen.
 /// Der Hauptschlüssel kommt aus DMOFFICE_MASTER_KEY, nicht aus den Argumenten. Anleitung: docs/wiederherstellen.de.md
 /// </summary>
 public static class RestoreTool
@@ -170,7 +176,7 @@ public static class RestoreTool
             var db = reader.Db(users, user);
             switch (cmd)
             {
-                case "ls": await Ls(db, opts, o, e); return 0;
+                case "ls": return await Ls(db, opts, o, e);
                 case "find":
                     if (rest.Count == 0) { await e.WriteLineAsync(Usage); return 2; }
                     await Find(db, rest[0], o);
@@ -197,13 +203,15 @@ public static class RestoreTool
         return (arg[..i], arg[(i + 1)..]);
     }
 
-    /// <summary>Wann: „2026-11-04“ (der Tag bis Mitternacht) oder mit Uhrzeit. Null: der neueste.</summary>
+    /// <summary>Wann: „2026-11-04“ (der Tag bis Mitternacht) oder mit Uhrzeit, ohne Sekunden bis zum Ende der Minute („stands“ zeigt nur
+    /// Minuten). Null: der neueste.</summary>
     internal static S3Backup.Stand? Pick(List<S3Backup.Stand> stands, string? at)
     {
         if (string.IsNullOrWhiteSpace(at)) return stands.MaxBy(s => s.Created);
         if (!DateTime.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var when))
             throw new ArgumentException($"--at {at}: bitte als Datum angeben, etwa 2026-11-04 oder 2026-11-04T03:00.");
         if (at.Trim().Length <= 10) when = when.Date.AddDays(1).AddTicks(-1);
+        else if (System.Text.RegularExpressions.Regex.Match(at, @"\d{1,2}:\d{2}(:\d{2})?") is { Success: true } time && !time.Groups[1].Success) when = when.AddMinutes(1).AddTicks(-1);
         return stands.Where(s => s.Created.ToLocalTime() <= when).MaxBy(s => s.Created);
     }
 
@@ -293,7 +301,7 @@ public static class RestoreTool
 
     private static string Size(long b) => b < 1024 ? $"{b} B" : b < 1024 * 1024 ? $"{b / 1024.0:0.0} KB" : b < 1024L * 1024 * 1024 ? $"{b / 1024.0 / 1024:0.0} MB" : $"{b / 1024.0 / 1024 / 1024:0.0} GB";
 
-    private static async Task Ls(UserDb db, Dictionary<string, string> opts, TextWriter o, TextWriter e)
+    private static async Task<int> Ls(UserDb db, Dictionary<string, string> opts, TextWriter o, TextWriter e)
     {
         if (opts.TryGetValue("versions", out var file))
         {
@@ -301,17 +309,20 @@ public static class RestoreTool
                 r => (Id: r.GetInt64(0), Size: r.GetInt64(1), When: r.GetString(2)), ("$p", Norm(file)));
             foreach (var v in rows) await o.WriteLineAsync($"{v.Id,6}  {Size(v.Size),10}  {v.When}");
             if (rows.Count == 0) await e.WriteLineAsync("Keine früheren Versionen.");
-            return;
+            return 0;
         }
         if (opts.ContainsKey("trash"))
         {
             foreach (var t in db.Query("SELECT path, is_dir, size, deleted FROM file_trash ORDER BY deleted DESC", r => (Path: r.GetString(0), Dir: r.GetInt64(1) != 0, Size: r.GetInt64(2), When: r.GetString(3))))
                 await o.WriteLineAsync(Line(t.Dir, t.Size, t.When, t.Path));
-            return;
+            return 0;
         }
-        opts.TryGetValue("path", out var folder);
-        foreach (var f in db.Query("SELECT path, is_dir, size, modified FROM files WHERE parent = $p ORDER BY is_dir DESC, path", r => (Path: r.GetString(0), Dir: r.GetInt64(1) != 0, Size: r.GetInt64(2), When: r.GetString(3)), ("$p", Norm(folder ?? ""))))
+        var folder = Norm(opts.GetValueOrDefault("path") ?? "");
+        if (folder.Length > 0 && db.Scalar("SELECT 1 FROM files WHERE path = $p AND is_dir = 1", ("$p", folder)) == null)
+        { await e.WriteLineAsync($"Den Ordner {folder} gibt es in diesem Stand nicht."); return 1; }
+        foreach (var f in db.Query("SELECT path, is_dir, size, modified FROM files WHERE parent = $p ORDER BY is_dir DESC, path", r => (Path: r.GetString(0), Dir: r.GetInt64(1) != 0, Size: r.GetInt64(2), When: r.GetString(3)), ("$p", folder)))
             await o.WriteLineAsync(Line(f.Dir, f.Size, f.When, f.Path));
+        return 0;
     }
 
     private static async Task Find(UserDb db, string text, TextWriter o)
@@ -331,7 +342,7 @@ public static class RestoreTool
         var items = opts.TryGetValue("version", out var version) ? Version(db, path, version)
             : opts.ContainsKey("trash") ? Trash(db, path)
             : Current(db, path);
-        if (items.Count == 0) { await e.WriteLineAsync($"{path} gibt es in diesem Stand nicht."); return 1; }
+        if (items.Count == 0) { await e.WriteLineAsync(path.Length == 0 ? $"Dateien von {user.Login} gibt es in diesem Stand nicht." : $"{path} gibt es in diesem Stand nicht."); return 1; }
 
         var config = reader.Config();
         var sources = new List<(IBlobRemote Remote, string? Prefix)>();
@@ -412,7 +423,8 @@ public static class RestoreTool
     {
         var like = path.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "/%";
         var parent = path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
-        return db.Query("SELECT path, is_dir, blob, data FROM files WHERE path = $p OR path LIKE $l ESCAPE '\\' ORDER BY path",
+        // Ohne Pfad: alles des Benutzers, ohne den Eintrag der Wurzel selbst
+        return db.Query("SELECT path, is_dir, blob, data FROM files WHERE path <> '' AND ($p = '' OR path = $p OR path LIKE $l ESCAPE '\\') ORDER BY path",
             r => new Item(parent.Length == 0 ? r.GetString(0) : r.GetString(0)[(parent.Length + 1)..], r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : (byte[])r[3], r.GetInt64(1) != 0),
             ("$p", path), ("$l", like));
     }

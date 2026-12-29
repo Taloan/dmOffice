@@ -2,6 +2,7 @@
 // Alles unter /api laeuft im verschluesselten Umschlag (e2e.ts), wenn der Server ihn anbietet.
 import { e2eFetch as fetch } from './e2e'
 import { lang, locale, t } from './i18n'
+import { UnlockGate } from './unlockGate'
 
 export class ApiError extends Error {
   status: number
@@ -57,17 +58,30 @@ function localizeDefaults<T>(url: string, data: T): T {
  */
 let unlockHandler: ((area: string) => Promise<boolean>) | null = null
 export function setUnlockHandler(h: (area: string) => Promise<boolean>) { unlockHandler = h }
+// Nur eine Eingabe darf den Dialog auslösen, nie ein Abruf im Takt (unlockGate.ts)
+const unlockGate = new UnlockGate(performance.now())
+if (typeof window !== 'undefined') for (const e of ['pointerdown', 'keydown', 'hashchange']) window.addEventListener(e, () => unlockGate.touch(performance.now()), true)
 
 /**
  * Sitzung abgelaufen: Antwortet der Server mit 401 ohne Text, meldet sich die Person im Dialog über der Oberfläche neu an
  * und die Anfrage läuft danach noch einmal (Handler setzt App.tsx). Anderes Konto: App.tsx lädt neu.
  */
 let reauthHandler: (() => Promise<boolean>) | null = null
-export function setReauthHandler(h: (() => Promise<boolean>) | null) { reauthHandler = h }
+export function setReauthHandler(h: (() => Promise<boolean>) | null) { reauthHandler = h; pendingReauth = null }
+/** Läuft gerade die Neuanmeldung: alle weiteren Anfragen warten darauf, statt ohne Anmeldung beim Server anzukommen.
+ *  Sonst zählen regelmäßige Abrufe als Anfragen ohne Anmeldung, und die Bremse des Servers sperrt am Ende auch das Anmelden. */
+let pendingReauth: Promise<boolean> | null = null
+export function reauthPending() { return pendingReauth }
+/** Neuanmeldung anstoßen (oder der laufenden beitreten); bis sie fertig ist, warten alle Anfragen. */
+export function requestReauth() { return reauth() }
+function reauth(): Promise<boolean> {
+  if (!pendingReauth && reauthHandler) pendingReauth = reauthHandler().finally(() => { pendingReauth = null })
+  return pendingReauth ?? Promise.resolve(false)
+}
 export async function afterLogin(url: string, r: Response, again: () => Promise<Response>): Promise<Response> {
   if (r.status !== 401 || !reauthHandler || url.startsWith('/api/auth/')) return r
   if ((await r.clone().json().catch(() => null))?.error) return r
-  return await reauthHandler() ? again() : r
+  return await reauth() ? again() : r
 }
 
 /** Der Server war nicht erreichbar (Netz weg, Rechner aufgewacht, Server startet neu) - statt „Failed to fetch“ des Browsers. */
@@ -95,13 +109,20 @@ export const apiUrl = (url: string) => urlRewrites.reduce((u, f) => f(u), url)
 
 async function send(url: string, init: RequestInit): Promise<Response> {
   url = apiUrl(url)
+  const sent = performance.now()
+  if (pendingReauth && !url.startsWith('/api/auth/')) await pendingReauth
   const r = await afterLogin(url, await reach(url, init), () => reach(url, init))
-  if (r.ok && /^(PUT|PATCH)$/.test(init.method ?? '') && featureOn('savemode')) window.dispatchEvent(new Event('dmoffice:saved')) // [feature:savemode]
+  // [feature:savemode]
+  if (r.ok && /^(PUT|PATCH)$/.test(init.method ?? '') && featureOn('savemode')
+  ) window.dispatchEvent(new Event('dmoffice:saved'))
+  // [/feature:savemode]
   // Termine und Aufgaben geändert: die Erinnerungen der Oberfläche (Notifier) gleich neu laden
   if (r.ok && /^(POST|PUT|PATCH|DELETE)$/.test(init.method ?? '') && url.startsWith('/api/pim/')) window.dispatchEvent(new Event('dmoffice:pim-saved'))
-  if (r.status !== 423 || !unlockHandler) return r
+  if (r.status !== 423 || !unlockHandler || !unlockGate.allows(init.method ?? 'GET', sent)) return r
   const area = (await r.clone().json().catch(() => null))?.locked
-  if (typeof area === 'string' && await unlockHandler(area)) return reach(url, init)
+  if (typeof area !== 'string') return r
+  if (await unlockHandler(area)) return reach(url, init)
+  unlockGate.dismissed()
   return r
 }
 
@@ -137,17 +158,30 @@ export const api = {
   del: <T = any>(url: string, body?: unknown) =>
     send(url, body === undefined ? { method: 'DELETE' }
       : { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => handle<T>(r)),
-  putBlob: <T = any>(url: string, body: Blob) =>
-    send(url, { method: 'PUT', headers: { 'Content-Type': body.type || 'application/octet-stream' }, body }).then(r => handle<T>(r)),
+  putBlob: <T = any>(url: string, body: Blob, headers?: Record<string, string>) =>
+    send(url, { method: 'PUT', headers: { 'Content-Type': body.type || 'application/octet-stream', ...headers }, body }).then(r => handle<T>(r)),
   form: <T = any>(url: string, form: FormData) =>
     send(url, { method: 'POST', body: form }).then(r => handle<T>(r)),
-  /** Datei abrufen (PDF, Dokument); Fehler wie bei den übrigen Aufrufen. */
-  blob: async (url: string): Promise<Blob> => {
+  /** Datei abrufen (PDF, Dokument); Fehler wie bei den übrigen Aufrufen. onBytes: bisher empfangene Byte; wirft es, bricht der Abruf ab. */
+  blob: async (url: string, onBytes?: (n: number) => void): Promise<Blob> => {
     const r = await send(url, {})
     if (!r.ok) await handle(r)
-    return r.blob()
+    if (!onBytes || !r.body) return r.blob()
+    const parts: BlobPart[] = [], reader = r.body.getReader()
+    let n = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        parts.push(value); n += value.length
+        onBytes(n)
+      }
+    } catch (e) { void reader.cancel().catch(() => {}); throw e }
+    return new Blob(parts, { type: r.headers.get('Content-Type') ?? '' })
   },
 }
+
+/** Anfrage mit Neuanmeldung und Umschlag, aber ohne Auswertung: Status und Inhalt liest der Aufrufer. `quiet`: ohne Neuanmeldung; läuft gerade eine, entfällt die Anfrage. */
 
 export const q = (params: Record<string, string | number | boolean | undefined | null>) =>
   Object.entries(params)
@@ -211,6 +245,11 @@ export interface MailItem {
 
 export interface Attachment { index: number; name: string; mime: string; size: number; inline: boolean }
 
+// [feature:fraudbox]
+/** Kasten „andere dmOffice-Benutzer“ (Mail/FraudShare.List.cs). who: others - count andere (more: mehr als so viele); own - nur du; unsure - nicht sicher zu sagen */
+export interface FraudBoxInfo { cls: 'junk' | 'phishing'; who: 'others' | 'own' | 'unsure'; count: number; more: boolean; confirmed: boolean }
+// [/feature:fraudbox]
+
 export interface Message {
   account: string; uid: number; folder: string; subject: string; from: Addr | null
   to: Addr[]; cc: Addr[]; bcc: Addr[]; replyTo: Addr[]; date: string
@@ -223,10 +262,19 @@ export interface Message {
   unsubscribe?: { url?: string | null; mailto?: string | null; oneClick: boolean } | null
   /** Phishing-Merkmale (Mail/PhishCheck.cs): Warnbalken */
   phish?: PhishFinding[] | null
+  // [feature:fraudshare]
+  /** Von anderen dmOffice-Benutzern gemeldet (Mail/FraudShare.cs); fehlt ohne Teilnahme oder Befund */
+  fraud?: { cls: 'junk' | 'phishing'; count: number; more: boolean } | null
+  /** Eigener Meldestand (Klappe „Melden“); fehlt ohne Teilnahme */
+  report?: { own: 'junk' | 'phishing' | 'good' | null; flagged: boolean; reportable: boolean } | null
+  // [/feature:fraudshare]
+  fraudBox?: FraudBoxInfo | null // [feature:fraudbox]
   /** Kopfzeile List-Id (Newsletter, Mailinglisten) */
   listId?: string | null
   /** Nur Text, kein HTML-Teil (Kennung mailplain) */
   plain?: boolean
+  /** Aufbau zu umfangreich: html enthält nur den Text, ohne Gestaltung, Bilder und Links */
+  textOnly?: boolean
   /** OpenPGP: signiert (mime, inline) oder Schlüssel dabei (key) - Prüfung über /signature (mail/Pgp.tsx) */
   pgp?: 'mime' | 'inline' | 'key' | null
   /** Mail war verschlüsselt (Kennung pgpdecrypt): entschlüsselt, kein passender Schlüssel oder nicht lesbar */
@@ -238,6 +286,22 @@ export interface Message {
   /** Antworten von (Kennung catchalldomains): aus diesem Mailkonto statt aus dem der Mail */
   replyAccount?: string | null // [feature:catchalldomains]
   /** Helpdesk hat sie in den Kein-Ticket-Ordner gelegt (Kennung hdnoticket): Grund als Code */
+  /** Karten über dem Text (Lieferung, Einladung); fehlt bei Junk und bei älteren Servern - dann fragt die Karte selbst nach */
+  cards?: { smart: SmartEntry[]; invite?: MailInvite | null } | null
+}
+
+/** Lieferung oder Buchung aus einer Mail (Mail/SmartMail.cs) */
+export interface SmartEntry { kind: string; title: string; start: string; end: string | null; allDay: boolean; location?: string | null; details?: string | null; inCalendar: boolean }
+
+/** Einladung aus der Mail (vom Server ausgewertet, iTIP). */
+export interface MailInvite {
+  method: 'REQUEST' | 'CANCEL' | 'REPLY' | 'PUBLISH' | string
+  uid: string; title: string; start: string | null; end: string | null; allDay: boolean
+  location?: string | null; organizerName?: string | null; organizerEmail?: string | null; recurring: boolean
+  myStatus?: string | null; calendarId?: number | null; calendarName?: string | null; outdated: boolean
+  conflicts: string[]; replyFrom?: string | null; replyStatus?: string | null
+  /** Eigene Einladung: keine Antwortknöpfe, stattdessen die Teilnehmer */
+  mine?: boolean; attendees?: { name: string; status: string }[] | null
 }
 
 /** kind: auth (domain, detail dmarc|spf), link (shown, target), lookalike (domain, like, detail sender|link|mixed),
@@ -247,6 +311,8 @@ export interface PhishFinding {
   kind: 'auth' | 'link' | 'lookalike' | 'newsender' | 'virus' | 'freemail-org' | 'hosted' | 'myaddress' | 'pressure'
     | 'impersonate' | 'brandlogo' | 'redirect' | 'lure' | 'filler'
     | 'replyto' // [feature:phishreplyto]
+    | 'toself' // [feature:mailtoself]
+    | 'fraudshare' // [feature:fraudshare]
   strong: boolean
   // [feature:phish23:else]
   // kind: 'auth' | 'link' | 'lookalike' | 'newsender' | 'virus' | 'freemail-org' | 'hosted' | 'myaddress' | 'pressure'; strong: boolean
@@ -272,6 +338,9 @@ export interface Collection { id: number; uri: string; name: string; color: stri
   showOnly?: boolean
   /** Standard-Erinnerung des Kalenders (calremdefault, nur eigene) */
   remind?: CalendarRemindDefault | null }
+export { may, type Right } from './rights'
+/** „Nicht mehr anzeigen“ für Geteiltes; Listen und Kalender eines Teams folgen dem Team. */
+export const canLeaveShared = (x: { id: number; team?: string | null }) => !x.team
 
 /**
  * Erinnerung: Minuten vor Beginn; ganztägig vor 9:00 des Tages. at (ganztägig „N Tage vorher um HH:MM“): vor 0:00 des Tages

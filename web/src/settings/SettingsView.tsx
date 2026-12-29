@@ -7,7 +7,7 @@ import {
   ShieldGlobe20Regular, // [feature:gatekeeper]
   PuzzlePiece20Regular, // [feature:adminclean]
 } from '@fluentui/react-icons'
-import { useEffect, useRef, useState } from 'react'
+import * as React from 'react' // als Ganzes: lazy und Suspense brauchen nur manche Module
 
 import { SettingsFrame, SettingsPageHead, formWidth, showTab } from './parts'
 import { loadPlugins, pluginLabel, pluginSettingsPages, plugins } from '../plugins/registry' // [feature:adminclean]
@@ -21,6 +21,7 @@ import { demoMode, featureOn } from '../api'
 import { useApp } from '../App'
 import { ADMIN_INDEX, adminWords, settingsWords } from '../admin/adminSearch' // [feature:adminapps]
 import { SaveToAblageSettings } from '../files/SaveToAblage'
+import { PhotoExcludesSettings } from '../files/PhotoExcludes' // [feature:galexclset]
 import { AccountsSettings } from './AccountsSettings'
 import { RulesSettings, SpamSettings } from './RulesSettings'
 import { DevicesSettings, NotesSettings } from './DevicesSettings'
@@ -75,7 +76,9 @@ const useStyles = makeStyles({
   wide: { '& > *:not(:has(table)):not([role=separator])': { maxWidth: 'none' } },
 })
 
-interface Page { key: string; label: string; words: string; render: () => JSX.Element; wide?: boolean
+interface Page { key: string; label: string; words: string; wide?: boolean
+  /** active: Die Einstellungen sind gerade zu sehen und stehen nicht im Hintergrund */
+  render: (active?: boolean) => JSX.Element
   /** Nur für Admins (die Seite stellt Serverweites ein, anderen bliebe nur ein Hinweis) */
   admin?: boolean }
 
@@ -89,9 +92,10 @@ const categories: Category[] = [
     key: 'account', label: t('Konto'), icon: <Person20Regular />, pages: [
       // Demo-Server: Sicherheit (Passwort, Zwei-Faktor) und Datensicherung gibt es dort nicht
       ...(demoMode.on ? [] : [{ key: 'security', label: t('Sicherheit'), words: kw('passwort ändern zwei-faktor 2fa authenticator wiederherstellungscodes'), render: () => <SecuritySettings /> }]),
-      { key: 'emergency', label: t('Notfallzugang'), words: kw('notfall notfallzugang tod krankheit familie erbe nachlass zugriff anfordern widersprechen'), render: () => <EmergencySettings /> },
+      { key: 'devices', label: t('Geräte & Sync'), words: kw('app-passwort caldav carddav webdav handy davx iphone thunderbird notizi'), render: () =>
+        <DevicesSettings /> },
       ...(demoMode.on ? [] : [{ key: 'plainbackup', label: t('Datenexport'), words: kw('datenexport export sicherung backup klartext lesbar webdav pcloud kopie notfall trash zip'), render: () => <PlainBackupSettings /> }]),
-      { key: 'devices', label: t('Geräte & Sync'), words: kw('app-passwort caldav carddav webdav handy davx iphone thunderbird notizi'), render: () => <DevicesSettings /> },
+      { key: 'emergency', label: t('Notfallzugang'), words: kw('notfall notfallzugang tod krankheit familie erbe nachlass zugriff anfordern widersprechen'), render: () => <EmergencySettings /> },
     ],
   },
   {
@@ -116,15 +120,16 @@ const categories: Category[] = [
       ...(featureOn('mailsnippets') ? [{ key: 'mail-snippets', label: t('Textbausteine'), words: kw('textbaustein textbausteine vorlage kürzel'), render: () => <SnippetSettings /> }] : []), // [feature:mailsnippets]
       ...(featureOn('mailsignatures') ? [{ key: 'mail-signatures', label: t('Signaturen'), words: kw('signatur signaturen unterschrift absender'), render: () => <SignatureSettings /> }] : []), // [feature:mailsignatures]
       { key: 'smart', label: t('Smart Inbox'), words: kw('smart inbox intelligent relevant sonstige prio kategorien lernen pakete reisen newsletter ankündigungen termine nachfassen antwort erinnern'), render: () => <SmartInboxSettings /> },
+      { key: 'categories', label: t('Kategorien'), words: kw('kategorie farbe schlagwort keyword label einordnen'), render: () => <CategorySettings /> },
+      { key: 'junk', label: t('Junk-E-Mail'), words: kw('spam junk filter spambayes')
+        , render: () => <SpamSettings /> },
+      { key: 'rules', label: t('Regeln'), words: kw('regel weiterleiten verschieben automatisch filter'), render: () => <RulesSettings /> },
+      { key: 'openpgp', label: 'OpenPGP', words: kw('openpgp pgp gpg gnupg signieren signatur schlüssel fingerabdruck autocrypt wkd verschlüsseln'), render: () => <OpenPgpSettings /> },
       // [feature:catchalldomains]
       { key: 'aliases', label: t('Catchall-Aliase'), words: kw('catchall catch-all alias aliase wegwerfadresse domain tarnadresse simplelogin sperren weitergeleitet'), render: () => featureOn('catchalldomains') ? <CatchallDomainsPage /> : <CatchallSettings />, wide: featureOn('catchalldomains') },
       // [feature:catchalldomains:else]
       // { key: 'aliases', label: t('Catchall-Aliase'), words: kw('catchall catch-all alias aliase wegwerfadresse domain tarnadresse simplelogin sperren weitergeleitet'), render: () => <CatchallSettings /> },
       // [/feature:catchalldomains]
-      { key: 'categories', label: t('Kategorien'), words: kw('kategorie farbe schlagwort keyword label einordnen'), render: () => <CategorySettings /> },
-      { key: 'rules', label: t('Regeln'), words: kw('regel weiterleiten verschieben automatisch filter'), render: () => <RulesSettings /> },
-      { key: 'openpgp', label: 'OpenPGP', words: kw('openpgp pgp gpg gnupg signieren signatur schlüssel fingerabdruck autocrypt wkd verschlüsseln'), render: () => <OpenPgpSettings /> },
-      { key: 'junk', label: t('Junk-E-Mail'), words: kw('spam junk filter spambayes'), render: () => <SpamSettings /> },
     ],
   },
   {
@@ -163,10 +168,13 @@ const categories: Category[] = [
       ...(comfortAvailable() ? [{ key: 'files-comfort', label: t('Bedienung'), words: kw('dateien bedienung ansicht je ordner ordnerbaum zuklappen aufklappen ziehen favoriten oben seitenleiste komfort'), render: () => <FilesComfortSettings /> }] : []),
       { key: 'file-versions', label: t('Frühere Versionen'), words: kw('fassungen versionen aufbewahrung ausdünnen'), render: () => <FilesVersionSettings /> },
       { key: 'file-trash', label: t('Papierkorb'), words: kw('papierkorb aufbewahrung leeren'), render: () => <FilesTrashSettings /> },
+      ...(featureOn('galexclset') ? [{ key: 'files-gallery-excludes', label: t('Galerie'), words: kw('galerie ausgeschlossen ausschließen ordner bilder fotos ausblenden'), render: () => <PhotoExcludesSettings /> }] : []), // [feature:galexclset]
       { key: 'file-links', label: t('Freigabelinks'), words: kw('freigabe links teilen ablauf abrufe'), render: () => <FilesLinkSettings /> },
       { key: 'external-targets', label: t('Externe Ziele'), words: kw('extern ziel webdav onedrive pcloud nextcloud storage box nas einbinden'), render: () => <ExternalTargetsSettings /> },
       // Tresor bei den Dateien: dort ist er auch zu sehen
-      { key: 'tresor', label: t('Tresor'), words: kw('tresor verschlüsselt tresor-passwort wiederherstellungscodes wiederherstellungsschlüssel automatisch sperren entsperren geräte sperre cryptomator nextcloud webdav'), render: () => <TresorSettings /> },
+      { key: 'tresor',
+        label: t('Tresor'),
+        words: kw('tresor verschlüsselt tresor-passwort wiederherstellungscodes wiederherstellungsschlüssel automatisch sperren entsperren geräte sperre cryptomator nextcloud webdav'), render: () => <TresorSettings /> },
     ],
   },
   { key: 'gallery', label: t('Galerie'), icon: <Image20Regular />, pages: [
@@ -239,8 +247,8 @@ const withModules = (list: Category[]) => list.filter(c => !categoryModule[c.key
 // [feature:adminclean]
 /** W9: je Plugin mit Einstellungsseiten ein Bereich; Seiten, die das Plugin für diese Person nicht erlaubt, fehlen. ready: alles geprüft. */
 function usePluginCategories(): [Category[], boolean] {
-  const [state, setState] = useState<[Category[], boolean]>([[], !featureOn('adminclean')])
-  useEffect(() => {
+  const [state, setState] = React.useState<[Category[], boolean]>([[], !featureOn('adminclean')])
+  React.useEffect(() => {
     if (!featureOn('adminclean')) return
     let alive = true
     const build = async () => {
@@ -273,16 +281,16 @@ export default function SettingsView() {
   const pages = cats.flatMap(c => c.pages.map(p => ({ ...p, category: c })))
   const fromHash = location.hash.split('/')[2]
   const initial = pages.find(p => p.key === (aliases[fromHash] ?? fromHash)) ?? pages.find(p => p.key === 'language') ?? pages[0]
-  const [page, setPage] = useState(() => { openTabOfHash(initial.key); return initial.key })
-  const [category, setCategory] = useState(initial.category.key)
-  const [search, setSearch] = useState('')
+  const [page, setPage] = React.useState(() => { openTabOfHash(initial.key); return initial.key })
+  const [category, setCategory] = React.useState(initial.category.key)
+  const [search, setSearch] = React.useState('')
   // Handy: Bereiche -> Seiten -> Inhalt, je mit Zurueck; mit Seite in der Adresse gleich deren Inhalt
   const mobile = useIsMobile()
-  const [step, setStep] = useState<'cats' | 'pages' | 'page'>(fromHash ? 'page' : 'cats')
+  const [step, setStep] = React.useState<'cats' | 'pages' | 'page'>(fromHash ? 'page' : 'cats')
   useBackClose(mobile && step !== 'cats', () => setStep('cats'))
   useBackClose(mobile && step === 'page', () => setStep('pages'))
 
-  const [, redraw] = useState(0)   // Reiter aus der Adresse auch auf der schon offenen Seite
+  const [, redraw] = React.useState(0)   // Reiter aus der Adresse auch auf der schon offenen Seite
   const go = (key: string) => {
     const p = pages.find(x => x.key === key)!
     setPage(key)
@@ -298,7 +306,7 @@ export default function SettingsView() {
   // Verweis aus einer anderen Seite (#/settings/activity), auch wenn die Einstellungen schon offen, aber ausgeblendet sind.
   // Nur einmal angemeldet: Die Leiste wechselt im selben Ereignis den Bereich, die Seite zeichnet sich neu - ein dabei ab- und
   // wieder angemeldeter Lauscher würde für dieses Ereignis nicht mehr aufgerufen (die alte Seite blieb stehen)
-  const onHash = useRef<() => void>(() => {})
+  const onHash = React.useRef<() => void>(() => {})
   onHash.current = () => {
     const key = location.hash.split('/')[2]
     if (!location.hash.startsWith('#/settings')) return
@@ -312,15 +320,15 @@ export default function SettingsView() {
   }
   // [feature:adminclean]
   // Seiten der Plugins kommen erst nach dem Laden dazu: Adresse erst danach prüfen, eine Plugin-Seite dann öffnen
-  useEffect(() => {
+  React.useEffect(() => {
     if (!ready || !fromHash) return
     if (!pages.some(p => p.key === (aliases[fromHash] ?? fromHash))) unknownPage()
     else if (page !== (aliases[fromHash] ?? fromHash)) go(aliases[fromHash] ?? fromHash)
   }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
   // [feature:adminclean:else]
-  // useEffect(() => { if (fromHash && !pages.some(p => p.key === (aliases[fromHash] ?? fromHash))) unknownPage() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // React.useEffect(() => { if (fromHash && !pages.some(p => p.key === (aliases[fromHash] ?? fromHash))) unknownPage() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // [/feature:adminclean]
-  useEffect(() => {
+  React.useEffect(() => {
     const handle = () => onHash.current()
     window.addEventListener('hashchange', handle)
     return () => window.removeEventListener('hashchange', handle)
@@ -398,7 +406,8 @@ export default function SettingsView() {
           {/* [/feature:savemode] */}
           <SettingsPageHead key={current.key}>{head => <div className={s.page}>{head}
             <div className={s.body}>
-              <div className={mergeClasses(s.inner, current.wide && s.wide)}>{current.render()}</div>
+              <div className={mergeClasses(s.inner, current.wide && s.wide)}>{current.render(
+              )}</div>
             </div>
           </div>}</SettingsPageHead>
           {/* [feature:savemode] */}
@@ -441,7 +450,8 @@ export default function SettingsView() {
       {/* [/feature:savemode] */}
       <SettingsPageHead key={current.key} title={current.label}>{head => <div className={s.page}>{head}
         <div className={s.body}>
-          <div className={mergeClasses(s.inner, current.wide && s.wide)}>{current.render()}</div>
+          <div className={mergeClasses(s.inner, current.wide && s.wide)}>{current.render(
+              )}</div>
         </div>
       </div>}</SettingsPageHead>
       {/* [feature:savemode] */}

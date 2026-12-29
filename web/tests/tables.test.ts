@@ -20,13 +20,16 @@ const noFrame: Record<string, string> = {
   'admin/StorageAdmin.tsx': 'Faktenliste (Angabe und Wert) ohne Kopf',
   'mail/ReadingPane.tsx': 'Kopfangaben im Ausdruck einer Mail',
   '../../plugins/website/web/src/richtext.tsx': 'Tabellen im Inhalt, den der Benutzer schreibt',
+  '../../plugins/website/web/src/downloads.tsx': 'Kurzliste in der Kachel (PlainTable), alle Zeilen ohne eigenen Bildlauf sichtbar',
+  '../../plugins/website/web/src/dashboard.tsx': 'Kurzliste im Widget mit höchstens acht Zeilen; „Alle anzeigen“ öffnet die volle Tabelle im TableFrame',
 }
 
 test('jede Tabelle steht in einem TableFrame', () => {
   const bad: string[] = []
   for (const { name, text } of files) {
     if (noFrame[name]) continue
-    for (const m of text.matchAll(/<(Table|table)[\s>]/g)) {
+    // Ein Wortzeichen davor: Typangabe wie useState<Table>, kein Element
+    for (const m of text.matchAll(/(?<!\w)<(Table|table)[\s>]/g)) {
       const before = text.slice(0, m.index)
       const open = (before.match(/<TableFrame[\s>]/g)?.length ?? 0) - (before.match(/<\/TableFrame>/g)?.length ?? 0)
       if (open < 1) bad.push(`${name}:${lineOf(text, m.index)}`)

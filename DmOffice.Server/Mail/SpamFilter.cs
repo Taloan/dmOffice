@@ -220,6 +220,9 @@ public static partial class SpamFilter
     public static string KeyOf(MimeMessage m) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(m.MessageId ?? (m.Subject + "|" + m.Date.ToUnixTimeSeconds() + "|" + m.From))))[..32];
 
+    /// <summary><see cref="KeyOf(MimeMessage)"/> zu einer Message-ID (ohne spitze Klammern).</summary>
+    public static string KeyOfId(string messageId) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(messageId)))[..32];
+
     /// <summary>Lernt eine Mail als Junk oder gut. Schon als das Gegenteil gelernt:
     /// erst vergessen. Schon genau so gelernt: nichts.</summary>
     public static void Train(UserDb db, MimeMessage m, bool spam)

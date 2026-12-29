@@ -1,7 +1,7 @@
 import { copyText, saveUrl } from '../shell/browser'
 import { goPim, showMailsFrom } from '../shell/pimLinks'
 import { ContactKeys } from '../mail/PgpKeys'
-import { sendToChat } from '../chat/SendToChat'
+import { canSendToChat, sendToChat } from '../chat/SendToChat'
 import { fmtIsoDay } from '../shell/hooks'
 import {
   Avatar, Button, Dropdown, Field, Input, Option, SearchBox, Spinner, Switch, Text, Textarea, makeStyles, mergeClasses, tokens,
@@ -31,6 +31,11 @@ import { usePaneWidth } from '../shell/Splitter'
 import { FilterSelect } from '../shell/FilterSelect'
 import { EmptyState } from '../shell/EmptyState'
 import { People24Regular } from '@fluentui/react-icons'
+import { NoteTags } from '../notes/NoteTags' // [feature:contacttags]
+import { Tag, TagGroup } from '@fluentui/react-components' // [feature:contacttags]
+import { Tag20Regular } from '@fluentui/react-icons' // [feature:contacttags]
+import { ContactTrees, ContactTreePick, contactInTree } from './ContactTree' // [feature:contacttree]
+import { usePaneHeight } from '../shell/Splitter' // [feature:contacttree]
 
 const useStyles = makeStyles({
   outer: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 },
@@ -104,6 +109,11 @@ export default function ContactsView() {
   const [book, setBook] = useState<number | 'all'>('all')
   const [contacts, setContacts] = useState<Contact[] | null>(null)
   const [search, setSearch] = useState('')
+  // [feature:contacttree]
+  const [treePick, setTreePick] = useState<ContactTreePick | null>(null)
+  const treeH = usePaneHeight('contacts.treeHeight', 80)
+  const treeOn = featureOn('contacttree')
+  // [/feature:contacttree]
   const [selected, setSelected] = useState<Contact | null>(null)
   const [detail, setDetail] = useState<Contact | null>(null)
   const [edit, setEdit] = useState<Contact | null>(null)
@@ -174,13 +184,28 @@ export default function ContactsView() {
     loadDetail(selected)
   }, [selected?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // [feature:contacttags]
+  const knownTags = useMemo(() => [...new Set((contacts ?? []).flatMap(c => c.categories ?? []))].sort((a, b) => a.localeCompare(b, locale, { sensitivity: 'base' })), [contacts])
+  // [/feature:contacttags]
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
     if (!contacts) return []
     const list = !term ? [...contacts]
-      : contacts.filter(c => [c.displayName, c.org, ...c.emails.map(e => e.value), ...c.phones.map(p => p.value)].some(x => x.toLowerCase().includes(term)))
+      : contacts.filter(c => [c.displayName, c.org, ...c.emails.map(e => e.value), ...c.phones.map(p => p.value),
+        // [feature:contactsearch]
+        ...(featureOn('contactsearch') ? [c.note, c.nickname, c.title, c.department, ...c.addresses.flatMap(addressLines)] : []),
+        // [/feature:contactsearch]
+        ...(featureOn('contacttags') ? c.categories : []), // [feature:contacttags]
+      ].some(x => (x ?? '').toLowerCase().includes(term)))
+    // [feature:contacttree]
+    if (featureOn('contacttree') && treePick) return list.filter(c => contactInTree(c, treePick)).sort((a, b) => sortKey(a).localeCompare(sortKey(b), locale, { sensitivity: 'base' }))
+    // [/feature:contacttree]
     return list.sort((a, b) => sortKey(a).localeCompare(sortKey(b), locale, { sensitivity: 'base' }))
-  }, [contacts, search, sort]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [feature:contacttree]
+  }, [contacts, search, sort, treePick]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [feature:contacttree:else]
+  // }, [contacts, search, sort])
+  // [/feature:contacttree]
 
   const save = async (c: Contact) => {
     try {
@@ -244,6 +269,7 @@ export default function ContactsView() {
   const cm = useContextMenu<Ctx>()
   const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => { mx.clear() }, [book]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTreePick(null) }, [book]) // [feature:contacttree]
   // Pfeiltasten: der Kontakt rechts folgt der Auswahl
   useEffect(() => {
     if (mx.selected.length !== 1 || mx.selected[0] === selected?.id) return
@@ -452,7 +478,7 @@ export default function ContactsView() {
       <TargetMenu kind="move" targets={books.filter(b => !(inBooks.size === 1 && inBooks.has(b.id))).map(b => ({ id: b.id, label: b.name }))} onPick={id => transfer(sel, Number(id), false)} />
       <TargetMenu kind="copy" targets={books.filter(b => !(inBooks.size === 1 && inBooks.has(b.id))).map(b => ({ id: b.id, label: b.name }))} onPick={id => transfer(sel, Number(id), true)} />
       {one && <MenuItem icon={<ArrowExport20Regular />} onClick={() => saveUrl(`/api/pim/contacts/${one.book}/${encodeURIComponent(one.uri)}/vcf`)}>{t('Exportieren (.vcf)')}</MenuItem>}
-      {sel.every(c => c.book > 0) && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(c => ({ type: 'contact' as const, collection: c.book, item: c.uri })))}>{t('Im Chat …')}</MenuItem>}
+      {sel.every(c => c.book > 0) && canSendToChat() && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(c => ({ type: 'contact' as const, collection: c.book, item: c.uri })))}>{t('Im Chat …')}</MenuItem>}
       <MenuDivider />
       <MenuItem icon={<Delete20Regular />} onClick={() => removeMany(sel)}>{t('Löschen')}</MenuItem>
     </>
@@ -510,7 +536,11 @@ export default function ContactsView() {
         </>} />
       <div className={s.root}>
       <SidePane className={mergeClasses(s.books, nv.pane)} open={sidePane} onClose={closeSide} width={{ key: 'contacts.books', def: 240 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }} onContextMenu={e => cm.open(e, { kind: 'side' })}>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1,
+          // [feature:contacttree]
+          ...((treeOn ? mobile ? { flex: 'none' } : treeH.height != null ? { height: treeH.height, flex: 'none', overflowY: 'auto' } : { flex: '1 1 50%', minHeight: 80, overflowY: 'auto' } : {}) as React.CSSProperties),
+          // [/feature:contacttree]
+        }} onContextMenu={e => cm.open(e, { kind: 'side' })}>
         <div className={mergeClasses(nv.row, book === 'all' && nv.active)} onClick={() => setBook('all')} {...lineMenu({ kind: 'all' })}><People20Regular /><span className={nv.name}>{t('Alle Kontakte')}</span></div>
         {/* Neues Adressbuch: im Menüband und im Kontextmenü der Leiste */}
         <div className={nv.section}>{t('Adressbücher')}</div>
@@ -522,6 +552,14 @@ export default function ContactsView() {
         </div>)}
         <div style={{ flex: 1, minHeight: 24 }} />
         </div>
+        {/* [feature:contacttree] */}
+        {treeOn && <>
+          {treeH.handle()}
+          <div style={{ display: 'flex', flexDirection: 'column', flex: mobile ? 'none' : '1 1 0', minHeight: mobile ? undefined : 60, overflowY: mobile ? undefined : 'auto' }}>
+            <ContactTrees contacts={contacts} active={treePick} onPick={setTreePick} />
+          </div>
+        </>}
+        {/* [/feature:contacttree] */}
         <input ref={importInput} type="file" accept=".vcf,text/vcard" hidden onChange={async e => {
           const f = e.target.files?.[0]
           if (f) {
@@ -564,7 +602,9 @@ export default function ContactsView() {
       <div className={mergeClasses(mobile && open && ms.full)} style={mobile && !open ? { display: 'none' } : { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
       {mobile && <BackBar onBack={closeDetail} title={edit ? (edit.id ? t('Bearbeiten') : t('Neuer Kontakt')) : detail?.displayName} />}
       <div className={s.detail}>
-        {edit ? <ContactForm key={edit.id || 'new'} initial={edit} books={books} keys={!!hasMail} onSave={save} dirtyRef={formDirty} onCancel={async () => { if (await mayLeave()) setEdit(null) }} />
+        {edit ? <ContactForm key={edit.id || 'new'} initial={edit} books={books}
+            known={knownTags} // [feature:contacttags]
+            keys={!!hasMail} onSave={save} dirtyRef={formDirty} onCancel={async () => { if (await mayLeave()) setEdit(null) }} />
           : detail ? (
             <>
               <div className={s.head} {...lineMenu({ kind: 'contact', ids: [detail.id] })}>
@@ -590,6 +630,11 @@ export default function ContactsView() {
               {detail.urls.map((u, i) => <div key={'u' + i} className={s.row} {...lineMenu({ kind: 'url', value: u })}><Globe20Regular /><span className={s.label}>{t('Web')}</span>{/^https?:\/\//i.test(u.trim()) ? <Link style={wrap} href={u} target="_blank" rel="noopener noreferrer">{u}</Link> : <span style={wrap}>{u}</span>}</div>)}
               {pgpKeys && hasMail && <ContactKeys key={detail.id} emails={detail.emails.map(e => e.value)}
                 wrap={keys => <div className={s.row}><Key20Regular /><span className={s.label}>{t('OpenPGP')}</span>{keys}</div>} />}
+              {/* [feature:contacttags] */}
+              {featureOn('contacttags') && detail.categories.length > 0 && <div className={s.row}><Tag20Regular /><span className={s.label}>{t('Tags')}</span>
+                <TagGroup size="small" style={{ flexWrap: 'wrap' }}>{detail.categories.map(x => <Tag key={x} value={x} shape="circular" appearance="brand" style={{ cursor: 'pointer' }}
+                  title={t('Kontakte mit diesem Tag zeigen')} onClick={() => setSearch(x)}>{x}</Tag>)}</TagGroup></div>}
+              {/* [/feature:contacttags] */}
               {detail.note && <div className={s.row} {...lineMenu({ kind: 'text', value: detail.note })}><span className={s.label}>{t('Notiz')}</span><span style={{ ...wrap, whiteSpace: 'pre-wrap' }}>{detail.note}</span></div>}
             </>
           ) : contacts?.length === 0 ? <EmptyState icon={<People24Regular />} title={t('Noch keine Kontakte')}
@@ -606,13 +651,15 @@ export default function ContactsView() {
   )
 }
 
-export function ContactForm({ initial, books, keys, onSave, onCancel, dirtyRef }: {
+export function ContactForm({ initial, books, keys, onSave, onCancel, dirtyRef, known }: {
   initial: Contact; books: Collection[]
   /** Schlüssel des Kontakts verwalten (Kennung contactkeys), nur mit Mailkonto */
   keys?: boolean
   onSave: (c: Contact) => Promise<void>; onCancel: () => void
   /** true, sobald etwas geändert ist - für die Rückfrage beim Verlassen */
   dirtyRef: React.MutableRefObject<boolean>
+  /** Tags der übrigen Kontakte als Vorschläge */
+  known?: string[]
 }) {
   const s = useStyles()
   const { notify } = useApp()
@@ -714,6 +761,10 @@ export function ContactForm({ initial, books, keys, onSave, onCancel, dirtyRef }
         </div>
         <Field label={t('Geburtstag')}><Input type="date" value={c.birthday ?? ''} onChange={(_, d) => set({ birthday: d.value || null })} /></Field>
         <Field label={t('Webseite')}><Input value={c.urls[0] ?? ''} onChange={(_, d) => set({ urls: d.value ? [d.value, ...c.urls.slice(1)] : c.urls.slice(1) })} /></Field>
+        {/* [feature:contacttags] */}
+        {featureOn('contacttags') && <Field label={t('Tags')} className={s.full}>
+          <NoteTags tags={c.categories} known={known ?? []} onChange={categories => set({ categories })} /></Field>}
+        {/* [/feature:contacttags] */}
         <Field label={t('Notiz')} className={s.full}><Textarea value={c.note} onChange={(_, d) => set({ note: d.value })} rows={4} /></Field>
         <Switch className={s.full} label={t('VIP – Benachrichtigungen und Prio-Posteingang')} checked={!!c.vip} onChange={(_, d) => set({ vip: d.checked })} />
         {books.length > 1 && (

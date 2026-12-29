@@ -32,6 +32,10 @@ public sealed class ProxyConfirm
 
     public DateTime LearnUntil { get; private set; }
 
+    // [feature:proxystrict]
+    /// <summary>Netze, die ohne Eintrag in der Liste als Proxy gelten (DMOFFICE_TRUSTED_PROXIES); Absender daraus werden nicht festgehalten.</summary>
+    public IReadOnlyList<IPNetwork> Fixed { get; init; } = [];
+    // [/feature:proxystrict]
 
     /// <param name="legacy">Netze der bisherigen Regel (nur in der Übernahmezeit).</param>
     public ProxyConfirm(string file, IReadOnlyList<IPNetwork> legacy, DateTime? now = null)
@@ -68,6 +72,9 @@ public sealed class ProxyConfirm
     {
         ip = Normal(ip);
         if (IPAddress.IsLoopback(ip)) return true;
+        // [feature:proxystrict]
+        if (Fixed.Any(n => n.Contains(ip))) return true;
+        // [/feature:proxystrict]
         var now = at ?? DateTime.UtcNow;
         var key = ip.ToString();
         host = Short(host);

@@ -97,9 +97,9 @@ CREATE TABLE IF NOT EXISTS dms_seen (source TEXT NOT NULL, path TEXT NOT NULL, e
         // Spalten, die später dazukamen (Übernahme aus paperless: dessen Angaben zum Vergleich)
         var have = db.Query("SELECT name FROM pragma_table_info('dms_docs')", r => r.GetString(0)).ToHashSet();
         // Externer Ordner als Speicherort: Ordner, Pfad, Original im Unterordner Original/, Prüfsumme der abgelegten Datei (Wiedererkennen),
-        // Angaben noch in die PDF zu schreiben
+        // Angaben noch in die PDF zu schreiben; Prüfsumme der Archivfassung, wie das DMS sie erzeugt hat (weicht die Datei ab, hat sie jemand geändert)
         foreach (var (col, type) in new[] { ("pl", "INTEGER NOT NULL DEFAULT 0"), ("pl_correspondent", "TEXT NULL"), ("pl_doctype", "TEXT NULL"), ("pl_tags", "TEXT NULL"),
-                     ("ext_mount", "TEXT NULL"), ("ext_path", "TEXT NULL"), ("ext_original", "TEXT NULL"), ("ext_sha", "TEXT NULL"), ("meta_dirty", "INTEGER NOT NULL DEFAULT 0"),
+                     ("ext_mount", "TEXT NULL"), ("ext_path", "TEXT NULL"), ("ext_original", "TEXT NULL"), ("ext_sha", "TEXT NULL"), ("meta_dirty", "INTEGER NOT NULL DEFAULT 0"), ("made_sha", "TEXT NULL"),
                      ("role", "TEXT NULL"), ("role_since", "INTEGER NULL"), ("amount", "INTEGER NULL"), ("fixed", "INTEGER NOT NULL DEFAULT 0"), ("fields", "TEXT NULL"),
                      // Betrag von Hand gesetzt (auch geleert): die Erkennung fasst ihn nicht mehr an
                      ("amount_set", "INTEGER NOT NULL DEFAULT 0") })

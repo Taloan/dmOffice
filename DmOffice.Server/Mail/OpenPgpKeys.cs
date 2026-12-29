@@ -26,7 +26,7 @@ public static class OpenPgpKeys
     public sealed record OwnKey(string Account, string Fingerprint, PgpSecretKeyRing Secret, DateTime Created, bool Generated = false)
     {
         /// <summary>So geht der Schlüssel nach außen, mit dem Unterschlüssel zum Verschlüsseln. Fehlt er, lehnen andere
-        /// Programme das Antworten ab, sobald sie dem Schlüssel vertrauen. Ist das Entschlüsseln deaktiviert: ohne ihn.</summary>
+        /// Programme (Proton) das Antworten ab, sobald sie dem Schlüssel vertrauen. Ist das Entschlüsseln deaktiviert: ohne ihn.</summary>
         public PgpPublicKeyRing Public => Generated && !Features.On(Features.PgpDecrypt) ? WithoutSubkeys(PublicOf(Secret)) : PublicOf(Secret);
     }
 
@@ -58,8 +58,10 @@ public static class OpenPgpKeys
         CREATE TABLE IF NOT EXISTS pgp_own (account TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, secret BLOB NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pgp_former (fingerprint TEXT PRIMARY KEY, account TEXT NOT NULL, secret BLOB NOT NULL, removed INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS pgp_wkd (email TEXT PRIMARY KEY, checked INTEGER NOT NULL, found INTEGER NOT NULL);");
-        if (db.Scalar("SELECT 1 FROM pragma_table_info('pgp_own') WHERE name='generated'") == null)
-            db.Exec("ALTER TABLE pgp_own ADD COLUMN generated INTEGER NOT NULL DEFAULT 0");
+        db.AddColumns("pgp_own", ("generated", "INTEGER NOT NULL DEFAULT 0"));
+        if (db.Scalar("SELECT 1 FROM pragma_table_info('pgp_keys') WHERE name='confirmed_emails'") != null) return;
+        // Einer zugleich je Datenbank, sonst fügten gleichzeitige Aufrufe die Spalte zweimal hinzu
+        using var hold = db.HoldWrites();
         if (db.Scalar("SELECT 1 FROM pragma_table_info('pgp_keys') WHERE name='confirmed_emails'") != null) return;
         // Bestätigt gilt je Adresse: ältere Einträge übernehmen ihre Adressen, per WKD geholte nur die dort abgefragten
         db.Exec(@"ALTER TABLE pgp_keys ADD COLUMN confirmed_emails TEXT NOT NULL DEFAULT '[]';

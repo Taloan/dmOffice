@@ -49,7 +49,8 @@ public static class JournalApi
         /// <summary>Wohin Medien kommen und woher sie gelesen werden.</summary>
         public JournalFiles Files => new(Space, InTresor);
 
-        public Scope Writable() => CanWrite ? this : throw new UnauthorizedAccessException("Nur lesbar – der Besitzer hat dir keine Bearbeitung erlaubt.");
+        public Scope Writable() => CanWrite ? this
+            : throw new UnauthorizedAccessException("Nur lesbar – der Besitzer hat dir keine Bearbeitung erlaubt.");
         public string? Owner => Own ? null : Space.User.DisplayName;
 
         /// <summary>Einträge, die der Benutzer sieht: bei fremden Tagebüchern ohne die privaten - mit der Kennung aus seiner Sicht.</summary>
@@ -92,8 +93,11 @@ public static class JournalApi
     }
 
     /// <summary>Tagebuch im Tresor, der auf diesem Gerät zu ist: Neues wird nur abgelegt und beim Öffnen übernommen.</summary>
-    private static bool Dropping(HttpContext http, long journal) =>
-        TresorJournals.Is(journal) && !Tresor.IsOpen(http) && Tresor.Exists(http.Space().User.Id);
+    private static bool Dropping(HttpContext http, long journal)
+    {
+        if (!TresorJournals.Is(journal)) return false;
+        return !Tresor.IsOpen(http) && Tresor.Exists(http.Space().User.Id);
+    }
 
     /// <summary>Wohin neue Medien kommen: eigene Dateiablage, Besitzer eines geteilten Tagebuchs, Tresor (offen oder zu).</summary>
     private static JournalFiles MediaTarget(HttpContext http, long? journal) =>
@@ -203,7 +207,9 @@ public static class JournalApi
             if (Tresor.IsOpen(http, touch: false) && Tresor.DbOf(me) is { } tdb)
                 list.AddRange(TresorJournals.List(tdb).Select(c => new
                 {
-                    id = TresorJournals.Base + c.Id, c.Name, c.Color, count = TresorJournals.Count(tdb, c.Id), owner = (string?)null, canWrite = true, showOnly = false,
+                    id = TresorJournals.Base + c.Id, c.Name, c.Color, count = TresorJournals.Count(tdb, c.Id), owner = (string?)null,
+                    canWrite = true,
+                    showOnly = false,
                     components = new[] { JournalStore.Component }, sharedWith = (object?)null, tresor = true,
                 }));
             return list;
@@ -442,6 +448,26 @@ public static class JournalApi
             return Results.Ok(new { weather = await weather, place = await place });
         });
 
+        // [feature:placesearch]
+        // Ortssuche zum Namen: zuerst Orte früherer Einträge mit Koordinaten, dann - nur eingeschaltet - OpenStreetMap
+        api.MapGet("/geocode", async (string q, string? lang, HttpContext http, IHttpClientFactory factory, CancellationToken ct) =>
+        {
+            if (!Features.On(Features.PlaceSearch)) return Results.NotFound();
+            var text = (q ?? "").Trim();
+            if (text.Length < 2) return Results.Ok(new List<JournalLookup.PlaceMatch>());
+            if (text.Length > 120) text = text[..120];
+            var own = All(http, null).Where(e => e.Place is { Lat: not null, Lon: not null } && !string.IsNullOrWhiteSpace(e.Place.Name)
+                    && e.Place.Name!.Contains(text, StringComparison.CurrentCultureIgnoreCase))
+                .OrderByDescending(e => e.Date)
+                .GroupBy(e => e.Place!.Name!.Trim(), StringComparer.CurrentCultureIgnoreCase).Take(5)
+                .Select(g => new JournalLookup.PlaceMatch(g.Key, null, g.First().Place!.Lat!.Value, g.First().Place!.Lon!.Value, true)).ToList();
+            if (!JournalLookup.Enabled(http.Space().Db)) return Results.Ok(own);
+            var client = factory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(15);
+            var found = await JournalLookup.Search(client, text, ct, lang == "en" ? "en" : "de");
+            return Results.Ok(own.Concat(found).ToList());
+        });
+        // [/feature:placesearch]
 
         // Termine eines Tages (eigene und geteilte Kalender) - für „Termine dieses Tages zeigen“
         api.MapGet("/events", (DateOnly date, HttpContext http) => EventsOf(http, date));

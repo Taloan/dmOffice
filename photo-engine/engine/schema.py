@@ -57,6 +57,10 @@ RESPONSE_SCHEMA: dict = {
     "type": "object",
     "properties": {
         "schema_version": {"type": "string"},
+        # [feature:photoprocess]
+        "process": {"type": "integer", "enum": [1, 2],
+                    "description": "Fassung der Entwicklung, für die die Werte gelten (fehlt = 1)"},
+        # [/feature:photoprocess]
         "analysis": {"type": "string", "description": "Lesbare Begründung der Korrekturen"},
         "global": {
             "type": "object",
@@ -105,6 +109,7 @@ def _clamp(v, lo, hi):
 def neutral_corrections() -> dict:
     return {
         "schema_version": SCHEMA_VERSION,
+        "process": 1,  # [feature:photoprocess]
         "analysis": "",
         "global": {k: n for k, (_, _, n) in GLOBAL_RANGES.items()},
         "subject_adjustments": {
@@ -124,6 +129,12 @@ def sanitize(data: dict) -> dict:
     out = neutral_corrections()
     data = copy.deepcopy(data or {})
     out["analysis"] = str(data.get("analysis", ""))[:4000]
+    # [feature:photoprocess]
+    try:
+        out["process"] = 2 if int(data.get("process") or 1) >= 2 else 1
+    except (TypeError, ValueError, OverflowError):
+        out["process"] = 1
+    # [/feature:photoprocess]
     if data.get("confidence") in ("low", "medium", "high"):
         out["confidence"] = data["confidence"]
     if "metrics" in data:
@@ -162,4 +173,10 @@ def sanitize(data: dict) -> dict:
     if lc:
         out["lens"] = lc
     # [/feature:lenscorr]
+    # [feature:retouch]
+    from . import retouch
+    rt = retouch.sanitize(data.get("retouch"))
+    if rt:
+        out["retouch"] = rt
+    # [/feature:retouch]
     return out

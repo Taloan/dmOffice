@@ -113,6 +113,41 @@ public class UndoAllTests : IClassFixture<ChatFixture>, IDisposable
         Assert.Equal("Omega-Vertrag", Dms.Dms.Get(space.Db, doc.Id).Title);
     }
 
+    // [feature:dmsinternal]
+    [Fact]
+    public async Task Geloeschtes_Dokument_steht_im_Papierkorb_unter_dem_Profilnamen_und_kommt_von_dort_zurueck()
+    {
+        Features.Set(Features.InReleaseOff.Where(x => x != Features.DmsInternal).ToList());
+        var space = _fx.Space("cleo");
+        var r = await DmsImport.ImportAsync(space, new MemoryStream(Encoding.UTF8.GetBytes("Papierkorb Testinhalt Sigma")), "sigma.txt", "text/plain", new DmsImport.Info("upload"), default);
+        await DmsImport.ProcessQueueAsync(space, DmsHost.Current!, 100, default);
+        var c = _fx.As("cleo");
+        await Json(await c.PutAsJsonAsync($"/api/dms/docs/{r.Id}", new { title = "Sigma-Vertrag" }));
+        var doc = Dms.Dms.Get(space.Db, r.Id);
+        var profile = DmsFiling.Of(space).Single(p => p.Default);
+        Assert.StartsWith(DmsAreas.DirOf(profile.Id) + "/", doc.Path);
+        var shown = DmsAreas.Prefix + profile.Name + doc.Path![DmsAreas.DirOf(profile.Id).Length..];
+        // Andere geschützte Pfade bleiben verborgen
+        space.Db.Exec("INSERT INTO file_trash(path,is_dir,size,deleted) VALUES($p,0,1,$d)", ("$p", FileStore.ReservedRoot + "/geheim.txt"), ("$d", DateTime.UtcNow.ToString("o")));
+
+        (await c.PostAsJsonAsync("/api/dms/docs/delete", new { ids = new[] { doc.Id } })).EnsureSuccessStatusCode();
+        async Task<List<JsonElement>> Trash(string? q = null) =>
+            (await Json(await c.GetAsync("/api/files/trash" + (q == null ? "" : "?q=" + Uri.EscapeDataString(q))))).GetProperty("items").EnumerateArray().ToList();
+        var item = Assert.Single(await Trash());
+        Assert.Equal(shown, item.GetProperty("path").GetString());
+        Assert.Equal(Path.GetFileName(shown), item.GetProperty("name").GetString());
+        // Gesucht wird, was zu sehen ist - nicht der interne Ordner
+        Assert.Single(await Trash(Path.GetFileNameWithoutExtension(shown).ToUpperInvariant()));
+        Assert.Single(await Trash(DmsAreas.Prefix + profile.Name));
+        Assert.Empty(await Trash(profile.Id));
+
+        var back = await Json(await c.PostAsJsonAsync("/api/files/trash/restore", new { ids = new[] { item.GetProperty("id").GetInt64() } }));
+        Assert.Equal(shown, back.GetProperty("restored")[0].GetString());
+        Assert.Equal(doc.Path, FileStore.ById(space.Db, doc.FileId)?.Path);
+        Assert.Equal("Sigma-Vertrag", Dms.Dms.Get(space.Db, doc.Id).Title);
+    }
+    // [/feature:dmsinternal]
+
     [Fact]
     public async Task Zurueckverschieben_von_Mails_gibt_es_nur_mit_Kennung()
     {
@@ -143,5 +178,16 @@ public class UndoAllTests : IClassFixture<ChatFixture>, IDisposable
         Add(3, "INBOX", "drei@example.org");
         Assert.Equal([1u, 2u], MailStore.UidsByMessageIds(db, "a", "Trash", ["eins@example.org", "zwei@example.org", "drei@example.org"]).Order().ToList());
         Assert.Empty(MailStore.UidsByMessageIds(db, "a", "INBOX", ["eins@example.org"]));
+        // Die eine Mail nur in einem bestimmten Ordner (eigenes Mailfenster nach dem Verschieben)
+        Add(4, "Trash", "drei@example.org");
+        Assert.Equal((3u, 4u), (MailStore.ByMessageId(db, "a", "drei@example.org")!.Uid, MailStore.ByMessageId(db, "a", "drei@example.org", "Trash")!.Uid));
+        Assert.Null(MailStore.ByMessageId(db, "a", "eins@example.org", "INBOX"));
+        // Genau die angeklickte von mehreren mit derselben Message-ID; liegt sie dort nicht mehr, die mit gleichem Betreff und Absender
+        Assert.Equal(4u, MailStore.ByMessageId(db, "a", "drei@example.org", at: "Trash", uid: 4)!.Uid);
+        db.Exec("UPDATE mail SET subject='Anderes' WHERE uid=3");
+        Assert.Equal(4u, MailStore.ByMessageId(db, "a", "drei@example.org", at: "Archiv", uid: 9, subject: "Test", from: "anna@example.org")!.Uid);
+        Assert.Equal(3u, MailStore.ByMessageId(db, "a", "drei@example.org", at: "Archiv", uid: 9)!.Uid);
+        // Eine Nummer mit anderer Message-ID zählt nicht
+        Assert.Equal(3u, MailStore.ByMessageId(db, "a", "drei@example.org", at: "Trash", uid: 1)!.Uid);
     }
 }

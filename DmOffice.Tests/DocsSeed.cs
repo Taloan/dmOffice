@@ -18,7 +18,7 @@ public class DocsSeed
         var dir = Environment.GetEnvironmentVariable("DMOFFICE_DOCS_SEED");
         if (dir == null) return;
         var paths = new DataPaths(dir);
-        var users = new UserStore(paths, new Vault(paths, null));
+        var users = new UserStore(paths, new Vault(paths, Environment.GetEnvironmentVariable("DMOFFICE_MASTER_KEY")));
         var user = users.ByLogin("alex") ?? throw new InvalidOperationException("Erst den Benutzer alex anlegen.");
         var db = new UserDb(paths.UserDb(user.Id), users.DbKey(user), user.Id, paths.UserBlobs(user.Id));
 

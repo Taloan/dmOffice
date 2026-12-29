@@ -4,6 +4,10 @@
 import type { ComponentType, ReactNode } from 'react'
 import { api, ApiError, q, featureOn } from '../api'
 import { lang, locale, t as coreT } from '../i18n'
+// [feature:ribbongroups]
+import { ribbonGroups as setRibbonGroups } from '../shell/ribbonGroupTable'
+import type { RibbonGroupDef } from '../shell/ribbonLayout'
+// [/feature:ribbongroups]
 import { useApp } from '../App'
 
 export const SDK_LEVEL = 1
@@ -27,6 +31,11 @@ export type { AdminCol as ExplorerCol } from '../admin/AdminTable'
  * useNavStyles und pressable). Plugins bauen ihre Seiten genauso – keine eigenen Kopfzeilen.
  */
 export { RibbonButton, RibbonDivider, RibbonHeader, useSidePane } from '../shell/Ribbon'
+// [feature:ribbongroups]
+/** Eigener Platz im Menüband (RibbonSection um den Inhalt von createPortal) und die Gruppen des Bereichs (ribbonGroups, einmal beim Laden). */
+export { RibbonSection } from '../shell/Ribbon'
+export const ribbonGroups = (key: string, defs: RibbonGroupDef[]) => setRibbonGroups(key, defs, makeT(key))
+// [/feature:ribbongroups]
 // [feature:adminclean]
 /**
  * W9: Aufbau einer Seite in den persönlichen Einstellungen (Zahnrad) wie die Seiten des Kerns: Abschnitte mit Überschrift
@@ -50,6 +59,8 @@ export interface PluginView {
   label: string
   icon?: ComponentType
   component: ComponentType
+  /** Nur zeigen, wenn das Plugin es erlaubt (etwa nur Benutzern, die dort etwas sehen); wird nach der Anmeldung und danach gelegentlich gefragt. */
+  visible?: () => boolean | Promise<boolean>
 }
 
 /** Was ein Plugin per Default-Export liefert. Alles optional. */
@@ -63,6 +74,8 @@ export interface PluginModule {
   settingsPages?: PluginSettingsPage[]
   // [/feature:adminclean]
 }
+
+
 
 // [feature:adminclean]
 /** W9: Seite in den Einstellungen. id ist zugleich die Adresse (#/settings/id), am besten mit dem Plugin-Schlüssel vorn.

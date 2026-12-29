@@ -105,7 +105,8 @@ public static class FileRetention
         else if (s.VersionsMode == "fixed")
         {
             if (s.VersionsDays > 0) n += UserDb.Exec(conn, "DELETE FROM file_versions WHERE saved < $c", ("$c", Cut(s.VersionsDays)));
-            n += UserDb.Exec(conn, @"DELETE FROM file_versions WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY fileid ORDER BY id DESC) AS r
+            var first = "";
+            n += UserDb.Exec(conn, $@"DELETE FROM file_versions WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY fileid ORDER BY {first}id DESC) AS r
                 FROM file_versions) WHERE r > $m)", ("$m", s.VersionsMax));
         }
         else

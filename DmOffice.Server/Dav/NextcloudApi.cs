@@ -226,6 +226,8 @@ public static class NextcloudApi
             /// <summary>Bereich des App-Passworts, das die Anmeldung anlegt: „dav“ (Nextcloud-Weg) oder ein eigener Bereich.
             /// Fest beim Start, über die Bestätigungsseite nicht wählbar.</summary>
             public string Scope { get; init; } = AppPasswords.ScopeDav;
+            /// <summary>Anmeldung unter /api/drive: Das App-Passwort gilt nicht für /api/tresor/raw (<see cref="AppPasswords.WithoutRaw"/>).</summary>
+            public bool WithoutRaw { get; init; }
         }
 
         public sealed record Result(string Server, string LoginName, string AppPassword);
@@ -237,7 +239,7 @@ public static class NextcloudApi
         public static Flow Start(string name, bool v1, string from = "")
             => Start(name, v1, from, AppPasswords.ScopeDav);
 
-        public static Flow Start(string name, bool v1, string from, string scope)
+        public static Flow Start(string name, bool v1, string from, string scope, bool withoutRaw = false)
         {
             Cleanup();
             // Obergrenze gegen anonymes Zumuellen: so viele offene Flows kann es nicht geben
@@ -245,7 +247,7 @@ public static class NextcloudApi
             var f = new Flow
             {
                 PollToken = Passwords.NewToken() + Passwords.NewToken(), LoginToken = Passwords.NewToken(), Name = name, V1 = v1, From = from,
-                Scope = scope,
+                Scope = scope, WithoutRaw = withoutRaw,
             };
             ByPoll[f.PollToken] = f;
             ByLogin[f.LoginToken] = f;
@@ -341,6 +343,7 @@ public static class NextcloudApi
         }
         return Page(http, body, flow == null ? 404 : error != null ? 400 : 200);
     }
+
 
 
 

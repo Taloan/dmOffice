@@ -58,7 +58,13 @@ public static class DmsApi
             Dms.Ensure(space.Db);
             return space.Db.Query("SELECT fileid FROM dms_docs WHERE fileid IS NOT NULL", r => r.GetInt64(0)).ToHashSet();
         };
-        FilesApi.HiddenFolders["dms"] = space => Features.On(Features.Dms) && Features.On(Features.DmsHide)
+        // [feature:dmsinternal]
+        // Geschützte Ablage (dmsinternal): Bereiche „[DMS] Profilname“; der alte Schalter zum Ausblenden entfällt dann
+        Dav.DmsAreas.Profiles = DmsInternal.Areas;
+        FilesApi.HiddenFolders["dms"] = space => Features.On(Features.Dms) && Features.On(Features.DmsHide) && !Dav.DmsAreas.On
+        // [feature:dmsinternal:else]
+        // FilesApi.HiddenFolders["dms"] = space => Features.On(Features.Dms) && Features.On(Features.DmsHide)
+        // [/feature:dmsinternal]
             ? space.Db.GetJson<List<DmsProfile>>(DmsFiling.Key).Where(p => p.Target == "files" && p.HideInFiles && p.Folder.Length > 0)
                 .Select(p => FileStore.Normalize(p.Folder)).ToList()
             : [];
@@ -71,9 +77,11 @@ public static class DmsApi
             if (area != "tresor")
             {
                 DmsStore fs = http.Space().Db;
+                DmsInternal.Ensure(http.Space(), Host(), fs); // [feature:dmsinternal]
                 return fs;
             }
             var store = DmsStore.ForTresor(http.Space().Db, Core.Tresor.Db(http));
+            DmsInternal.Ensure(http.Space(), Host(), store); // [feature:dmsinternal]
             // Bei geschlossenem Tresor zusammengeführte Einträge (dmsmerge): jetzt nachholen
             if (Features.On(Features.DmsMerge))
                 foreach (var d in DmsMerge.CatchUp(store))
@@ -97,7 +105,8 @@ public static class DmsApi
             var space = http.Space();
             var s = DmsImport.Settings(space.Db);
             s.RoleInName = b.At;
-            var tresorOpen = Core.Tresor.IsOpen(http, touch: false) && Core.Tresor.DbOf(space.User.Id) is not null;
+            var tresorOpen = Core.Tresor.IsOpen(http, touch: false) && Core.Tresor.DbOf(space.User.Id) is not null
+            ;
             s.RoleSyncTresor = Core.Tresor.Exists(space.User.Id) && !tresorOpen;
             DmsImport.SaveSettings(space.Db, s);
             var n = DmsImport.SyncRoleTags(space, Host(), space.Db);
@@ -119,8 +128,12 @@ public static class DmsApi
             static bool Used(DmsStore s) => s.Scalar("SELECT 1 FROM sqlite_master WHERE name = 'dms_docs'") != null;
             DmsStore files = space.Db;
             var n = Used(files) ? Dms.InboxCount(files) : 0;
+            DmsInternal.Ensure(space, Host(), files); // [feature:dmsinternal]
             if (Core.Tresor.IsOpen(http, touch: false) && Core.Tresor.DbOf(space.User.Id) is { } tdb && DmsStore.ForTresor(space.Db, tdb) is var t)
             {
+                // [feature:dmsinternal]
+                DmsInternal.Ensure(space, Host(), t);
+                // [/feature:dmsinternal]
                 if (Used(t)) n += Dms.InboxCount(t);
             }
             // Vor dem geschlossenen Tresor Wartendes zählt mit (es landet nach dem Öffnen in der Tresor-Inbox)
@@ -192,8 +205,19 @@ public static class DmsApi
                     ? Dms.Docs(DmsStore.ForTresor(space.Db, tdb4), new Dms.Filter(Fixed: true), 0, 1).Total : 0,
                 // Bei geschlossenem Tresor abgelegt (Ablageprofil mit Ziel Tresor): wartet, bis er geöffnet wird
                 tresorWaiting = Core.Tresor.Exists(space.User.Id) ? Core.Tresor.Pending(space.User.Id, "dms") : 0,
+                // [feature:dmsinternal]
+                // Einmalige Umstellung auf die geschützte Ablage: Fortschritt und danach ein Hinweis
+                internalProgress = DmsInternal.Progress(space.User.Id) is { } run ? new { done = run.Done, total = run.Total } : null,
+                internalNotice = DmsInternal.Notice(space),
+                // Geschützte Bereiche: interner Ordner → Name, wie ihn der Benutzer sieht („[DMS] Profilname“)
+                internalAreas = Dav.DmsAreas.On ? Dav.DmsAreas.Of(space, "files").Select(a => new { dir = a.Dir, name = a.Name, tresor = false })
+                    .Concat(Dav.DmsAreas.Of(space, "tresor").Select(a => new { dir = a.Dir, name = a.Name, tresor = true })).ToArray() : null,
+                // [/feature:dmsinternal]
             };
         });
+        // [feature:dmsinternal]
+        api.MapPost("/internal/seen", (HttpContext http) => { DmsInternal.Seen(http.Space()); return Results.Ok(); });
+        // [/feature:dmsinternal]
 
         api.MapPut("/settings", (DmsSettings body, HttpContext http) =>
         {
@@ -289,7 +313,7 @@ public static class DmsApi
         api.MapDelete("/lists/{id}", (string id, HttpContext http) =>
         {
             var space = http.Space();
-            foreach (var d in Dms.Delete(space.Db, id)) DmsImport.Refile(space, Host(), d);
+            DmsImport.Each(Dms.Delete(space.Db, id), d => DmsImport.Refile(space, Host(), d));
             return Results.NoContent();
         });
 
@@ -441,16 +465,20 @@ public static class DmsApi
             // Gewähltes Ablageprofil (dmsrework): nur eines, das zum Ort des Dokuments passt - Tresor, Dateiablage oder derselbe externe Ordner
             var profile = Features.On(Features.DmsRework) && !string.IsNullOrEmpty(b.Profile)
                 ? DmsFiling.Find(space, b.Profile) ?? throw new ArgumentException("Dieses Ablageprofil gibt es nicht.") : null;
-            foreach (var d in Dms.ByIds(store, b.Ids).Where(d => !d.Inbox))
+            var docs = Dms.ByIds(store, b.Ids).Where(d => !d.Inbox).ToDictionary(d => d.Id);
+            DmsImport.Each(docs.Keys, id =>
             {
+                var d = docs[id];
                 if (profile != null)
                 {
                     var fits = store.Tresor ? profile.Target == "tresor" : d.Mount != null ? profile.Target == "external" && profile.Mount == d.Mount : profile.Target == "files";
                     if (!fits) throw new ArgumentException($"Das Ablageprofil „{profile.Name}“ passt nicht zum Ort von „{d.Title}“.");
                     store.Exec("UPDATE dms_docs SET profile = $p WHERE id = $d", ("$p", profile.Id), ("$d", d.Id));
                 }
-                DmsImport.Refile(space, Host(), d.Id, force: true, store);
-            }
+                try { DmsImport.Refile(space, Host(), d.Id, force: true, store); }
+                // Darf es nicht dorthin (Notfallsitzung): Auch das Profil bleibt, sonst käme es beim nächsten Ändern doch an diesen Ort
+                catch (UnauthorizedAccessException) when (profile != null) { store.Exec("UPDATE dms_docs SET profile = $p WHERE id = $d", ("$p", d.Profile), ("$d", d.Id)); throw; }
+            });
             return Results.Ok(Dms.ByIds(store, b.Ids));
         });
 
@@ -461,7 +489,7 @@ public static class DmsApi
             var space = http.Space();
             var store = Store(http, area);
             var ids = Dms.Apply(store, b.Ids, new Dms.Change(Confirm: false));
-            foreach (var id in ids) DmsImport.Refile(space, Host(), id, force: true, store);
+            DmsImport.Each(ids, id => DmsImport.Refile(space, Host(), id, force: true, store));
             return Results.Ok(Dms.ByIds(store, b.Ids));
         });
 
@@ -475,7 +503,8 @@ public static class DmsApi
             var failed = new List<object>();
             foreach (var id in b.Ids)
             {
-                // Ein Dokument mit Fehler hält die übrigen nicht auf; es bleibt, wo es war (ein halb fertiges führt der nächste Versuch zusammen)
+                // Ein Dokument mit Fehler hält die übrigen nicht auf; es bleibt, wo es war. Scheitert erst das Löschen dort, liegt es in beiden
+                // Bereichen (both), und der nächste Versuch führt es zusammen
                 try
                 {
                     switch (await DmsImport.MoveAreaAsync(space, Host(), from, to, id, b.Profile, ct))
@@ -487,11 +516,12 @@ public static class DmsApi
                     }
                 }
                 catch (Exception e) when (e is IOException or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException
-                    or System.Security.Cryptography.CryptographicException or HttpRequestException)
+                    or System.Security.Cryptography.CryptographicException or HttpRequestException or Microsoft.Data.Sqlite.SqliteException
+                    or QuotaExceededException or DavConflictException or DavForbiddenException)
                 {
                     var title = Dms.ByIds(from, [id]).FirstOrDefault()?.Title ?? "#" + id;
                     SystemLog.Add(Microsoft.Extensions.Logging.LogLevel.Warning, "DMS", $"Verschieben {(b.To == "tresor" ? "in den Tresor" : "aus dem Tresor")}, Dokument {id}: {e.GetType().Name}: {e.Message}");
-                    failed.Add(new { id, title, error = e is IOException && (e.Message.Contains('/') || e.Message.Contains('\\')) ? "Speicher- oder Verbindungsfehler." : e.Message });
+                    failed.Add(new { id, title, error = e is IOException && (e.Message.Contains('/') || e.Message.Contains('\\')) || e is Microsoft.Data.Sqlite.SqliteException ? "Speicher- oder Verbindungsfehler." : e.Message, both = e is DmsStillThereException });
                 }
             }
             // Was nicht verschoben wurde, mit Grund - sonst stand da nur „0 Dokumente verschoben“
@@ -532,7 +562,7 @@ public static class DmsApi
         api.MapPost("/docs/{id:long}/retry", (long id, string? area, HttpContext http) =>
         {
             var db = Store(http, area);
-            if (db.Exec("UPDATE dms_docs SET state = 'queued', tries = 0, error = NULL WHERE id = $d AND state = 'error' AND original_blob IS NOT NULL", ("$d", id)) == 0)
+            if (!DmsImport.Retry(db, id))
                 throw new ArgumentException("Dieses Dokument lässt sich nicht erneut verarbeiten.");
             DmsJob.Kick();
             return Results.NoContent();
@@ -620,6 +650,12 @@ public static class DmsApi
                 return missing ? Results.Json(new { error = "Diese Datei liegt nicht mehr im externen Ordner." }, statusCode: 404)
                     : Results.Json(new { error = "Der externe Ordner ist gerade nicht erreichbar." }, statusCode: 503);
             }
+            if (store.Tresor)
+            {
+                // Wie die Dateien des Tresors: nicht im Browser zwischenspeichern; Seitenbilder einer PDF von hier nur im Arbeitsspeicher
+                http.Response.Headers.CacheControl = "no-store";
+                Dav.PdfPages.MarkSealed(http);
+            }
             // Typ kann aus einem Mail-Anhang stammen: gezeigt nur, was sicher ist
             var (mime, download) = Dav.FilesApi.Shown(http, doc.Mime, name, inline: true);
             return Results.File(data, mime, download, enableRangeProcessing: true);
@@ -636,7 +672,7 @@ public static class DmsApi
             try
             {
                 var data = await DmsImport.ReadFileAsync(http.Space(), Host(), store, doc, ct);
-                return Results.Ok(new { count = await Task.Run(() => Host().PdfPageCount(data), ct) });
+                return Results.Ok(new { count = await Task.Run(() => Host().PdfPageCount(data, store.Tresor), ct) });
             }
             finally { PageGate.Release(); }
         });
@@ -662,7 +698,7 @@ public static class DmsApi
             {
                 var data = await DmsImport.ReadFileAsync(http.Space(), Host(), store, doc, ct);
                 var w = tile == true && n == 0 ? tileWidth : Math.Clamp(width ?? 1000, 200, 2000);
-                jpeg = await Task.Run(() => Host().PdfPage(data, Math.Max(0, n), w), ct);
+                jpeg = await Task.Run(() => Host().PdfPage(data, Math.Max(0, n), w, store.Tresor), ct);
             }
             finally { PageGate.Release(); }
             if (tile == true && n == 0)
@@ -682,7 +718,7 @@ public static class DmsApi
             if (!DmsImport.IsPlaced(doc)) return Results.NotFound();
             var data = await DmsImport.ReadFileAsync(http.Space(), Host(), store, doc, ct);
             await PageGate.WaitAsync(ct);
-            try { return Results.Ok(await Task.Run(() => DmsRegion.TextIn(data, body, Host(), ct), ct)); }
+            try { return Results.Ok(await Task.Run(() => DmsRegion.TextIn(data, body, Host(), ct, store.Tresor), ct)); }
             finally { PageGate.Release(); }
         });
 
@@ -766,7 +802,15 @@ public static class DmsApi
             p.Names ??= "";
             p.Unknown = string.IsNullOrWhiteSpace(p.Unknown) ? "Unbekannt" : p.Unknown;
             var example = DmsFiling.Example(lang ?? p.Language);
-            return Results.Ok(new { path = DmsFiling.PathFor(p, example, ".pdf"), inbox = DmsFiling.PathFor(p, example, ".pdf", inbox: true) });
+            // [feature:dmsinternal]
+            // Geschützte Ablage (dmsinternal): so, wie der Benutzer den Bereich sieht
+            if (string.IsNullOrEmpty(p.Id)) p.Id = "new";
+            string Shown(string path) => DmsFiling.Internal(p) && path.StartsWith(DmsFiling.RootOf(p), StringComparison.Ordinal)
+                ? Dav.DmsAreas.Prefix + (p.Name ?? "").Trim() + path[DmsFiling.RootOf(p).Length..] : path;
+            return Results.Ok(new { path = Shown(DmsFiling.PathFor(p, example, ".pdf")), inbox = Shown(DmsFiling.PathFor(p, example, ".pdf", inbox: true)) });
+            // [feature:dmsinternal:else]
+            // return Results.Ok(new { path = DmsFiling.PathFor(p, example, ".pdf"), inbox = DmsFiling.PathFor(p, example, ".pdf", inbox: true) });
+            // [/feature:dmsinternal]
         });
 
         // Alle Dokumente eines Profils nach Vorgabe neu ablegen
@@ -774,7 +818,8 @@ public static class DmsApi
         {
             var space = http.Space();
             var ids = space.Db.Query("SELECT id FROM dms_docs WHERE profile = $p AND state = 'done'", r => r.GetInt64(0), ("$p", id));
-            var moved = ids.Count(d => DmsImport.Refile(space, Host(), d, force: true) != null);
+            var moved = 0;
+            DmsImport.Each(ids, d => { if (DmsImport.Refile(space, Host(), d, force: true) != null) moved++; });
             return new { count = moved };
         });
 
@@ -947,7 +992,7 @@ public static class DmsApi
     /// <summary>Nach einer Änderung an den Listen: offene Inbox-Dokumente neu einordnen und ablegen (offener Bereich; der Tresor beim nächsten Ändern dort).</summary>
     private static void Reassess(UserSpace space)
     {
-        foreach (var id in Dms.Reassess(space.Db)) DmsImport.Refile(space, DmsHost.Current!, id, false, space.Db);
+        DmsImport.Each(Dms.Reassess(space.Db), id => DmsImport.Refile(space, DmsHost.Current!, id, false, space.Db));
     }
 
     /// <summary>Ein gespeicherter Stand als Änderung: alle Angaben auf diesen Stand</summary>
@@ -983,7 +1028,7 @@ public static class DmsApi
             catch (Exception e) when (e is not OutOfMemoryException) { /* beim nächsten Ändern */ }
             changed.Remove(doc);
         }
-        foreach (var id in changed)
+        DmsImport.Each(changed, id =>
         {
             DmsImport.Refile(space, DmsHost.Current!, id, false, store);
             // Rolle im Namen auch, wenn das Profil der Angabe nicht folgt (nur umbenennen)
@@ -994,7 +1039,7 @@ public static class DmsApi
                 store.Exec("UPDATE dms_docs SET meta_dirty = 1 WHERE id = $d", ("$d", id));
                 DmsJob.Kick();
             }
-        }
+        });
     }
 
     /// <summary>Treffer im DMS als Treffer der Inhaltssuche der Dateiablage.</summary>

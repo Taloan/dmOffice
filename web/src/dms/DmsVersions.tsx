@@ -40,7 +40,7 @@ function diff(a: Meta, b: Meta, entries: Entry[]): { label: string; from: string
  * Frühere Versionen der Angaben (Kennung dmshistory): jede Änderung von Hand mit altem und neuem Wert; „Wiederherstellen“ setzt
  * alle Angaben auf den Stand vor dieser Änderung (als neue Änderung - auch das lässt sich wieder zurücknehmen).
  */
-export function DmsVersions({ doc, entries, tresor, onRestored }: { doc: Doc; entries: Entry[]; tresor: boolean; onRestored: () => void }) {
+export function DmsVersions({ doc, entries, tresor, readOnly, onRestored }: { doc: Doc; entries: Entry[]; tresor: boolean; readOnly?: boolean; onRestored: () => void }) {
   const s = useStyles()
   const { fail, notify } = useApp()
   const [open, setOpen] = useState(false)
@@ -70,7 +70,7 @@ export function DmsVersions({ doc, entries, tresor, onRestored }: { doc: Doc; en
                     <div key={v.id} className={s.item}>
                       <div className={s.head}>
                         <Text weight="semibold">{fmtStamp(v.at)}</Text>
-                        <Button size="small" icon={<ArrowUndo20Regular />} onClick={() => restore(v)}>{t('Wiederherstellen')}</Button>
+                        {!readOnly && <Button size="small" icon={<ArrowUndo20Regular />} onClick={() => restore(v)}>{t('Wiederherstellen')}</Button>}
                       </div>
                       {diff(v.before, v.after, entries).map(d => (
                         <Text key={d.label} size={200}>{d.label}: <span className={s.old}>{d.from}</span> → {d.to}</Text>
@@ -78,7 +78,7 @@ export function DmsVersions({ doc, entries, tresor, onRestored }: { doc: Doc; en
                     </div>
                   ))}
                 </div>}
-              {list && list.length > 0 && <Text size={200} className={s.muted} style={{ display: 'block', marginTop: 8 }}>
+              {!readOnly && list && list.length > 0 && <Text size={200} className={s.muted} style={{ display: 'block', marginTop: 8 }}>
                 {t('„Wiederherstellen“ setzt alle Angaben auf den Stand vor der jeweiligen Änderung.')}</Text>}
             </DialogContent>
             <DialogActions><Button onClick={() => setOpen(false)}>{t('Schließen')}</Button></DialogActions>

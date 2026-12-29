@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
 
@@ -30,6 +30,18 @@ test('Englisch: jeder Text der Oberfläche ist übersetzt', () => {
         if (/\p{L}{2}/u.test(plain) && !SAME.has(plain) && !en.has(k) && !en.has(plain)) missing.add(`${k}  (${f})`)
       }
     })
+  }
+  assert.deepEqual([...missing], [])
+})
+
+test('Englisch: Meldungen beim Verschieben und Kopieren in den Tresoren sind übersetzt', () => {
+  const en = readdirSync(join(SRC, 'i18n/en')).map(f => readFileSync(join(SRC, 'i18n/en', f), 'utf8')).join('\n')
+  const missing = new Set<string>()
+  for (const f of ['TresorPaths.cs', 'CryptomatorPaths.cs']) {
+    const file = join(SRC, '../../DmOffice.Server', f)
+    if (!existsSync(file)) continue // nicht in jedem Release-Stand
+    for (const [, text] of readFileSync(file, 'utf8').matchAll(/new \{ error = "([^"]+)"/g))
+      if (!en.includes(`'${text}':`) && !en.includes(`"${text}":`)) missing.add(`${text}  (${f})`)
   }
   assert.deepEqual([...missing], [])
 })

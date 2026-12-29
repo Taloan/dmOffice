@@ -1,8 +1,11 @@
 import { Button, makeStyles, mergeClasses, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Select, Text, tokens } from '@fluentui/react-components'
+import { Slider } from '@fluentui/react-components' // [feature:galleryzoombar]
 import { ChevronDown16Regular, Dismiss16Regular } from '@fluentui/react-icons'
+import { Square12Regular, Square20Regular } from '@fluentui/react-icons' // [feature:galleryzoombar]
 import { useEffect, useRef, useState } from 'react'
 import { locale, t } from '../i18n'
 import { fmtDay, fmtTime } from '../shell/hooks'
+import { featureOn } from '../api' // [feature:filtercompact]
 
 /** Aufnahmedaten eines Fotos oder Videos (Server: FileMeta) - key ist der Pfad (Galerie) oder der Name (ein Ordner). */
 export interface Meta {
@@ -302,30 +305,55 @@ export function PhotoQuickBar({ value, onChange, inline }: { value?: QuickFilter
   const flagColor: Record<string, string | undefined> = { P: tokens.colorPaletteGreenForeground1, X: tokens.colorPaletteRedForeground1, U: undefined }
   // Eingeklappt, solange nichts gefiltert wird: auf dem Handy nähme die Leiste sonst ein Drittel des Bildschirms
   const [open, setOpen] = useState(false)
+  // [feature:filtercompact]
+  // Kompakt: ohne Gruppentexte, „Alle zeigen“ nur als ✕: die Knöpfe erklären sich selbst, Namen im Tooltip
+  const compact = featureOn('filtercompact')
+  // [/feature:filtercompact]
   if (!open && !quickRule(v)) return <Button size="small" appearance="subtle" style={{ fontWeight: 400 }} aria-expanded={false} onClick={() => setOpen(true)}>{t('Nach Markierung, Sternen, Farbe filtern')}</Button>
   return (
     <div className={s.bar} style={inline ? { borderBottom: 'none', padding: 0 } : undefined} role="toolbar" aria-label={t('Filter-Leiste')}>
-      <div className={s.grp}><span className={s.lbl}>{t('Markierung')}</span>
+      {/* [feature:filtercompact] */}
+      <div className={s.grp}>{!compact && <span className={s.lbl}>{t('Markierung')}</span>}
+      {/* [feature:filtercompact:else] */}
+      {/* <div className={s.grp}><span className={s.lbl}>{t('Markierung')}</span> */}
+      {/* [/feature:filtercompact] */}
         {['P', 'X', 'U'].map(f => <Button key={f} size="small" appearance="subtle" className={mergeClasses(s.btn, v.flags.includes(f) && s.on)} title={flagTitle[f]} aria-pressed={v.flags.includes(f)}
           style={v.flags.includes(f) ? undefined : { color: flagColor[f] }} onClick={() => flag(f)}>{f}</Button>)}
       </div>
-      <div className={s.grp}><span className={s.lbl}>{t('Sterne ab')}</span>
+      {/* [feature:filtercompact] */}
+      <div className={s.grp}>{!compact && <span className={s.lbl}>{t('Sterne ab')}</span>}
+      {/* [feature:filtercompact:else] */}
+      {/* <div className={s.grp}><span className={s.lbl}>{t('Sterne ab')}</span> */}
+      {/* [/feature:filtercompact] */}
         {[1, 2, 3, 4, 5].map(n => <Button key={n} size="small" appearance="subtle" className={mergeClasses(s.btn, v.stars >= n && s.on)} title={t('ab {n} Sternen', { n })} aria-pressed={v.stars === n}
           onClick={() => onChange({ ...v, stars: v.stars === n ? 0 : n })}>★</Button>)}
       </div>
-      <div className={s.grp}><span className={s.lbl}>{t('Farbe')}</span>
+      {/* [feature:filtercompact] */}
+      <div className={s.grp}>{!compact && <span className={s.lbl}>{t('Farbe')}</span>}
+      {/* [feature:filtercompact:else] */}
+      {/* <div className={s.grp}><span className={s.lbl}>{t('Farbe')}</span> */}
+      {/* [/feature:filtercompact] */}
         {MARK_LABELS.map(l => <Button key={l} size="small" appearance="subtle" className={mergeClasses(s.btn, v.labels.includes(l) && s.on)} title={labelName(l)} aria-pressed={v.labels.includes(l)}
           onClick={() => onChange({ ...v, labels: v.labels.includes(l) ? v.labels.filter(x => x !== l) : [...v.labels, l] })}><span className={s.dot} style={{ background: labelColor(l) }} /></Button>)}
       </div>
-      {quickRule(v) && <Button size="small" appearance="subtle" icon={<Dismiss16Regular />} onClick={() => onChange(QUICK_DEFAULT)}>{t('Alle zeigen')}</Button>}
+      {/* [feature:filtercompact] */}
+      {quickRule(v) && <Button size="small" appearance="subtle" icon={<Dismiss16Regular />} title={compact ? t('Filter aufheben') : undefined} aria-label={t('Filter aufheben')} onClick={() => onChange(QUICK_DEFAULT)}>{compact ? null : t('Alle zeigen')}</Button>}
+      {/* [feature:filtercompact:else] */}
+      {/* {quickRule(v) && <Button size="small" appearance="subtle" icon={<Dismiss16Regular />} onClick={() => onChange(QUICK_DEFAULT)}>{t('Alle zeigen')}</Button>} */}
+      {/* [/feature:filtercompact] */}
     </div>
   )
 }
 
 /** Setter-Leiste unten: Markierung, Sterne, Farbe (und Löschen) für die gewählten Fotos. */
 export function PhotoSetBar({ count, onPick, onRating, onLabel, onDelete,
+  zoom, // [feature:galleryzoombar]
 }: {
   count: number; onPick: (p: number) => void; onRating: (r: number) => void; onLabel: (l: string) => void; onDelete?: () => void
+  // [feature:galleryzoombar]
+  /** Kachelgröße rechts in der Leiste, wie in dmOffice Drive */
+  zoom?: { value: number; min: number; max: number; onChange: (v: number) => void }
+  // [/feature:galleryzoombar]
 }) {
   const s = useQuick()
   return (
@@ -345,6 +373,13 @@ export function PhotoSetBar({ count, onPick, onRating, onLabel, onDelete,
         <Button size="small" appearance="subtle" className={s.btn} disabled={!count} title={t('Ohne Farbe')} onClick={() => onLabel('')}>–</Button>
       </div>
       {onDelete && <div className={s.grp}><Button size="small" appearance="subtle" className={s.btn} disabled={!count} title={t('Löschen (Entf)')} style={{ color: tokens.colorPaletteRedForeground1 }} onClick={onDelete}>{t('Löschen')}</Button></div>}
+      {/* [feature:galleryzoombar] */}
+      {zoom && <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4, color: tokens.colorNeutralForeground3 }} title={t('Kachelgröße: {px} px', { px: zoom.value })}>
+        <Square12Regular aria-hidden />
+        <Slider size="small" min={zoom.min} max={zoom.max} step={4} value={zoom.value} onChange={(_, d) => zoom.onChange(d.value)} style={{ width: 140, minWidth: 0 }} aria-label={t('Kachelgröße')} />
+        <Square20Regular aria-hidden />
+      </div>}
+      {/* [/feature:galleryzoombar] */}
     </div>
   )
 }

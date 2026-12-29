@@ -19,6 +19,23 @@ public static class Recipes
     public static bool IsRecipe(IEnumerable<string>? tags, string plain) =>
         tags != null && tags.Any(t => string.Equals(t.Trim(), Tag, StringComparison.OrdinalIgnoreCase)) || IsRecipe(plain);
 
+    /// <summary>
+    /// Sicher ein Rezept: Schlagwort "recipe" oder "Rezept", ohne Schlagwort nur mit den Ueberschriften fuer Zutaten und Zubereitung zugleich.
+    /// Strenger als <see cref="IsRecipe(IEnumerable{string}?, string)"/>: Wer hier faelschlich als Rezept gilt, verschwindet aus den Aufgaben.
+    /// </summary>
+    public static bool IsClearlyRecipe(IEnumerable<string>? tags, string plain)
+    {
+        if (tags != null && tags.Any(t => t.Trim().Equals(Tag, StringComparison.OrdinalIgnoreCase) || t.Trim().Equals("Rezept", StringComparison.OrdinalIgnoreCase))) return true;
+        bool ingredients = false, steps = false;
+        foreach (var raw in plain.Split('\n'))
+        {
+            var line = raw.Replace('￼', ' ').Trim().TrimEnd(':').TrimEnd();
+            ingredients |= line.Equals("Zutaten", StringComparison.OrdinalIgnoreCase) || line.Equals("Ingredients", StringComparison.OrdinalIgnoreCase);
+            steps |= line.Equals("Zubereitung", StringComparison.OrdinalIgnoreCase) || line.Equals("Preparation", StringComparison.OrdinalIgnoreCase);
+        }
+        return ingredients && steps;
+    }
+
     /// <summary>Hat die Gestalt der Rezeptvorlage: Ueberschrift Zutaten/Zubereitung, "Rezept von ..." oder die Eckdatenzeile.</summary>
     public static bool IsRecipe(string plain)
     {

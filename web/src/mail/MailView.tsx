@@ -5,7 +5,7 @@ import {
   Tooltip, makeStyles, mergeClasses, tokens, Checkbox, Tab, TabList,
 } from '@fluentui/react-components'
 import {
-  MailAdd20Regular, Delete20Regular, Archive20Regular, ShieldError20Regular, ShieldCheckmark20Regular, FolderArrowRight20Regular,
+  MailAdd20Regular, MailAlert20Regular, Delete20Regular, Archive20Regular, ShieldError20Regular, ShieldCheckmark20Regular, FolderArrowRight20Regular,
   Tag20Regular, MailRead20Regular, MailUnread20Regular, Flag20Regular, Flag20Filled, ArrowReply20Regular, ArrowReplyAll20Regular, ArrowForward20Regular,
   Filter20Regular, ArrowSort20Regular, ArrowSwap20Regular, ArrowSync20Regular,
   MoreHorizontal20Regular, ArrowLeft20Regular, ArrowUndo20Regular, Clock20Regular, CalendarAdd20Regular, Attach20Regular, Note20Regular, Print20Regular, Code20Regular, WeatherMoon20Regular, FolderAdd20Regular,
@@ -36,13 +36,17 @@ import { createMailFolder, FolderPane, folderLabel } from './FolderPane'
 import { FollowUpItems, FollowUpRibbon } from './FollowUpMenu'
 import { SEARCH_FOLDERS_CHANGED, useVirtualName } from './VirtualFolders'
 import { MessageList } from './MessageList'
-import { checkTrust, TrustCheck, TrustOffer } from './TrustOffer'
+import { checkTrust, TrustOffer, withoutOffer, type TrustOffered } from './TrustOffer'
+import { onFiled, type Filed } from './filedInWindow'
 import { markReadDelay, ReadingPane } from './ReadingPane'
 import { useMailSource } from './MailSource'
+import { junkSourceOn } from './MailSource' // [feature:junksource]
+import { report, reportAs, reportedText, ReportItems, reportChanged, reportMenu, useFraudOn, type ReportAct, type ReportAs } from './fraud' // [feature:fraudshare]
 import { useIsDark } from '../theme'
 import { ConversationPane } from './Conversation' // [feature:mailthreads]
 import { AiReplyMenu, aiHtml, useAiReply } from './AiReply' // [feature:mailaireply]
 import { Compose, ComposeHandle, ComposeInit, QueuedSend, forwardAsAttachmentOf, forwardOf, replyOf,
+  replyWithAttachmentsOf, // [feature:mailreplyatt]
 } from './Compose'
 import { OutboxView } from './Outbox'
 import { NewAliasDialog } from './AliasDialog'
@@ -53,7 +57,7 @@ import { AttPreview } from './AttPreview'
 import { ComposeSlot } from './ComposeSlot'
 import { usePreviewHost } from './previewHost'
 // [/feature:attpreview]
-import { COMPOSE_EVENT, takeCompose } from './handoff'
+import { COMPOSE_EVENT, holdCompose, takeCompose } from './handoff'
 import { goPim, usePimLink } from '../shell/pimLinks'
 import { addressEntry, pimMenus, useSenderMenu } from './SenderMenu'
 import { SelectAllOn20Regular, TaskListAdd20Regular } from '@fluentui/react-icons'
@@ -237,6 +241,11 @@ export default function MailView({ status }: { status: any }) {
   const threadsOn = featureOn('mailthreads') && !!prefs.mailThreads && (listSort === 'newest' || listSort === 'oldest')
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [members, setMembers] = useState<Record<string, MailItem[]>>({})
+  // [feature:mailconvactions]
+  // Aktive Mail der gezeigten Unterhaltung (null: die gewählte Zeile) und die geladenen Mails der Karten (für Junk-Stand und Anhänge)
+  const [activeId, setActiveId] = useState<number | null>(null)
+  const [memberMsgs, setMemberMsgs] = useState<Record<number, Message>>({})
+  // [/feature:mailconvactions]
   // [feature:mailthreads:else]
   // const threadsOn = false
   // [/feature:mailthreads]
@@ -288,7 +297,7 @@ export default function MailView({ status }: { status: any }) {
   // Gerade gesendet: noch ein paar Sekunden zurueckrufbar (auch aus einem eigenen Verfassen-Fenster)
   const [undo, setUndo] = useState<QueuedSend | null>(null)
   // Nach „Kein Junk“ einer einzelnen Mail: Angebot „Diesem Absender immer vertrauen?“ (vorher vom Server geprüft)
-  const [trustOffer, setTrustOffer] = useState<{ check: TrustCheck; lead?: string; onTrusted?: () => void } | null>(null)
+  const [trustOffer, setTrustOffer] = useState<TrustOffered | null>(null)
   // Gehört zur Mail im gewählten Ordner: beim Wechsel des Ordners schließen
   useEffect(() => setTrustOffer(null), [sel?.account, sel?.folder])
   const [, tick] = useState(0)
@@ -353,6 +362,9 @@ export default function MailView({ status }: { status: any }) {
   // Entfernen nach Zeit: wann welche Mail in den Papierkorb kommt oder vernichtet wird
   const expiries = useExpiries(version)
   const listRef = useRef(items)
+  // Aufträge im Hintergrund melden sich später: sie brauchen die Auswahl von dann, nicht die beim Klick
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
   listRef.current = items
 
   // Konten und Ordner
@@ -390,7 +402,7 @@ export default function MailView({ status }: { status: any }) {
       const handed = takeCompose() ?? (to ? { account: '', to: to.split('\n').filter(Boolean), cc: [], bcc: [], subject: '', html: '' } : null)
       if (!handed) return
       // Eine angefangene Mail zuerst als Entwurf sichern
-      if (!await leaveCompose()) return
+      if (!await leaveCompose()) { holdCompose(handed); return } // der Entwurf bleibt offen, der Link wartet
       setCompose({ ...handed, account: accounts.some(a => a.id === handed.account) ? handed.account : defaultAccount(accounts)!.id })
     }
     check()
@@ -751,7 +763,13 @@ export default function MailView({ status }: { status: any }) {
     if (open) loadThread(i)
   }
   /** Aktion aus einer Karte der Unterhaltung, die nicht die gewählte Zeile ist */
-  const actOne = async (m: MailItem, what: 'delete' | 'junk' | 'notjunk') => {
+  const actOne = async (m: MailItem, what: 'delete' | 'junk' | 'notjunk'
+    | ReportAct // [feature:fraudshare]
+  ) => {
+    // [feature:fraudshare]
+    const as = reportAs(what)
+    if (as) return tell(m, as)
+    // [/feature:fraudshare]
     const fs = folders[m.account]
     const trash = fs?.find(f => f.special === 'trash')
     if (what === 'delete' && fs && (!trash || trash.path === m.folder)
@@ -786,8 +804,36 @@ export default function MailView({ status }: { status: any }) {
     setOpening(null)
   }, [opening, loading, items, sel])
 
-  const selectedItems = useMemo(() => listItems.filter(i => selected.includes(i.id)), [listItems, selected])
-  const current = selectedItems.length === 1 ? selectedItems[0] : null
+  const listSelected = useMemo(() => listItems.filter(i => selected.includes(i.id)), [listItems, selected])
+  /** Die gewählte Zeile - bei Unterhaltungen der Kopf der Anzeige */
+  const current = listSelected.length === 1 ? listSelected[0] : null
+  // [feature:mailconvactions]
+  // Unterhaltung im Lesebereich: eine Mail davon ist aktiv (umrandet) - anfangs die gewählte, danach die zuletzt angeklickte. Nur sie
+  // und die Auswahl bilden das Ziel aller Aktionen (selectedItems); ältere Mails stehen nicht in der Liste, sondern in members.
+  const convMembers = current && threadList && !current.member && (current.threadCount ?? 0) > 1 && current.threadKey ? members[current.threadKey] : undefined
+  const activeMail = convMembers && activeId != null && activeId !== current!.id ? convMembers.find(m => m.id === activeId) : undefined
+  // [feature:mailconvactions:else]
+  // const activeMail = undefined as MailItem | undefined
+  // [/feature:mailconvactions]
+  /** Worauf Menüband, Tastatur und Menüs wirken: die aktive Mail der Unterhaltung, sonst die Auswahl der Liste */
+  const selectedItems = activeMail ? [activeMail] : listSelected
+  /** Die einzelne Mail, auf die sich Menüband und Menüs beziehen */
+  const target = activeMail ?? current
+  // [feature:fraudshare]
+  /** Die Mail, um die es beim Melden geht: genau eine. Eine zugeklappte Unterhaltung mit mehreren Mails zählt als mehrere, bis eine davon angeklickt ist. */
+  const reportMail = activeMail ?? (current && ((current.threadCount ?? 0) < 2 || current.member || !threadList
+    || activeId === current.id // [feature:mailconvactions]
+  ) ? current : null)
+  // [/feature:fraudshare]
+  // [feature:mailconvactions]
+  // Andere Auswahl oder anderer Ordner: wieder gilt die gewählte Mail; die geladenen Karten gelten nur für den Ordner
+  useEffect(() => { setActiveId(null) }, [current?.id, sel?.account, sel?.folder]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setMemberMsgs({}) }, [sel]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Bedienung in der Mailliste: gemeint ist die Zeile, nicht mehr die aktive Mail im Lesebereich */
+  const listOnly = () => setActiveId(null)
+  // [feature:mailconvactions:else]
+  // const listOnly = () => {}
+  // [/feature:mailconvactions]
   // Die naechsten Mails schon laden: nach Loeschen/Archivieren springt die Auswahl dorthin und soll nicht warten
   useEffect(() => {
     if (listItems.length === 0) return
@@ -795,15 +841,25 @@ export default function MailView({ status }: { status: any }) {
     prefetch(at >= 0 ? [...listItems.slice(at + 1, at + 4), ...listItems.slice(Math.max(0, at - 1), at)] : listItems.slice(0, 3))
   }, [current?.id, listItems]) // eslint-disable-line react-hooks/exhaustive-deps
   // Geladene Mail nur verwenden, wenn sie zur aktuellen Auswahl passt
-  const shown = message && current && message.account === current.account && message.folder === current.folder && message.uid === current.uid
-    ? message : null
+  // [feature:mailconvactions]
+  /** Die geladene Mail zu einer Zeile: im Lesebereich oder in der Karte einer Unterhaltung */
+  const msgOf = (i: MailItem | null | undefined): Message | null => !i ? null
+    : [message, memberMsgs[i.id]].find(m => !!m && m.account === i.account && m.folder === i.folder && m.uid === i.uid) ?? null
+  // [feature:mailconvactions:else]
+  // const msgOf = (i: MailItem | null | undefined): Message | null => message && i && message.account === i.account && message.folder === i.folder && message.uid === i.uid ? message : null
+  // [/feature:mailconvactions]
+  const shown = msgOf(target)
   // Kein Zurücksetzen beim Wechsel der Auswahl: Ist die Mail vorgeladen, meldet der Lesebereich sie sofort (vor diesem Effekt) -
   // ein setMessage(null) hier löschte sie wieder, und Antworten/Weiterleiten blieben gesperrt. „shown“ prüft ohnehin, ob sie passt.
   const folderOf = (acc: string, path: string) => folders[acc]?.find(f => f.path === path)
   const currentFolder = sel ? folderOf(sel.account, sel.folder) : undefined
   // [feature:junklock]
   // Junk (Ordner oder Einstufung der angezeigten Mail): Antworten, Weiterleiten, Übernehmen und Ablegen gesperrt - bis „Kein Junk“
-  const junkLock = featureOn('junklock') && (currentFolder?.special === 'junk' || !!shown?.junk)
+  const junkLock = featureOn('junklock') && (currentFolder?.special === 'junk' || !!shown?.junk
+    || featureOn('mailconvactions') && !!activeMail && folderOf(activeMail.account, activeMail.folder)?.special === 'junk' // [feature:mailconvactions]
+  )
+  /** Junk-Sperre einer bestimmten Mail (Karte einer Unterhaltung, Menü): ihr Ordner und ihr eigener Stand, nicht die der Auswahl */
+  const lockOf = (i: MailItem) => featureOn('junklock') && (currentFolder?.special === 'junk' || folderOf(i.account, i.folder)?.special === 'junk' || !!msgOf(i)?.junk)
   const junkStop = (m?: { junk?: boolean } | null) => {
     if (!featureOn('junklock') || !m?.junk) return false
     notify(t('Bei Junk-Mails ist diese Aktion gesperrt. Mit „Kein Junk“ wird die Mail freigegeben.'), undefined, 'warning')
@@ -854,9 +910,10 @@ export default function MailView({ status }: { status: any }) {
     const rest = now.filter(i => !ids.has(i.id))
     listRef.current = rest
     setItems(rest)
-    if (selected.some(id => ids.has(id))) {
+    if (selectedRef.current.some(id => ids.has(id))) {
       const next = rest[Math.min(idx, rest.length - 1)]
-      setSelected(next ? [next.id] : [])
+      selectedRef.current = next ? [next.id] : []
+      setSelected(selectedRef.current)
     }
   }
   const idsOf = (g: { account: string; folder: string; uids: number[] }) =>
@@ -975,7 +1032,10 @@ export default function MailView({ status }: { status: any }) {
   // danach die Liste und die Ordner mit dem dann aktuellen Stand neu laden
   const reloadRef = useRef<() => void>(() => {})
   reloadRef.current = () => { loadList(true); if (accounts) loadFolders(accounts) }
-  type Moved = { account: string; from: string; to: string; items: MailItem[] }
+  type Moved = { account: string; from: string; to: string; items: MailItem[]
+    /** Mit dem Klick neu gemeldet: „Rückgängig“ nimmt auch die Meldung zurück */
+    changed?: boolean // [feature:fraudshare]
+  }
   /** true: „Rückgängig“ angeboten (die bisherige Meldung entfällt dann) */
   const offerMoveBack = (moved: Moved[]): boolean => {
     if (!undoAllOn()) return false
@@ -985,11 +1045,57 @@ export default function MailView({ status }: { status: any }) {
     const where = new Set(back.map(m => m.account + '|' + m.to)).size === 1 ? folderLabel(folderOf(back[0].account, back[0].to)) : ''
     const label = !where ? t('{n} Mails verschoben', { n }) : n === 1 ? t('Mail nach „{folder}“ verschoben', { folder: where }) : t('{n} Mails nach „{folder}“ verschoben', { n, folder: where })
     undoable(label, async () => {
-      try { for (const m of back) await api.post(`/api/mail/${m.account}/move-back`, { folder: m.to, target: m.from, messageIds: m.ids }) }
+      setTrustOffer(withoutOffer(back.flatMap(m => m.ids)))
+      try { for (const m of back) await api.post(`/api/mail/${m.account}/move-back`, { folder: m.to, target: m.from, messageIds: m.ids,
+        reported: m.changed ? m.ids : undefined, // [feature:fraudshare]
+      }) }
       finally { reloadRef.current() }
-    })
+    }, 'mail') // auch wenn die Mail im eigenen Fenster lag und hier ein anderer Bereich offen ist
     return true
   }
+  // Im eigenen Fenster gelöscht oder nach Junk gelegt: Dieses Fenster ist dann zu, die Meldung erscheint hier
+  const filedRef = useRef<(f: Filed) => void>(() => {})
+  filedRef.current = ({ item: i, to: kind, changed, text }) => {
+    const to = folders[i.account]?.find(f => f.special === kind)?.path
+    if (to) offerMoveBack([{ account: i.account, from: i.folder, to, items: [i]
+      , changed // [feature:fraudshare]
+    }])
+    if (text) notify(text)
+  }
+  useEffect(() => onFiled(window, f => filedRef.current(f)), [])
+  // [feature:fraudshare]
+  const fraudOn = useFraudOn()
+  // E-Mail-Modul geöffnet: Der Server frischt den Bestand auf, wenn die letzte Abfrage länger zurückliegt (auch für andere Teilnehmer)
+  useEffect(() => { if (featureOn('fraudshare')) api.post('/api/mail/fraud/refresh').catch(() => {}) }, [])
+  const isJunk = (i: MailItem) => folderOf(i.account, i.folder)?.special === 'junk'
+  /** „Junk melden“, „Phishing melden“, „Als vertrauenswürdig einstufen“: immer nur eine Mail. Im Junk-Ordner Gemeldetes bleibt dort. */
+  const tell = async (i: MailItem, as: ReportAs) => {
+    const place = (kind: string) => folders[i.account]?.find(f => f.special === kind)?.path
+    const to = as === 'good' ? isJunk(i) ? place('inbox') : undefined : isJunk(i) ? undefined : place('junk')
+    const op = to ? hideGone([i]) : null
+    // Vor dem Verschieben prüfen lassen, ob sich der Absender als sicher eintragen ließe
+    const trust = as === 'good' ? checkTrust(i.account, i.folder, i.uid).catch(() => null) : null
+    await enqueue(async () => { op?.sent(); try {
+      const tc = await trust
+      const r = await report(i, as)
+      if (as === 'good' && !to) setItems(list => list.map(x => x.id === i.id ? { ...x, spam: 0 } : x))
+      let undo = false
+      if (to) undo = offerMoveBack([{ account: i.account, from: i.folder, to, items: [i], changed: r.changed }])
+      else if (r.changed && i.messageId && undoAllOn()) {
+        undo = true
+        undoable(reportedText(as, r.reported), async () => {
+          setTrustOffer(withoutOffer([i.messageId!]))
+          await api.post(`/api/mail/${i.account}/move-back`, { folder: i.folder, target: i.folder, messageIds: [i.messageId], reported: [i.messageId], spam: i.spam })
+          if (as === 'good') setItems(list => list.map(x => x.id === i.id ? { ...x, spam: i.spam } : x))
+          reportChanged(i)
+        })
+      }
+      if (tc) setTrustOffer({ check: tc, lead: t('Als vertrauenswürdig eingestuft.'), mail: i.messageId })
+      if (to || !undo) notify(reportedText(as, r.reported))
+      if (op) settleGone([i], true, op)
+    } catch (e) { if (op) { failBack(e); settleGone([i], false, op) } else fail(e) } })
+  }
+  // [/feature:fraudshare]
   /** Gelesen/ungelesen zurück: nur die Mails, deren Stand sich geändert hat */
   const offerSeenBack = (changed: { account: string; folder: string; uids: number[] }[], seen: boolean) => {
     if (!undoAllOn() || !changed.length) return
@@ -1000,8 +1106,15 @@ export default function MailView({ status }: { status: any }) {
     })
   }
 
-  const act = async (what: 'delete' | 'junk' | 'notjunk' | 'archive' | 'read' | 'unread' | 'flag' | 'unflag', target?: string) => {
+
+  const act = async (what: 'delete' | 'junk' | 'notjunk' | 'archive' | 'read' | 'unread' | 'flag' | 'unflag'
+    | ReportAct // [feature:fraudshare]
+    , target?: string) => {
     if (!selectedItems.length) return
+    // [feature:fraudshare]
+    const as = reportAs(what)
+    if (as) { if (selectedItems.length === 1) await tell(selectedItems[0], as); return }
+    // [/feature:fraudshare]
     const before = selectedItems
     // Gelesen, ungelesen, Fahne: gleich sichtbar, der Server folgt im Hintergrund
     if (what === 'read' || what === 'unread') {
@@ -1015,10 +1128,11 @@ export default function MailView({ status }: { status: any }) {
       const final = selectedItems.filter(i => { const fs = folders[i.account]; const trash = fs?.find(f => f.special === 'trash'); return !!fs && (!trash || trash.path === i.folder) }).length
       if (final && !await askConfirm('', final === 1 ? t('1 Mail endgültig löschen? Das lässt sich nicht rückgängig machen.') : t('{n} Mails endgültig löschen? Das lässt sich nicht rückgängig machen.', { n: final }), t('Endgültig löschen'))) return
     }
-    const removes = ['delete', 'junk', 'archive'].includes(what) || (what === 'notjunk' && currentFolder?.special === 'junk')
+    const removes = ['delete', 'junk', 'archive'].includes(what)
+      || (what === 'notjunk' && (currentFolder?.special === 'junk' || (!!activeMail && folderOf(activeMail.account, activeMail.folder)?.special === 'junk')))
       || what === 'unflag'
     // Sofort anzeigen, der Mailserver braucht manchmal Sekunden; bei Fehler zurueck auf den Stand des Servers
-    const all = selectedItems.map(i => i.id)
+    const all = before.map(i => i.id)
     const hiddenNow = removes && (what !== 'archive' || selectedItems.every(i => folders[i.account]?.some(f => f.special === 'archive')))
     // Fahne weg in „Markiert“: die Mails bleiben in ihrem Ordner, nur „Markiert“ zählt sie nicht mehr
     const op = !hiddenNow ? null : what === 'unflag' ? hideGone(before, countsFor(before, { flagged: false }), { flagged: false }) : hideGone(before)
@@ -1032,7 +1146,7 @@ export default function MailView({ status }: { status: any }) {
     const moved: Moved[] = []
     const special = (acc: string, kind: string) => folders[acc]?.find(f => f.special === kind)?.path
     const itemsOf = (g: { account: string; folder: string; uids: number[] }) => before.filter(i => i.account === g.account && i.folder === g.folder && g.uids.includes(i.uid))
-    const jobs = groups()
+    const jobs = groupMails(before)
     await enqueue(async () => { op?.sent(); try {
       for (const g of jobs) {
         const body = { folder: g.folder, uids: g.uids }
@@ -1064,7 +1178,7 @@ export default function MailView({ status }: { status: any }) {
       if (removes && done.length < all.length) afterRemove(done)
       if (moved.length) offerMoveBack(moved)
       if (what === 'junk') notify(t('Als Junk gelernt'))
-      if (what === 'notjunk') { const tc = await trust; if (tc) setTrustOffer({ check: tc }); else notify(t('Als „Kein Junk“ gelernt')) }
+      if (what === 'notjunk') { const tc = await trust; if (tc) setTrustOffer({ check: tc, mail: before[0].messageId }); else notify(t('Als „Kein Junk“ gelernt')) }
       if (op) settleGone(before, true, op)
     } catch (e) {
       // Nicht oder nur teilweise erledigt: Liste auf den Stand des Servers bringen (ausgeblendete Mails erscheinen wieder)
@@ -1092,7 +1206,7 @@ export default function MailView({ status }: { status: any }) {
   const categorize = (key: string, on: boolean) => setCategory(selectedItems, key, on)
   // Klick auf einen Badge: Kategorie nur von dieser Mail nehmen (bzw. von den gewählten, wenn sie dazugehört)
   const uncategorize = (i: MailItem, key: string) =>
-    setCategory(selected.includes(i.id) ? selectedItems.filter(x => x.keywords?.includes(key)) : [i], key, false)
+    setCategory(selected.includes(i.id) ? listSelected.filter(x => x.keywords?.includes(key)) : [i], key, false)
   const dropIds = (e: React.DragEvent): number[] | null => {
     e.preventDefault()
     try { const d = JSON.parse(e.dataTransfer.getData('application/x-dmoffice-mail') || '{}'); return d.ids?.length ? d.ids : null } catch { return null }
@@ -1117,15 +1231,21 @@ export default function MailView({ status }: { status: any }) {
     changeMails(selectedItems, { flagged: !done }, g => api.post(`/api/mail/${g.account}/followup`, { folder: g.folder, uids: g.uids, due, done }),
       { after: () => notify(done ? t('Nachverfolgung erledigt') : t('Zur Nachverfolgung markiert')) })
 
-  const move = async (account: string, target: string, ids = selected) => {
+  const move = async (account: string, target: string, ids?: number[]) => {
+    // Ohne Angabe die Auswahl - oder die aktive Mail einer Unterhaltung, die nicht in der Liste steht
+    // [feature:mailconvactions]
+    const pool = ids ? items.filter(i => ids.includes(i.id)) : activeMail ? [activeMail] : items.filter(i => selected.includes(i.id))
+    // [feature:mailconvactions:else]
+    // const pool = items.filter(i => (ids ?? selected).includes(i.id))
+    // [/feature:mailconvactions]
     if (target === FLAGGED) {
       // Markieren geht in jedem Konto: je Konto und Ordner
-      return changeMails(items.filter(i => ids.includes(i.id)), { flagged: true }, flagsOf({ flagged: true }), { after: () => notify(t('Markiert')) })
+      return changeMails(pool, { flagged: true }, flagsOf({ flagged: true }), { after: () => notify(t('Markiert')) })
     }
-    const moving = items.filter(i => ids.includes(i.id) && i.account === account)
+    const moving = pool.filter(i => i.account === account)
     if (!moving.length) return
     // Gemischte Auswahl (alle Posteingänge, Kategorien, Suchordner): das Ziel gehört zu einem Konto
-    const others = items.filter(i => ids.includes(i.id) && i.account !== account).length
+    const others = pool.filter(i => i.account !== account).length
     const removed: number[] = []
     const movedBack: Moved[] = []
     const gone = moving.filter(i => i.folder !== target)
@@ -1219,6 +1339,16 @@ export default function MailView({ status }: { status: any }) {
     if (!accounts) return
     try { const m = await messageFor(i); if (junkStop(m)) return; setCompose(replyOf(m, accounts.find(a => a.id === m.account)!, all)) } catch (e) { fail(e) }
   }
+  // [feature:mailreplyatt]
+  /** Echte Anhänge (ohne eingebettete Bilder), nicht bei Entwürfen und gesperrten Junk-Mails */
+  const canReplyAtt = (i: MailItem) => featureOn('mailreplyatt') && !isDraft(i) && !lockOf(i)
+    && (msgOf(i) ? msgOf(i)!.attachments.some(a => !a.inline) : i.hasAttachments)
+  /** Antworten mit den Anhängen der Ursprungsmail (Empfänger wie bei „Antworten“) */
+  const replyWithAtt = async (i: MailItem, all = false) => {
+    if (!accounts) return
+    try { const m = await messageFor(i); if (junkStop(m)) return; setCompose(replyWithAttachmentsOf(m, accounts.find(a => a.id === m.account)!, all)) } catch (e) { fail(e) }
+  }
+  // [/feature:mailreplyatt]
   // ---------------- An notizi senden, Termin aus E-Mail, als Anlage weiterleiten ----------------
   const toNote = async (i: MailItem) => {
     try {
@@ -1280,6 +1410,7 @@ export default function MailView({ status }: { status: any }) {
       if (pv.preview) return // [feature:attpreview]
       // Nicht hinter offenen Dialogen und Menues
       if (eventDraft || ctx || t.closest?.('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')) return
+      if (e.key === 'Enter' && t.closest?.('[data-ribbon-area]')) return // Der Knopf im Menüband löst selbst aus  // [feature:ribbongroups]
       if (e.key === 'Delete') { e.preventDefault(); act('delete') }
       else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); reply(true) }
       else if (e.ctrlKey && e.key.toLowerCase() === 'r') { e.preventDefault(); reply(false) }
@@ -1369,10 +1500,11 @@ export default function MailView({ status }: { status: any }) {
     const allRead = selectedItems.length > 0 && selectedItems.every(i => i.seen)
     const accountFolders = (folders[item.account] || []).filter(f => f.selectable && f.special !== 'flagged')
     const one = !many
-    const lock = featureOn('junklock') && (currentFolder?.special === 'junk' || (!!shown?.junk && shown.uid === item.uid)) // [feature:junklock]
+    const lock = lockOf(item) // [feature:junklock]
     const openEl = one && !isDraft(item) && <MenuItem icon={<Open20Regular />} onClick={() => { openMailWindow(item); close() }}>{t('In neuem Fenster öffnen')}</MenuItem>
     const replyEl = one && !lock && <MenuItem icon={<ArrowReply20Regular />} onClick={() => { replyTo(item, false); close() }}>{t('Antworten')}</MenuItem>
     const replyAllEl = one && !lock && <MenuItem icon={<ArrowReplyAll20Regular />} onClick={() => { replyTo(item, true); close() }}>{t('Allen antworten')}</MenuItem>
+    const replyAttEl = one && canReplyAtt(item) && <MenuItem icon={<Attach20Regular />} onClick={() => { replyWithAtt(item); close() }}>{t('Mit Anhängen antworten')}</MenuItem> // [feature:mailreplyatt]
     const forwardEl = one && !lock && <MenuItem icon={<ArrowForward20Regular />} onClick={() => { forwardItem(item); close() }}>{t('Weiterleiten')}</MenuItem>
     const attachEl = one && !lock && <MenuItem icon={<Attach20Regular />} onClick={() => { forwardAsAttachment(item); close() }}>{t('Als Anlage weiterleiten')}</MenuItem>
     const aliasEl = one && item.alias && (item.aliasState === 'unknown'
@@ -1391,7 +1523,7 @@ export default function MailView({ status }: { status: any }) {
       </Menu>
     )
     const noteEl = one && !lock && <MenuItem icon={<Note20Regular />} onClick={() => { toNote(item); close() }}>{t('Als Notiz speichern')}</MenuItem>
-    const ruleEl = one && <MenuItem icon={<Filter20Filled />} onClick={() => { ruleFromMail(item, shown).catch(fail); close() }}>{t('Regel erstellen …')}</MenuItem>
+    const ruleEl = one && <MenuItem icon={<Filter20Filled />} onClick={() => { ruleFromMail(item, msgOf(item)).catch(fail); close() }}>{t('Regel erstellen …')}</MenuItem>
     const similarEl = one && featureOn('similarmail') && <MenuItem icon={<DocumentSearch20Regular />} onClick={() => { findSimilar(item); close() }}>{t('Ähnliche Mails suchen')}</MenuItem>
     const dmsEl = featureOn('ctxall') && !lock && <><DmsMailMenuItem items={selectedItems.length ? selectedItems : [item]} onDone={close} />
       {/* [feature:household] */}
@@ -1462,9 +1594,12 @@ export default function MailView({ status }: { status: any }) {
     )
     const expiryEl = <ExpiryMenuItems targets={selectedItems} onClose={close} onError={fail}
       onDone={w => notify(w === 'set' ? t('Entfernen nach Zeit eingeplant') : t('Entfernen nach Zeit zurückgenommen'))} />
-    const junkEl = junkFolder
+    const junkEl =
+      junkFolder || folderOf(item.account, item.folder)?.special === 'junk'
       ? <MenuItem icon={<ShieldCheckmark20Regular />} onClick={() => { act('notjunk'); close() }}>{t('Kein Junk')}</MenuItem>
-      : <MenuItem icon={<ShieldError20Regular />} onClick={() => { act('junk'); close() }}>{t('Als Junk melden')}</MenuItem>
+      : <MenuItem icon={<ShieldError20Regular />} onClick={() => { act('junk'); close() }}>{
+        fraudOn ? t('Junk') : // [feature:fraudshare]
+        t('Als Junk melden')}</MenuItem>
     const reclassifyEl = inInbox && <MenuItem icon={<ArrowSync20Regular />} onClick={() => { reclassify(); close() }}>{t('Neu einordnen')}</MenuItem>
     const deleteEl = <MenuItem icon={<Delete20Regular />} onClick={() => { act('delete'); close() }}>{t('Löschen')}</MenuItem>
     const sub = (icon: JSX.Element, label: string, children: React.ReactNode) => (
@@ -1474,6 +1609,7 @@ export default function MailView({ status }: { status: any }) {
       </Menu>
     )
 
+    const reportEl = fraudOn && sub(<MailAlert20Regular />, t('Melden'), <ReportItems mail={reportMail} onAct={what => { act(what); close() }} />) // [feature:fraudshare]
     // Gruppiert (Kennung ctxgroups): Antworten, Ablegen, Kennzeichnen, Zeitsteuerung, Aktionen, Junk, Löschen
     if (featureOn('ctxgroups')) return (
       <MenuList>
@@ -1482,6 +1618,7 @@ export default function MailView({ status }: { status: any }) {
         {one && <MenuDivider />}
         {replyEl}
         {replyAllEl}
+        {replyAttEl /* [feature:mailreplyatt] */}
         {one && !lock && (
           <Menu>
             <MenuSplitGroup>
@@ -1491,7 +1628,7 @@ export default function MailView({ status }: { status: any }) {
             <MenuPopover><MenuList>{attachEl}</MenuList></MenuPopover>
           </Menu>
         )}
-        {one && <MenuDivider />}
+        {one && !lock && <MenuDivider />}
         {archiveEl}
         {!lock && moveEl}
         {focusEl}
@@ -1512,6 +1649,7 @@ export default function MailView({ status }: { status: any }) {
         {extra && <><MenuDivider />{extra}</>}
         <MenuDivider />
         {junkEl}
+        {reportEl} {/* [feature:fraudshare] */}
         {reclassifyEl}
         <MenuDivider />
         {deleteEl}
@@ -1524,6 +1662,7 @@ export default function MailView({ status }: { status: any }) {
         {one && <MenuDivider />}
         {replyEl}
         {replyAllEl}
+        {replyAttEl /* [feature:mailreplyatt] */}
         {forwardEl}
         {aliasEl}
         {attachEl}
@@ -1547,6 +1686,7 @@ export default function MailView({ status }: { status: any }) {
         {extra && <><MenuDivider />{extra}</>}
         <MenuDivider />
         {junkEl}
+        {reportEl} {/* [feature:fraudshare] */}
         {reclassifyEl}
         {/* Löschen zuletzt, mit Strich davor (Reihenfolge der Kontextmenüs) */}
         <MenuDivider />
@@ -1648,7 +1788,7 @@ export default function MailView({ status }: { status: any }) {
       onClick={() => update({ mailToColumn: !toColumn })} />}
     {/* [/feature:mailtocolumn] */}
     {/* [feature:mailthreads] */}
-    {featureOn('mailthreads') && <RibbonButton icon={<Chat20Regular />} label={t('Als Unterhaltungen anzeigen')} pressed={!!prefs.mailThreads}
+    {featureOn('mailthreads') && <RibbonButton icon={<Chat20Regular />} label={t('Unterhaltungen')} title={t('Als Unterhaltungen anzeigen')} previousLabels={[t('Als Unterhaltungen anzeigen')]} pressed={!!prefs.mailThreads}
       disabled={listSort !== 'newest' && listSort !== 'oldest'} onClick={() => update({ mailThreads: !prefs.mailThreads })} />}
     {/* [/feature:mailthreads] */}
     {/* Kategorien als Ordner im Ordnerbereich */}
@@ -1692,6 +1832,7 @@ export default function MailView({ status }: { status: any }) {
   addButton('archive', t('Archivieren'), <Archive20Regular />, () => act('archive'), 1, { disabled: !hasSelection })
   if (junkFolder) addButton('junk', t('Kein Junk'), <ShieldCheckmark20Regular />, () => act('notjunk'), 1, { disabled: !hasSelection, previousLabels: [t('Junk')] })
   else addButton('junk', t('Junk'), <ShieldError20Regular />, () => act('junk'), 1, { disabled: !hasSelection, previousLabels: [t('Kein Junk')] })
+  if (fraudOn) addCommand('report', t('Melden'), reportMenu({ mail: reportMail, disabled: !hasSelection, onAct: act }), 1) // [feature:fraudshare]
   addCommand('move', t('mail|Verschieben'),
     <MoveMenu folders={moveAccount ? (folders[moveAccount] || []).filter(f => f.special !== 'flagged') : []}
       disabled={!hasSelection || allAccounts || !moveAccount || junkLock} onMove={target => moveAccount && move(moveAccount, target)} />, 1)
@@ -1699,10 +1840,11 @@ export default function MailView({ status }: { status: any }) {
   else addCommand('snooze', t('Wiedervorlage'), <SnoozeMenu disabled={!hasSelection || junkLock} onSnooze={snooze} />, 1, false, [t('Wiedervorlage aufheben')])
   addButton('reply', t('Antworten'), <ArrowReply20Regular />, () => reply(false), 2, { disabled: !shown || junkLock })
   addButton('reply-all', t('Allen antworten'), <ArrowReplyAll20Regular />, () => reply(true), 2, { disabled: !shown || junkLock })
+  if (target && canReplyAtt(target)) addButton('reply-attachments', t('Mit Anhängen antworten'), <Attach20Regular />, () => replyWithAtt(target), 2, { disabled: junkLock, more: true }) // [feature:mailreplyatt]
   addButton('forward', t('Weiterleiten'), <ArrowForward20Regular />, forward, 2, { disabled: !shown || junkLock })
   if (aiOn) addCommand('ai-reply', t('Antwort mit KI'), <AiReplyMenu source={shown} disabled={!shown || junkLock} onDraft={aiDraft} />, 2) // [feature:mailaireply]
-  addButton('event', t('Termin'), <CalendarAdd20Regular />, () => current && eventFrom(current), 2, { disabled: !current || junkLock })
-  addButton('note', t('Als Notiz'), <Note20Regular />, () => current && toNote(current), 2, { disabled: !current || junkLock })
+  addButton('event', t('Termin'), <CalendarAdd20Regular />, () => target && eventFrom(target), 2, { disabled: !target || junkLock })
+  addButton('note', t('Als Notiz'), <Note20Regular />, () => target && toNote(target), 2, { disabled: !target || junkLock })
   if (featureOn('dms')) addCommand('dms', t('Ins DMS'), <DmsMailRibbon items={selectedItems} disabled={!hasSelection || junkLock} />, 2)
   // [feature:household]
   if (featureOn('household')) addCommand('household', t('In den Haushalt'), <HouseholdMailRibbon items={selectedItems} disabled={!hasSelection || junkLock} />, 2)
@@ -1721,11 +1863,15 @@ export default function MailView({ status }: { status: any }) {
   const allRead = hasSelection && selectedItems.every(i => i.seen)
   addButton('read', allRead ? t('Als ungelesen markieren') : t('Als gelesen markieren'),
     allRead ? <MailUnread20Regular /> : <MailRead20Regular />, () => act(allRead ? 'unread' : 'read'), 3, { disabled: !hasSelection, previousLabels: [allRead ? t('Als gelesen markieren') : t('Als ungelesen markieren')] })
-  addButton('forward-attachment', t('Als Anlage weiterleiten'), <Attach20Regular />, () => current && forwardAsAttachment(current), 4, { disabled: !current || junkLock, more: true })
-  addButton('rule', t('Regel erstellen …'), <Filter20Filled />, () => current && ruleFromMail(current, shown).catch(fail), 4, { disabled: !current, more: true })
-  if (featureOn('similarmail')) addButton('similar', t('Ähnliche Mails suchen'), <DocumentSearch20Regular />, () => current && findSimilar(current), 4, { disabled: !current, more: true })
-  addButton('print', t('Drucken'), <Print20Regular />, () => window.dispatchEvent(new Event('dm-mail-print')), 4, { disabled: !current, more: true })
-  addButton('source', t('Quelltext (.eml)'), <Code20Regular />, () => current && mailSource.open(current), 4, { disabled: !current || junkLock, more: true })
+  addButton('forward-attachment', t('Als Anlage weiterleiten'), <Attach20Regular />, () => target && forwardAsAttachment(target), 4, { disabled: !target || junkLock, more: true })
+  addButton('rule', t('Regel erstellen …'), <Filter20Filled />, () => target && ruleFromMail(target, shown).catch(fail), 4, { disabled: !target, more: true })
+  if (featureOn('similarmail')) addButton('similar', t('Ähnliche Mails suchen'), <DocumentSearch20Regular />, () => target && findSimilar(target), 4, { disabled: !target, more: true })
+  addButton('print', t('Drucken'), <Print20Regular />, () => window.dispatchEvent(new CustomEvent('dm-mail-print', { detail: target?.id })), 4, { disabled: !target, more: true })
+  // [feature:junksource]
+  addButton('source', t('Quelltext (.eml)'), <Code20Regular />, () => target && mailSource.open(target, junkLock), 4, { disabled: !target || (junkLock && !junkSourceOn()), more: true })
+  // [feature:junksource:else]
+  // addButton('source', t('Quelltext (.eml)'), <Code20Regular />, () => target && mailSource.open(target), 4, { disabled: !target || junkLock, more: true })
+  // [/feature:junksource]
   if (featureOn('mailexpiry')) {
     const expiry = (command: 'trash' | 'destroy' | 'cancel') => <ExpiryMenuItems command={command} targets={selectedItems} onError={fail}
       onDone={what => notify(what === 'set' ? t('Entfernen nach Zeit eingeplant') : t('Entfernen nach Zeit zurückgenommen'))} />
@@ -1752,9 +1898,13 @@ export default function MailView({ status }: { status: any }) {
       {aiOn && <AiReplyMenu source={shown} disabled={!shown || junkLock} onDraft={aiDraft} />} {/* [feature:mailaireply] */}
       <Menu>
         <MenuTrigger disableButtonEnhancement><RibbonButton icon={<MoreHorizontal20Regular />} label={t('Mehr')} /></MenuTrigger>
-        <MenuPopover style={{ maxHeight: '70vh', overflowY: 'auto' }}>{actionList(current, () => {}, <>
-          <MenuItem icon={<Print20Regular />} onClick={() => window.dispatchEvent(new Event('dm-mail-print'))}>{t('Drucken')}</MenuItem>
-          <MenuItem icon={<Code20Regular />} disabled={junkLock} onClick={() => mailSource.open(current)}>{t('Quelltext (.eml)')}</MenuItem>
+        <MenuPopover style={{ maxHeight: '70vh', overflowY: 'auto' }}>{actionList(target ?? current, () => {}, <>
+          <MenuItem icon={<Print20Regular />} onClick={() => window.dispatchEvent(new CustomEvent('dm-mail-print', { detail: target?.id }))}>{t('Drucken')}</MenuItem>
+          {/* [feature:junksource] */}
+          <MenuItem icon={<Code20Regular />} disabled={junkLock && !junkSourceOn()} onClick={() => mailSource.open(target ?? current, junkLock)}>{t('Quelltext (.eml)')}</MenuItem>
+          {/* [feature:junksource:else] */}
+          {/* <MenuItem icon={<Code20Regular />} disabled={junkLock} onClick={() => mailSource.open(current)}>{t('Quelltext (.eml)')}</MenuItem> */}
+          {/* [/feature:junksource] */}
         </>)}</MenuPopover>
       </Menu>
     </>}
@@ -1964,8 +2114,8 @@ export default function MailView({ status }: { status: any }) {
             )}
             {trustOffer && <TrustOffer check={trustOffer.check} lead={trustOffer.lead} onTrusted={trustOffer.onTrusted} onClose={() => setTrustOffer(null)} />}
             <MessageList items={listItems} grouped={similarTo ? true : query ? searchSort === 'newest' || searchSort === 'oldest' : listSort === 'newest' || listSort === 'oldest'} selected={selected}
-              onSelect={ids => { if (compose) leaveCompose().then(() => setSelected(ids)); else setSelected(ids) }} loading={loading}
-              onContextMenu={(item, x, y) => setCtx({ item, x, y })}
+              onSelect={ids => { listOnly(); if (compose) leaveCompose().then(() => setSelected(ids)); else setSelected(ids) }} loading={loading}
+              onContextMenu={(item, x, y) => { listOnly(); setCtx({ item, x, y }) }}
               onEmptyContext={pim ? e => { e.preventDefault(); setEmptyCtx({ x: e.clientX, y: e.clientY }) } : undefined}
               onRemoveCategory={uncategorize}
               groupOf={similarTo ? (i, date) => `${similarLevel(i.similar)} · ${date}` : undefined}
@@ -2020,24 +2170,42 @@ export default function MailView({ status }: { status: any }) {
             ) : current && threadList && !current.member && (current.threadCount ?? 0) > 1 && current.threadKey && members[current.threadKey] ? (
               <ConversationPane key={current.threadKey} head={current} folders={folders}
                 items={members[current.threadKey].map(m => m.id === current.id ? current : m)}
+                activeId={activeMail?.id ?? current.id} // [feature:mailconvactions]
+                onActivate={setActiveId} // [feature:mailconvactions]
+                tools={{ // [feature:mailconvactions]
+                  canReply: m => !isDraft(m) && !lockOf(m), // [feature:mailconvactions]
+                  onReply: (m, all) => { setActiveId(m.id); replyTo(m, all) }, // [feature:mailconvactions]
+                  onForward: m => { setActiveId(m.id); forwardItem(m) }, // [feature:mailconvactions]
+                  menu: (m, close) => actionList(m, close), // [feature:mailconvactions]
+                }} // [feature:mailconvactions]
                 onSender={pim ? (e, m) => who.open(e, { ...m.from!, junk: junkLock }) : undefined}
                 render={m => <ReadingPane embedded item={m} onWriteTo={writeTo} onSenderMails={senderMails}
-                  onMailMenu={m.id === current.id ? at => setCtx({ item: current, ...at }) : undefined}
+                  // [feature:mailconvactions]
+                  onMailMenu={featureOn('mailconvactions') ? at => { setActiveId(m.id); setCtx({ item: m, ...at }) } : m.id === current.id ? at => setCtx({ item: current, ...at }) : undefined}
+                  // [feature:mailconvactions:else]
+                  // onMailMenu={m.id === current.id ? at => setCtx({ item: current, ...at }) : undefined}
+                  // [/feature:mailconvactions]
                   onPreview={(msg, i) => pv.open(m, msg, i)} // [feature:attpreview]
                   onLoaded={msg => {
                   if (m.id === current.id) setMessage(msg)
+                  setMemberMsgs(x => ({ ...x, [m.id]: msg })) // [feature:mailconvactions]
                   if (msg.seen) seenOnServer(m)
                 }} onMarkSeen={markSeen} onReply={all => replyTo(m, all)} invert={invert}
-                  onAct={what => m.id === current.id ? act(what) : actOne(m, what)}
+                  onReplyAttachments={() => replyWithAtt(m)} // [feature:mailreplyatt]
+                  onTouch={() => setActiveId(m.id)} // [feature:mailconvactions]
+                  onAct={what => m.id === (target ?? current).id ? act(what) : actOne(m, what)}
                   onTrustOffer={(check, onTrusted) => setTrustOffer({ check, lead: t('Diese Mail ist kein Betrug.'), onTrusted })} />} />
             // [/feature:mailthreads]
             ) : current ? (
-              <ReadingPane item={current} onWriteTo={writeTo} onSenderMails={senderMails} onMailMenu={at => setCtx({ item: current, ...at })}
+              <ReadingPane item={current} onWriteTo={writeTo} onSenderMails={senderMails}
+                onMailMenu={at => setCtx({ item: current, ...at })}
                 onPreview={(msg, i) => pv.open(current, msg, i)} // [feature:attpreview]
                 onLoaded={m => {
                 setMessage(m)
                 if (m.seen) seenOnServer(current)
-              }} onMarkSeen={markSeen} onReply={reply} onAct={act} invert={invert} onTrustOffer={(check, onTrusted) => setTrustOffer({ check, lead: t('Diese Mail ist kein Betrug.'), onTrusted })} onRemoveCategory={k => uncategorize(current, k)}
+              }} onMarkSeen={markSeen} onReply={reply} onAct={act} invert={invert}
+                onReplyAttachments={() => replyWithAtt(current)} // [feature:mailreplyatt]
+                onTrustOffer={(check, onTrusted) => setTrustOffer({ check, lead: t('Diese Mail ist kein Betrug.'), onTrusted })} onRemoveCategory={k => uncategorize(current, k)}
               />
             ) : (
               <div className={s.empty}>
@@ -2082,7 +2250,7 @@ export default function MailView({ status }: { status: any }) {
           onInsertImage={(name, url) => pv.insert(h => h.insertImage(name, url), () => replyTo(pv.preview!.item, false))}
           mail={<ReadingPane item={pv.preview.item} previewIndex={pv.preview.index} onLoaded={() => {}} onMarkSeen={markSeen} invert={invert} onWriteTo={writeTo} onSenderMails={senderMails}
             onPreview={(msg, i) => pv.open(pv.preview!.item, msg, i)} onReply={all => replyTo(pv.preview!.item, all)}
-            onAct={what => { const i = pv.preview!.item; pv.close(); if (i.id === current?.id) act(what); else actOne(i, what) }} />} />
+            onAct={what => { const i = pv.preview!.item; pv.close(); if (i.id === target?.id) act(what); else actOne(i, what) }} />} />
       )}
       {/* [/feature:attpreview] */}
       {newAlias && <NewAliasDialog onClose={() => setNewAlias(false)} />}
@@ -2113,6 +2281,8 @@ function MoveMenu({ folders, disabled, onMove }: { folders: Folder[]; disabled: 
     </Menu>
   )
 }
+
+;(MoveMenu as { ribbonExpand?: boolean }).ribbonExpand = true // [feature:ribbongroups]
 
 /** Ein Entwurf geht im Editor auf. */
 function DraftOpener({ item, onOpen }: { item: MailItem; onOpen: (c: ComposeInit) => void }) {

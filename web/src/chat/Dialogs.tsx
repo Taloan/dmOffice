@@ -9,8 +9,8 @@ import { api, fmtSize, q } from '../api'
 import { useApp } from '../App'
 import { locale, t } from '../i18n'
 import { hasThumb, Item, KindIcon, ownSource, parentOf, Thumb } from '../files/common'
-import { ChatMessage, ChatMode, ChatRoom, chatSettings, Person, refBlobUrl, refUrl, safeNoteHtml } from './store'
-import { askConfirm } from '../shell/context'
+import { askRemoveMember } from './Spaces'
+import { ChatMessage, ChatMode, ChatRoom, chatSettings, freeGroup, Person, refBlobUrl, refUrl, safeNoteHtml } from './store'
 import { useFilePreview } from '../files/FilePreview'
 
 const useStyles = makeStyles({
@@ -112,6 +112,7 @@ export function MembersDialog({ room, me, onClose, onChanged }: { room: ChatRoom
   const s = useStyles()
   const { fail } = useApp()
   const people = usePeople()
+  const manage = room.admin && freeGroup(room)
   const [adding, setAdding] = useState<string[] | null>(null)
   const [busy, once] = useOnce()
   const run = async (f: () => Promise<unknown>) => { try { await f(); onChanged() } catch (e) { fail(e) } }
@@ -146,13 +147,13 @@ export function MembersDialog({ room, me, onClose, onChanged }: { room: ChatRoom
                 <div key={m.id} className={s.row} style={{ cursor: 'default' }}>
                   <Avatar name={m.name} size={28} />
                   <span className={s.rowName}>{m.name}{m.id === me && ` (${t('du')})`} {m.admin && <span className={s.sub}>· {t('verwaltet')}</span>}</span>
-                  {room.admin && m.id !== me && (
+                  {manage && m.id !== me && (
                     <>
                       <Button size="small" appearance="subtle" onClick={() => run(() => api.put(`/api/chat/rooms/${room.id}/admins/${m.id}`, { admin: !m.admin }))}>
                         {m.admin ? t('Verwalten abnehmen') : t('Verwalten lassen')}
                       </Button>
                       <Button size="small" appearance="subtle"
-                        onClick={async () => { if (await askConfirm('', t('{name} aus der Gruppe entfernen?', { name: m.name }), t('Entfernen'))) run(() => api.del(`/api/chat/rooms/${room.id}/members/${m.id}`)) }}>
+                        onClick={async () => { if (await askRemoveMember(room, m, me)) run(() => api.del(`/api/chat/rooms/${room.id}/members/${m.id}`)) }}>
                         {t('Entfernen')}
                       </Button>
                     </>
@@ -162,7 +163,7 @@ export function MembersDialog({ room, me, onClose, onChanged }: { room: ChatRoom
             </div>
           </DialogContent>
           <DialogActions>
-            {room.admin && <Button onClick={() => setAdding([])}>{t('Benutzer hinzufügen')}</Button>}
+            {manage && <Button onClick={() => setAdding([])}>{t('Benutzer hinzufügen')}</Button>}
             <Button appearance="primary" onClick={onClose}>{t('Schließen')}</Button>
           </DialogActions>
         </DialogBody>

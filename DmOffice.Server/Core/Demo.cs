@@ -70,7 +70,7 @@ public static class Demo
     public static async Task Guard(HttpContext http, Func<Task> next)
     {
         if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) && !HttpMethods.IsOptions(http.Request.Method)
-            && (Blocked.IsMatch(http.Request.Path.Value ?? "") || CarriesFile(http.Request)))
+            && (Blocked.IsMatch((http.Request.Path.Value ?? "").TrimEnd('/')) || CarriesFile(http.Request)))
         {
             http.Response.StatusCode = StatusCodes.Status403Forbidden;
             await http.Response.WriteAsJsonAsync(new { error = "In der Demo nicht möglich." });

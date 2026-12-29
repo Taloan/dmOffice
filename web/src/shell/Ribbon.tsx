@@ -6,6 +6,7 @@ import { t } from '../i18n'
 import { featureOn } from '../api' // [feature:ribboncustom]
 import { MenuDivider } from '@fluentui/react-components' // [feature:ribboncustom]
 import { CustomizableRibbon, RibbonArea, RibbonEditorAction, RibbonEditorHost, type RibbonEditorTabs } from './RibbonCustomization' // [feature:ribboncustom]
+import { GroupBar, GroupButton, GroupRule, GroupSection, RibbonSizeContext, useRibbonGroups } from './RibbonGroups' // [feature:ribbongroups]
 import { usePrefs } from '../prefs'
 import { useIsMobile } from './mobile'
 import { InRibbonMenu } from './RibbonCommands'
@@ -23,6 +24,8 @@ const useStyles = makeStyles({
     position: 'absolute', top: '4px', bottom: '4px', width: '22px', minWidth: '22px', padding: 0, zIndex: 1,
     backgroundColor: tokens.colorNeutralBackground3, borderRadius: tokens.borderRadiusMedium, boxShadow: tokens.shadow4,
   },
+  // Fingerbreit, die Leiste lässt sich dort auch wischen
+  scrollTouch: { width: '36px', minWidth: '36px' },
   button: {
     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', gap: '3px',
     // Höhe bleibt 70 px: Rahmen 2 + Abstand 5/3 + Symbol 24 + Lücke 3 + zwei Zeilen Text 32 - sonst kürzt der Browser schon die erste Zeile („Angaben…“)
@@ -126,7 +129,16 @@ export function RibbonFrame({ area, tabs, children,
   )
 }
 
-export function Ribbon({ children, className, wrapClassName }: { children: React.ReactNode; className?: string; wrapClassName?: string }) {
+// [feature:ribbongroups]
+export function Ribbon(props: React.ComponentProps<typeof PlainRibbon>) {
+  const area = useContext(RibbonArea)
+  const grouped = useRibbonGroups()
+  return area && grouped ? <GroupBar area={area} {...props} /> : <PlainRibbon {...props} />
+}
+function PlainRibbon({ children, className, wrapClassName }: { children: React.ReactNode; className?: string; wrapClassName?: string }) {
+// [feature:ribbongroups:else]
+// export function Ribbon({ children, className, wrapClassName }: { children: React.ReactNode; className?: string; wrapClassName?: string }) {
+// [/feature:ribbongroups]
   const s = useStyles()
   const mobile = useIsMobile()
   const area = useContext(RibbonArea) // [feature:ribboncustom]
@@ -157,9 +169,9 @@ export function Ribbon({ children, className, wrapClassName }: { children: React
         {/* {children} */}
         {/* [/feature:ribboncustom] */}
       </div>
-      {edge.left && <Button className={s.scroll} style={{ left: 2 }} appearance="subtle" icon={<ChevronLeft20Regular />}
+      {edge.left && <Button className={mergeClasses(s.scroll, mobile && s.scrollTouch)} style={{ left: 2 }} appearance="subtle" icon={<ChevronLeft20Regular />}
         onClick={() => by(-1)} aria-label={t('Menüband links')} title={t('Menüband links')} />}
-      {edge.right && <Button className={s.scroll} style={{ right: 2 }} appearance="subtle" icon={<ChevronRight20Regular />}
+      {edge.right && <Button className={mergeClasses(s.scroll, mobile && s.scrollTouch)} style={{ right: 2 }} appearance="subtle" icon={<ChevronRight20Regular />}
         onClick={() => by(1)} aria-label={t('Menüband rechts')} title={t('Menüband rechts')} />}
     </div>
   )
@@ -305,6 +317,7 @@ export function RibbonDisplayMenu({
 export function RibbonDivider() {
   const s = useStyles()
   const mobile = useIsMobile()
+  if (useContext(RibbonSizeContext)) return <GroupRule /> // [feature:ribbongroups]
   return <div className={mergeClasses(s.divider, mobile && s.mobileDivider)} role="separator" />
 }
 
@@ -335,20 +348,27 @@ type Props = Omit<React.ComponentProps<typeof Button>, 'icon' | 'children'> & {
   pressed?: boolean
   /** Kleine zweite Zeile unter der Beschriftung (etwa ein Datum); die Beschriftung bleibt dann einzeilig */
   sub?: string
+  /** Frühere Beschriftungen desselben Befehls: Gespeicherte Anpassungen des Menübands gelten weiter */
+  previousLabels?: string[]
 }
 
 /** Ein Knopf im Menueband. Mit forwardRef, damit er als Ausloeser eines Menues dienen kann. */
-export const RibbonButton = forwardRef<HTMLButtonElement, Props>(function RibbonButton({ icon, label, primary, pressed, sub, className, ...rest }, ref) {
+export const RibbonButton = forwardRef<HTMLButtonElement, Props>(function RibbonButton({ icon, label, primary, pressed, sub, previousLabels: _, className, ...rest }, ref) {
   const s = useStyles()
   // Auf dem Handy immer nur Symbole - die Beschriftung steht im Tooltip/title
   const mobile = useIsMobile()
   const labels = usePrefs().prefs.ribbonLabels ?? 'both'
   const mode = mobile ? 'icons' : labels
   const inMenu = useContext(InRibbonMenu)
+  const size = useContext(RibbonSizeContext) // [feature:ribbongroups]
   if (inMenu) return <MenuItem {...(rest as React.ComponentProps<typeof MenuItem>)} ref={ref as React.Ref<HTMLDivElement>}
     className={className} icon={icon} subText={sub}>{label}</MenuItem>
+  // [feature:ribbongroups]
+  if (size && mode === 'both') return <GroupButton ref={ref} {...rest} size={size} icon={icon} label={label} sub={sub} pressed={pressed} primary={primary}
+    tint={!primary && !rest.disabled ? tintOf(icon) : undefined} className={className} />
+  // [/feature:ribbongroups]
   return (
-    <Button ref={ref} appearance={primary ? 'primary' : 'subtle'} className={mergeClasses(s.button, mode === 'icons' && s.iconsOnly, mode === 'text' && s.textOnly, pressed && s.pressed, className)} title={label} aria-pressed={pressed} {...(rest as any)}>
+    <Button ref={ref} appearance={primary ? 'primary' : 'subtle'} className={mergeClasses(s.button, mode === 'icons' && s.iconsOnly, mode === 'text' && s.textOnly, pressed && s.pressed, className)} aria-pressed={pressed} {...(rest as any)} title={rest.title ?? label}>
       {mode !== 'text' && <span className={s.icon} style={!primary && !rest.disabled && tintOf(icon) ? { color: tintOf(icon) } : undefined}>{icon}</span>}
       {mode === 'both' && sub ? <><span className={mergeClasses(s.label, s.oneLine)}>{label}</span><span className={s.sub}>{sub}</span></>
         : mode !== 'icons' && <span className={s.label}>{sub ? `${label} · ${sub}` : label}</span>}
@@ -380,7 +400,9 @@ export const RibbonSlotUse = createContext<((delta: number) => void) | null>(nul
 export function RibbonActions({ children }: { children: React.ReactNode }) {
   const el = useContext(RibbonSlot)
   const use = useContext(RibbonSlotUse)
+  const grouped = useRibbonGroups() // [feature:ribbongroups]
   useEffect(() => { if (!use) return; use(1); return () => use(-1) }, [use])
+  if (el && grouped) return createPortal(<GroupSection slot={el}>{children}</GroupSection>, el) // [feature:ribbongroups]
   return el ? createPortal(<>{children}<RibbonDivider /></>, el) : null
 }
 
@@ -388,5 +410,14 @@ export function RibbonActions({ children }: { children: React.ReactNode }) {
 export const RibbonViewSlot = createContext<HTMLElement | null>(null)
 export function RibbonViewActions({ children }: { children: React.ReactNode }) {
   const el = useContext(RibbonViewSlot)
+  const grouped = useRibbonGroups() // [feature:ribbongroups]
+  if (el && grouped) return createPortal(<GroupSection slot={el}>{children}</GroupSection>, el) // [feature:ribbongroups]
   return el ? createPortal(<>{children}<RibbonDivider /></>, el) : null
 }
+
+// [feature:ribbongroups]
+/** Eigener Platz eines Bereichs im Menüband (createPortal in `slot`): teilt die Befehle wie RibbonActions in Gruppen ein; `area` nennt eine eigene Tabelle. */
+export function RibbonSection({ slot, area, divider, children }: { slot?: Element | null; area?: string; divider?: boolean; children: React.ReactNode }) {
+  return useRibbonGroups() ? <GroupSection slot={slot} area={area}>{children}</GroupSection> : <>{children}{divider && <RibbonDivider />}</>
+}
+// [/feature:ribbongroups]

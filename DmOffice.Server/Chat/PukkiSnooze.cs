@@ -26,7 +26,7 @@ public static partial class Pukki
 
     /// <summary>Gerade erinnert: merken, damit „noch mal“ weiß, woran.</summary>
     internal static void RememberReminder(ChatStore chat, string user, string title, DateTime startUtc) =>
-        chat.SetKv(LastReminderKey + user, JsonSerializer.Serialize(new Snoozed(title, startUtc, DateTime.UtcNow)));
+        chat.SetKv(LastReminderKey + user, JsonSerializer.Serialize(new Snoozed(title, startUtc, UtcNow)));
 
     /// <summary>Die letzte Erinnerung, wenn sie höchstens zwölf Stunden her ist.</summary>
     private static Snoozed? LastReminder(ChatStore chat, string user)
@@ -34,7 +34,7 @@ public static partial class Pukki
         try
         {
             return chat.GetKv(LastReminderKey + user) is { } json && JsonSerializer.Deserialize<Snoozed>(json) is { } s
-                && DateTime.UtcNow - s.At < TimeSpan.FromHours(12) ? s : null;
+                && UtcNow - s.At < TimeSpan.FromHours(12) ? s : null;
         }
         catch (JsonException) { return null; }
     }
@@ -81,7 +81,7 @@ public static partial class Pukki
     {
         var s = JsonSerializer.Deserialize<Snoozed>(action.Data ?? "") ?? throw new InvalidOperationException("Das ist schon erledigt.");
         chat.SetActions(message.Id, null);
-        var now = DateTime.UtcNow;
+        var now = UtcNow;
         var at = key switch
         {
             "snooze-10" => now.AddMinutes(10),
@@ -115,12 +115,12 @@ public static partial class Pukki
         rest = Regex.Replace(rest, @"\b(?:daran|dran|bitte|mich|uns)\b", " ", RegexOptions.IgnoreCase).Trim(' ', ',', '.', '!', '?');
         var w = PukkiParse.Parse(rest, c.Now);
         // Ohne „noch mal“ nur, wenn außer der Zeit nichts dasteht und die Erinnerung eben erst kam
-        if (!again && (CleanTitle(w.Title).Length > 0 || DateTime.UtcNow - last.At > TimeSpan.FromMinutes(30) || w.Start == null)) return null;
+        if (!again && (CleanTitle(w.Title).Length > 0 || UtcNow - last.At > TimeSpan.FromMinutes(30) || w.Start == null)) return null;
         if (again && CleanTitle(w.Title).Length > 0 && !last.Title.Contains(CleanTitle(w.Title), StringComparison.CurrentCultureIgnoreCase)) return null;
         if (w.Start is not TimeOnly time)
             return new Reply($"Wann soll ich dich noch einmal an „{last.Title}“ erinnern?", Actions: SnoozeActions(last.Title, last.Start));
         var at = TimeZoneInfo.ConvertTimeToUtc((w.Date ?? c.Today).ToDateTime(time), c.Space.Zone);
-        if (at <= DateTime.UtcNow) return "Die Zeit ist schon vorbei – sag mir eine spätere, zum Beispiel: in 20 Minuten noch mal.";
+        if (at <= UtcNow) return "Die Zeit ist schon vorbei – sag mir eine spätere, zum Beispiel: in 20 Minuten noch mal.";
         return SnoozeAt(chat, c.Space, last.Title, last.Start, at);
     }
 }

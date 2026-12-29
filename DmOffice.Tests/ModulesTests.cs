@@ -79,6 +79,18 @@ public class ModulesTests : IClassFixture<ChatFixture>
             Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/admin/modules", new { id = "mail", on = false })).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/admin/modules", new { id = "notes", on = false })).StatusCode);
 
+            // Interne Kennungen sind keine Module: weder in der Liste noch schaltbar
+            var ids = (await c.GetFromJsonAsync<JsonElement>("/api/admin/modules")).EnumerateArray().Select(m => m.GetProperty("id").GetString()!).ToList();
+            var hidden = new List<string>
+            {
+                Features.TresorEmpty, // [feature:tresorempty]
+            };
+            foreach (var id in hidden)
+            {
+                Assert.DoesNotContain(id, ids);
+                Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/admin/modules", new { id, on = false })).StatusCode);
+            }
+
             // Wieder an
             // [feature:journal]
             Assert.Equal(HttpStatusCode.OK, (await c.PutAsJsonAsync("/api/admin/modules", new { id = "dms", on = true })).StatusCode);
@@ -99,6 +111,7 @@ public class ModulesTests : IClassFixture<ChatFixture>
         }
         finally { Features.Set(before); config.Update(s => s.ModulesOff = wasOff); }
     }
+
 
     [Fact]
     public void Audiothek_Schalter_wird_einmalig_uebernommen()

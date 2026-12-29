@@ -24,6 +24,7 @@ import { useIsMobile } from '../shell/mobile'
 import { FilterSelect } from '../shell/FilterSelect'
 import { pressable } from '../shell/nav'
 import { RibbonButton } from '../shell/Ribbon'
+import { RibbonSection } from '../shell/Ribbon' // [feature:ribbongroups]
 import { RichEditor, RichEditorHandle, plainToHtml } from '../shell/RichEditor'
 import { MoneyInput, PartyField } from './HouseholdDialogs'
 import { Entry, Household, Item, Member, fmtAt, fmtDay, kindOf, today } from './model'
@@ -649,11 +650,21 @@ export function Files({
   const photos = rec.links.filter(l => mine(l) && l.kind === 'photo').length
   const docs = rec.links.filter(mine).length - photos
 
-  const ribbon = actions && createPortal(<>
+  const ribbon = actions && createPortal(
+  // [feature:ribbongroups]
+  <RibbonSection slot={actions}>
+  {/* [feature:ribbongroups:else] */}
+  {/* <> */}
+  {/* [/feature:ribbongroups] */}
     <RibbonButton icon={<Open20Regular />} label={t('Öffnen')} disabled={!one?.available} onClick={() => one && open(one)} />
     {featureOn('dms') && <RibbonButton icon={<DocumentBulletList20Regular />} label={t('Im DMS zeigen')} disabled={!inDms(one)} onClick={() => one && showInDms(one)} />}
     <RibbonButton icon={<Dismiss20Regular />} label={t('Verknüpfung entfernen')} disabled={!picked.length} onClick={removeAll} />
-  </>, actions)
+  {/* [feature:ribbongroups] */}
+  </RibbonSection>
+  // [feature:ribbongroups:else]
+  // </>
+  // [/feature:ribbongroups]
+  , actions)
 
   return <>
     {ribbon}

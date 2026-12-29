@@ -18,6 +18,7 @@ import { askConfirm } from '../shell/context'
 import { useAdminSave } from './draft' // [feature:savemode]
 import { useRef } from 'react' // [feature:savemode]
 import { ADMIN_FORM_WIDTH } from './AdminPage'
+import { audienceMissing, isRestricted, setEveryone, setPerson } from './mountAudience'
 
 interface Folder {
   id: string; name: string; path: string; users: string[]; readOnly: boolean; include?: string[]
@@ -27,6 +28,8 @@ interface Folder {
   password?: string; passwordSet?: boolean; signedIn?: boolean
   /** OneDrive und pCloud: neue Anmeldung und gewählter Ordner, bis gespeichert */
   flow?: string | null; item?: string | null; folder?: string | null
+  /** Nur bestimmte Personen, auch solange keine gewählt ist; gespeichert wird nur die Liste (leer: alle) */
+  restricted?: boolean
 }
 type MountKind = 'folder' | 'webdav' | 'sftp' | 'onedrive' | 'pcloud'
 const kindOf = (f: Folder): MountKind => f.kind === 'webdav' ? (isSftp(f.url) ? 'sftp' : 'webdav') : f.kind === 'onedrive' || f.kind === 'pcloud' ? f.kind : 'folder'
@@ -124,7 +127,8 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
       // Neue oder geänderte SFTP-Ordner: Fingerabdruck vor dem Speichern bestätigen
       for (const f of folders) if (kindOf(f) === 'sftp' && (!f.id || moved(f)) && !await ensureSftpTrust({ url: f.url ?? '' }, { admin: true })) return false
       // [/feature:sftptrust]
-      await api.put('/api/admin/external', { folders, webDavForUsers: wd, webDavPrivate: pv, oneDriveForUsers: od, pCloudForUsers: pc, sftpForUsers: sf })
+      // Mit der Angabe, ob auf Personen beschränkt ist: Der Server nimmt dann keine leere Liste an (leer hieße alle)
+      await api.put('/api/admin/external', { folders: folders.map(f => ({ ...f, restricted: isRestricted(f) })), webDavForUsers: wd, webDavPrivate: pv, oneDriveForUsers: od, pCloudForUsers: pc, sftpForUsers: sf })
       // Neue Ordner bekommen ihre Kennung vom Server - neu laden, sonst bleiben sie „noch nicht gespeichert“
       const fresh = (await api.get<{ folders: Folder[] }>('/api/admin/external')).folders
       setFolders(fresh); setSaved(fresh); setNoFolder({})
@@ -163,6 +167,7 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
     dirty,
     save: async () => {
       if (Object.values(noFolder).some(Boolean)) { notify(t('Nicht gespeichert'), t('Bei einem Server-Mount ist kein Ordner gewählt.'), 'warning'); return false }
+      if (folders.some(audienceMissing)) { notify(t('Nicht gespeichert'), t('Bei einem Server-Mount ist keine Person gewählt.'), 'warning'); return false }
       const gone = saved.filter(x => !folders.some(f => f.id === x.id)).map(x => x.name || x.path)
       if (gone.length && !(await askConfirm(t('Server-Mounts entfernen?'), t('{list} verschwindet bei den Benutzern unter „Externe Ordner“. Die Dateien am Ort selbst bleiben unberührt.', { list: gone.join(', ') }), t('Entfernen')))) return false
       return save()
@@ -261,11 +266,13 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
           </>}
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
             <Text size={200} style={muted}>{t('Sichtbar für:')}</Text>
-            <Checkbox label={t('alle')} checked={f.users.length === 0} onChange={(_, d) => change(i, { users: d.checked ? [] : users.map(u => u.id) })} />
-            {f.users.length > 0 && users.map(u => (
+            {/* Ohne Personen bleibt die Auswahl offen und sperrt das Speichern - sie wird nicht zu „alle“ */}
+            <Checkbox label={t('alle')} checked={!isRestricted(f)} onChange={(_, d) => change(i, setEveryone(!!d.checked, users.map(u => u.id)))} />
+            {isRestricted(f) && users.map(u => (
               <Checkbox key={u.id} label={{ children: u.displayName || u.login, style: { whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 0 } }} style={{ minWidth: 0, maxWidth: '100%' }} checked={f.users.includes(u.id)}
-                onChange={(_, d) => change(i, { users: d.checked ? [...f.users, u.id] : f.users.filter(x => x !== u.id) })} />
+                onChange={(_, d) => change(i, setPerson(f, u.id, !!d.checked))} />
             ))}
+            {audienceMissing(f) && <Text size={200} style={{ color: tokens.colorPaletteMarigoldForeground2, flexBasis: '100%' }}>{t('Wähle mindestens eine Person. Soll ihn niemand sehen, entferne den Server-Mount.')}</Text>}
           </div>
         </div>
       ) })}
@@ -280,7 +287,7 @@ export function ExternalAdmin({ part }: { part: 'server' | 'users' }) {
       {/* Klebt unten: bei langen Ordnerlisten bleibt „Speichern“ im Blick */}
       {dirty && !drafting && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 0', borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
         position: 'sticky', bottom: 0, background: tokens.colorNeutralBackground1, zIndex: 1 }}>
-        <Button appearance="primary" disabled={Object.values(noFolder).some(Boolean)} onClick={() => save()}>{t('Speichern')}</Button>
+        <Button appearance="primary" disabled={Object.values(noFolder).some(Boolean) || folders.some(audienceMissing)} onClick={() => save()}>{t('Speichern')}</Button>
         {dirty && <Text size={200} style={{ color: tokens.colorPaletteMarigoldForeground2 }}>{t('Neue und geänderte Ordner werden erst mit „Speichern“ übernommen.')}</Text>}
       </div>}
       {signIn !== null && folders[signIn] && (

@@ -40,7 +40,10 @@ public sealed class ChatPush(ChatStore chat, Spaces spaces, UserStore users, Fcm
                     batch = new(_pending);
                     _pending.Clear();
                 }
-                var withWeb = batch.Count > 0 || _deferred.Count > 0 ? web.Users() : [];
+                // Lassen sich die Abos der Browser nicht lesen, geht die Meldung trotzdem an die Handys
+                HashSet<string> withWeb = [];
+                try { if (batch.Count > 0 || _deferred.Count > 0) withWeb = web.Users(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { log.LogWarning("Chat-Push, Abos der Browser: {Error}", ex.Message); }
                 foreach (var (user, p) in batch)
                 {
                     try

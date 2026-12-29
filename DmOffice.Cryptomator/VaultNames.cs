@@ -40,16 +40,29 @@ public static class VaultNames
         try { return Convert.FromBase64String(t); } catch (FormatException) { return null; }
     }
 
+    /// <summary>Liegt das in einem Eintrag (.c9r- oder .c9s-Ordner), ohne dass es dessen Nutzlast ist? Etwa die Konfliktkopie eines Sync-Programms.</summary>
+    public static bool ForeignInEntry(string path)
+    {
+        var parts = path.Split('/');
+        return parts.Length > 1 && (parts[^2].EndsWith(Suffix, StringComparison.Ordinal) || parts[^2].EndsWith(ShortSuffix, StringComparison.Ordinal))
+            && parts[^1] is not (DirFile or ContentsFile or NameFile);
+    }
+
     /// <summary>Ordner der Kennung, relativ zur Wurzel des Tresors: d/XX/YYYY….</summary>
     public static string DirPath(Masterkey key, string dirId)
     {
         var hash = Base32(SHA1.HashData(AesSiv.Encrypt(key.EncKey, key.MacKey, Encoding.UTF8.GetBytes(dirId))));
+        key.EnsureAlive();
         return DataDir + "/" + hash[..2] + "/" + hash[2..32];
     }
 
     /// <summary>Verschlüsselter Name samt .c9r (noch nicht gekürzt).</summary>
-    public static string Encrypt(Masterkey key, string name, string parentDirId) =>
-        Base64Url(AesSiv.Encrypt(key.EncKey, key.MacKey, Encoding.UTF8.GetBytes(name.Normalize(NormalizationForm.FormC)), Encoding.UTF8.GetBytes(parentDirId))) + Suffix;
+    public static string Encrypt(Masterkey key, string name, string parentDirId)
+    {
+        var enc = Base64Url(AesSiv.Encrypt(key.EncKey, key.MacKey, Encoding.UTF8.GetBytes(name.Normalize(NormalizationForm.FormC)), Encoding.UTF8.GetBytes(parentDirId))) + Suffix;
+        key.EnsureAlive();
+        return enc;
+    }
 
     /// <summary>Gekürzter Name (.c9s), wenn der verschlüsselte länger als die Grenze ist; sonst null.</summary>
     public static string? Shorten(string encrypted, int threshold) =>

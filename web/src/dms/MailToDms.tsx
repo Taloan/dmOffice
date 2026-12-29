@@ -162,11 +162,11 @@ export function useDmsFiled(account: string, messageId?: string) {
   return count
 }
 
-export function DmsFiledHint({ account, messageId }: { account: string; messageId?: string }) {
+export function DmsFiledHint({ account, messageId, className }: { account: string; messageId?: string; className?: string }) {
   const count = useDmsFiled(account, messageId)
   if (!count) return null
   return (
-    <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'flex', alignItems: 'center', gap: 4 }}>
+    <Text size={200} className={className} style={{ color: tokens.colorNeutralForeground3, display: 'flex', alignItems: 'center', gap: 4 }}>
       <DocumentBulletList16Regular /> {t('Im DMS abgelegt ({n})', { n: count })} · <Link onClick={() => { location.hash = '#/dms' }}>{t('Öffnen')}</Link>
     </Text>
   )

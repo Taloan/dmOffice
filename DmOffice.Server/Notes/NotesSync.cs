@@ -121,30 +121,44 @@ public sealed class NotesSync : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         await Task.Delay(TimeSpan.FromSeconds(5), stop);
+        // Je Konto einmal ins Protokoll, nicht bei jedem Takt
+        var unreadable = new HashSet<string>();
         while (!stop.IsCancellationRequested)
         {
             // Modul Notizen ausgeschaltet (Verwaltung): kein Abgleich
             foreach (var space in Features.On(Features.Notes) ? _spaces.Working() : Enumerable.Empty<UserSpace>())
             {
-                var n = space.Settings.Notizi;
-                if (!n.Enabled || string.IsNullOrEmpty(n.E2eePassword)) continue;
-                bool kicked = _due.TryGetValue(space.User.Id, out var at) && at <= DateTime.UtcNow;
-                // Datenbanken im Tresor: nur, solange er auf einem Gerät offen ist
-                if (Tresor.OpenAnywhere(space.User.Id))
-                    foreach (var vault in TresorNotizi.Folders(space))
-                    {
-                        var vs = StateOf(space, vault);
-                        if (!vs.Running && (kicked || vs.LastRun == null || DateTime.UtcNow - vs.LastRun > TimeSpan.FromMinutes(1)))
-                            await RunTresorAsync(space, vault, stop);
-                    }
-                if (string.IsNullOrEmpty(n.DbFolder) && !await AutoPickAsync(space, stop)) { if (kicked) _due.TryRemove(space.User.Id, out _); continue; }
-                var st = StateOf(space);
-                bool due = st.LastRun == null || DateTime.UtcNow - st.LastRun > TimeSpan.FromMinutes(1) || kicked;
-                if (!due || st.Running) continue;
-                _due.TryRemove(space.User.Id, out _);
-                await RunAsync(space, stop);
+                try
+                {
+                    var n = space.Settings.Notizi;
+                    if (!n.Enabled || string.IsNullOrEmpty(n.E2eePassword)) continue;
+                    bool kicked = _due.TryGetValue(space.User.Id, out var at) && at <= DateTime.UtcNow;
+                    // Datenbanken im Tresor: nur, solange er auf einem Gerät offen ist
+                    if (Tresor.OpenAnywhere(space.User.Id))
+                        foreach (var vault in TresorNotizi.Folders(space))
+                        {
+                            var vs = StateOf(space, vault);
+                            if (!vs.Running && (kicked || vs.LastRun == null || DateTime.UtcNow - vs.LastRun > TimeSpan.FromMinutes(1)))
+                                await RunTresorAsync(space, vault, stop);
+                        }
+                    if (string.IsNullOrEmpty(n.DbFolder) && !await AutoPickAsync(space, stop)) { if (kicked) _due.TryRemove(space.User.Id, out _); continue; }
+                    var st = StateOf(space);
+                    bool due = st.LastRun == null || DateTime.UtcNow - st.LastRun > TimeSpan.FromMinutes(1) || kicked;
+                    if (!due || st.Running) continue;
+                    _due.TryRemove(space.User.Id, out _);
+                    await RunAsync(space, stop);
+                    unreadable.Remove(space.User.Id);
+                }
+                // Lässt sich eine Datenbank nicht lesen, betrifft das nur dieses Konto: Der Dienst und der Server laufen weiter
+                catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+                {
+                    if (unreadable.Add(space.User.Id)) _log.LogWarning("Notizen abgleichen für {User}: {Error}", space.User.Login, e.Message);
+                }
             }
-            try { await _wake.WaitAsync(TimeSpan.FromSeconds(5), stop); } catch (OperationCanceledException) { break; }
+            // Ein angestossener Abgleich soll nicht bis zum naechsten 5-Sekunden-Takt warten
+            var wait = TimeSpan.FromSeconds(5);
+            foreach (var at in _due.Values) { var left = at - DateTime.UtcNow; if (left > TimeSpan.Zero && left < wait) wait = left + TimeSpan.FromMilliseconds(50); }
+            try { await _wake.WaitAsync(wait, stop); } catch (OperationCanceledException) { break; }
         }
     }
 

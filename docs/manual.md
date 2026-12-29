@@ -145,9 +145,31 @@ This runs on the server, even when no device is open. If the message has been mo
 
 ### Junk email
 
-The junk filter uses a statistical method to learn from what you mark as *Junk* or *Not junk*. It only scores and moves messages once it has learned 10 of each kind; until then everything stays in the inbox. *Learn from folders* gets it there faster. Contacts and recipients of your sent mail count as safe senders and never land in Junk. Settings and thresholds are under *Settings* → *Mail* → *Junk email*.
+The junk filter uses a statistical method to learn from what you mark as *Junk* or *Not junk*. It only scores and moves messages once it has learned 10 of each kind; until then everything stays in the inbox. *Learn from folders* gets it there faster. Contacts and recipients of your sent mail count as safe senders and never land in Junk. Settings and thresholds are under *Settings* → *Mail* → *Junk Email*.
 
 ![Junk email](img/en/einstellungen-junk.png)
+
+<!-- [feature:fraudshare] -->
+### dmOffice Fraud & Junk Prevention
+
+Participating dmOffice installations warn each other about junk and phishing. dmOffice downloads a shared list of reported features and uses it to check new messages on your own server.
+
+- **Taking part:** Every user can enable participation under *Settings* → *Mail* → *Junk Email* on the *dmOffice Fraud & Junk Prevention* tab. It is disabled at first.
+- **Reporting:** In the browser, *Report* in the ribbon and in the context menu offers *Report junk* and *Report phishing*. A message that was flagged by mistake can be marked with *Mark as trustworthy*. Moving a message to the *Junk Email* folder alone does not report it.
+<!-- [feature:fraudbox] -->
+- **Reports by others:** If other users have reported messages with the same features, this is shown above the message together with their number. With *Confirm* you can agree with the classification.
+<!-- [/feature:fraudbox] -->
+- **What the list does:** Reports always concern a message, never a domain or any other single feature. A new message is therefore only considered suspicious if its content matches: several text passages, or an attachment together with another feature. dmOffice then flags it as uncertain or moves it to *Junk Email*. The sender, links and phone numbers are not enough for this, not even together. If only the text matches, it is at most flagged as uncertain. Safe senders and contacts take precedence.
+- **What is transmitted:** dmOffice transmits checksums of the sender domain, the domains in links, phone numbers, text passages and attachments, and in some cases a joint checksum of the sender domain and the domain of a link target or of the reply address. It also transmits the number of users per classification and an ID of the installation. Messages, subjects, names, email addresses and files stay on your own server. The value behind the checksum of a domain or phone number can be found by trial and error. Details and retention periods are on the same tab under *Data and privacy*.
+- **Leaving:** Participation can be disabled at any time. dmOffice then withdraws your reports.
+- **For administrators:** Under *Admin* → *Mail* → *Spam lists* the service can be disabled for the whole server. The installation ID is shown there as well.
+
+![Enable Fraud & Junk Prevention](img/en/fraud-einstellungen.png)
+
+![Report](img/en/fraud-melden.png)
+
+![Notice above the message](img/en/fraud-hinweis.png)
+<!-- [/feature:fraudshare] -->
 
 ### Light and dark
 
@@ -266,6 +288,7 @@ With an office server of your own, Word, Excel and PowerPoint files (DOCX, XLSX,
 
 The admin connects the office server under *Admin* → *Office*. **Collabora Online (CODE)** is recommended and also works on phones; an existing **ONLYOFFICE Docs** server works too. Setup, reverse-proxy examples and troubleshooting: [office.md](office.md). Without an office server, the file storage works as before.
 
+
 ---
 
 ## 10. Android app
@@ -329,6 +352,25 @@ Settings are laid out in areas: the area on the left, the page in the middle, th
 ### Activity
 
 dmOffice does a lot of work in the background: syncing mail, sending the outbox, moving file contents out of the database, computing checksums, building the full-text index and recognising text, creating thumbnails, syncing notes with notizi, fetching calendar subscriptions, cleaning up and compacting. The activity indicator in the title bar shows when something is running; *Settings* → *Activity* lists every job with its state (running, waiting, last run) and progress. Nothing needs to be done there – it only explains why the server is busy for a while after a big import.
+
+<!-- [feature:ribbongroups] -->
+### Customize the ribbon
+
+The commands in the ribbon are arranged in named groups. Under *View* → *Ribbon* → *Customize ribbon* the ribbon can be set up separately for each area:
+
+- **Groups** can be created, renamed, moved and removed.
+- **Commands** can be moved within a group, to another group or to *More*.
+- **Size:** every command has a large or a small icon.
+- **Separators** divide a group.
+- **Restore defaults** resets the ribbon of the area.
+
+Changes apply immediately. When the window gets narrower, dmOffice combines groups into a menu.
+![Ribbon](img/en/menueband-mail.png)
+
+![Customize the ribbon](img/en/menueband-anpassen.png)
+
+![Ribbon in a narrow window](img/en/menueband-mail-schmal.png)
+<!-- [/feature:ribbongroups] -->
 
 ---
 
@@ -405,3 +447,5 @@ Then the databases can no longer be opened. Messages remain on the mail server; 
 dmOffice seals the user list (`users.json`) and the server settings (`server.json`) with a key derived from the master key (file `config.seal` in the data directory) and checks the seal on every start. If one of the files was changed, deleted or replaced by something other than dmOffice, the server stops with this message in the container log. If the change was yours – file edited by hand, an older backup copied back, return from an older version – check the content and seal again with the container stopped:
 `docker run --rm -e DMOFFICE_MASTER_KEY -v <data directory>:/data <image> reseal-config` (same variable and data directory as the container; on Unraid in the terminal, data directory `/mnt/user/appdata/dmoffice`). The command lists all users with admin rights – if someone is listed who should not be there, copy `users.json` back from a backup and seal again. Without a seal (first start of this version, older backup) dmOffice seals the files as they are and writes a warning to the log.
 <!-- [/feature:cfgseal] -->
+
+

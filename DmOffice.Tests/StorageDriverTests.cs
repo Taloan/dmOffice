@@ -40,6 +40,127 @@ public class StorageDriverTests : IClassFixture<FilesServerFixture>
         await Assert.ThrowsAnyAsync<Exception>(() => d.DeleteAsync("", ct));
     }
 
+    private static async Task Anlegen(IStorageDriver d)
+    {
+        var ct = CancellationToken.None;
+        Stream T(string s) => new MemoryStream(Encoding.UTF8.GetBytes(s));
+        await d.WriteAsync("Ersetzen/neu/Fotos/a.txt", T("neu a"), ct);
+        await d.WriteAsync("Ersetzen/neu/Fotos/b.txt", T("neu b"), ct);
+        await d.WriteAsync("Ersetzen/ziel/Fotos/alt.txt", T("alt"), ct);
+    }
+
+    private static async Task<string[]> Namen(IStorageDriver d, string dir) =>
+        (await d.ListAsync(dir, CancellationToken.None)).Select(e => e.Name).Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary>Ersetzen auf jedem Speicher: Das Vorhandene bleibt bis zuletzt stehen, danach liegt nur die neue Fassung da.</summary>
+    private static async Task Ersetzen(IStorageDriver d)
+    {
+        var ct = CancellationToken.None;
+        const string from = "Ersetzen/neu/Fotos", to = "Ersetzen/ziel/Fotos";
+        await Anlegen(d);
+        var spot = await ExternalFolders.Resolve(d, to, "replace", ct, from);
+        Assert.Equal(["alt.txt"], await Namen(d, to));
+        await ExternalFolders.CopyInAsync(d, from, spot!, ct);
+        Assert.Equal(["a.txt", "b.txt"], await Namen(d, to));
+        Assert.Equal(["Fotos"], await Namen(d, "Ersetzen/ziel"));
+        Assert.Equal(["a.txt", "b.txt"], await Namen(d, from));
+
+        await d.WriteAsync(to + "/alt.txt", new MemoryStream([1]), ct);
+        await ExternalFolders.MoveInAsync(d, from, (await ExternalFolders.Resolve(d, to, "replace", ct, from))!, ct);
+        Assert.Equal(["a.txt", "b.txt"], await Namen(d, to));
+        Assert.Equal(["Fotos"], await Namen(d, "Ersetzen/ziel"));
+        Assert.Empty(await Namen(d, "Ersetzen/neu"));
+
+        // Datei durch Datei
+        await d.WriteAsync("Ersetzen/neu/a.txt", new MemoryStream(Encoding.UTF8.GetBytes("ganz neu")), ct);
+        await ExternalFolders.CopyInAsync(d, "Ersetzen/neu/a.txt", (await ExternalFolders.Resolve(d, to + "/a.txt", "replace", ct, "Ersetzen/neu/a.txt"))!, ct);
+        using (var r = new StreamReader(await d.OpenReadAsync(to + "/a.txt", ct))) Assert.Equal("ganz neu", await r.ReadToEndAsync());
+        Assert.Equal(["a.txt", "b.txt"], await Namen(d, to));
+        await d.DeleteAsync("Ersetzen", ct);
+    }
+
+    /// <summary>Speicher, der bei bestimmten Schritten aussteigt (Verbindung weg, Platte voll).</summary>
+    private sealed class Aussetzer(IStorageDriver inner) : IStorageDriver
+    {
+        public Func<string, bool> BeimSchreiben = _ => false;
+        public Func<string, string, bool> BeimVerschieben = (_, _) => false;
+        /// <summary>Wird ausgeführt, meldet aber einen Fehler: Die Antwort ging verloren.</summary>
+        public Func<string, string, bool> AntwortFehlt = (_, _) => false;
+        public Task<List<DriverEntry>> ListAsync(string path, CancellationToken ct) => inner.ListAsync(path, ct);
+        public Task<DriverEntry?> StatAsync(string path, CancellationToken ct) => inner.StatAsync(path, ct);
+        public Task<Stream> OpenReadAsync(string path, CancellationToken ct) => inner.OpenReadAsync(path, ct);
+        public Task<byte[]> ReadRangeAsync(string path, long offset, int count, CancellationToken ct) => inner.ReadRangeAsync(path, offset, count, ct);
+        public Task WriteAsync(string path, Stream data, CancellationToken ct) => BeimSchreiben(path) ? throw new IOException("Verbindung weg") : inner.WriteAsync(path, data, ct);
+        public Task MkdirAsync(string path, CancellationToken ct) => inner.MkdirAsync(path, ct);
+        public Task DeleteAsync(string path, CancellationToken ct) => inner.DeleteAsync(path, ct);
+        public async Task MoveAsync(string from, string to, CancellationToken ct)
+        {
+            if (BeimVerschieben(from, to)) throw new IOException("Verbindung weg");
+            await inner.MoveAsync(from, to, ct);
+            if (AntwortFehlt(from, to)) throw new IOException("Verbindung weg");
+        }
+        public Task<DriverSpace?> SpaceAsync(CancellationToken ct) => inner.SpaceAsync(ct);
+        public void Dispose() => inner.Dispose();
+    }
+
+    [Fact]
+    public async Task Scheitert_das_Ersetzen_bleibt_der_alte_Ordner_ganz()
+    {
+        var ct = CancellationToken.None;
+        const string from = "Ersetzen/neu/Fotos", to = "Ersetzen/ziel/Fotos";
+        var root = Directory.CreateTempSubdirectory("dmdriver-ersetzen").FullName;
+        try
+        {
+            using var d = new Aussetzer(new FolderDriver(root));
+            await Anlegen(d);
+            async Task Unversehrt()
+            {
+                Assert.Equal(["alt.txt"], await Namen(d, to));
+                Assert.Equal(["Fotos"], await Namen(d, "Ersetzen/ziel"));
+                Assert.Equal(["a.txt", "b.txt"], await Namen(d, from));
+            }
+            // Kopieren bricht beim zweiten Inhalt ab
+            d.BeimSchreiben = p => p.EndsWith("/b.txt", StringComparison.Ordinal);
+            await Assert.ThrowsAsync<IOException>(async () => await ExternalFolders.CopyInAsync(d, from, (await ExternalFolders.Resolve(d, to, "replace", ct, from))!, ct));
+            await Unversehrt();
+            d.BeimSchreiben = _ => false;
+            // Der letzte Schritt scheitert: das Vorhandene bekommt seinen Namen zurück
+            d.BeimVerschieben = (a, b) => b == to && !a.Contains("bisheriger Stand", StringComparison.Ordinal);
+            await Assert.ThrowsAsync<IOException>(async () => await ExternalFolders.CopyInAsync(d, from, (await ExternalFolders.Resolve(d, to, "replace", ct, from))!, ct));
+            await Unversehrt();
+            await Assert.ThrowsAsync<IOException>(async () => await ExternalFolders.MoveInAsync(d, from, (await ExternalFolders.Resolve(d, to, "replace", ct, from))!, ct));
+            await Unversehrt();
+            // Auch das Zurückbenennen scheitert: die Meldung nennt den Namen, unter dem es liegt
+            d.BeimVerschieben = (_, b) => b == to;
+            var e = await Assert.ThrowsAsync<IOException>(async () => await ExternalFolders.MoveInAsync(d, from, (await ExternalFolders.Resolve(d, to, "replace", ct, from))!, ct));
+            Assert.EndsWith(": Fotos (bisheriger Stand)", e.Message);
+            Assert.Equal(["alt.txt"], await Namen(d, "Ersetzen/ziel/Fotos (bisheriger Stand)"));
+            Assert.Equal(["a.txt", "b.txt"], await Namen(d, from));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    /// <summary>Der Speicher hat umbenannt, seine Antwort kam nicht an: Das Ersetzen gilt, nichts bleibt unter einem Zwischennamen.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Verlorene_Antwort_beim_Umbenennen_haelt_das_Ersetzen_nicht_auf(bool aside)
+    {
+        var ct = CancellationToken.None;
+        const string from = "Ersetzen/neu/Fotos", to = "Ersetzen/ziel/Fotos";
+        var root = Directory.CreateTempSubdirectory("dmdriver-antwort").FullName;
+        try
+        {
+            using var d = new Aussetzer(new FolderDriver(root));
+            await Anlegen(d);
+            d.AntwortFehlt = (_, b) => aside ? b != to : b == to;
+            await ExternalFolders.MoveInAsync(d, from, (await ExternalFolders.Resolve(d, to, "replace", ct, from))!, ct);
+            Assert.Equal(["Fotos"], await Namen(d, "Ersetzen/ziel"));
+            Assert.Equal(["a.txt", "b.txt"], await Namen(d, to));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public async Task Ordner()
     {
@@ -49,6 +170,7 @@ public class StorageDriverTests : IClassFixture<FilesServerFixture>
         {
             using var d = new FolderDriver(root);
             await Durchlauf(d);
+            await Ersetzen(d);
             var space = await d.SpaceAsync(CancellationToken.None);
             Assert.True(space is { Free: > 0, Used: >= 0 });
             File.WriteAllText(Path.Combine(outside, "geheim.txt"), "nicht zeigen");
@@ -117,6 +239,7 @@ public class StorageDriverTests : IClassFixture<FilesServerFixture>
         using var http = _fx.Client();
         using var d = new WebDavDriver($"http://localhost/dav/files/{FilesServerFixture.Login}/", FilesServerFixture.Login, _fx.AppPassword, http);
         await Durchlauf(d);
+        await Ersetzen(d);
         // Ohne Kontingent meldet dmOffice „unbekannt“ (-3): dann kein Platz, aber auch kein Fehler
         var space = await d.SpaceAsync(CancellationToken.None);
         Assert.True(space == null || space.Free >= 0);

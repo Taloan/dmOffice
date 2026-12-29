@@ -43,7 +43,7 @@ export interface ChatReaction { emoji: string; users: string[] }
 export const fromDevice = () => ({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, lang })
 
 export interface ChatMessage {
-  id: number; room: number; sender: string; senderName: string; created: string; edited: string | null; deleted: boolean
+  id: number; room: number; sender: string; senderName: string; names?: Record<string, string> | null; created: string; edited: string | null; deleted: boolean
   kind: 'text' | 'system'; text: string | null; replyTo: number | null; refs: ChatRef[]; reactions: ChatReaction[]; seq: number
   /** @Erwaehnungen: wer gemeint ist (Benutzer-Kennungen) */
   mentions?: string[]
@@ -81,6 +81,12 @@ export interface ChatRoom {
   /** ungelesene Nachrichten, die mich erwaehnen */
   mentioned?: number
 }
+/** Name, Mitglieder und Räume der Unterhaltung lassen sich im Chat selbst ändern (Gruppen, die keinem Team gehören). */
+export const freeGroup = (r: ChatRoom) => {
+  return r.kind === 'group'
+}
+/** Unterhaltung verlassen oder ausblenden: beim Team-Chat nicht, dort zählt die Mitgliedschaft im Team. */
+export const canLeave = (r: ChatRoom) => r.kind !== 'group' || freeGroup(r)
 export interface Person { id: string; login: string; displayName: string }
 
 interface Changes { seq: number; rooms: ChatRoom[]; messages: ChatMessage[]; more: boolean }
@@ -212,8 +218,9 @@ export function systemText(text: string | null, sender: string, names: (id: stri
   switch (p.ev) {
     case 'created': return self ? t('Du hast die Gruppe „{title}“ erstellt', { title: p.title ?? '' }) : t('{by} hat die Gruppe „{title}“ erstellt', { by, title: p.title ?? '' })
     case 'renamed': return self ? t('Du hast die Gruppe in „{title}“ umbenannt', { title: p.title ?? '' }) : t('{by} hat die Gruppe in „{title}“ umbenannt', { by, title: p.title ?? '' })
-    case 'added': return self ? t('Du hast {who} hinzugefügt', { who }) : t('{by} hat {who} hinzugefügt', { by, who })
-    case 'removed': return self ? t('Du hast {who} entfernt', { who }) : t('{by} hat {who} entfernt', { by, who })
+    // „hat dich …“: der eigene Name steht hier im Wen-Fall
+    case 'added': return self ? t('Du hast {who} hinzugefügt', { who }) : left ? t('{by} hat dich hinzugefügt', { by }) : t('{by} hat {who} hinzugefügt', { by, who })
+    case 'removed': return self ? t('Du hast {who} entfernt', { who }) : left ? t('{by} hat dich entfernt', { by }) : t('{by} hat {who} entfernt', { by, who })
     case 'left': return left ? t('Du hast die Gruppe verlassen') : t('{who} hat die Gruppe verlassen', { who })
     // Gruppenraum eingerichtet (Stufe 4)
     case 'space': {

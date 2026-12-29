@@ -102,8 +102,9 @@ public static partial class ChatApi
             if (r.Type == ChatRef.TypeFile && r.FileId is { } fid && FileStore.ById(owner.Db, fid) is { IsDir: false } f)
             {
                 var path = $"Anhänge/{m.Id}-{i + 1} {SafeName(r.Name)}";
+                await using var source = FileStore.OpenRead(owner.Db, f.Path);
                 await using var target = zip.CreateEntry(path, CompressionLevel.Fastest).Open();
-                await using (var source = FileStore.OpenRead(owner.Db, f.Path)) await source.CopyToAsync(target);
+                await source.CopyToAsync(target);
                 return $"{label} → {path}";
             }
             if (r.Type == ChatRef.TypeNote && r.Note != null && NotesDb.Of(owner).BySyncId(r.Note) is { } note)

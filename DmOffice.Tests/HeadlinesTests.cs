@@ -235,6 +235,41 @@ public class HeadlinesTests
         Assert.False(HeadlinesReader.Similar("Wetter morgen", "Kritik an den Plänen"));
     }
 
+    /// <summary>
+    /// Die Seite kommt von außen: Sehr viele ineinander geöffnete oder aneinandergereihte Elemente kosten ein Vielfaches ihrer
+    /// Länge. Das Lesen endet dann mit einer Meldung, egal in welchem Schritt die Zeit abläuft.
+    /// </summary>
+    [Theory]
+    [InlineData("<div>", 40_000)]
+    [InlineData("<x>y</x>", 200_000)]
+    [InlineData("<a>x</a>", 200_000)]
+    [InlineData("<p>x", 300_000)]
+    public void Zu_umfangreiche_Seite_endet_mit_einer_Meldung(string part, int count)
+    {
+        var html = "<article><p>" + new string('a', 300) + "</p>" + string.Concat(Enumerable.Repeat(part, count));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var e = Assert.Throws<InvalidOperationException>(() =>
+            HeadlinesReader.Build(html, new Uri("https://example.org/a"), u => u, null, budget: TimeSpan.FromSeconds(1.5)));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(9), $"dauerte {sw.Elapsed}");
+        // Die Meldung kommt so bei der Oberfläche an, die daneben „Original öffnen“ anbietet
+        Assert.Equal(HeadlinesReader.TooComplex, HeadlinesFetch.Explain(e));
+
+        // Bricht der Leser vorher ab, ist das kein Befund über die Seite
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            HeadlinesReader.Build(html, new Uri("https://example.org/a"), u => u, null, new CancellationToken(true)));
+    }
+
+    [Fact]
+    public void Langer_gewoehnlicher_Artikel_bleibt_lesbar()
+    {
+        var html = "<html><body><article>" + string.Concat(Enumerable.Range(1, 2000).Select(i =>
+            $"<div class=\"text\"><p>Absatz {i} mit <b>etwas</b> Text und einem <a href=\"/{i}\">Link</a>.</p></div>")) + "</article></body></html>";
+        var page = HeadlinesReader.Build(html, new Uri("https://example.org/a"), u => u, null);
+        Assert.Contains("Absatz 1 mit <b>etwas</b> Text", page.Html);
+        Assert.Contains("<a href=\"https://example.org/2000\">Link</a>", page.Html);
+        Assert.True(DmOffice.Mail.MailHtml.Budget >= TimeSpan.FromSeconds(2));
+    }
+
     [Fact]
     public void Gelesene_Artikel_je_Benutzer()
     {

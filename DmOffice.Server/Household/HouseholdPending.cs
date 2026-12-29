@@ -97,6 +97,7 @@ public static class HouseholdPending
         {
             var space = http.Space();
             var h = store.Require(id, space.User.Id);
+            if (!Features.On(Features.Dms)) throw new KeyNotFoundException("Dokument nicht gefunden.");
             var d = Dms.Dms.Get(space.Db, doc);
             if (d.Mount != null || string.IsNullOrEmpty(d.Path) || FileStore.Get(space.Db, d.Path) is not { IsDir: false } f)
                 return Results.BadRequest(new { error = "Nur Dokumente, deren Datei in „Meine Dateien“ liegt, lassen sich in den Haushalt übernehmen." });

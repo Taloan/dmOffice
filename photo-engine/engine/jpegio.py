@@ -10,7 +10,11 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import rawio
-from .develop import apply_corrections
+# [feature:photoprocess]
+from .develop import apply_corrections, process_of
+# [feature:photoprocess:else]
+# from .develop import apply_corrections
+# [/feature:photoprocess]
 from .limits import MAX_PIXELS, ImageTooLarge, open_image  # noqa: F401 (server importiert beides von hier)
 
 # Transpose, die das gespeicherte Bild aufrecht dreht, und ihre Umkehrung
@@ -120,20 +124,46 @@ def _srgb_icc() -> bytes | None:
     return _SRGB_ICC or None
 
 
+def camera_mode(corr: dict) -> str:
+    """Was die Grundentwicklung vom Kamerabild übernimmt (rawio.decode, camera). Die Objektivkorrektur entfällt, wenn sie
+    abgeschaltet ist ("lens": {"camera": false}) oder ein eigenes Objektivprofil gilt - sonst würde zweimal korrigiert."""
+    if process_of(corr) < 2:
+        return ""
+    lens = corr.get("lens") or {}
+    return "color" if lens.get("camera") is False or lens.get("profile") else "full"
+
+
 def _develop_raw(data: bytes, corrections: dict, *, max_edge: int | None, quality: int) -> tuple[bytes, dict]:
     """RAW → JPG. Immer aufrecht (Orientation 1), sRGB; Vollauflösung mit Kamera-EXIF."""
+    # [feature:photoprocess]
+    # Szenendaten braucht erst die Entwicklung in Fassung 2 - Fassung 1 kommt ohne sie aus und belegt keinen Speicher dafür
+    want = process_of(corrections) >= 2
+    scene = None
+    camera = camera_mode(corrections)
     if not max_edge:
-        arr = rawio.decode(data)  # prüft die Pixelgrenze selbst
+        got = rawio.decode(data, scene=want, camera=camera)  # prüft die Pixelgrenze selbst
     else:
         # halbe Auflösung reicht für jede Vorschau bis ~2500 px und ist um ein Vielfaches schneller
-        arr = rawio.decode(data, half=True)
+        got = rawio.decode(data, half=True, scene=want, camera=camera)
+    arr, scene = got if want else (got, None)
+    # [feature:photoprocess:else]
+    # # halbe Auflösung reicht für jede Vorschau bis ~2500 px und ist um ein Vielfaches schneller
+    # arr = rawio.decode(data, half=bool(max_edge))
+    # [/feature:photoprocess]
+    if max_edge:
         if max(arr.shape[:2]) > max_edge:
             im = Image.fromarray(arr)
             im.thumbnail((max_edge, max_edge), Image.LANCZOS)
             arr = np.array(im)
     if not arr.flags.writeable:
         arr = np.array(arr)
-    out = apply_corrections(arr, corrections, inplace=True)
+    # [feature:photoprocess]
+    # Belichtung, Tiefen und Lichter greifen auf die Daten vor der Wiedergabekurve zu (passend verkleinert)
+    out = apply_corrections(arr, corrections, inplace=True, scene=scene)
+    del scene
+    # [feature:photoprocess:else]
+    # out = apply_corrections(arr, corrections, inplace=True)
+    # [/feature:photoprocess]
     res = Image.fromarray(out)
 
     buf = io.BytesIO()

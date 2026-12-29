@@ -13,7 +13,7 @@ import { api, featureOn } from '../api'
 // import { api } from '../api'
 // [/feature:lenslib]
 import { useApp } from '../App'
-import { lang, t, tDetail } from '../i18n'
+import { lang, t, tDetail, tError } from '../i18n'
 import { PickPhotoDialog } from '../files/PickPhotoDialog'
 import { askConfirm, askText } from '../shell/context'
 import { FilterSelect } from '../shell/FilterSelect'
@@ -320,7 +320,7 @@ export function LensSettings() {
     { key: 'focal', label: () => t('Brennweite'), width: 140, sort: x => x.focal ?? 0,
       render: x => x.found ? <Input size="small" style={{ width: 110, minWidth: 110 }} input={{ style: { minWidth: 0 } }} defaultValue={x.focal ? String(x.focal) : ''} placeholder={t('mm')} contentAfter={<span style={{ whiteSpace: 'nowrap' }}>mm</span>}
         onClick={e => e.stopPropagation()} onBlur={e => setFocal(x.key, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /> : null },
-    { key: 'state', label: () => t('Ergebnis'), width: 0, render: x => x.busy ? <Spinner size="tiny" /> : x.error ? <span className={s.muted}>{x.error}</span>
+    { key: 'state', label: () => t('Ergebnis'), width: 0, render: x => x.busy ? <Spinner size="tiny" /> : x.error ? <span className={s.muted}>{tError(x.error)}</span>
       : x.focal ? t('Schachbrett erkannt') : t('Schachbrett erkannt - bitte Brennweite eintragen') },
   ]
 
@@ -420,7 +420,7 @@ export function LensSettings() {
             const r = fits[f]
             return <Text key={f} block>
               <b>{mm(Number(f))}</b>{' · '}{t('{n} Fotos', { n: l.length })}{' · '}
-              {r === 'busy' || !r ? <Spinner size="tiny" style={{ display: 'inline-flex' }} /> : 'error' in r ? r.error
+              {r === 'busy' || !r ? <Spinner size="tiny" style={{ display: 'inline-flex' }} /> : 'error' in r ? tError(r.error)
                 : t('Abweichung vorher {a}, nachher {b}', { a: px(r.before_px), b: px(r.residual_px) })}
             </Text>
           })}

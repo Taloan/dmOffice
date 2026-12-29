@@ -2,7 +2,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface
 import { useEffect, useState } from 'react'
 import { api, q } from '../api'
 import { useApp } from '../App'
-import { lang, t } from '../i18n'
+import { lang, t, tError } from '../i18n'
 import { Doc, Mount, Profile, ownStore } from './model'
 
 /**
@@ -35,12 +35,12 @@ export function MoveAreaDialog({ docs, toTresor, onClose, onMoved }: { docs: Doc
     if (!chosen) return
     setBusy(true)
     try {
-      const r = await api.post<{ moved: number; notPlaced: number; already: number; merged: number; failed: { id: number; title: string; error: string }[] }>('/api/dms/docs/move-area', { ids: docs.map(d => d.id), to: toTresor ? 'tresor' : 'files', profile: chosen.id })
+      const r = await api.post<{ moved: number; notPlaced: number; already: number; merged: number; failed: { id: number; title: string; error: string; both: boolean }[] }>('/api/dms/docs/move-area', { ids: docs.map(d => d.id), to: toTresor ? 'tresor' : 'files', profile: chosen.id })
       onMoved([r.moved === 1 ? t('1 Dokument verschoben') : t('{n} Dokumente verschoben', { n: r.moved }),
         r.already ? (toTresor ? t('{n} gibt es im Tresor schon (gleiche Datei)', { n: r.already }) : t('{n} gibt es in der Ablage schon (gleiche Datei)', { n: r.already })) : '',
         r.notPlaced ? t('{n} noch nicht abgelegt', { n: r.notPlaced }) : '',
         r.merged ? (toTresor ? t('{n} lagen schon im Tresor - Kopie in der Ablage gelöscht', { n: r.merged }) : t('{n} lagen schon in der Ablage - Kopie im Tresor gelöscht', { n: r.merged })) : '',
-        ...r.failed.map(f => t('Nicht verschoben: „{title}“ - {error}', { title: f.title, error: f.error })),
+        ...r.failed.map(f => f.both ? `„${f.title}“: ${tError(f.error)}` : t('Nicht verschoben: „{title}“ - {error}', { title: f.title, error: tError(f.error) })),
       ].filter(Boolean).join(' · '))
     } catch (e) { fail(e); setBusy(false) }
   }

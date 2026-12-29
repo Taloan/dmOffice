@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using AngleSharp.Html.Parser;
 using MimeKit;
 
 namespace DmOffice.Mail;
@@ -60,10 +59,11 @@ public static partial class ReplyExpectation
     {
         if (!string.IsNullOrWhiteSpace(m.TextBody)) return m.TextBody.Replace("\r", "");
         if (m.HtmlBody is not { } html) return "";
-        var doc = new HtmlParser().ParseDocument(html);
+        using var doc = MailHtml.Read(html);
+        if (doc == null) return MailHtml.CrudeText(html);
         // Zitate in HTML-Mails: blockquote, Gmail, Outlook (Kopf der vorigen Mail), Apple Mail
         foreach (var q in doc.QuerySelectorAll("blockquote, .gmail_quote, #divRplyFwdMsg, #appendonsend, .moz-cite-prefix").ToList()) q.Remove();
-        return MailHtml.ToText(doc.Body?.InnerHtml ?? "");
+        return MailHtml.TextOf(doc);
     }
 
     /// <summary>Nur der eigene Text: ohne Zitat, Signatur, Links und Adressen.</summary>

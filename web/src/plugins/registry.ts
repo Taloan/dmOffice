@@ -10,9 +10,27 @@ export interface LoadedPlugin { info: PluginInfo; module: PluginModule; error?: 
 
 let loaded: LoadedPlugin[] = []
 let started: Promise<void> | null = null
+/** Bereiche, die ihr Plugin diesem Benutzer gerade nicht zeigt (PluginView.visible) */
+const hidden = new Set<PluginView>()
 
 export const plugins = () => loaded
-export const pluginViews = (): (PluginView & { plugin: string })[] => loaded.flatMap(p => (p.module.views ?? []).map(v => ({ ...v, plugin: p.info.key })))
+export const pluginViews = (): (PluginView & { plugin: string })[] => loaded.flatMap(p => (p.module.views ?? []).filter(v => !hidden.has(v)).map(v => ({ ...v, plugin: p.info.key })))
+
+/** Fragt die noch verborgenen Bereiche; true, wenn einer dazugekommen ist. Bei einem Fehler bleibt es beim bisherigen Stand. */
+async function askVisible(first: boolean, list: LoadedPlugin[]): Promise<boolean> {
+  let more = false
+  await Promise.all(list.flatMap(p => p.module.views ?? []).filter(v => v.visible && (first || hidden.has(v))).map(async v => {
+    const on = await Promise.resolve().then(() => v.visible!()).catch(() => false)
+    if (on) more = hidden.delete(v) || more; else hidden.add(v)
+  }))
+  return more
+}
+/** Verborgene Bereiche gelegentlich neu fragen: Wer zu einem Team hinzukommt, sieht den Eintrag ohne neue Anmeldung. */
+function watchVisible() {
+  const again = async () => { if (!document.hidden && hidden.size && await askVisible(false, loaded)) window.dispatchEvent(new Event('dmoffice:plugins')) }
+  window.setInterval(again, 5 * 60_000)
+  window.addEventListener('dmoffice:plugins-visible', again)
+}
 // [feature:adminclean]
 export const pluginSettingsPages = () => loaded.filter(p => p.module.settingsPages?.length).map(p => ({ plugin: p.info, pages: p.module.settingsPages! }))
 // [/feature:adminclean]
@@ -46,7 +64,9 @@ export function loadPlugins(): Promise<void> {
         result.push({ info, module: {}, error: String(e) })
       }
     }
+    await askVisible(true, result)
     loaded = result
+    watchVisible()
     window.dispatchEvent(new Event('dmoffice:plugins'))
   })()
   return started

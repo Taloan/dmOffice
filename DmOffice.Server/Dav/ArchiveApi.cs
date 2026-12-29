@@ -337,6 +337,8 @@ public static partial class FilesApi
             bool Wanted(string p) => picked.Any(x => x.Length == 0 || p == x || p.StartsWith(x + "/", StringComparison.Ordinal));
             string Rel(string p) => dir.Length == 0 ? p : p.StartsWith(dir + "/", StringComparison.Ordinal) ? p[(dir.Length + 1)..] : p[(p.LastIndexOf('/') + 1)..];
             var target = Loc(http, body.Target).Creatable();
+            // Notfallsitzung: der Inhalt eines Archivs so wenig in einen geteilten Ordner wie das Archiv selbst
+            DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, a.Loc, target with { Path = target.Path + "/*" });
             if (target.Path.Length > 0) FileStore.EnsureDir(target.Db, target.Path);
             // Was entsteht: (Pfad im Archiv, Größe); Ordner auch leer
             var files = a.Edit is { } s ? s.Files.Where(x => Wanted(x.Key)).Select(x => (Path: x.Key, Size: x.Value.S)).ToList()
@@ -346,6 +348,7 @@ public static partial class FilesApi
             int done = 0;
             var failed = new List<object>();
             string Dest(string rel) => target.Path.Length == 0 ? rel : target.Path + "/" + rel;
+            FileStore.GuardPlacing(target.Db, () => files.Select(f => FileStore.NewAt(Dest(Rel(f.Path)), null)));
             foreach (var d in dirs.Select(Rel).Where(r => r.Length > 0).Distinct()) FileStore.EnsureDir(target.Db, Dest(d));
             async Task Store(string p, Stream data)
             {

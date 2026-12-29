@@ -456,8 +456,14 @@ def initial_rules(m: dict, exif: dict, scene: dict) -> tuple[dict, list[str]]:
 
 # ---------------------------------------------------------------- Gegenprüfung
 
-def verify(rgb: np.ndarray, m: dict, corr: dict, scene: dict, notes: list[str], iterations: int = 3) -> int:
-    """Simuliert die Korrektur an der Vorschau und regelt nach (Belichtung, Clipping, Motiv, WB)."""
+# [feature:photoprocess]
+def verify(rgb: np.ndarray, m: dict, corr: dict, scene: dict, notes: list[str], iterations: int = 3, raw=None) -> int:
+    """Simuliert die Korrektur an der Vorschau und regelt nach (Belichtung, Clipping, Motiv, WB).
+    raw: Szenendaten eines RAW - die Simulation rechnet dann wie die spätere Entwicklung."""
+# [feature:photoprocess:else]
+# def verify(rgb: np.ndarray, m: dict, corr: dict, scene: dict, notes: list[str], iterations: int = 3) -> int:
+#     """Simuliert die Korrektur an der Vorschau und regelt nach (Belichtung, Clipping, Motiv, WB)."""
+# [/feature:photoprocess]
     t0 = m["tone"]
     lo, tgt, hi = _accept_range(scene["tags"])
     g = corr["global"]
@@ -475,9 +481,14 @@ def verify(rgb: np.ndarray, m: dict, corr: dict, scene: dict, notes: list[str], 
     m_lim = sorted((0.5 * m_init, m_init))
     # Simulation auf kleiner Vorschau – für Tonwerte völlig ausreichend und schnell
     small = _downscale(rgb, 800)
+    raw_small = raw.resized(small.shape[1], small.shape[0]) if raw is not None else None  # [feature:photoprocess]
     used = 0
     for _ in range(iterations):
-        sim = apply_corrections(small, sanitize(corr), simulate=True)
+        # [feature:photoprocess]
+        sim = apply_corrections(small, sanitize(corr), simulate=True, scene=raw_small)
+        # [feature:photoprocess:else]
+        # sim = apply_corrections(small, sanitize(corr), simulate=True)
+        # [/feature:photoprocess]
         t = M.tone_metrics(sim)
         changed = False
         used += 1
@@ -575,12 +586,35 @@ def _confidence(m: dict, scene: dict, corr: dict, iterations: int) -> str:
 
 # ---------------------------------------------------------------- API
 
-def analyze(rgb: np.ndarray, exif: dict | None = None) -> dict:
+# [feature:photoprocess]
+def analyze(rgb: np.ndarray, exif: dict | None = None, raw=None, process: int = 1) -> dict:
+    """Vorschlag für ein Foto. process: Fassung der Entwicklung, für die die Werte gelten sollen - sie steht auch im
+    Ergebnis. Mit 1 (Vorgabe) bleibt der Vorschlag, wie er war; raw (Szenendaten) zählt erst ab Fassung 2."""
+# [feature:photoprocess:else]
+# def analyze(rgb: np.ndarray, exif: dict | None = None) -> dict:
+#     """Vorschlag für ein Foto."""
+# [/feature:photoprocess]
     exif = exif or {}
     m = M.measure(rgb)
     scene = classify(m, exif)
     corr, notes = initial_rules(m, exif, scene)
-    iterations = verify(rgb, m, corr, scene, notes)
+    # [feature:photoprocess]
+    corr["process"] = 2 if process >= 2 else 1
+    if corr["process"] >= 2:
+        # Dunst entfernen greift in Fassung 2 je Reglerschritt knapp doppelt so stark; die Regel ist auf Fassung 1 abgestimmt
+        corr["global"]["dehaze"] = corr["global"]["dehaze"] * 0.5
+    if corr["process"] < 2:
+        raw = None
+    if raw is not None:
+        # RAW: fester Stil und Belichtung nach Bildhelligkeit (siehe autostyle); die Regeln oben liefern Schärfe und Horizont
+        from . import autostyle
+        autostyle.apply(corr, rgb, raw, scene["tags"], notes)
+        iterations = 0
+    else:
+        iterations = verify(rgb, m, corr, scene, notes, raw=raw)
+    # [feature:photoprocess:else]
+    # iterations = verify(rgb, m, corr, scene, notes)
+    # [/feature:photoprocess]
     _settle(corr)
     corr["confidence"] = _confidence(m, scene, corr, iterations)
 

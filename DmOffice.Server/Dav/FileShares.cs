@@ -18,6 +18,7 @@ public sealed class FolderShare
     /// <summary>Teilmenge von ReadOnly, die nur zeigen darf (Version 2): ansehen in dmOffice, kein Herunterladen, kein Kopieren, kein Abgleich.</summary>
     public List<string> ShowOnly { get; set; } = new();
 
+
     public string LevelOf(string member) => ShowOnly.Contains(member) ? "show" : ReadOnly.Contains(member) ? "send" : "share";
 }
 
@@ -61,6 +62,7 @@ public sealed class FolderShareStore
         }
     }
 
+
     /// <summary>Ein Mitglied steigt aus.</summary>
     public void Leave(int id, string member)
     {
@@ -101,8 +103,12 @@ public sealed class FolderShareStore
 /// <param name="ShowOnly">nur gezeigt (Version 2): ansehen in dmOffice, kein Herunterladen, kein Kopieren, nicht im Abgleich.</param>
 public sealed record FileMount(FolderShare Share, UserSpace Owner, FileEntry Dir, string Name, bool CanWrite, bool ShowOnly = false)
 {
+
+    /// <summary>Ordner in der Wurzel, unter dem er hängt: „Mit mir geteilt“, bei Teamspeichern „Teams“.</summary>
+    public string Root { get; init; } = SharedFiles.Folder;
+
     /// <summary>Pfad beim Mitglied: "Mit mir geteilt/Fotos (von Anna)".</summary>
-    public string Path => SharedFiles.Folder + "/" + Name;
+    public string Path => Root + "/" + Name;
 
     /// <summary>Liegt der Pfad (beim Besitzer) im geteilten Ordner oder ist er es?</summary>
     public bool Contains(string ownerPath) => ownerPath == Dir.Path || ownerPath.StartsWith(Dir.Path + "/", StringComparison.Ordinal);
@@ -115,11 +121,20 @@ public sealed record FileMount(FolderShare Share, UserSpace Owner, FileEntry Dir
 /// Ein Ort in der Dateiablage, wie der angemeldete Benutzer ihn anspricht: eigener Pfad, ein Pfad in einem mit ihm geteilten
 /// Ordner (dann Space = Besitzer, Path = Pfad beim Besitzer) oder „Mit mir geteilt“ selbst (Virtual).
 /// </summary>
-public sealed record FileLoc(UserSpace Space, string Path, FileMount? Mount, bool Virtual = false)
+// [feature:dmsinternal]
+/// <param name="Area">Ablagebereich des DMS („[DMS] Profilname“): nur lesbar, Pfad intern unter .dms/&lt;Id&gt;.</param>
+public sealed record FileLoc(UserSpace Space, string Path, FileMount? Mount, bool Virtual = false, DmsArea? Area = null)
+// [feature:dmsinternal:else]
+// public sealed record FileLoc(UserSpace Space, string Path, FileMount? Mount, bool Virtual = false)
+// [/feature:dmsinternal]
 {
     public UserDb Db => Space.Db;
     public bool Shared => Mount != null;
-    public bool CanWrite => !Virtual && (Mount?.CanWrite ?? true);
+    // [feature:dmsinternal]
+    public bool CanWrite => !Virtual && Area == null && (Mount?.CanWrite ?? true);
+    // [feature:dmsinternal:else]
+    // public bool CanWrite => !Virtual && (Mount?.CanWrite ?? true);
+    // [/feature:dmsinternal]
     /// <summary>In einem nur gezeigten Ordner (Version 2): ansehen ja, herunterladen und kopieren nein.</summary>
     public bool ShowOnly => Mount?.ShowOnly == true;
 
@@ -130,6 +145,7 @@ public sealed record FileLoc(UserSpace Space, string Path, FileMount? Mount, boo
     /// <summary>Aenderungen nur mit Bearbeitungsrecht - sonst 403.</summary>
     public FileLoc Writable() => Virtual
         ? throw new UnauthorizedAccessException("„Mit mir geteilt“ zeigt nur, was andere mit dir teilen – hier lässt sich nichts ablegen.")
+        : Area != null ? throw new UnauthorizedAccessException(DmsAreas.Locked) // [feature:dmsinternal]
         : CanWrite ? this : throw new UnauthorizedAccessException("Nur lesbar – der Besitzer hat dir keine Bearbeitung erlaubt.");
 
     /// <summary>Wie <see cref="Writable"/>, und nicht der geteilte Ordner selbst.</summary>
@@ -137,22 +153,45 @@ public sealed record FileLoc(UserSpace Space, string Path, FileMount? Mount, boo
         ? throw new UnauthorizedAccessException("Den geteilten Ordner selbst kann nur der Besitzer umbenennen, verschieben oder löschen.")
         : Writable();
 
+
     /// <summary>Wie <see cref="Changeable"/>, fuer ein neues Ziel: „Mit mir geteilt“ ist in der Wurzel als Name reserviert.</summary>
     public FileLoc Creatable() => !Shared && Path == SharedFiles.Folder
         ? throw new UnauthorizedAccessException("„Mit mir geteilt“ ist ein reservierter Name – bitte einen anderen wählen.")
         : Changeable();
 
     /// <summary>Pfad beim Besitzer → Pfad, wie der Benutzer ihn sieht.</summary>
-    public string Show(string path) => Mount == null ? path : Mount.Path + path[Mount.Dir.Path.Length..];
+    // [feature:dmsinternal]
+    public string Show(string path) => Mount != null ? Mount.Path + path[Mount.Dir.Path.Length..]
+        : Area != null && DmsAreas.ByDir([Area], path) != null ? DmsAreas.Show(Area, path) : path;
+    // [feature:dmsinternal:else]
+    // public string Show(string path) => Mount == null ? path : Mount.Path + path[Mount.Dir.Path.Length..];
+    // [/feature:dmsinternal]
+
+    private FileEntry Seen(FileEntry f) => f;
 
     /// <summary>Eintrag beim Besitzer → wie der Benutzer ihn sieht (Pfad und fileid umgerechnet).</summary>
-    public FileEntry Show(FileEntry f) => Mount == null ? f : f with { Path = Show(f.Path), FileId = Mount.Id(f.FileId) };
+    // [feature:dmsinternal]
+    public FileEntry Show(FileEntry f) => Mount != null ? Seen(f) with { Path = Show(f.Path), FileId = Mount.Id(f.FileId) }
+        : Area != null ? f with { Path = Show(f.Path) } : f;
+    // [feature:dmsinternal:else]
+    // public FileEntry Show(FileEntry f) => Mount == null ? f : Seen(f) with { Path = Show(f.Path), FileId = Mount.Id(f.FileId) };
+    // [/feature:dmsinternal]
+
 
     /// <summary>Pfad darunter (rel ohne fuehrenden Schraegstrich).</summary>
     public string Child(string rel) => rel.Length == 0 ? Path : Path.Length == 0 ? rel : Path + "/" + rel;
 
     /// <summary>Der geschuetzte notizi-Ordner dessen, dem die Ablage gehoert, und der Systemordner des Tagebuchs.</summary>
-    public bool Protected(string path) => FileStore.InRoot(path, Space.Settings.Notizi.Root) || FileStore.InRoot(path, FileStore.ReservedRoot) || FileStore.InRoot(path, FileStore.SystemVault);
+    // [feature:dmsinternal]
+    public bool Protected(string path) => ProtectedForDms(path) || (Area == null && Mount == null && DmsAreas.Raw(path));
+
+    /// <summary>Wie <see cref="Protected"/>, für das DMS selbst: Es spricht seine Dokumente unter dem internen Pfad an, der Systemordner
+    /// der Ablagebereiche ist dafür offen. Ob dort wirklich ein Dokument liegt, prüft der Aufrufer.</summary>
+    public bool ProtectedForDms(string path) =>
+        FileStore.InRoot(path, Space.Settings.Notizi.Root) || FileStore.InRoot(path, FileStore.ReservedRoot) || FileStore.InRoot(path, FileStore.SystemVault);
+    // [feature:dmsinternal:else]
+    // public bool Protected(string path) => FileStore.InRoot(path, Space.Settings.Notizi.Root) || FileStore.InRoot(path, FileStore.ReservedRoot) || FileStore.InRoot(path, FileStore.SystemVault);
+    // [/feature:dmsinternal]
 }
 
 /// <summary>
@@ -165,6 +204,12 @@ public static class SharedFiles
     public const string DeviceSync = "dm:devicesync";
 
     public const string Folder = "Mit mir geteilt";
+
+
+    private static bool In(string path, string root) => path == root || path.StartsWith(root + "/", StringComparison.Ordinal);
+
+    /// <summary>Gehört der Pfad zu dem, was andere teilen (ohne zu prüfen, ob es gerade etwas gibt)? db: eigene Datenbank des Benutzers.</summary>
+    public static bool Foreign(UserDb db, string path) => In(path, Folder);
 
     /// <summary>fileid beim Mitglied = Freigabe · 2^40 + fileid beim Besitzer (bleibt unter 2^53, sicher in JavaScript).</summary>
     public const int IdShift = 40;
@@ -210,29 +255,48 @@ public static class SharedFiles
             var first = $"{dir.Name[..(dir.Name.Length - ext.Length)]} (von {owner.User.DisplayName.Replace('/', '-').Replace('\\', '-')})";
             var name = first + ext;
             for (int n = 2; !names.Add(name); n++) name = $"{first} ({n}){ext}";
-            result.Add(new FileMount(s, owner, dir, name, !s.ReadOnly.Contains(userId), s.ShowOnly.Contains(userId)));
+            var mount = new FileMount(s, owner, dir, name, !s.ReadOnly.Contains(userId), s.ShowOnly.Contains(userId));
+            result.Add(mount);
         }
         return result;
     }
 
-    /// <summary>Liegt der Pfad (beim Benutzer) in „Mit mir geteilt“? Nur, wenn ihm jemand etwas teilt - sonst ist es ein gewoehnlicher Name.</summary>
-    public static bool Under(HttpContext http, string path) =>
-        (path == Folder || path.StartsWith(Folder + "/", StringComparison.Ordinal)) && Mounts(http).Count > 0;
+    /// <summary>In welchem Ordner der Wurzel liegt der Pfad (beim Benutzer): „Mit mir geteilt“ (nur, wenn ihm jemand etwas teilt - sonst ist es ein
+    /// gewoehnlicher Name) oder der Ordner der Teams? Sonst null.</summary>
+    public static string? RootAt(HttpContext http, string path) => Roots(http).FirstOrDefault(r => In(path, r));
+
+    /// <summary>Die Ordner in der Wurzel, unter denen gerade etwas haengt.</summary>
+    public static List<string> Roots(HttpContext http) => Mounts(http).Select(m => m.Root).Distinct().Order(StringComparer.Ordinal).ToList();
+
+    /// <summary>Was unter diesem Ordner der Wurzel haengt.</summary>
+    public static List<FileMount> MountsIn(HttpContext http, string root) => Mounts(http).Where(m => m.Root == root).ToList();
+
+    /// <summary>Liegt der Pfad (beim Benutzer) in „Mit mir geteilt“ oder im Ordner der Teams?</summary>
+    public static bool Under(HttpContext http, string path) => RootAt(http, path) != null;
+
+    /// <summary>Verdeckt „Mit mir geteilt“ diesen Pfad der eigenen Ablage? Der Ordner der Teams verdeckt nie etwas Eigenes, er weicht aus (TeamsRoot).
+    /// Auch Gelöschtes aus einem eigenen Ordner „Teams“ gehört also weiter dem Benutzer.</summary>
+    public static bool Covered(HttpContext http, string ownPath) => RootAt(http, ownPath) == Folder;
 
     /// <summary>Ein eigener Eintrag gleichen Namens in der Wurzel wird verdeckt, solange es „Mit mir geteilt“ gibt.</summary>
-    public static bool Hidden(HttpContext http, string ownPath) => ownPath == Folder && Mounts(http).Count > 0;
+    public static bool Hidden(HttpContext http, string ownPath) => Roots(http).Contains(ownPath);
 
     /// <summary>Pfad (normalisiert, wie der Benutzer ihn sieht) aufloesen. Unbekannter geteilter Ordner: 404.</summary>
     public static FileLoc Resolve(HttpContext http, string path)
     {
         var me = http.Space();
-        if (!Under(http, path)) return new FileLoc(me, path, null);
-        if (path == Folder) return new FileLoc(me, path, null, Virtual: true);
-        var rest = path[(Folder.Length + 1)..];
+        // [feature:dmsinternal]
+        if (DmsAreas.Raw(path)) throw new KeyNotFoundException("Nicht gefunden.");
+        if (DmsAreas.ByShown(DmsAreas.Of(http, "files"), path) is { } hit) return new FileLoc(me, hit.Area.Dir + hit.Tail, null, Area: hit.Area);
+        // [/feature:dmsinternal]
+        if (RootAt(http, path) is not { } root) return new FileLoc(me, path, null);
+        if (path == root) return new FileLoc(me, path, null, Virtual: true);
+        var rest = path[(root.Length + 1)..];
         var slash = rest.IndexOf('/');
         var name = slash < 0 ? rest : rest[..slash];
-        var mount = Mounts(http).FirstOrDefault(m => m.Name == name) ?? throw new KeyNotFoundException("Nicht gefunden.");
-        return new FileLoc(mount.Owner, mount.Dir.Path + (slash < 0 ? "" : rest[slash..]), mount);
+        var mount = Mounts(http).FirstOrDefault(m => m.Root == root && m.Name == name) ?? throw new KeyNotFoundException("Nicht gefunden.");
+        var ownerPath = mount.Dir.Path + (slash < 0 ? "" : rest[slash..]);
+        return new FileLoc(mount.Owner, ownerPath, mount);
     }
 
     /// <summary>fileid, wie der Benutzer sie sieht → Ort und Eintrag; eigene wie bisher. Ohne Freigabe: null.</summary>
@@ -240,7 +304,11 @@ public static class SharedFiles
     {
         var me = http.Space();
         if (id < 1L << IdShift)
-            return FileStore.ById(me.Db, id) is { } own && !Under(http, own.Path) ? (new FileLoc(me, own.Path, null), own) : null;
+            // [feature:dmsinternal]
+            return FileStore.ById(me.Db, id) is { } own && !Under(http, own.Path) ? (new FileLoc(me, own.Path, null, Area: DmsAreas.ByDir(DmsAreas.Of(http, "files"), own.Path)), own) : null;
+            // [feature:dmsinternal:else]
+            // return FileStore.ById(me.Db, id) is { } own && !Under(http, own.Path) ? (new FileLoc(me, own.Path, null), own) : null;
+            // [/feature:dmsinternal]
         var mount = Mounts(http).FirstOrDefault(m => m.Share.Id == id >> IdShift);
         if (mount == null || FileStore.ById(mount.Owner.Db, id & ((1L << IdShift) - 1)) is not { } f || !mount.Contains(f.Path)) return null;
         return (new FileLoc(mount.Owner, f.Path, mount), f);
@@ -254,13 +322,14 @@ public static class SharedFiles
     }
 
     /// <summary>„Mit mir geteilt“ als Eintrag: ETag und Zeit aus den geteilten Ordnern - aendert sich darin etwas, aendert er sich mit.</summary>
-    public static FileEntry RootEntry(List<FileMount> mounts)
+    public static FileEntry RootEntry(HttpContext http, string root)
     {
-        var tag = string.Join("|", mounts.Select(m => m.Share.Id + ":" + m.Name + ":" + m.Dir.Etag + ":" + m.CanWrite));
+        var mounts = MountsIn(http, root);
+        var tag = string.Join("|", mounts.Select(m => m.Share.Id + ":" + m.Name + ":" + MountEntry(m).Etag + ":" + m.CanWrite));
         var etag = "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tag)))[..16].ToLowerInvariant() + "\"";
         var modified = mounts.Count == 0 ? DateTime.UtcNow : mounts.Max(m => m.Dir.Modified);
         var created = mounts.Count == 0 ? DateTime.UtcNow : mounts.Min(m => m.Dir.Created);
-        return new FileEntry(Folder, true, 0, etag, null, created, modified, RootId);
+        return new FileEntry(root, true, 0, etag, null, created, modified, RootId);
     }
 
     /// <summary>Ein geteilter Ordner, wie er in „Mit mir geteilt“ liegt.</summary>
@@ -268,39 +337,41 @@ public static class SharedFiles
 
     /// <summary>
     /// Kopieren zwischen zwei Ablagen (eigene ↔ geteilt, oder zwei Besitzer): Inhalt fuer Inhalt neu geschrieben, das Kontingent
-    /// zaehlt beim Ziel. Den geschuetzten notizi-Ordner der Quelle laesst es aus. Gibt zurueck, ob das Ziel neu ist.
+    /// zaehlt beim Ziel. Den geschuetzten notizi-Ordner der Quelle laesst es aus. Am Ziel erscheint die Kopie erst vollstaendig: Bricht das
+    /// Schreiben ab, aendert sich dort nichts, und was andere inzwischen angelegt haben, bleibt. Gibt zurueck, ob das Ziel neu ist.
     /// </summary>
     public static async Task<bool> CopyAcross(FileLoc from, FileLoc to, bool overwrite, CancellationToken ct = default)
     {
-        var src = FileStore.Get(from.Db, from.Path) ?? throw new KeyNotFoundException();
-        bool exists = FileStore.Get(to.Db, to.Path) != null;
-        if (exists && !overwrite) throw new Pim.PreconditionFailedException();
+        // Vorab, sonst kaeme die Absage erst nach dem Kopieren; Place prueft beides beim Eintragen noch einmal
+        if (FileStore.Get(to.Db, to.Path) != null && !overwrite) throw new Pim.PreconditionFailedException();
         if (FileStore.Get(to.Db, FileStore.Parent(to.Path)!) is not { IsDir: true }) throw new DavConflictException("Zielordner fehlt.");
+        using var copy = await StageAcross(from, to, ct);
+        return copy.Place(overwrite);
+    }
+
+    /// <summary>Die Inhalte fuer <see cref="CopyAcross"/> schreiben, ohne dass am Ziel schon etwas erscheint; das Eintragen ist Sache des Aufrufers.</summary>
+    internal static async Task<FileStore.Staged> StageAcross(FileLoc from, FileLoc to, CancellationToken ct)
+    {
+        var src = FileStore.Get(from.Db, from.Path) ?? throw new KeyNotFoundException();
+        // Innerhalb derselben Ablage: Das Ersetzen nähme sonst die Quelle mit
+        if (from.Db == to.Db && (to.Path == src.Path || FileStore.Contains(to.Path, src.Path) || FileStore.Contains(src.Path, to.Path))) throw new DavForbiddenException("Quelle und Ziel liegen ineinander.");
         var items = (src.IsDir ? new[] { src }.Concat(FileStore.Descendants(from.Db, src.Path)) : [src]).Where(f => !from.Protected(f.Path)).ToList();
         var quota = FileStore.Quota(to.Db);
         if (quota > 0 && UserStorage.Counted(to.Db) + items.Sum(f => f.Size) > quota) throw new QuotaExceededException(quota);
-        if (exists) FileStore.Delete(to.Db, to.Path);
+        var copy = new FileStore.Staged(to.Db, to.Path);
         try
         {
             foreach (var f in items)
             {
                 ct.ThrowIfCancellationRequested();
-                var dst = to.Path + f.Path[src.Path.Length..];
-                if (f.IsDir) FileStore.Mkcol(to.Db, dst);
-                else
-                {
-                    await using var data = FileStore.OpenRead(from.Db, f.Path);
-                    await FileStore.PutAsync(to.Db, dst, data, f.Mime, mtime: f.Modified, ct: ct);
-                }
+                var rel = f.Path[src.Path.Length..];
+                if (f.IsDir) { copy.AddDir(rel); continue; }
+                await using var data = FileStore.OpenRead(from.Db, f.Path);
+                await copy.AddFileAsync(rel, data, f.Mime, f.Modified, ct);
             }
+            ct.ThrowIfCancellationRequested();
+            return copy;
         }
-        catch (Exception)
-        {
-            // Abgebrochen: die Teilkopie am Ziel wieder entfernen (endgültig), die Quelle bleibt unverändert
-            try { if (FileStore.Get(to.Db, to.Path) != null && FileStore.Delete(to.Db, to.Path, out var trash) && trash > 0) FileStore.PurgeTrash(to.Db, [trash]); }
-            catch (Exception) { /* der ursprüngliche Fehler zählt */ }
-            throw;
-        }
-        return !exists;
+        catch { copy.Dispose(); throw; }
     }
 }

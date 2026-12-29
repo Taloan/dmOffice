@@ -4,7 +4,9 @@
 // Ein Sprachwechsel laedt die Seite neu - so muss nicht jede Stelle neu zeichnen.
 import { currentPrefs } from '../prefs'
 import { en } from './en'
-import { translateDetail } from './detail'
+import { servermessages } from './en/servermessages'
+import { translateDetail, translateNumbers } from './detail'
+import { translateServer } from './serverText'
 import { featureOn } from '../api' // [feature:modgroups]
 import { DOCS_DE, DOCS_EN } from './docsName' // [feature:modgroups]
 
@@ -51,21 +53,20 @@ export function t(de: string, vars?: Record<string, string | number>): string {
   return s
 }
 
-/** Fehlermeldungen vom Server sind deutsch - bekannte uebersetzen, Teile in „…“ bleiben. */
+/** Fehlermeldungen vom Server sind deutsch - bekannte uebersetzen, wechselnde Teile (Namen, Zahlen) bleiben: siehe serverText.ts. */
 export function tError(message: string): string {
+  // Ein Teil der Oberfläche ließ sich nicht nachladen (Chrome, Firefox, Safari): Der Browser meldet das nur auf Englisch und mit Adresse
+  if (/dynamically imported module|Importing a module script failed/i.test(message)) message = 'Der Server ist nicht erreichbar.'
   // [feature:modgroups]
   const docs = docsOn() ? (lang === 'en' ? DOCS_EN : DOCS_DE)[message] : undefined
   if (docs) return docs
   // [/feature:modgroups]
   if (lang === 'de') return message
   if (en[message]) return en[message]
-  // Meldungen mit wechselndem Teil am Ende: "Adresse in An ungültig: xyz"
-  const i = message.indexOf(': ')
-  if (i > 0 && en[message.slice(0, i)]) return en[message.slice(0, i)] + message.slice(i)
-  // Wechselnder Teil vorn: "Einkauf: Version aus dmOffice verworfen, …" (Titel, Name)
-  const j = message.lastIndexOf(': ')
-  if (j > 0 && en[message.slice(j + 2)]) return tError(message.slice(0, j)) + ': ' + en[message.slice(j + 2)]
-  return message
+  // Mit wechselnder Zahl: "das Kontingent von 500 MB ist ausgeschöpft"
+  const numbered = translateNumbers(message, en)
+  if (numbered != null) return numbered
+  return translateServer(message, en, servermessages)
 }
 
 const details = new Map<string, string>()

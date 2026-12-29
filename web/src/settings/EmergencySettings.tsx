@@ -24,6 +24,7 @@ import { CategorySelect } from '../shell/CategorySelect'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { printHtml } from '../print'
 import { fmtStamp } from '../shell/hooks'
+import { FieldGroup } from '../shell/FieldGroup'
 import { disablePackage, grantNow } from './emergencyGrant' // [feature:emergrant]
 
 type State = 'open' | 'denied' | 'granted' | 'withdrawn' | 'revoked'
@@ -79,6 +80,8 @@ const tresorFor = async (fail: (e: unknown) => void) => {
     : t('Für den Notfallcode muss dein Tresor entsperrt sein.')))
   return false
 }
+/** Wie tresorFor, wenn danach ein neuer Notfallcode in den Tresor geschrieben wird */
+let tresorForNew = tresorFor
 /** Das rote Abzeichen oben gleich neu abfragen */
 export const EMERGENCY_CHANGED = 'dmoffice:emergency'
 
@@ -138,7 +141,7 @@ export function EmergencySettings() {
   const showGuide = (p: Mine) => setGuideOf({ id: p.id })
   // Ältere Pakete ohne Notfallcode: nachträglich erstellen
   const makeCode = async (p: Mine) => {
-    if (!await tresorFor(fail)) return
+    if (!await tresorForNew(fail)) return
     try { const r = await api.post<{ code: string }>(`/api/emergency/packages/${p.id}/keys`); load(); setGuideOf({ id: p.id, code: r.code }) } catch (e) { fail(e) }
   }
   const removePkg = async (p: Mine) => {
@@ -397,7 +400,7 @@ function PackageDialog({ pkg, people, canMail, contactsAllowed, onClose }: { pkg
       const content = hasText() || files.length > 0 || added.length > 0
       // Jedes Paket bekommt einen Notfallcode, unabhängig vom Inhalt: sein Schlüssel kommt in den Tresor - vorher öffnen
       const needKey = !pkg?.hasKey
-      if (needKey && !await tresorFor(fail)) return
+      if (needKey && !await tresorForNew(fail)) return
       const r = await api.put<{ id: string }>('/api/emergency/packages', {
         id: savedId.current, name, folders: folders.map(f => f.id), account, admin, requesters, extraVetoers: extra, noVeto, waitDays: wait, content,
         contacts: contacts.map(c => ({ id: c.id, name: c.name, email: c.email })),
@@ -509,14 +512,14 @@ function PackageDialog({ pkg, people, canMail, contactsAllowed, onClose }: { pkg
             </Field>}
             <Field label={t('Wer widersprechen darf')}>
               <Text size={200}>{t('Du selbst kannst jederzeit widersprechen. Außerdem können alle Benutzer widersprechen, mit denen die gewählten Ordner geteilt sind, und alle Benutzer, die du hier hinzufügst.')}</Text>
-              <div className={s.chosen}>
+              <FieldGroup className={s.chosen}>
                 {fromShares.length === 0 && !extra.some(id => !requesters.includes(id)) && <Text size={200} className={s.muted}>{t('Außer dir kann bisher niemand widersprechen.')}</Text>}
                 {fromShares.map(id => <Checkbox key={id} label={nameOf(id) + ' · ' + t('Ordner geteilt')} checked={!noVeto.includes(id)}
                   onChange={(_, d) => toggle(noVeto, setNoVeto, id, !d.checked)} />)}
                 {extra.filter(id => !fromShares.includes(id) && !requesters.includes(id)).map(id => personRow(id, () => toggle(extra, setExtra, id, false)))}
                 {choices([...fromShares, ...requesters, ...extra]).length > 0 && <CategorySelect size="small" value={null} style={{ maxWidth: 320 }}
                   placeholder={t('Benutzer hinzufügen – zum Suchen den Namen eintippen')} items={choices([...fromShares, ...requesters, ...extra])} onChange={id => toggle(extra, setExtra, id, true)} />}
-              </div>
+              </FieldGroup>
             </Field>
             <Field label={t('Frist für einen Widerspruch')}>
               <Select value={String(wait)} onChange={(_, d) => setWait(Number(d.value))}>

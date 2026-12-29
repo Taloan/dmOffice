@@ -1,5 +1,6 @@
 using DmOffice.Core;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DmOffice.Tests;
 
@@ -29,6 +30,23 @@ public class DemoUploadGuardTests
     [InlineData("PUT", "/dav/calendars/demo/x.ics", "text/calendar", 100L)]
     public void Gesperrt(string method, string path, string? type, long? length) =>
         Assert.True(Demo.CarriesFile(Req(method, path, type, length)));
+
+    [Theory]
+    [InlineData("/api/auth/password", true)]
+    [InlineData("/api/auth/password/", true)]
+    [InlineData("/api/auth/delete-account/", true)]
+    [InlineData("/api/files/shares/", true)]
+    [InlineData("/api/files/mkdir", false)]
+    [InlineData("/api/files/mkdir/", false)]
+    public async Task Schraegstrich_am_Ende_aendert_nichts(string path, bool blocked)
+    {
+        var request = Req("POST", path, "application/json", 20);
+        request.HttpContext.RequestServices = new ServiceCollection().BuildServiceProvider();
+        var passed = false;
+        await Demo.Guard(request.HttpContext, () => { passed = true; return Task.CompletedTask; });
+        Assert.Equal(blocked, !passed);
+        Assert.Equal(blocked ? 403 : 200, request.HttpContext.Response.StatusCode);
+    }
 
     [Theory]
     [InlineData("POST", "/api/chat/rooms/5/messages", "application/json", 200L)]

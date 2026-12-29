@@ -152,7 +152,7 @@ internal sealed class PimSession(UserSpace me, Spaces spaces, ShareStore shares,
             .Select(c => View(c.Id, me, c, true, true, false)).ToList();
         foreach (var (s, owner, c) in SharedLists.For(shares, spaces, me.User.Id))
             if (c.Kind == PimStore.Calendar && !PimStore.IsReserved(c))
-                list.Add(View(-(long)s.Id, owner, c, false, !s.ReadOnly.Contains(me.User.Id), s.IsShowOnly(me.User.Id)));
+                list.Add(View(-(long)s.Id, owner, c, false, SharedLists.MayEdit(spaces, s, me.User.Id), s.IsShowOnly(me.User.Id)));
         return list;
     }
 
@@ -162,11 +162,9 @@ internal sealed class PimSession(UserSpace me, Spaces spaces, ShareStore shares,
             return PimStore.Find(me.Db, id) is { Kind: PimStore.Calendar } c && !PimStore.IsReserved(c) ? new Ref(me, c, View(id, me, c, true, true, false)) : null;
         if (id == 0 || id < int.MinValue) return null;
         var s = shares.ById((int)-id);
-        if (s == null || s.Folder != null || !s.Members.Contains(me.User.Id)) return null;
-        UserSpace owner;
-        try { owner = spaces.Get(s.Owner); } catch (KeyNotFoundException) { return null; }
-        return PimStore.Find(owner.Db, s.Collection) is { Kind: PimStore.Calendar } oc && !PimStore.IsReserved(oc)
-            ? new Ref(owner, oc, View(id, owner, oc, false, !s.ReadOnly.Contains(me.User.Id), s.IsShowOnly(me.User.Id))) : null;
+        if (s == null || SharedLists.Visible(spaces, s, me.User.Id) is not { } x) return null;
+        return x.Coll.Kind == PimStore.Calendar && !PimStore.IsReserved(x.Coll)
+            ? new Ref(x.Owner, x.Coll, View(id, x.Owner, x.Coll, false, SharedLists.MayEdit(spaces, s, me.User.Id), s.IsShowOnly(me.User.Id))) : null;
     }
 
     private Ref Need(long id) => Find(id) ?? throw new KeyNotFoundException("Kalender oder Liste nicht gefunden.");

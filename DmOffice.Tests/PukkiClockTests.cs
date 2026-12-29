@@ -7,6 +7,16 @@ public class PukkiClockTests
 {
     private static readonly TimeZoneInfo Berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
 
+    // [feature:pukkien]
+    [Fact]
+    public void Auf_Englisch_auch_die_Zeitumstellung()
+    {
+        using (Pukki.InEnglish())
+            foreach (var day in new[] { new DateOnly(2026, 10, 24), new DateOnly(2026, 10, 25), new DateOnly(2026, 3, 28), new DateOnly(2026, 3, 29) })
+                Assert.StartsWith("The clocks ", Pukki.EnglishText(Pukki.ClockChange(Berlin, day)!));
+    }
+    // [/feature:pukkien]
+
     [Fact]
     public void Zeitumstellung_davor_danach_und_sonst_nichts()
     {

@@ -35,7 +35,7 @@ public static class ReceiptDocs
         pagesRead = 0; pagesTotal = 0;
         try
         {
-            using var doc = PdfDocument.Open(data, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+            using var doc = PdfDocument.Open(data, DmOffice.Search.PdfGuard.Options());
             pagesTotal = doc.NumberOfPages;
             double offset = 0;
             for (int p = 1; p <= Math.Min(maxPages, doc.NumberOfPages); p++)

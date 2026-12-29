@@ -59,7 +59,7 @@ public sealed class FilesServerFixture : IDisposable
 
     public void Dispose()
     {
-        Factory.Dispose();
+        TestHost.Stop(Factory);
         try { _data.Delete(true); } catch (IOException) { /* Datenbank noch offen */ }
     }
 }
@@ -103,6 +103,47 @@ public class FilesApiTests : IClassFixture<FilesServerFixture>
         var info = await Json(await c.GetAsync("/api/files/info"));   // so fragt die Oberflaeche (leerer Pfad faellt weg)
         Assert.True(info.GetProperty("size").GetInt64() >= 5);
         Assert.True(info.GetProperty("item").GetProperty("modified").GetDateTime() > DateTime.UtcNow.AddDays(-1));
+    }
+
+    /// <summary>Verschieben nach Sanctum: Einträge mit unbekanntem Inhalt bleiben stehen, die übrigen gehen; der Zusatz bearbeiteter Fotos zählt nicht.</summary>
+    [Fact]
+    public async Task Loeschen_mit_bekanntem_Inhalt_nennt_was_stehen_blieb()
+    {
+        var c = _fx.Client();
+        foreach (var d in new[] { "bek1", "bek2" })
+        {
+            await c.PostAsJsonAsync("/api/files/mkdir", new { path = d });
+            await Upload(c, d, "a.txt", Encoding.UTF8.GetBytes(d));
+        }
+        async Task<string> Etag(string p) => (await Json(await c.GetAsync("/api/files/info?path=" + p))).GetProperty("item").GetProperty("etag").GetString()!;
+        var expect = new object[] { new { path = "bek1" }, new { path = "bek1/a.txt", etag = await Etag("bek1/a.txt") + "~e0123456789" },
+            new { path = "bek2" }, new { path = "bek2/a.txt", etag = await Etag("bek2/a.txt") } };
+        await Upload(c, "bek2", "spaet.txt", Encoding.UTF8.GetBytes("neu"));
+        var r = await Json(await c.PostAsJsonAsync("/api/files/delete", new { paths = new[] { "bek1", "bek2" }, expect }));
+        Assert.Equal("bek2", Assert.Single(r.GetProperty("kept").EnumerateArray()).GetString());
+        Assert.Equal(1, r.GetProperty("trash").GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/files/info?path=bek1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/api/files/info?path=bek2/spaet.txt")).StatusCode);
+    }
+
+    /// <summary>Endgültig löschen in einer Anfrage: nichts bleibt im Papierkorb, und die Wiederholung derselben Anfrage ist gefahrlos.</summary>
+    [Fact]
+    public async Task Loeschen_auf_Wunsch_endgueltig_und_wiederholbar()
+    {
+        var c = _fx.Client();
+        await c.PostAsJsonAsync("/api/files/mkdir", new { path = "endg" });
+        await Upload(c, "endg", "a.txt", Encoding.UTF8.GetBytes("a"));
+        var etag = (await Json(await c.GetAsync("/api/files/info?path=endg/a.txt"))).GetProperty("item").GetProperty("etag").GetString()!;
+        var body = new { paths = new[] { "endg" }, expect = new object[] { new { path = "endg" }, new { path = "endg/a.txt", etag } }, purge = true };
+        for (var i = 0; i < 2; i++)
+        {
+            var r = await Json(await c.PostAsJsonAsync("/api/files/delete", body));
+            Assert.Empty(r.GetProperty("trash").EnumerateArray());
+            Assert.Empty(r.GetProperty("kept").EnumerateArray());
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/files/info?path=endg")).StatusCode);
+        var trash = await Json(await c.GetAsync("/api/files/trash"));
+        Assert.DoesNotContain(trash.GetProperty("items").EnumerateArray(), i => i.GetProperty("path").GetString()!.StartsWith("endg"));
     }
 
     [Fact]

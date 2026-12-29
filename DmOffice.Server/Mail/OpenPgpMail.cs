@@ -207,12 +207,15 @@ public static class OpenPgpMail
             fp, OpenPgpKeys.KeyId(signer.KeyId), signedAt, known?.Source, partial);
     }
 
-    /// <summary>Inline-PGP: „-----BEGIN PGP SIGNED MESSAGE-----“ im Text der Mail.</summary>
+    private const string SignedBegin = "-----BEGIN PGP SIGNED MESSAGE-----";
+
+    /// <summary>Inline-PGP: „-----BEGIN PGP SIGNED MESSAGE-----“ im Text der Mail, nur am Anfang einer Zeile (nicht zitiert oder mitten im Satz).</summary>
     internal static string? InlineBlock(MimeMessage m)
     {
         var text = m.TextBody;
         if (text == null) return null;
-        var start = text.IndexOf("-----BEGIN PGP SIGNED MESSAGE-----", StringComparison.Ordinal);
+        var start = text.IndexOf(SignedBegin, StringComparison.Ordinal);
+        while (start > 0 && text[start - 1] != '\n') start = text.IndexOf(SignedBegin, start + 1, StringComparison.Ordinal);
         if (start < 0) return null;
         var end = text.IndexOf("-----END PGP SIGNATURE-----", start, StringComparison.Ordinal);
         return end < 0 ? null : text[start..(end + "-----END PGP SIGNATURE-----".Length)];
@@ -223,6 +226,8 @@ public static class OpenPgpMail
     internal static Status VerifyInline(UserDb db, string from, string block)
     {
         var lines = block.Replace("\r\n", "\n").Split('\n');
+        // Die erste Zeile ist genau die Kennung: Text dahinter stünde in der Mail, ohne signiert zu sein
+        if (lines[0].TrimEnd(' ', '\t', '\r') != SignedBegin) return new Status("error", "inline");
         int i = 1;
         // Kopfzeilen bis zur Leerzeile: nur „Hash: …“ (RFC 4880 7.). Alles andere stünde in der Mail, ohne signiert zu sein.
         for (; i < lines.Length && lines[i].Trim().Length > 0; i++)

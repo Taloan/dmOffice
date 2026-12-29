@@ -10,6 +10,7 @@ import {
   DocumentText48Regular, Table48Regular, SlideText48Regular, ShieldLock20Filled, ShieldLock48Filled,
 } from '@fluentui/react-icons'
 import { q } from '../api'
+import { featureOn } from '../api' // [feature:rawstack]
 import { t } from '../i18n'
 
 export interface Item {
@@ -21,6 +22,10 @@ export interface Item {
   davHidden?: boolean | null
   /** Nur bei einem mit mir geteilten Ordner in "Mit mir geteilt": wem er gehoert, und ob ich darin schreiben darf */
   owner?: string | null; canWrite?: boolean | null; showOnly?: boolean | null
+  // [feature:dmsinternal]
+  /** Geschützter Bereich des DMS („[DMS] Profilname“, Kennung dmsinternal): nur lesbar */
+  locked?: boolean | null
+  // [/feature:dmsinternal]
   /** Suche: im Inhalt gefunden (Volltextsuche), Ausschnitt mit U+E000/U+E001 um die Treffer */
   snippet?: string | null
   /** Galerie: weitere Dateien desselben Stapels (RAW zum JPG); das Item selbst ist das JPG */
@@ -61,11 +66,26 @@ export function stackPhotos<T extends Item>(list: T[]): T[] {
     if (!h) out.push(i)
     else if (h === i) out.push({ ...i, stack: byKey.get(key(i))!.filter(x => x !== i) })
   }
+  // [feature:rawfront]
+  if (featureOn('rawfront')) return out.map(rawFront)
+  // [/feature:rawfront]
   return out
 }
-/** Kennzeichen eines Stapels: die RAW-Endungen, bei Doppelten zusätzlich die Anzahl der Kopien („RAF · 2×“). */
+// [feature:rawfront]
+/** Das RAW nach vorn, das JPG dahinter (Server: GalleryTimeline.RawToFront). Favorit und Freigaben des JPG zeigt der Stapel weiter. */
+export function rawFront<T extends Item>(i: T): T {
+  const raw = RAW_EXT.has(extOf(i.name)) ? undefined : i.stack?.find(x => !x.dupe && RAW_EXT.has(extOf(x.name)))
+  if (!raw) return i
+  const jpg: Item = { ...i, stack: undefined }
+  return { ...raw, favorite: raw.favorite || i.favorite, shared: raw.shared || i.shared, sharedWith: raw.sharedWith || i.sharedWith, stack: [jpg, ...i.stack!.filter(x => x !== raw)] } as T
+}
+// [/feature:rawfront]
+/** Das JPG eines Stapels: Teilen, Chat, Alben und Kategorien nehmen es. Ohne Stapel (oder schon vorn): das Foto selbst. */
+export const stackJpg = <T extends Item>(i: T): Item =>
+  i.stack && !LEAD_EXT.includes(extOf(i.name)) ? i.stack.find(x => !x.dupe && LEAD_EXT.includes(extOf(x.name))) ?? i : i
+/** Kennzeichen eines Stapels: die Endungen (JPG vorn: nur die der RAW-Dateien), bei Doppelten zusätzlich die Anzahl der Kopien („RAF · 2×“). */
 export const stackLabel = (i: Item) => {
-  const own = [...new Set((i.stack ?? []).filter(x => !x.dupe).map(x => extOf(x.name).slice(1).toUpperCase()))].join('+')
+  const own = [...new Set([...(LEAD_EXT.includes(extOf(i.name)) ? [] : [i]), ...(i.stack ?? []).filter(x => !x.dupe)].map(x => extOf(x.name).slice(1).toUpperCase()))].join('+')
   const copies = 1 + (i.stack ?? []).filter(x => x.dupe && LEAD_EXT.includes(extOf(x.name))).length
   return [own, copies > 1 ? `${copies}×` : ''].filter(Boolean).join(' · ')
 }
@@ -78,14 +98,35 @@ export function openStacks<T extends Item>(list: T[], open: Set<string>): T[] {
     return all.map((x, k) => ({ ...x, stackPos: { n: k + 1, of: all.length, lead: i.path } }) as T)
   })
 }
+// [feature:rawstack]
+/** Das RAW eines Stapels (ohne Doppelte an anderer Stelle). */
+export const stackRaw = (i: Item) => i.stack && RAW_EXT.has(extOf(i.name)) ? i : i.stack?.find(x => !x.dupe && RAW_EXT.has(extOf(x.name)))
+/** Was ein Stapel zeigt: das RAW, sobald es bearbeitet ist (Etag mit Fingerabdruck), sonst ein bearbeitetes JPG, sonst das Foto vorn. */
+export const stackShown = (i: Item): Item => {
+  if (!i.stack || !featureOn('rawstack')) return i
+  const r = stackRaw(i)
+  if (r?.etag?.includes('~e')) return r
+  const jpg = stackJpg(i)
+  return jpg.etag?.includes('~e') ? jpg : i
+}
+// [/feature:rawstack]
+/** Welche Datei eines Stapels hinausgeht (Export) oder gedreht wird: das bearbeitete RAW, sonst das JPG. */
+export const stackOut = (i: Item): Item => {
+  if (stackShown(i).etag?.includes('~e')) return stackShown(i) // [feature:rawstack]
+  return stackJpg(i)
+}
 /** Stapel auflösen: das Item und seine RAW-Dateien - ohne Doppelte an anderer Stelle (die bleiben, wo sie sind). */
 export const unstack = <T extends Item>(list: T[]): Item[] => list.flatMap(i => [i, ...(i.stack ?? []).filter(x => !x.dupe)])
 
 
 /** Name des virtuellen Ordners in der Wurzel, solange andere etwas mit mir teilen. */
 export const WITH_ME = 'Mit mir geteilt'
-/** Liegt der Pfad in "Mit mir geteilt"? Nur wenn es solche Ordner gibt - sonst ist es ein gewoehnlicher eigener Name. */
-export const inWithMe = (p: string, any: boolean) => any && (p === WITH_ME || p.startsWith(WITH_ME + '/'))
+/** Ordner in der Wurzel, unter denen fremde Ordner hängen: „Mit mir geteilt“ und der Ordner der Teams (den Namen bestimmt der Server) */
+let sharedRoots: string[] = []
+export const setSharedRoots = (paths: string[]) => { sharedRoots = [...new Set(paths.map(p => p.slice(0, p.indexOf('/'))))] }
+export const isSharedRoot = (p: string) => sharedRoots.includes(p)
+/** Liegt der Pfad in "Mit mir geteilt" oder im Ordner der Teams? Nur wenn es solche Ordner gibt - sonst ist es ein gewoehnlicher eigener Name. */
+export const inWithMe = (p: string, any: boolean) => any && sharedRoots.some(r => p === r || p.startsWith(r + '/'))
 
 export const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 export const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
@@ -134,6 +175,7 @@ export const kindLabel = (k: Kind | string): string => ({
 export const plainName = (n: string) => n.replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
 export const ShownName = ({ name }: { name: string }) => <bdi>{plainName(name)}</bdi>
 
+
 /** Filter in Liste und Suche. */
 export const FILTERS: Kind[] = ['folder', 'image', 'pdf', 'doc', 'sheet', 'slides', 'text', 'audio', 'video', 'archive']
 
@@ -151,9 +193,9 @@ export function KindIcon({ item, large }: { item: { name: string; isDir: boolean
     case 'video': return <Video48Regular color="#8764B8" />
     case 'audio': return <MusicNote224Regular color="#C239B3" style={style} />
     case 'archive': return <FolderZip24Regular color="#986F0B" style={style} />
-    case 'sheet': return <Table48Regular color="#107C41" />
+    case 'sheet': return <Table48Regular color={tokens.colorPaletteGreenForeground1} />
     case 'slides': return <SlideText48Regular color="#C43E1C" />
-    case 'doc': return <DocumentText48Regular color="#185ABD" />
+    case 'doc': return <DocumentText48Regular color={tokens.colorPaletteBlueBorderActive} />
     case 'text': return <DocumentText48Regular />
     default: return <Document48Regular />
   }
@@ -164,9 +206,9 @@ export function KindIcon({ item, large }: { item: { name: string; isDir: boolean
     case 'video': return <Video20Regular color="#8764B8" />
     case 'audio': return <MusicNote220Regular color="#C239B3" />
     case 'archive': return <FolderZip20Regular color="#986F0B" />
-    case 'sheet': return <Table20Regular color="#107C41" />
+    case 'sheet': return <Table20Regular color={tokens.colorPaletteGreenForeground1} />
     case 'slides': return <SlideText20Regular color="#C43E1C" />
-    case 'doc': return <DocumentText20Regular color="#185ABD" />
+    case 'doc': return <DocumentText20Regular color={tokens.colorPaletteBlueBorderActive} />
     case 'text': return <DocumentText20Regular />
     default: return extOf(item.name) ? <Document20Regular /> : <DocumentCopy20Regular />
   }
@@ -201,7 +243,11 @@ export interface Source {
 
 export const ownSource: Source = {
   download: (i, inline) => '/api/files/download?' + q({ path: i.path, inline: inline || undefined }),
-  thumb: (i, size = 256) => '/api/files/thumb?' + q({ path: i.path, size, v: i.etag, quiet: 1 }),
+  // [feature:rawstack]
+  thumb: (i, size = 256) => { i = stackShown(i); return '/api/files/thumb?' + q({ path: i.path, size, v: i.etag, quiet: 1 }) },
+  // [feature:rawstack:else]
+  // thumb: (i, size = 256) => '/api/files/thumb?' + q({ path: i.path, size, v: i.etag, quiet: 1 }),
+  // [/feature:rawstack]
   storeThumb: async (i, blob) => {
     await fetch('/api/files/thumb?' + q({ path: i.path }), { method: 'PUT', body: blob, credentials: 'same-origin' })
   },
@@ -312,7 +358,9 @@ export function Thumb({ item, source, size = 256, className, fallbackLarge, fit 
   item: Item; source: Source; size?: number; className?: string; fallbackLarge?: boolean; fit?: 'cover' | 'contain'
 }) {
   const [n, setN] = useState(0)
-  const url = source.thumb(item, size) + (n ? `&n=${n}` : '')
+  // Stapel: Hat das RAW keine Vorschau, steht dort die des JPG
+  const [alt, setAlt] = useState<string | null>(null)
+  const url = source.thumb(alt === item.path + item.etag ? stackJpg(item) : item, size) + (n ? `&n=${n}` : '')
   // Schon einmal geladen (liegt im Browser-Cache): gleich zeigen statt erst das Symbol - sonst blinkt die Kachel bei jedem Neuzeichnen
   const [state, setState] = useState<'load' | 'ok' | 'none'>(hasThumb(item) ? thumbSeen.has(url) ? 'ok' : 'load' : 'none')
   const ref = useRef<HTMLImageElement>(null)
@@ -343,6 +391,7 @@ export function Thumb({ item, source, size = 256, className, fallbackLarge, fit 
         if (blob) { await source.storeThumb(item, blob); setN(x => x + 1); setState('load'); return }
       } finally { free() }
     }
+    if (alt == null && stackJpg(item) !== item) { setAlt(item.path + item.etag); setState('load'); return }
     setState('none')
   }
   if (state === 'none') return <KindIcon item={item} large={fallbackLarge} />
@@ -376,6 +425,19 @@ export function fmtWhenBrowser(iso: string, locale: string): string {
     + ' ' + d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
 }
 
+// [feature:dmsinternal]
+/** Geschützte Bereiche des DMS, wie die Listen sie gemeldet haben (Ordner mit locked): darunter ist alles nur lesbar. */
+const lockedDirs = new Set<string>()
+export function noteLocked(items: Item[], folder?: { path: string; locked?: boolean | null }) {
+  for (const i of items) if (i.locked && i.isDir) lockedDirs.add(i.path)
+  if (folder?.locked) lockedDirs.add(folder.path)
+}
+export function isLocked(path: string) {
+  for (const l of lockedDirs) if (path === l || path.startsWith(l + '/')) return true
+  return false
+}
+export const DMS_LOCKED = 'Diesen Bereich verwaltet das DMS. Änderungen sind nur über das DMS möglich.'
+// [/feature:dmsinternal]
 
 /** Titel der Zieldialoge (Verschieben nach, Kopieren nach): nennt, was bewegt wird */
 export function pickTitle(move: boolean, paths: string[]): string {

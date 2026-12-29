@@ -82,7 +82,8 @@ public static class ImportProfilesApi
         api.MapPost("/{id}/run", (string id, HttpContext http) =>
         {
             var space = http.Space();
-            if (!ImportProfiles.Of(space.Db).Any(x => x.Id == id)) return Results.NotFound();
+            if (ImportProfiles.Of(space.Db).FirstOrDefault(x => x.Id == id) is not { } p) return Results.NotFound();
+            DmOffice.Emergency.EmergencyApi.NoneIntoShownAlbum(http, albums => AlbumApi.ShownCouldGrow(space, albums, p));
             ImportProfileJob.Request(space.User.Id, id);
             return Results.Ok();
         });

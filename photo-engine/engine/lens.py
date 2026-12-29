@@ -106,10 +106,16 @@ def sanitize(lens) -> dict | None:
             "midpoint": _f(m.get("midpoint"), 0, 100, 50.0),
         },
     }
-    return out if _active(out) else None
+    # [feature:photoprocess]
+    # Korrektur nach dem Kamerabild (Fassung 2, camlook): gilt, solange sie nicht ausdrücklich abgeschaltet ist
+    if lens.get("camera") is False:
+        out["camera"] = False
+        return out
+    # [/feature:photoprocess]
+    return out if active(out) else None
 
 
-def _active(lens: dict) -> bool:
+def active(lens: dict) -> bool:
     p = lens["profile"]
     has = p and (p["distortion"] or p["vignetting"] or p["tca"])
     m = lens["manual"]
@@ -257,8 +263,16 @@ def _maps(e: dict, w: int, h: int, y0: int, y1: int, zoom: float):
     return out
 
 
-def _lin():
-    from .develop import lin_to_srgb, srgb_u8_to_lin
+# [feature:photoprocess]
+def _lin(dtype):
+    if dtype == np.uint16:  # Szenendaten eines RAW (Fassung 2)
+        from . import tonemap as tm
+        return (lambda a: tm._lut16_lin()[a]), (lambda x: tm._enc_lut(tm.to_gamut(x)))
+# [feature:photoprocess:else]
+# def _lin(_dtype):
+# [/feature:photoprocess]
+    # diese Umrechnung gehört zum festen Stand, mit dem schon bearbeitete Fotos gerechnet sind
+    from .develop_v1 import lin_to_srgb, srgb_u8_to_lin
     return srgb_u8_to_lin, lin_to_srgb
 
 
@@ -270,37 +284,47 @@ def _radius(w, h, y0, y1, zoom=1.0):
     return X * X + Y * Y
 
 
-def apply(img: np.ndarray, lens: dict) -> np.ndarray:
-    """Wendet den (bereinigten) Korrektur-Block auf ein RGB-uint8-Bild an; Ergebnis gleich groß."""
+def apply(img: np.ndarray, lens: dict, inplace: bool = False) -> np.ndarray:
+    """Wendet den (bereinigten) Korrektur-Block auf ein RGB-Bild an (uint8 oder uint16); Ergebnis gleich groß.
+    inplace=True schreibt das Ergebnis in img. Dann braucht die Geometrie statt eines zweiten Vollbilds nur einen Kanal."""
+    if not active(lens):
+        return img
     e = effective(lens)
     h, w = img.shape[:2]
-    to_lin, to_srgb = _lin()
+    to_lin, to_srgb = _lin(img.dtype.type)
+    top = float(np.iinfo(img.dtype).max)
+    inplace = inplace and img.flags.writeable
 
     # 1) Vignettierung des Profils im Original (dort sitzt sie), linear
     if e["a"] and any(e["a"]):
-        src = np.empty_like(img)
+        src = img if inplace else np.empty_like(img)
         for y0 in range(0, h, STRIP):
             y1 = min(h, y0 + STRIP)
             v = _poly(e["a"], _radius(w, h, y0, y1))
             g = np.clip(1.0 / np.maximum(v, 0.05), 0.2, 8.0).astype(np.float32)
             lin = to_lin(img[y0:y1]) * g[..., None]
-            src[y0:y1] = (to_srgb(lin) * 255.0 + 0.5).astype(np.uint8)
+            src[y0:y1] = (to_srgb(lin) * top + 0.5).astype(img.dtype)
         img = src
 
     # 2) Geometrie (Verzeichnung, Farbsäume) mit automatischem Zuschnitt
     if any(e["k"]) or e["red"]:
         zoom = zoom_for(e["k"], w, h)
-        out = np.empty_like(img)
-        chans = [np.ascontiguousarray(img[..., c]) for c in range(3)] if e["red"] else None
-        for y0 in range(0, h, STRIP):
-            y1 = min(h, y0 + STRIP)
-            m = _maps(e, w, h, y0, y1, zoom)
-            if chans is None:
-                out[y0:y1] = cv2.remap(img, m["g"][0], m["g"][1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-            else:
-                for c, key in ((0, "red"), (1, "g"), (2, "blue")):
-                    out[y0:y1, :, c] = cv2.remap(chans[c], m[key][0], m[key][1], cv2.INTER_LINEAR,
-                                                 borderMode=cv2.BORDER_REPLICATE)
+        # Farbsäume verschieben jeden Kanal für sich; im selben Bild geht es ebenfalls nur kanalweise: gelesen wird die Kopie
+        # eines Kanals, sein Platz im Bild darf dabei schon überschrieben werden
+        if inplace:
+            out, todo = img, [[(0, "red")], [(1, "g")], [(2, "blue")]]
+        else:
+            out, todo = np.empty_like(img), [[(0, "red"), (1, "g"), (2, "blue")]]
+        for group in todo:
+            chans = [(c, img[..., c].copy(), key if e["red"] else "g") for c, key in group] if e["red"] or inplace else None
+            for y0 in range(0, h, STRIP):
+                y1 = min(h, y0 + STRIP)
+                m = _maps(e, w, h, y0, y1, zoom)
+                if chans is None:
+                    out[y0:y1] = cv2.remap(img, m["g"][0], m["g"][1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                    continue
+                for c, src, key in chans:
+                    out[y0:y1, :, c] = cv2.remap(src, m[key][0], m[key][1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         img = out
 
     # 3) Manuelle Vignettierung in der Ausgabe (positiv hellt die Ecken auf)
@@ -314,7 +338,7 @@ def apply(img: np.ndarray, lens: dict) -> np.ndarray:
             rel = (_radius(w, h, y0, y1) / rc2) ** (p / 2.0)
             g = np.clip(1.0 + e["mv"] * rel, 0.05, 8.0).astype(np.float32)
             lin = to_lin(out[y0:y1]) * g[..., None]
-            out[y0:y1] = (to_srgb(lin) * 255.0 + 0.5).astype(np.uint8)
+            out[y0:y1] = (to_srgb(lin) * top + 0.5).astype(img.dtype)
         img = out
     return img
 

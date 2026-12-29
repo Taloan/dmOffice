@@ -107,6 +107,8 @@ public sealed class Spaces
         var lazy = _open.GetOrAdd(userId, id => new Lazy<UserSpace>(() =>
         {
             var user = _users.ById(id) ?? throw new KeyNotFoundException("Benutzer gibt es nicht.");
+            // Wird die Datei gerade repariert oder ersetzt, kein Umbau und keine neue leere Datenbank
+            DbDoor.Of(_paths.UserDb(id)).Pass();
             // Vorabpruefung: Platz, Sicherung, Freigabe - erst dann darf die Datenbank umgebaut werden
             var migrating = _update?.Gate(user) ?? false;
             UserDb db;
@@ -141,7 +143,8 @@ public sealed class Spaces
     }
 
     /// <summary>Alle Benutzer - geoeffnet beim ersten Zugriff.</summary>
-    public IEnumerable<UserSpace> All()
+    /// <param name="closed">Hier hinein kommen die Konten, deren Datenbank sich gerade nicht öffnen lässt.</param>
+    public IEnumerable<UserSpace> All(ICollection<ClosedAccount>? closed = null)
     {
         foreach (var u in _users.All())
         {
@@ -155,12 +158,29 @@ public sealed class Spaces
             }
             catch { /* Schluessel passt nicht - beim naechsten Mal */ }
             if (s != null) yield return s;
+            // Inzwischen gelöscht: fehlt nicht
+            else if (closed != null && _users.ById(u.Id) != null) closed.Add(new(u.Id, u.Login));
         }
     }
 
     /// <summary>Alle Benutzer, für die Hintergrundarbeit läuft (Mailabruf, Abgleich, DMS-Quellen …): ohne gesperrte Konten.
     /// Sicherungen und Aufräumarbeiten nehmen weiter <see cref="All"/> - die Daten gesperrter Konten bleiben.</summary>
     public IEnumerable<UserSpace> Working() => All().Where(s => !s.User.LockedOut);
+
+
+    /// <summary>Wem Daten gehören: alle Benutzer und (mit Teams) alle Teams - für Sicherung, Papierkorb-Aufbewahrung und Wartung. <see cref="All"/> bleibt bei den Benutzern.</summary>
+    /// <param name="closed">Hier hinein kommen die Konten und Teams, deren Datenbank sich gerade nicht öffnen lässt. Wer „vollständig“ meldet, muss sie berücksichtigen.</param>
+    public IEnumerable<UserSpace> Owners(ICollection<ClosedAccount>? closed = null)
+    {
+        foreach (var s in All(closed)) yield return s;
+    }
+
+    /// <summary>Meldung zu Konten, die ein Durchgang über alle auslassen musste.</summary>
+    internal static string ClosedText(IEnumerable<ClosedAccount> closed) => "Nicht enthalten, weil sich die Datenbank nicht öffnen lässt: " + string.Join(", ", closed.Select(c => c.Name));
+
+    /// <summary>Gibt es das Konto oder Team noch - gleich, ob sich seine Datenbank öffnen lässt?</summary>
+    public bool Exists(string id) =>
+        _users.ById(id) != null;
 
     public void Forget(string userId) => _open.TryRemove(userId, out _);
 

@@ -44,6 +44,22 @@ public static class PdfPages
     /// </summary>
     private static readonly SemaphoreSlim Gate = new(2), PublicGate = new(1);
 
+    private static readonly object SealedKey = new();
+
+    /// <summary>
+    /// Kennzeichnet die Antwort eines Download-Pfads: Der Inhalt stammt aus einem verschlüsselten Bereich (System-Tresor,
+    /// Cryptomator-Tresor). Für Seitenbilder daraus gilt dann: nicht im Browser zwischenspeichern und nur im Arbeitsspeicher
+    /// rechnen (keine Datei im Arbeitsordner). Setzt die Stelle, die die Herkunft sicher kennt - Adressen werden hier nicht gedeutet.
+    /// Gesetzt wird an den gemeinsamen Zugängen, damit kein Leseweg fehlt: <see cref="DmOffice.Core.Tresor.Db(HttpContext)"/> (Dateien,
+    /// DMS, Tagebuch, Galerie im System-Tresor), notizi-Datenbank im Tresor (SharedNotes.Own), entsperrter Cryptomator-Tresor
+    /// (CryptomatorPaths.Resolve), Tresor-Datei für den Office-Server (WopiApi). Eine Anfrage, die den Tresor öffnet, gilt damit als
+    /// Ganzes als gekennzeichnet - auch wenn sie am Ende etwas anderes liefert (dann nur strenger, nie offener).
+    /// </summary>
+    public static void MarkSealed(HttpContext http) => http.Items[SealedKey] = true;
+
+    /// <summary>Hat der Download-Pfad seine Antwort mit <see cref="MarkSealed"/> gekennzeichnet?</summary>
+    public static bool IsSealed(HttpContext http) => http.Items.ContainsKey(SealedKey);
+
     public static void Use(WebApplication app) => app.Use(async (ctx, next) =>
     {
         var query = ctx.Request.Query;
@@ -102,17 +118,18 @@ public static class PdfPages
             await ctx.Response.WriteAsJsonAsync(new { error = "Keine PDF oder zu groß für die Vorschau." }, ctx.RequestAborted);
             return;
         }
-        // Kurz im Browser zwischenspeichern (privat)
-        ctx.Response.Headers.CacheControl = "private, max-age=600";
+        // Kurz im Browser zwischenspeichern (privat); Inhalt aus einem verschlüsselten Bereich gar nicht
+        var inMemory = IsSealed(ctx);
+        ctx.Response.Headers.CacheControl = inMemory ? "no-store" : "private, max-age=600";
         if (wantCount)
         {
-            var count = Count(data);
+            var count = Count(data, inMemory);
             done();
             await ctx.Response.WriteAsJsonAsync(new { count }, ctx.RequestAborted);
             return;
         }
         var width = int.TryParse(query["width"], out var w) ? Math.Clamp(w, 200, 2000) : 1000;
-        var jpeg = Page(data, Math.Max(0, page), width);
+        var jpeg = Page(data, Math.Max(0, page), width, inMemory);
         done();
         if (jpeg == null)
         {
@@ -128,10 +145,55 @@ public static class PdfPages
     public static bool IsPdf(byte[] data) =>
         data.AsSpan(0, Math.Min(data.Length, 1024)).IndexOf("%PDF-"u8) >= 0;
 
-    /// <summary>Seitenzahl, 0 wenn PDFium die Datei nicht lesen kann.</summary>
-    public static int Count(byte[] pdf)
+    /// <summary>
+    /// Zeitgrenze für PDFium im Serverprozess bei Inhalt aus einem verschlüsselten Bereich (<c>inMemory</c>), Warten auf die Sperre
+    /// eingeschlossen. Dieser Weg gilt nur, wo Poppler die PDF nicht über die Standardeingabe annimmt (<see cref="PdfTool.Piped"/>).
+    /// PDFium lässt sich nicht abbrechen: Nach der Frist bekommt die Anfrage ihre Antwort (0 bzw. kein Bild), die Rechnung läuft auf
+    /// ihrem eigenen Thread zu Ende und hält so lange <see cref="Thumbs.PdfLock"/>.
+    /// </summary>
+    internal static TimeSpan MemoryTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>Höchstens so viele dieser Rechnungen zugleich - auch wenn welche nach der Frist weiterlaufen.</summary>
+    private const int MemoryMost = 4;
+
+    private static int _memoryRunning;
+
+    /// <summary>PDFium im Serverprozess, höchstens <see cref="MemoryTimeout"/> lang; danach <paramref name="late"/>.</summary>
+    private static T Bounded<T>(Func<T> work, T late)
     {
-        if (PdfTool.Available) return PdfTool.Info(pdf)?.Pages ?? 0;
+        if (Interlocked.Increment(ref _memoryRunning) > MemoryMost) { Interlocked.Decrement(ref _memoryRunning); return late; }
+        Task<T> task;
+        try
+        {
+            // Eigener Thread: Ein Hänger belegt keinen Arbeits-Thread des Servers
+            task = Task.Factory.StartNew(() =>
+            {
+                try { return work(); }
+                finally { Interlocked.Decrement(ref _memoryRunning); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (Exception e) when (e is OutOfMemoryException or ThreadStartException) { Interlocked.Decrement(ref _memoryRunning); return late; }
+        try { return task.Wait(MemoryTimeout) ? task.Result : late; }
+        catch (AggregateException) { return late; }
+    }
+
+    /// <summary>Seitenzahl, 0 wenn PDFium die Datei nicht lesen kann.</summary>
+    /// <param name="inMemory">Inhalt aus einem verschlüsselten Bereich: keine Datei im
+    /// Arbeitsordner. Poppler bekommt die PDF über die Standardeingabe; wo das nicht geht, rechnet PDFium im Serverprozess.</param>
+    public static int Count(byte[] pdf, bool inMemory = false) => Count(pdf, inMemory, PdfTool.Available);
+
+    /// <summary><paramref name="tool"/>: Poppler ist da (für Tests getrennt angebbar).</summary>
+    internal static int Count(byte[] pdf, bool inMemory, bool tool)
+    {
+        // Dieselbe Obergrenze wie über die Download-Adresse - auch für Aufrufer, die die Datei selbst gelesen haben (DMS)
+        if (inMemory && pdf.LongLength > MaxBytes) return 0;
+        if (inMemory) return tool && PdfTool.Piped ? PdfTool.InfoPiped(pdf)?.Pages ?? 0 : Bounded(() => CountInProcess(pdf), 0);
+        if (tool) return PdfTool.Info(pdf)?.Pages ?? 0;
+        return CountInProcess(pdf);
+    }
+
+    private static int CountInProcess(byte[] pdf)
+    {
         if (!Monitor.TryEnter(Thumbs.PdfLock, TimeSpan.FromSeconds(30))) return 0;
         try { return PDFtoImage.Conversion.GetPageCount(pdf, password: null); }
         catch (Exception) { return 0; }
@@ -142,15 +204,26 @@ public static class PdfPages
     private const int MaxHeight = 8000;
 
     /// <summary>Seite (ab 0) in der Breite als JPEG, weißer Grund; null bei Fehler.</summary>
-    public static byte[]? Page(byte[] pdf, int page, int width)
+    /// <param name="inMemory">Wie bei <see cref="Count(byte[], bool)"/>: Inhalt aus einem verschlüsselten Bereich, keine Datei im Arbeitsordner.</param>
+    public static byte[]? Page(byte[] pdf, int page, int width, bool inMemory = false) => Page(pdf, page, width, inMemory, PdfTool.Available);
+
+    /// <summary><paramref name="tool"/>: Poppler ist da (für Tests getrennt angebbar).</summary>
+    internal static byte[]? Page(byte[] pdf, int page, int width, bool inMemory, bool tool)
     {
+        if (inMemory && pdf.LongLength > MaxBytes) return null;
+        if (inMemory && !(tool && PdfTool.Piped)) return Bounded(() => PageInProcess(pdf, page, width), null);
         // Im Container: Poppler als eigener Prozess (Zeit- und Speichergrenze)
-        if (PdfTool.Available)
+        if (tool)
         {
-            if (PdfTool.Info(pdf, page) is not { Width: > 0, Height: > 0 } info) return null;
+            if ((inMemory ? PdfTool.InfoPiped(pdf, page) : PdfTool.Info(pdf, page)) is not { Width: > 0, Height: > 0 } info) return null;
             if (width * info.Height / info.Width > MaxHeight) width = Math.Max(1, (int)(MaxHeight * info.Width / info.Height));
-            return PdfTool.Render(pdf, page, width);
+            return inMemory ? PdfTool.RenderPiped(pdf, page, width) : PdfTool.Render(pdf, page, width);
         }
+        return PageInProcess(pdf, page, width);
+    }
+
+    private static byte[]? PageInProcess(byte[] pdf, int page, int width)
+    {
         if (!Monitor.TryEnter(Thumbs.PdfLock, TimeSpan.FromSeconds(30))) return null;
         try
         {

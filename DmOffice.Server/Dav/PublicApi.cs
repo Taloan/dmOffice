@@ -72,6 +72,9 @@ public static class PublicApi
             Auth.Failed(ip);
             return (null, Gone("Diesen Link gibt es nicht (mehr)."));
         }
+        // Gesperrtes Konto: Seine Links ruhen, bis es entsperrt ist. Nach außen wie ein Link, den es nicht gibt; der Aufruf zählt
+        // nicht als Fehlversuch, der Link selbst ist ja echt.
+        if (http.RequestServices.GetRequiredService<UserStore>().ById(space.User.Id) is { LockedOut: true }) return (null, Gone("Diesen Link gibt es nicht (mehr)."));
         if (link.Expired(DateTime.UtcNow)) return (null, Gone("Dieser Link ist abgelaufen.", 410));
         if (link.UsedUp) return (null, Gone("Dieser Link ist abgelaufen – er wurde so oft abgerufen wie erlaubt.", 410));
         var root = FileStore.ProtectedRoot(space.Db);
@@ -94,7 +97,7 @@ public static class PublicApi
     /// <summary>Passwort einmal richtig eingegeben: Cookie fuer diesen Link (einen Tag), wird ungueltig, wenn sich das Passwort aendert.</summary>
     private static bool Unlocked(HttpContext http, UserDb db, FileLink link)
     {
-        if (!http.Request.Cookies.TryGetValue(CookieName(link), out var value)) return false;
+        if (HttpCookies.Token(http.Request, CookieName(link)) is not { } value) return false;
         try
         {
             var parts = Protector(http).Unprotect(value).Split('|');
@@ -119,7 +122,8 @@ public static class PublicApi
 
     private static string Rel(Access a, string path) => path == a.Root.Path ? "" : a.Root.Path.Length == 0 ? path : path[(a.Root.Path.Length + 1)..];
 
-    private static object Item(Access a, FileEntry f) => new { path = Rel(a, f.Path), f.Name, f.IsDir, f.Size, f.Mime, f.Modified, f.Etag };
+    private static object Item(Access a, FileEntry f) => ItemOf(a, f);
+    private static object ItemOf(Access a, FileEntry f) => new { path = Rel(a, f.Path), f.Name, f.IsDir, f.Size, f.Mime, f.Modified, f.Etag };
 
     public static void Map(WebApplication app)
     {
@@ -164,7 +168,7 @@ public static class PublicApi
             }
             Auth.LinkSucceeded(key, Ip(http));
             var until = DateTime.UtcNow.AddDays(1);
-            http.Response.Cookies.Append(CookieName(a.Link), Protector(http).Protect($"{a.Link.Id}|{until.Ticks}|{Stamp(a.Db, a.Link)}"), new CookieOptions
+            HttpCookies.Append(http, CookieName(a.Link), Protector(http).Protect($"{a.Link.Id}|{until.Ticks}|{Stamp(a.Db, a.Link)}"), new CookieOptions
             {
                 HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/api/public/" + token, Expires = until,
             });

@@ -186,6 +186,44 @@ public class ImportProfilesTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public async Task Sidecar_eines_schon_einsortierten_Fotos_bleibt_erhalten()
+    {
+        var (space, _) = NewUser();
+        var db = space.Db;
+        var raw = new byte[5000];
+        var newer = Xmp.Replace("Rating=\"3\"", "Rating=\"5\"");
+        Task Again(string xmp, ImportProfile p)
+        {
+            Put(db, "Upload/DSCF0042.RAF", raw);
+            Put(db, "Upload/DSCF0042.RAF.xmp", Encoding.UTF8.GetBytes(xmp), "application/rdf+xml");
+            return ImportProfiles.RunAsync(space, Config, p.Id, CancellationToken.None);
+        }
+        string? Text(string path) => FileStore.Get(db, path) == null ? null : Encoding.UTF8.GetString(FileStore.Data(db, path)!);
+        var p = Add(db, x => { x.Folders = ""; x.Names = "{original_name}"; });
+        await Again(Xmp, p);
+        Assert.Equal(Xmp, Text("Bilder/DSCF0042.RAF.xmp"));
+
+        // Gleiches Foto, Sidecar-Datei inzwischen geändert: sie kommt unter freiem Namen dazu
+        await Again(newer, p);
+        Assert.Equal(Xmp, Text("Bilder/DSCF0042.RAF.xmp"));
+        Assert.Equal(newer, Text("Bilder/DSCF0042.RAF (2).xmp"));
+        Assert.Null(FileStore.Get(db, "Upload/DSCF0042.RAF"));
+        Assert.Null(FileStore.Get(db, "Upload/DSCF0042.RAF.xmp"));
+
+        // Beide Stände schon da: nichts Weiteres
+        await Again(newer, p);
+        await Again(Xmp, p);
+        Assert.Null(FileStore.Get(db, "Bilder/DSCF0042.RAF (3).xmp"));
+        Assert.Null(FileStore.Get(db, "Upload/DSCF0042.RAF.xmp"));
+
+        // Am Ziel fehlt sie: unter ihrem Namen
+        FileStore.Delete(db, "Bilder/DSCF0042.RAF.xmp");
+        FileStore.Delete(db, "Bilder/DSCF0042.RAF (2).xmp");
+        await Again(newer, p);
+        Assert.Equal(newer, Text("Bilder/DSCF0042.RAF.xmp"));
+    }
+
+    [Fact]
     public async Task Ziel_oberste_Ebene_und_Muster_zurueck_in_die_Quelle()
     {
         var (space, _) = NewUser();

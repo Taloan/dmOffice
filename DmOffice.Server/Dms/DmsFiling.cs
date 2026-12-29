@@ -64,7 +64,11 @@ public static class DmsFiling
             if (first.Language == "en") { first.Name = "Default"; first.Folder = "Documents"; first.Unknown = "Unknown"; }
             list = [first];
             space.Db.SetJson(Key, list);
-            DmsHost.Current?.ExcludeFromGallery(space, first.Folder);
+            // [feature:dmsinternal]
+            DmsHost.Current?.ExcludeFromGallery(space, Internal(first) ? Dav.DmsAreas.Root : first.Folder);
+            // [feature:dmsinternal:else]
+            // DmsHost.Current?.ExcludeFromGallery(space, first.Folder);
+            // [/feature:dmsinternal]
             return list;
         }
     }
@@ -96,8 +100,17 @@ public static class DmsFiling
         }
         else p.Mount = null;
         p.Folder = p.Target == "external" ? Storage.StoragePath.Clean(p.Folder) : Dav.FileStore.Normalize(p.Folder ?? "");
-        if (p.Folder.Length == 0) throw new ArgumentException("Bitte einen Zielordner angeben.");
-        if (p.Target == "files" && files.Protected(space, p.Folder)) throw new ArgumentException("In diesem Ordner kann das DMS nichts ablegen.");
+        // [feature:dmsinternal]
+        // Intern legt das DMS unter .dms/<Id> ab - einen Zielordner gibt es dann nicht (der alte bleibt für die Umstellung stehen)
+        if (!Internal(p))
+        {
+            if (p.Folder.Length == 0) throw new ArgumentException("Bitte einen Zielordner angeben.");
+            if (p.Target == "files" && (files.Protected(space, p.Folder) || Dav.DmsAreas.Raw(p.Folder))) throw new ArgumentException("In diesem Ordner kann das DMS nichts ablegen.");
+        }
+        // [feature:dmsinternal:else]
+        // if (p.Folder.Length == 0) throw new ArgumentException("Bitte einen Zielordner angeben.");
+        // if (p.Target == "files" && files.Protected(space, p.Folder)) throw new ArgumentException("In diesem Ordner kann das DMS nichts ablegen.");
+        // [/feature:dmsinternal]
         foreach (var pattern in new[] { p.Folders ?? "", p.Names ?? "" })
             if (Unknown(pattern) is { Count: > 0 } bad) throw new ArgumentException("Unbekannter Platzhalter: {" + string.Join("}, {", bad) + "}");
         if (string.IsNullOrWhiteSpace(p.Names)) throw new ArgumentException("Bitte ein Namensmuster angeben.");
@@ -110,6 +123,8 @@ public static class DmsFiling
         p.Unknown = string.IsNullOrWhiteSpace(p.Unknown) ? "Unbekannt" : p.Unknown.Trim();
         lock (SaveLock)
         {
+            // Der leere Tresor kann seit der Prüfung oben entfernt worden sein
+            // Neu, umgestellt auf den Tresor oder neu zum Standard gemacht: Dorthin käme vorerst nichts. Bestehende Profile bleiben änderbar
             var list = Of(space);
             if (list.Any(x => x.Id != p.Id && x.Name.Equals(p.Name, StringComparison.CurrentCultureIgnoreCase)))
                 throw new ArgumentException($"Ein Ablageprofil „{p.Name}“ gibt es schon.");
@@ -120,10 +135,36 @@ public static class DmsFiling
             space.Db.SetJson(Key, list);
         }
         // Galerie zeigt den Tresor ohnehin nie
-        if (p.Target == "files") files.ExcludeFromGallery(space, p.Folder);
+        // [feature:dmsinternal]
+        if (p.Target == "files") files.ExcludeFromGallery(space, Internal(p) ? Dav.DmsAreas.Root : p.Folder);
+        // [feature:dmsinternal:else]
+        // if (p.Target == "files") files.ExcludeFromGallery(space, p.Folder);
+        // [/feature:dmsinternal]
         return p;
     }
 
+    // [feature:dmsinternal]
+    /// <summary>Ziel intern (Dateiablage oder Tresor) mit geschützter Ablage? Dann liegt alles unter .dms/&lt;Id&gt;.</summary>
+    public static bool Internal(DmsProfile p) => Dav.DmsAreas.On && p.Target != "external";
+
+
+    /// <summary>
+    /// Profile, über die dmOffice Drive und dmOffice Desktop eine neue Datei in der Ablage einreichen: alle mit Ziel Dateiablage, unter dem Namen
+    /// des Bereichs („[DMS] Name“). Anders als <see cref="Dav.DmsAreas.Of(UserSpace, string)"/> auch solche mit sichtbarem Zielordner (dmOffice Desktop),
+    /// aber keine mit Ziel Tresor, von denen noch etwas in der Ablage liegt.
+    /// </summary>
+    /// <param name="language">Sprache für das Profil „Standard“, wenn die Dokumente noch nie geöffnet waren.</param>
+    public static IReadOnlyList<Dav.DmsArea> Targets(UserSpace space, string? language = null)
+    {
+        if (!Dav.DmsAreas.On) return [];
+        FirstLanguageOverride = language;
+        try { return [.. Of(space).Where(p => p.Target == "files").Select(p => new Dav.DmsArea(p.Id, Dav.DmsAreas.ShownName(p.Name), RootOf(p)))]; }
+        finally { FirstLanguageOverride = null; }
+    }
+
+    /// <summary>Wurzel der Ablage eines Profils: intern .dms/&lt;Id&gt;, sonst der Zielordner.</summary>
+    public static string RootOf(DmsProfile p) => Internal(p) ? Dav.DmsAreas.DirOf(p.Id) : p.Folder;
+    // [/feature:dmsinternal]
 
     /// <summary>Profil löschen; das letzte bleibt. Dokumente des Profils behalten ihren Ort (ohne Profil folgen sie dem Standard).</summary>
     public static void Delete(UserSpace space, string id)
@@ -136,6 +177,10 @@ public static class DmsFiling
             if (!list.Any(x => x.Default)) list[0].Default = true;
             space.Db.SetJson(Key, list);
         }
+        // [feature:dmsinternal]
+        // Intern: Die Dokumente des Profils kommen in die Ablage des Standardprofils (sein Bereich verschwindet mit ihm)
+        if (Dav.DmsAreas.On && DmsHost.Current is { } host) DmsInternal.Again(space, host);
+        // [/feature:dmsinternal]
     }
 
     // ---------------- Muster ----------------
@@ -253,13 +298,21 @@ public static class DmsFiling
     /// Ordnermuster.
     /// </summary>
     public static string PathFor(DmsProfile p, Facts f, string ext, bool inbox = false) =>
-        Storage.StoragePath.Join(Storage.StoragePath.Join(p.Folder, inbox ? InboxOf(p) : RenderFolder(p, f)), RenderName(p, f) + ext);
+        // [feature:dmsinternal]
+        Storage.StoragePath.Join(Storage.StoragePath.Join(RootOf(p), inbox ? InboxOf(p) : RenderFolder(p, f)), RenderName(p, f) + ext);
+        // [feature:dmsinternal:else]
+        // Storage.StoragePath.Join(Storage.StoragePath.Join(p.Folder, inbox ? InboxOf(p) : RenderFolder(p, f)), RenderName(p, f) + ext);
+        // [/feature:dmsinternal]
 
     internal static string InboxOf(DmsProfile p) => string.IsNullOrWhiteSpace(p.InboxFolder) ? DefaultInbox : p.InboxFolder;
 
     /// <summary>Liegt der Pfad im Inbox-Ordner des Profils?</summary>
     public static bool InInbox(DmsProfile p, string path) =>
-        path.StartsWith(Storage.StoragePath.Join(p.Folder, InboxOf(p)) + "/", StringComparison.OrdinalIgnoreCase);
+        // [feature:dmsinternal]
+        path.StartsWith(Storage.StoragePath.Join(RootOf(p), InboxOf(p)) + "/", StringComparison.OrdinalIgnoreCase);
+        // [feature:dmsinternal:else]
+        // path.StartsWith(Storage.StoragePath.Join(p.Folder, InboxOf(p)) + "/", StringComparison.OrdinalIgnoreCase);
+        // [/feature:dmsinternal]
 
     /// <summary>Liegt die Datei schon dort, wo das Muster sie haben will (auch mit „ (2)“ bei gleichem Namen)?</summary>
     public static bool SamePlace(string current, string wanted)

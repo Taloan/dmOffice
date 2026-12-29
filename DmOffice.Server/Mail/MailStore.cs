@@ -115,7 +115,8 @@ public static class MailStore
         UserDb.Exec(conn, "DELETE FROM mail_processed WHERE account=$a", ("$a", account));
         UserDb.Exec(conn, "DELETE FROM mail_fetch_failed WHERE account=$a", ("$a", account));
         // alles, was sonst noch am Konto haengt (Wiedervorlagen, Postausgang, Terminerkennung) - falls die Tabellen schon angelegt sind
-        foreach (var table in new[] { "mail_followup", "mail_queue", "smart_done" })
+        foreach (var table in new[] { "mail_followup", "mail_queue", "smart_done", "smart_held", "smart_release",
+                 })
             if (UserDb.Query(conn, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$n", r => 1, ("$n", table)).Count > 0)
                 UserDb.Exec(conn, $"DELETE FROM {table} WHERE account=$a", ("$a", account));
     }
@@ -125,7 +126,7 @@ public static class MailStore
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UserDb, object> Ensured = new();
 
     /// <summary>Tabellen fuer den Mail-Sync anlegen, einmal je Datenbank:
-    /// mail_processed - von Spamfilter und Regeln bearbeitete Mails (je Konto, nach Message-ID);
+    /// mail_processed - von Spamfilter und Regeln bearbeitete Mails (je Konto, Schluessel siehe ProcessKey);
     /// mail_fetch_failed - Mails, deren Inhalt sich nicht laden liess (spaeter erneut).</summary>
     internal static void Ensure(UserDb db)
     {
@@ -141,6 +142,7 @@ public static class MailStore
                 account TEXT NOT NULL, message_id TEXT NOT NULL, due TEXT,
                 PRIMARY KEY(account, message_id)) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS mail_keywords ON mail(account, folder, seen, keywords) WHERE length(keywords) > 2;");
+        AdoptProcessed(db);
         Ensured.AddOrUpdate(db, true);
     }
 
@@ -277,7 +279,7 @@ public static class MailStore
     internal static void StoreRawRaw(SqliteConnection conn, long id, byte[] gz) =>
         UserDb.Exec(conn, "INSERT INTO mail_raw(id, raw) VALUES($id, $r) ON CONFLICT(id) DO UPDATE SET raw=$r; UPDATE mail SET cached=1 WHERE id=$id;", ("$r", gz), ("$id", id));
 
-    public static void SetSpamScore(UserDb db, string account, string folder, uint uid, double score) =>
+    public static void SetSpamScore(UserDb db, string account, string folder, uint uid, double? score) =>
         db.Exec("UPDATE mail SET spam=$s WHERE account=$a AND folder=$f AND uid=$u", ("$s", score), ("$a", account), ("$f", folder), ("$u", (long)uid));
 
     // Mails, deren Laden zuletzt fehlschlug, bis zum naechsten Versuch auslassen
@@ -419,22 +421,87 @@ public static class MailStore
     /// Wiederholung nach einem Fehler nicht noch einmal), fertig.</summary>
     public const int StageForwarded = 1, StageCopied = 2, StageDone = 3;
 
-    /// <summary>Schluessel je Mail, ueber Ordner und Verschieben hinweg gleich:
-    /// die Message-ID, ohne sie ein Hash aus Betreff, Datum und Absender.</summary>
+    /// <summary>Schluessel einer Mail aus Message-ID, Absender und Betreff; null ohne Message-ID. Groesse und Datum gehoeren nicht
+    /// hinein: Die Groesse zaehlt nicht jeder Server in jedem Ordner gleich, und ohne Kopfzeile „Date“ steht das Eingangsdatum in der Tabelle.</summary>
+    internal static string? ProcessKey(string? messageId, string? subject, string? fromName, string? fromAddr)
+    {
+        var id = messageId?.Trim().Trim('<', '>').Trim();
+        if (string.IsNullOrEmpty(id)) return null;
+        static string Flat(string? v) => string.Join(' ', (v ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return KeyPrefix + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            Flat(fromAddr).ToLowerInvariant() + "\n" + Flat(fromName) + "\n" + Flat(subject))))[..KeyHash] + ":" + id;
+    }
+
+    /// <summary>Derselbe Schluessel aus den Kopfdaten des Servers, bevor die Mail hier eingetragen ist.</summary>
+    internal static string? ProcessKey(Envelope? e)
+    {
+        var from = e?.From.Mailboxes.FirstOrDefault();
+        return ProcessKey(e?.MessageId, e?.Subject, from?.Name, from?.Address);
+    }
+
+    private const string KeyPrefix = "m2:", OldKeyPrefix = "mid:";
+    private const int KeyHash = 32;
+
+    /// <summary>Frueherer Schluessel derselben Mail (nur die Message-ID); null, wenn es keinen gibt.</summary>
+    private static string? OldKey(string key) => key.StartsWith(KeyPrefix, StringComparison.Ordinal) ? OldKeyPrefix + key[(KeyPrefix.Length + KeyHash + 1)..] : null;
+
+    /// <summary>Ist die Mail bekannt? Ein frueherer Eintrag, zu dem hier keine Mail lag, gilt weiter, bis eine passende Mail ihn uebernimmt.</summary>
+    internal static bool Known(Dictionary<string, (int Stage, int Tries)> processed, string key, out (int Stage, int Tries) entry) =>
+        processed.TryGetValue(key, out entry) || OldKey(key) is { } old && processed.TryGetValue(old, out entry);
+
+    /// <summary>Bestand vor dem neuen Schluessel: zu jeder Mail, die hier liegt (gleich in welchem Ordner), den frueheren Eintrag umschreiben.
+    /// In einer Transaktion; bricht sie ab, bleibt alles beim Alten und der naechste Start holt es nach.</summary>
+    private static void AdoptProcessed(UserDb db)
+    {
+        using var conn = db.Open();
+        var found = UserDb.Query(conn, @"SELECT p.account, p.key, m.message_id, m.subject, m.from_name, m.from_addr FROM mail_processed p
+                CROSS JOIN mail m INDEXED BY mail_msgid ON m.account=p.account AND m.message_id IN (substr(p.key,5), '<' || substr(p.key,5) || '>')
+                WHERE p.key LIKE 'mid:%'",
+            r => (Account: r.GetString(0), Old: r.GetString(1), New: ProcessKey(r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5))));
+        if (found.Count == 0) return;
+        using var tx = conn.BeginTransaction();
+        foreach (var g in found.Where(x => x.New != null).GroupBy(x => (x.Account, x.Old))) Adopt(conn, g.Key.Account, g.Key.Old, g.Select(x => x.New!).Distinct());
+        tx.Commit();
+    }
+
+    /// <summary>Wie oben fuer Mails, die erst nach der Umstellung wieder auftauchen; <paramref name="processed"/> bekommt den neuen Stand.</summary>
+    internal static void AdoptProcessed(UserDb db, string account, IEnumerable<string> keys, Dictionary<string, (int Stage, int Tries)> processed)
+    {
+        var found = keys.Distinct().Where(k => !processed.ContainsKey(k) && OldKey(k) is { } old && processed.ContainsKey(old)).ToList();
+        if (found.Count == 0) return;
+        using var conn = db.Open();
+        using var tx = conn.BeginTransaction();
+        foreach (var g in found.GroupBy(k => OldKey(k)!))
+        {
+            Adopt(conn, account, g.Key, g);
+            foreach (var k in g) processed[k] = processed[g.Key];
+            processed.Remove(g.Key);
+        }
+        tx.Commit();
+    }
+
+    private static void Adopt(SqliteConnection conn, string account, string old, IEnumerable<string> keys)
+    {
+        foreach (var k in keys)
+            UserDb.Exec(conn, @"INSERT INTO mail_processed(account,key,stage,tries,at) SELECT account,$k,stage,tries,at FROM mail_processed WHERE account=$a AND key=$o
+                ON CONFLICT(account,key) DO UPDATE SET stage=MAX(stage,excluded.stage)", ("$k", k), ("$a", account), ("$o", old));
+        UserDb.Exec(conn, "DELETE FROM mail_processed WHERE account=$a AND key=$o", ("$a", account), ("$o", old));
+    }
+
+    /// <summary>Schluessel je Mail, ueber Ordner und Verschieben hinweg gleich (ProcessKey);
+    /// ohne Message-ID ein Hash aus Betreff, Datum und Absender.</summary>
     public static Dictionary<uint, string> ProcessKeys(UserDb db, string account, string folder, uint? onlyUid = null)
     {
         var result = new Dictionary<uint, string>();
         (string, object?)[] args = onlyUid is uint uidFilter
             ? [("$a", account), ("$f", folder), ("$u", (long)uidFilter)]
             : [("$a", account), ("$f", folder)];
-        foreach (var (uid, mid, subject, date, from) in db.Query("SELECT uid, message_id, subject, date, from_addr FROM mail WHERE account=$a AND folder=$f" + (onlyUid.HasValue ? " AND uid=$u" : ""),
-                     r => ((uint)r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetInt64(3), r.IsDBNull(4) ? null : r.GetString(4)),
+        foreach (var (uid, mid, subject, date, from, name) in db.Query("SELECT uid, message_id, subject, date, from_addr, from_name FROM mail WHERE account=$a AND folder=$f" + (onlyUid.HasValue ? " AND uid=$u" : ""),
+                     r => ((uint)r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetInt64(3), r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5)),
                      args))
         {
-            var id = mid?.Trim().Trim('<', '>').Trim();
-            result[uid] = !string.IsNullOrEmpty(id)
-                ? "mid:" + id
-                : "h:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            result[uid] = ProcessKey(mid, subject, name, from)
+                ?? "h:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                     System.Text.Encoding.UTF8.GetBytes(subject + "|" + date + "|" + from)))[..32];
         }
         return result;
@@ -1106,12 +1173,15 @@ public static class MailStore
         return free ? parts.Aggregate((a, b) => a.And(b)) : null;
     }
 
-    /// <summary>Mail per Message-ID (mit oder ohne spitze Klammern) - Posteingang zuerst, sonst die neueste.</summary>
-    public static MailRow? ByMessageId(UserDb db, string account, string messageId)
+    /// <summary>
+    /// Mail per Message-ID (mit oder ohne spitze Klammern) - Posteingang zuerst, sonst die neueste. Mehrere Mails können dieselbe tragen (Kopie in einem
+    /// anderen Ordner, fremde Mail): Vor geht die an der genannten Stelle (at, uid), dann die mit diesem Betreff und Absender.
+    /// </summary>
+    public static MailRow? ByMessageId(UserDb db, string account, string messageId, string? folder = null, string? at = null, uint? uid = null, string? subject = null, string? from = null)
     {
         var mid = messageId.Trim().Trim('<', '>');
-        return db.Query($"SELECT {RowColumns} FROM mail WHERE account=$a AND (message_id=$m OR message_id=$b) ORDER BY folder='INBOX' DESC, date DESC LIMIT 1",
-            ReadRow, ("$a", account), ("$m", mid), ("$b", "<" + mid + ">")).FirstOrDefault();
+        return db.Query($"SELECT {RowColumns} FROM mail WHERE account=$a AND (message_id=$m OR message_id=$b) AND ($f IS NULL OR folder=$f) ORDER BY (folder=$at AND uid=$u) DESC, (subject=$s AND COALESCE(from_addr,'')=$from) DESC, folder='INBOX' DESC, date DESC, uid DESC LIMIT 1",
+            ReadRow, ("$a", account), ("$f", folder), ("$at", at), ("$u", uid is { } n ? (long)n : null), ("$s", subject), ("$from", subject == null ? null : from ?? ""), ("$m", mid), ("$b", "<" + mid + ">")).FirstOrDefault();
     }
 
     /// <summary>UIDs der Mails dieses Ordners mit einer der Message-IDs (ohne spitze Klammern übergeben; gespeichert mit oder ohne).</summary>

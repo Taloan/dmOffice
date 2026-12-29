@@ -19,7 +19,7 @@ public static partial class HeadlinesReader
         ["p", "br", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "a", "img", "figure", "figcaption", "strong", "b", "em", "i", "u",
          "s", "sub", "sup", "small", "mark", "pre", "code", "hr", "table", "thead", "tbody", "tr", "td", "th", "caption", "dl", "dt", "dd", "div", "span", "section"];
 
-    private static readonly Ganss.Xss.HtmlSanitizer Sanitizer = Create();
+    internal const string TooComplex = "Diese Seite ist zu umfangreich aufgebaut und lässt sich nur im Original öffnen.";
 
     private static Ganss.Xss.HtmlSanitizer Create()
     {
@@ -50,30 +50,42 @@ public static partial class HeadlinesReader
 
     /// <summary>
     /// Leseansicht bauen. image: macht aus einer Bildadresse die Adresse über den Server. blocked: Werbefilter (null = aus).
+    /// Die Seite kommt von außen, und der Aufwand hängt nicht nur von ihrer Länge ab: Reicht <paramref name="budget"/> (Vorgabe
+    /// wie bei Mails, <see cref="DmOffice.Mail.MailHtml.BudgetFor"/>) nicht, endet das Lesen mit <see cref="TooComplex"/>; bricht der Aufrufer ab, endet es ebenso.
     /// </summary>
-    public static HlPage Build(string html, Uri page, Func<string, string> image, Func<Uri, bool>? blocked)
+    public static HlPage Build(string html, Uri page, Func<string, string> image, Func<Uri, bool>? blocked, CancellationToken ct = default, TimeSpan? budget = null)
     {
-        var doc = new HtmlParser().ParseDocument(html);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(budget ?? DmOffice.Mail.MailHtml.BudgetFor(html));
+        try { return Build(html, page, image, blocked, limit.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new InvalidOperationException(TooComplex); }
+    }
+
+    private static HlPage Build(string html, Uri page, Func<string, string> image, Func<Uri, bool>? blocked, CancellationToken within)
+    {
+        // Jeder Durchgang durch viele Elemente sieht je Element nach der Zeit: Entfernen und Umhängen kosten bei sehr vielen Nachbarn ein Vielfaches
+        IEnumerable<T> Each<T>(IEnumerable<T> list) { foreach (var x in list) { within.ThrowIfCancellationRequested(); yield return x; } }
+        using var doc = new HtmlParser().ParseDocumentAsync(html, within).GetAwaiter().GetResult();
         string? Meta(string key) => (doc.QuerySelector($"meta[property='{key}']") ?? doc.QuerySelector($"meta[name='{key}']"))?.GetAttribute("content")?.Trim();
         var title = Meta("og:title") ?? doc.QuerySelector("h1")?.TextContent.Trim() ?? doc.Title?.Trim() ?? page.Host;
         var site = Meta("og:site_name") ?? Regex.Replace(page.Host, "^www\\.", "");
         var byline = Meta("author");
         string? lead = Meta("og:image") is { } og && Uri.TryCreate(page, og, out var ogu) && ogu.Scheme is "http" or "https" ? ogu.AbsoluteUri : null;
 
-        foreach (var e in doc.QuerySelectorAll(Drop).ToList()) e.Remove();
+        foreach (var e in Each(doc.QuerySelectorAll(Drop).ToList())) e.Remove();
         var body = doc.Body;
         if (body == null) return new HlPage(Clean(title), site, page.AbsoluteUri, "", lead, byline, 0);
-        foreach (var e in body.QuerySelectorAll("*").Where(e => e.LocalName is not ("body" or "article" or "main")
-            && NoiseRx().IsMatch((e.ClassName ?? "") + " " + e.Id)).ToList()) e.Remove();
+        foreach (var e in Each(Each(body.QuerySelectorAll("*")).Where(e => e.LocalName is not ("body" or "article" or "main")
+            && NoiseRx().IsMatch((e.ClassName ?? "") + " " + e.Id)).ToList())) e.Remove();
 
-        var root = Pick(body);
+        var root = Pick(body, within);
         // Überschrift steht schon oben: die Überschrift des Artikels vor dem ersten Absatz fällt weg - das h1 der Seite (oft mit
         // Dachzeile und anderem Wortlaut als og:title) oder eine Überschrift mit (fast) demselben Text wie der Titel
-        if (LeadHeading(root, title) is { } lh) lh.Remove();
-        foreach (var h in root.QuerySelectorAll("h1").ToList()) Rename(h, "h2");
+        if (LeadHeading(root, title, within) is { } lh) lh.Remove();
+        foreach (var h in root.QuerySelectorAll("h1").ToList()) Rename(h, "h2", within);
 
         var removed = 0;
-        foreach (var img in root.QuerySelectorAll("img").ToList())
+        foreach (var img in Each(root.QuerySelectorAll("img").ToList()))
         {
             var src = ImageSource(img);
             if (src == null || !Uri.TryCreate(page, src, out var u) || u.Scheme is not ("http" or "https")
@@ -84,32 +96,33 @@ public static partial class HeadlinesReader
             img.SetAttribute("src", image(u.AbsoluteUri));
             if (lead != null && SameImage(u.AbsoluteUri, lead)) lead = null;
         }
-        foreach (var a in root.QuerySelectorAll("a").ToList())
+        foreach (var a in Each(root.QuerySelectorAll("a").ToList()))
         {
             var href = a.GetAttribute("href");
             if (href == null || href.StartsWith('#') || !Uri.TryCreate(page, href, out var u) || u.Scheme is not ("http" or "https" or "mailto"))
-            { Unwrap(a); continue; }
-            if (blocked != null && u.Scheme != "mailto" && blocked(u)) { Unwrap(a); removed++; continue; }
+            { Unwrap(a, within); continue; }
+            if (blocked != null && u.Scheme != "mailto" && blocked(u)) { Unwrap(a, within); removed++; continue; }
             a.SetAttribute("href", DmOffice.Mail.MailTrackers.CleanLink(u.AbsoluteUri) ?? u.AbsoluteUri);
         }
         if (lead != null && blocked != null && Uri.TryCreate(lead, UriKind.Absolute, out var lu) && blocked(lu)) { lead = null; removed++; }
 
-        var clean = Sanitizer.Sanitize(root.InnerHtml).Trim();
+        var clean = DmOffice.Mail.MailHtml.Within(Create(), DmOffice.Mail.MailHtml.Inner(root, within), within).Trim();
         // Leere Hüllen entfernen
         clean = Regex.Replace(clean, @"<(div|span|section|p|figure)>\s*</\1>", "", RegexOptions.IgnoreCase);
         return new HlPage(Clean(title), site, page.AbsoluteUri, clean, lead is { } l ? image(l) : null, byline, removed);
     }
 
     /// <summary>Hauptinhalt: das article- oder main-Element mit dem meisten Text, sonst der Block mit dem meisten Absatztext.</summary>
-    internal static IElement Pick(IElement body)
+    internal static IElement Pick(IElement body, CancellationToken within = default)
     {
-        static int Len(IElement e) => e.QuerySelectorAll("p").Sum(p => p.TextContent.Trim().Length);
+        int Len(IElement e) => e.QuerySelectorAll("p").Sum(p => { within.ThrowIfCancellationRequested(); return p.TextContent.Trim().Length; });
         var best = body.QuerySelectorAll("article, main, [role=main], [itemprop=articleBody]").OrderByDescending(Len).FirstOrDefault();
         if (best != null && Len(best) > 200) return best;
         // Eltern der Absätze bewerten
         var score = new Dictionary<IElement, int>();
         foreach (var p in body.QuerySelectorAll("p"))
         {
+            within.ThrowIfCancellationRequested();
             var n = p.TextContent.Trim().Length;
             if (n < 40 || p.ParentElement is not { } parent) continue;
             score[parent] = score.GetValueOrDefault(parent) + n;
@@ -119,10 +132,11 @@ public static partial class HeadlinesReader
     }
 
     /// <summary>Überschrift am Anfang des Inhalts, die den Titel wiederholt: h1 oder eine Überschrift mit demselben Text.</summary>
-    internal static IElement? LeadHeading(IElement root, string title)
+    internal static IElement? LeadHeading(IElement root, string title, CancellationToken within = default)
     {
         foreach (var e in root.QuerySelectorAll("*"))
         {
+            within.ThrowIfCancellationRequested();
             if (e.LocalName is "h1" or "h2" or "h3")
                 return e.LocalName == "h1" || Similar(e.TextContent, title) ? e : null;
             // Fließtext vor der Überschrift: sie gehört zum Inhalt
@@ -163,18 +177,18 @@ public static partial class HeadlinesReader
 
     private static bool SameImage(string a, string b) => Path.GetFileNameWithoutExtension(new Uri(a).AbsolutePath) == Path.GetFileNameWithoutExtension(new Uri(b).AbsolutePath);
 
-    private static void Unwrap(IElement e)
+    private static void Unwrap(IElement e, CancellationToken within)
     {
         var parent = e.Parent;
         if (parent == null) return;
-        while (e.FirstChild is { } c) parent.InsertBefore(c, e);
+        while (e.FirstChild is { } c) { within.ThrowIfCancellationRequested(); parent.InsertBefore(c, e); }
         e.Remove();
     }
 
-    private static void Rename(IElement e, string tag)
+    private static void Rename(IElement e, string tag, CancellationToken within)
     {
         var n = e.Owner!.CreateElement(tag);
-        while (e.FirstChild is { } c) n.AppendChild(c);
+        while (e.FirstChild is { } c) { within.ThrowIfCancellationRequested(); n.AppendChild(c); }
         e.Replace(n);
     }
 

@@ -11,11 +11,18 @@ namespace DmOffice;
 public interface ITresorStorage
 {
     Task<(string? Ref, long Size)> WriteAsync(string path, Stream data, long maxLength, Func<Exception>? tooLarge, CancellationToken ct);
+    /// <summary>Wie <see cref="WriteAsync"/> für eine neue Datei: Was inzwischen unter dem Namen entstanden ist, wird nicht ersetzt.</summary>
+    Task<(string? Ref, long Size)> WriteNewAsync(string path, Stream data, long maxLength, Func<Exception>? tooLarge, CancellationToken ct) =>
+        WriteAsync(path, data, maxLength, tooLarge, ct);
     Stream OpenRead(string path, string? reference);
     /// <summary>Datei oder Ordner (samt Inhalt) entfernen.</summary>
     void Delete(string path, string? reference, bool isDir);
+    /// <summary>Wie <see cref="Delete"/> für den Rest eines abgebrochenen Vorgangs: auch nicht in einen Papierkorb des Speichers.</summary>
+    void Discard(string path, string? reference, bool isDir) => Delete(path, reference, isDir);
     void CreateFolder(string path);
     void Move(string from, string to, bool isDir);
+    /// <summary>Gibt es den Eintrag im Speicher? null: weiß er nicht.</summary>
+    bool? Exists(string path, bool isDir) => null;
     /// <summary>Platz für eine Datei, deren Kennung nicht mehr gebraucht wird (nach Ersetzen).</summary>
     void Release(string? reference);
 }
@@ -69,8 +76,20 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     {
         if (id == 0) return "";
         var parts = new List<string>();
-        for (var e = Find(id); e != null && parts.Count < 64; e = e.Parent == 0 ? null : Find(e.Parent)) parts.Insert(0, e.Name);
+        for (var e = Find(id); e != null && parts.Count < Core.Cryptomator.CryptomatorVault.MaxDepth; e = e.Parent == 0 ? null : Find(e.Parent)) parts.Insert(0, e.Name);
         return parts.Count == 0 ? null : string.Join('/', parts);
+    }
+
+    /// <summary>
+    /// Eintrag im Ordner nach Name, Groß- und Kleinschreibung (auch bei Umlauten) egal; den genau gleichen Namen zuerst.
+    /// NOCASE in SQLite gleicht nur a bis z an - Namen darum immer hier und in <see cref="FreeName"/> vergleichen.
+    /// </summary>
+    public TresorFiles.Entry? Child(long parent, string name, bool folder = false)
+    {
+        // Umlaute gelten zusammengesetzt und zerlegt (macOS) als gleich, wie im Cryptomator-Tresor
+        var plain = name.Normalize();
+        var same = Children(parent).Where(c => (c.IsDir || !folder) && string.Equals(c.Name.Normalize(), plain, StringComparison.OrdinalIgnoreCase)).ToList();
+        return same.FirstOrDefault(c => c.Name == name) ?? same.FirstOrDefault(c => c.Name.Normalize() == plain) ?? same.FirstOrDefault();
     }
 
     private static string Join(string parentPath, string name) => parentPath.Length == 0 ? name : parentPath + "/" + name;
@@ -83,12 +102,85 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     /// <summary>Freier Name im Ordner: „Name (2).ext“ usw.</summary>
     public string FreeName(long parent, string name, long? self = null)
     {
-        bool Taken(string n) => Convert.ToInt64(db.Scalar("SELECT COUNT(*) FROM files WHERE parent = $p AND name = $n COLLATE NOCASE AND id IS NOT $s",
-            ("$p", parent), ("$n", n), ("$s", self)) ?? 0L) > 0;
+        var taken = db.Query("SELECT name FROM files WHERE parent = $p AND id IS NOT $s", r => r.GetString(0).Normalize(), ("$p", parent), ("$s", self))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool Taken(string n) => taken.Contains(n.Normalize());
         if (!Taken(name)) return name;
         var ext = Path.GetExtension(name);
         var stem = name[..^ext.Length];
         for (var i = 2; ; i++) if (!Taken($"{stem} ({i}){ext}")) return $"{stem} ({i}){ext}";
+    }
+
+    /// <summary>
+    /// Wie <see cref="FreeName"/>, auch gegen das, was von außen in den Cryptomator-Tresor kam und noch nicht in der Tabelle steht: Ein neuer
+    /// Eintrag ersetzte es sonst.
+    /// </summary>
+    private string FreeInVault(long parent, string name)
+    {
+        var free = FreeName(parent, name);
+        if (!OnlyInVault(parent, free)) return free;
+        TryReconcileLocked(parent, free);
+        free = FreeName(parent, name);
+        // Der Eintrag selbst ist beschädigt und kommt nicht in die Tabelle: im Tresor einen freien Namen suchen
+        var ext = Path.GetExtension(name);
+        for (var i = 2; OnlyInVault(parent, free); i++) free = FreeName(parent, $"{name[..^ext.Length]} ({i}){ext}");
+        return free;
+    }
+
+    /// <summary>Liegt im Cryptomator-Tresor etwas unter diesem Namen, das die Tabelle nicht kennt?</summary>
+    private bool OnlyInVault(long parent, string name)
+    {
+        if (storage is not CryptomatorTresorStorage cs || PathOf(parent) is not { } at || Children(parent).Any(c => c.Name.Normalize() == name.Normalize())) return false;
+        try { return cs.Vault.CipherFileOf("/" + Join(at, name)) != null || cs.Vault.DirIdOf("/" + Join(at, name)) != null; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    /// <summary>Ordner abgleichen. Verhindert das ein anderer, beschädigter Eintrag darin, kommt wenigstens dieser Name in die Tabelle.</summary>
+    private void TryReconcileLocked(long dir, string name)
+    {
+        try { ReconcileLocked(dir); }
+        catch (Exception x) when (x is FormatException or System.Security.Cryptography.CryptographicException)
+        {
+            try { AdoptLocked(dir, name.Normalize()); }
+            catch (Exception y) when (y is FormatException or EndOfStreamException or System.Security.Cryptography.CryptographicException) { /* er selbst ist beschädigt */ }
+        }
+    }
+
+    private void AdoptLocked(long dir, string name)
+    {
+        if (storage is not CryptomatorTresorStorage { Vault: var vault } || !OnlyInVault(dir, name) || Child(dir, name) != null) return;
+        if (dir == 0 && string.Equals(name, Internal, StringComparison.OrdinalIgnoreCase)) return;
+        var at = "/" + Join(PathOf(dir)!, name);
+        var isDir = vault.DirIdOf(at) != null;
+        long size = 0;
+        if (!isDir)
+        {
+            using var s = vault.OpenRead(at);
+            size = s.Length;
+        }
+        db.Exec("INSERT INTO files(parent, name, is_dir, size, mime, modified, created) VALUES($p, $n, $d, $s, $m, $t, $t)",
+            ("$p", dir), ("$n", name), ("$d", isDir ? 1 : 0), ("$s", size), ("$m", isDir ? null : DavServer.Mime(name)), ("$t", Now()));
+    }
+
+    /// <summary>Wie <see cref="Child"/>; kennt der Cryptomator-Tresor den Namen und die Tabelle nicht, wird der Ordner vorher abgeglichen.</summary>
+    internal async Task<TresorFiles.Entry?> SyncedChildAsync(long parent, string name, CancellationToken ct)
+    {
+        if (Child(parent, name) is { } known) return known;
+        if (!OnlyInVault(parent, name)) return null;
+        await gate.WaitAsync(ct);
+        try { TryReconcileLocked(parent, name); }
+        finally { gate.Release(); }
+        return Child(parent, name);
+    }
+
+    private TresorFiles.Entry? SyncedFolder(long parent, string name)
+    {
+        if (Child(parent, name, folder: true) is { } known) return known;
+        if (!OnlyInVault(parent, name)) return null;
+        gate.Wait();
+        try { TryReconcileLocked(parent, name); }
+        finally { gate.Release(); }
+        return Child(parent, name, folder: true);
     }
 
     /// <summary>In der obersten Ebene liegen die internen Daten (.dmoffice) - der Name ist dort vergeben.</summary>
@@ -107,6 +199,12 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     /// </summary>
     private readonly SemaphoreSlim gate = new(1, 1);
 
+    /// <summary>Beim Schließen: laufendes Schreiben fertig werden lassen, höchstens so lange. true: angehalten bis <see cref="Resume"/>.</summary>
+    internal bool Pause(TimeSpan wait) => gate.Wait(wait);
+    internal void Resume() => gate.Release();
+
+
+
     /// <summary>Ordner unter freiem Namen anlegen; gibt Id und Namen zurück.</summary>
     public (long Id, string Name) CreateFolder(long parent, string name)
     {
@@ -118,7 +216,7 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     private (long Id, string Name) CreateFolderLocked(long parent, string name)
     {
         RequireFolder(parent);
-        var free = FreeName(parent, Allowed(parent, name));
+        var free = FreeInVault(parent, Allowed(parent, name));
         storage.CreateFolder(Join(PathOf(parent)!, free));
         var id = Convert.ToInt64(db.Scalar("INSERT INTO files(parent, name, is_dir, modified, created) VALUES($p, $n, 1, $t, $t) RETURNING id",
             ("$p", parent), ("$n", free), ("$t", Now())));
@@ -132,8 +230,19 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         foreach (var raw in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             var name = TresorFiles.CleanName(raw);
-            var found = db.Scalar("SELECT id FROM files WHERE parent = $p AND name = $n COLLATE NOCASE AND is_dir = 1", ("$p", parent), ("$n", name));
-            parent = found is long id ? id : CreateFolder(parent, name).Id;
+            parent = SyncedFolder(parent, name)?.Id ?? CreateFolder(parent, name).Id;
+        }
+        return parent;
+    }
+
+    /// <summary>Wie <see cref="EnsureFolder"/>, ohne etwas anzulegen; null, wenn es den Ordner nicht gibt.</summary>
+    internal long? ExistingFolder(string path)
+    {
+        long parent = 0;
+        foreach (var name in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (SyncedFolder(parent, name) is not { } next) return null;
+            parent = next.Id;
         }
         return parent;
     }
@@ -151,8 +260,8 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         long maxLength, Func<Exception>? tooLarge, long? stamp)
     {
         RequireFolder(parent);
-        var free = FreeName(parent, Allowed(parent, name));
-        var (reference, size) = await storage.WriteAsync(Join(PathOf(parent)!, free), data, maxLength, tooLarge, ct);
+        var free = FreeInVault(parent, Allowed(parent, name));
+        var (reference, size) = await storage.WriteNewAsync(Join(PathOf(parent)!, free), data, maxLength, tooLarge, ct);
         var t = stamp ?? Now();
         var id = Convert.ToInt64(db.Scalar("INSERT INTO files(parent, name, is_dir, size, mime, blob, modified, created) VALUES($p, $n, 0, $s, $m, $b, $t, $t) RETURNING id",
             ("$p", parent), ("$n", free), ("$s", size), ("$m", mime), ("$b", reference), ("$t", t)));
@@ -174,11 +283,15 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     private void GuardFixed(long id)
     {
         if (DmOffice.Dav.FileStore.InSystemAccess) return;
-        if (db.Scalar("SELECT 1 FROM pragma_table_info('dms_docs') WHERE name = 'fixed'") == null) return;
-        if (db.Scalar(@"WITH RECURSIVE tree(id) AS (SELECT $i UNION ALL SELECT f.id FROM files f JOIN tree t ON f.parent = t.id)
-                SELECT 1 FROM dms_docs d JOIN tree t ON t.id = d.fileid WHERE d.fixed = 1 LIMIT 1", ("$i", id)) != null)
+        if (IsFixed(id))
             throw new DmOffice.Dav.DavForbiddenException("Hier liegt ein fixiertes Dokument. Es lässt sich nicht ändern oder löschen, solange die Fixierung besteht.");
     }
+
+    /// <summary>Ist es ein fixiertes Dokument oder ein Ordner mit einem darin?</summary>
+    internal bool IsFixed(long id) =>
+        db.Scalar("SELECT 1 FROM pragma_table_info('dms_docs') WHERE name = 'fixed'") != null
+        && db.Scalar(@"WITH RECURSIVE tree(id) AS (SELECT $i UNION ALL SELECT f.id FROM files f JOIN tree t ON f.parent = t.id)
+                SELECT 1 FROM dms_docs d JOIN tree t ON t.id = d.fileid WHERE d.fixed = 1 LIMIT 1", ("$i", id)) != null;
 
     private async Task<long> ReplaceLockedAsync(long id, Stream data, string? mime, long? stamp, CancellationToken ct)
     {
@@ -205,7 +318,7 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     }
 
     /// <summary>Liegt <paramref name="folder"/> in <paramref name="id"/> (Verschieben in sich selbst verhindern)?</summary>
-    private bool Inside(long folder, long id)
+    internal bool Inside(long folder, long id)
     {
         for (var f = folder; f != 0; f = Find(f)?.Parent ?? 0) if (f == id) return true;
         return false;
@@ -227,10 +340,34 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         var name = FreeName(parent, newName != null ? Allowed(parent, newName) : Allowed(parent, e.Name), id);
         var from = PathOf(id)!;
         var to = Join(PathOf(parent)!, name);
-        if (from != to) storage.Move(from, to, e.IsDir);
-        db.Exec("UPDATE files SET parent = $p, name = $n, modified = $t WHERE id = $i", ("$p", parent), ("$n", name), ("$t", Now()), ("$i", id));
+        if (from != to) MoveSure(from, to, e.IsDir);
+        try { db.Exec("UPDATE files SET parent = $p, name = $n, modified = $t WHERE id = $i", ("$p", parent), ("$n", name), ("$t", Now()), ("$i", id)); }
+        catch (Exception)
+        {
+            // Tabelle und Speicher sollen denselben Ort nennen
+            if (from != to) try { MoveSure(to, from, e.IsDir); } catch (Exception) { /* der ursprüngliche Fehler zählt */ }
+            throw;
+        }
         return name;
     }
+
+    /// <summary>Umbenennen auf einem Speicher, dessen Antwort ausbleiben kann: Liegt der Eintrag danach nur noch unter dem neuen Namen,
+    /// hat es geklappt.</summary>
+    private void MoveSure(string from, string to, bool isDir)
+    {
+        try { storage.Move(from, to, isDir); }
+        catch (Exception)
+        {
+            bool done;
+            try { done = storage.Exists(from, isDir) == false && storage.Exists(to, isDir) == true; } catch (Exception) { done = false; }
+            if (!done) throw;
+        }
+    }
+
+    /// <summary>Ersetzen gescheitert, das Alte liegt unter dem Namen dahinter.</summary>
+    internal const string SwapAside = "Das Ersetzen ist fehlgeschlagen. Der bisherige Stand liegt daneben unter dem Namen: ";
+    /// <summary>Ersetzen gescheitert, und der Speicher sagt nicht, ob er das Alte schon umbenannt hat.</summary>
+    internal const string SwapUnsure = "Das Ersetzen ist fehlgeschlagen. Fehlt der bisherige Stand, liegt er daneben unter dem Namen: ";
 
     /// <summary>Verschieben bzw. umbenennen nach Pfad (Ordner werden angelegt); gibt den neuen Pfad zurück.</summary>
     public string MoveTo(long id, string path)
@@ -241,21 +378,249 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         return PathOf(id)!;
     }
 
-    /// <summary>Datei oder Ordner samt Inhalt endgültig löschen (im Tresor gibt es keinen Papierkorb).</summary>
-    public void Delete(long id)
+    /// <summary>Darf der Eintrag ersetzt werden? Vor dem Kopieren fragen, nicht erst, wenn das Neue schon daliegt.</summary>
+    public void CheckReplace(long id) => GuardFixed(id);
+
+    /// <summary>
+    /// „Ersetzen“: Der Eintrag id liegt vollständig im Tresor und bekommt Platz und Namen von previous. Das Alte rückt dafür beiseite und
+    /// wird erst gelöscht, wenn das Neue an seinem Platz ist. Scheitert ein Schritt, liegen beide wieder da, wo sie waren. Gelingt auch
+    /// das nicht, nennt der Fehler den Namen, unter dem das Alte liegt.
+    /// </summary>
+    public string Swap(long id, long parent, long previous, string name)
     {
         gate.Wait();
         try
         {
-            var e = Find(id) ?? throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
+            GuardFixed(previous);
+            var fresh = Find(id) ?? throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
+            var old = Find(previous) ?? throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
+            var result = name;
+            var placed = false;
+            var aside = FreeName(old.Parent, old.Name);
+            try { aside = MoveLocked(previous, old.Parent, aside); }
+            catch (Exception e)
+            {
+                bool? still;
+                try { still = storage.Exists(PathOf(previous)!, old.IsDir); } catch (Exception) { still = false; }
+                if (still != false) throw;
+                throw new IOException(SwapUnsure + aside, e);
+            }
+            try
+            {
+                result = MoveLocked(id, parent, name);
+                placed = true;
+                storage.Delete(PathOf(previous)!, old.Blob, old.IsDir);
+            }
+            catch (Exception e)
+            {
+                // Der Eintrag ist schon weg, nur sein Inhalt ließ sich nicht ganz entfernen: Das Neue bleibt
+                if (!placed || !Gone(previous, old.IsDir))
+                {
+                    try { if (placed) PutBack(fresh); PutBack(old); }
+                    catch (Exception) { throw new IOException(SwapAside + aside, e); }
+                    throw;
+                }
+            }
+            try { Forget(old); }
+            catch (Microsoft.Data.Sqlite.SqliteException) { /* ersetzt ist es; die Zeile räumt der Abgleich weg */ }
+            return result;
+        }
+        finally { gate.Release(); }
+    }
+
+    private void PutBack(TresorFiles.Entry e)
+    {
+        MoveLocked(e.Id, e.Parent, e.Name);
+        db.Exec("UPDATE files SET modified = $t WHERE id = $i", ("$t", e.Modified), ("$i", e.Id));
+    }
+
+    /// <summary>Liegt der Eintrag im Cryptomator-Tresor nicht mehr? Im Zweifel nein.</summary>
+    private bool Gone(long id, bool isDir)
+    {
+        if (PathOf(id) is not { } path) return false;
+        try { return storage.Exists(path, isDir) == false; }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>Datei oder Ordner samt Inhalt endgültig löschen (im Tresor gibt es keinen Papierkorb).</summary>
+    /// <param name="discard">Rest eines abgebrochenen Vorgangs: auch nicht in den Papierkorb von Sanctum</param>
+    /// <param name="expected">Bekannter Stand (<see cref="TresorFiles.Entry.Modified"/>): Ist es inzwischen ein anderer, bleibt die Datei
+    /// (<see cref="Pim.PreconditionFailedException"/>)</param>
+    public void Delete(long id, bool discard = false, long? expected = null)
+    {
+        gate.Wait();
+        try
+        {
+            // Von außen im Cryptomator-Tresor geändert?
+            if (expected != null && Find(id) is { } known)
+                try { ReconcileLocked(known.Parent); }
+                catch (Exception x) when (x is FormatException or System.Security.Cryptography.CryptographicException) { /* ein anderer Eintrag im Ordner ist beschädigt */ }
+            var e = Find(id);
+            if (expected != null && e?.Modified != expected) throw new Pim.PreconditionFailedException();
+            if (e == null) throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
             GuardFixed(id);
-            storage.Delete(PathOf(id)!, e.Blob, e.IsDir);
+            if (discard) storage.Discard(PathOf(id)!, e.Blob, e.IsDir);
+            else storage.Delete(PathOf(id)!, e.Blob, e.IsDir);
             Forget(e);
         }
         finally { gate.Release(); }
     }
 
+    /// <summary>Was beim Herausnehmen gelesen wurde (<see cref="TakeAsync"/>, <see cref="SyncedChildrenAsync"/>), für <see cref="DeleteCopied"/>.</summary>
+    internal sealed class Taken
+    {
+        /// <summary>Die Einträge, wie sie vor dem Lesen dalagen; zuerst die Quelle selbst, jeder Ordner vor seinem Inhalt.</summary>
+        public readonly List<TresorFiles.Entry> Entries = [];
+        /// <summary>Im Cryptomator-Tresor: die verschlüsselten Dateien der Quelle selbst (Ort, Stand vor dem Lesen).</summary>
+        internal (string Node, Dictionary<string, string?> Known) Root = ("", []);
+        /// <summary>Im Cryptomator-Tresor je Ordner sein Inhaltsordner: Ort, Stand vor dem Lesen, Ort jedes Eintrags der Tabelle (Kennung → Ort).</summary>
+        internal readonly Dictionary<long, (string Dir, Dictionary<string, string?> Known, Dictionary<long, string> Nodes)> Content = [];
+    }
+
+    /// <summary>Beginn des Herausnehmens: Stand der Quelle festhalten, bevor etwas gelesen wird.</summary>
+    internal async Task<Taken> TakeAsync(TresorFiles.Entry source, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var taken = new Taken();
+            if (storage is CryptomatorTresorStorage { Vault: { Store: FileStoreVaultFiles vault } v } && PathOf(source.Id) is { } path)
+            {
+                var node = v.NodeFor("/" + path);
+                taken.Root = (node, vault.Known(node));
+            }
+            return taken;
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>
+    /// Nach dem Kopieren die Quelle löschen: nur, was noch so daliegt, wie es kopiert wurde. Geändertes, Verschobenes und neu
+    /// Hinzugekommenes bleibt samt seinen Ordnern. Ebenso, was die Tabelle nicht aufnimmt (gleicher Name in anderer Schreibweise,
+    /// Konfliktkopie, unlesbarer Name).
+    /// </summary>
+    /// <returns>Pfade der Dateien, die geblieben sind (nur Ordner: der Ordner selbst); leer, wenn alles gelöscht ist</returns>
+    internal List<string> DeleteCopied(Taken taken)
+    {
+        var copied = taken.Entries;
+        var root = copied[0].Id;
+        gate.Wait();
+        try
+        {
+            if (Find(root) is not { } top) return [];
+            GuardFixed(root);
+
+            // Noch am selben Ort und unverändert?
+            var same = new HashSet<long>();
+            foreach (var c in copied)
+                if (Find(c.Id) is { } now && now.IsDir == c.IsDir && now.Parent == c.Parent && now.Name == c.Name
+                    && (c.IsDir || now.Modified == c.Modified) && (c.Id == root || same.Contains(c.Parent))) same.Add(c.Id);
+            var more = new List<string>();   // was geblieben ist und nicht in der Tabelle steht
+            if (storage is CryptomatorTresorStorage cs)
+            {
+                DeleteInVault(taken, same, cs.Vault.Store as FileStoreVaultFiles ?? throw new NotSupportedException());
+                foreach (var dir in copied.Where(c => c.IsDir && Find(c.Id) != null).Select(c => c.Id))
+                    try
+                    {
+                        ReconcileLocked(dir);
+                        more.AddRange(Unlisted(dir));
+                    }
+                    catch (DirectoryNotFoundException) { /* im Speicher schon weg */ }
+                    catch (Exception) { if (PathOf(dir) is { } unread) more.Add(unread); }
+                // Von außen verschoben oder gelöscht: Die Zeile entfällt mit dem Abgleich des Ordners darüber
+                try { ReconcileLocked(top.Parent); } catch (Exception) { /* beim nächsten Öffnen */ }
+            }
+            else Clear(top);
+
+            if (Find(root) == null) return [];
+            IEnumerable<TresorFiles.Entry> Files(TresorFiles.Entry e) => e.IsDir ? Children(e.Id).SelectMany(Files) : [e];
+            var left = Files(top).Select(f => PathOf(f.Id)!).Concat(more).Distinct().ToList();
+            return left.Count > 0 ? left : [PathOf(root)!];
+
+            bool Whole(TresorFiles.Entry e) => same.Contains(e.Id) && (!e.IsDir || Children(e.Id).All(Whole));
+            void Clear(TresorFiles.Entry e)
+            {
+                if (Whole(e))
+                {
+                    storage.Delete(PathOf(e.Id)!, e.Blob, e.IsDir);
+                    Forget(e);
+                }
+                else if (e.IsDir && same.Contains(e.Id)) foreach (var c in Children(e.Id)) Clear(c);
+            }
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>
+    /// <see cref="DeleteCopied"/> im Cryptomator-Tresor. Dort schreiben andere Programme, ohne auf diese Klasse zu warten: Verglichen wird
+    /// deshalb der Stand der verschlüsselten Dateien, je Inhaltsordner in derselben Schreibsperre wie das Löschen, von unten nach oben.
+    /// </summary>
+    private void DeleteInVault(Taken taken, HashSet<long> same, FileStoreVaultFiles vault)
+    {
+        var inside = taken.Entries.Skip(1).ToLookup(e => e.Parent);
+        var top = taken.Entries[0];
+        if (same.Contains(top.Id) && taken.Root.Known.Count > 0 && (!top.IsDir || Emptied(top, taken.Root.Known)) && vault.DeleteKnown(taken.Root.Node, taken.Root.Known)) Forget(top);
+
+        // Inhalt eines Ordners löschen; true, wenn nichts davon geblieben ist. node: Stand seines Eintrags im Ordner darüber
+        bool Emptied(TresorFiles.Entry dir, Dictionary<string, string?> node)
+        {
+            // Inzwischen verschoben, umbenannt oder gegen einen anderen getauscht: samt Inhalt stehen lassen
+            if (!same.Contains(dir.Id) || !taken.Content.TryGetValue(dir.Id, out var content) || !vault.Unchanged(node)) return false;
+            Dictionary<string, string?> Node(TresorFiles.Entry e) => vault.Part(content.Known, content.Nodes[e.Id]);
+            var parts = inside[dir.Id].Where(e => content.Nodes.ContainsKey(e.Id)).ToList();
+            var gone = parts.FindAll(e => e.IsDir ? Emptied(e, Node(e)) : same.Contains(e.Id));
+            // Beim Kopieren lag dort noch etwas, das nicht mitkam?
+            var names = parts.Select(e => content.Nodes[e.Id][(content.Dir.Length + 1)..]).Append(Core.Cryptomator.VaultNames.DirIdBackup).ToHashSet(StringComparer.Ordinal);
+            if (gone.Count == parts.Count && vault.NamesIn(content.Known, content.Dir).All(names.Contains) && vault.DeleteKnown(content.Dir, content.Known)) return true;
+            foreach (var e in gone)
+                if (vault.DeleteKnown(content.Nodes[e.Id], Node(e))) Forget(e);
+            return false;
+        }
+    }
+
+    /// <summary>Was im Cryptomator-Tresor in diesem Ordner liegt, nach dem Abgleich aber nicht in der Tabelle steht. Lässt sich ein Eintrag
+    /// nicht einmal benennen (fremde oder unlesbare Namen), steht dafür der Ordner selbst.</summary>
+    private List<string> Unlisted(long dir)
+    {
+        if (storage is not CryptomatorTresorStorage cs || PathOf(dir) is not { } at) return [];
+        var rows = Children(dir).Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+        var named = cs.Vault.List("/" + at);
+        var all = cs.Vault.Store.List(Core.Cryptomator.VaultNames.DirPath(cs.Vault.Key, cs.Vault.DirIdOf("/" + at)!))
+            .Count(n => n.Name != Core.Cryptomator.VaultNames.DirIdBackup);
+        // Eine Konfliktkopie kann heißen wie ein Eintrag der Tabelle: jeder Name zählt nur einmal als bekannt
+        var more = named.GroupBy(e => e.Name, StringComparer.Ordinal).SelectMany(g => g.Skip(rows.Contains(g.Key) ? 1 : 0)).Select(e => Join(at, e.Name)).ToList();
+        if (all > named.Count) more.Add(at);
+        return more;
+    }
+
     // ---------------- Abgleich mit dem Cryptomator-Tresor ----------------
+
+    /// <summary>
+    /// Inhalt eines Ordners vor dem Herausnehmen, frisch abgeglichen: Was von außen hineinkam, kommt mit. Wartet auf laufendes Schreiben.
+    /// Verhindert ein beschädigter Eintrag den Abgleich, gilt die Tabelle. taken hält dazu den Stand der verschlüsselten Dateien fest.
+    /// </summary>
+    internal async Task<List<TresorFiles.Entry>> SyncedChildrenAsync(long dir, Taken taken, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            try { ReconcileLocked(dir); }
+            catch (Exception x) when (x is FormatException or System.Security.Cryptography.CryptographicException) { }
+            var rows = Children(dir);
+            if (storage is CryptomatorTresorStorage { Vault: { Store: FileStoreVaultFiles vault } v } && PathOf(dir) is { } path && v.DirIdOf("/" + path) is { } id)
+            {
+                var at = Core.Cryptomator.VaultNames.DirPath(v.Key, id);
+                string Node(string name)
+                {
+                    var full = Core.Cryptomator.VaultNames.Encrypt(v.Key, name, id);
+                    return at + "/" + (Core.Cryptomator.VaultNames.Shorten(full, v.ShorteningThreshold) ?? full);
+                }
+                taken.Content[dir] = (at, vault.Known(at), rows.ToDictionary(r => r.Id, r => Node(r.Name)));
+            }
+            return rows;
+        }
+        finally { gate.Release(); }
+    }
 
     /// <summary>
     /// Ordner mit dem Cryptomator-Tresor abgleichen: Was von außen hineinkam (Cryptomator über Nextcloud oder WebDAV), kommt in die
@@ -267,40 +632,44 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     {
         if (storage is not CryptomatorTresorStorage cs) return;
         if (!gate.Wait(0)) return;
-        try
-        {
-            if (PathOf(dir) is not { } path) return;
-            var vault = cs.Vault;
-            List<Core.Cryptomator.CryptomatorVault.Entry> inVault;
-            try { inVault = vault.List("/" + path); }
-            catch (DirectoryNotFoundException) { return; }
-            if (dir == 0) inVault.RemoveAll(e => string.Equals(e.Name, Internal, StringComparison.OrdinalIgnoreCase));
-            var names = inVault.Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
-            var rows = Children(dir);
-            foreach (var r in rows.Where(r => !names.Contains(r.Name))) Forget(r);
-            var known = rows.Where(r => names.Contains(r.Name)).ToDictionary(r => r.Name, StringComparer.Ordinal);
-            foreach (var e in inVault)
-            {
-                var at = Join(path, e.Name);
-                if (known.TryGetValue(e.Name, out var r))
-                {
-                    if (!e.IsDir && !r.IsDir && r.Size != e.Size)
-                    {
-                        db.Exec("UPDATE files SET size = $s, modified = $t, thumb_small = NULL, thumb_large = NULL WHERE id = $i",
-                            ("$s", e.Size), ("$t", Math.Max(Millis(e.Modified), r.Modified + 1)), ("$i", r.Id));
-                        foreach (var t in new[] { r.ThumbSmall, r.ThumbLarge }) if (t != null) db.Blobs.Delete(t);
-                    }
-                    continue;
-                }
-                // Gleicher Name in anderer Schreibweise schon da, oder über den Namen nicht erreichbar (Konfliktkopie): auslassen
-                if (known.Keys.Any(k => string.Equals(k, e.Name, StringComparison.OrdinalIgnoreCase))) continue;
-                if (e.IsDir ? vault.DirIdOf("/" + at) == null : vault.CipherFileOf("/" + at) == null) continue;
-                var id = Convert.ToInt64(db.Scalar("INSERT INTO files(parent, name, is_dir, size, mime, modified, created) VALUES($p, $n, $d, $s, $m, $t, $t) RETURNING id",
-                    ("$p", dir), ("$n", e.Name), ("$d", e.IsDir ? 1 : 0), ("$s", e.IsDir ? 0 : e.Size), ("$m", e.IsDir ? null : DavServer.Mime(e.Name)), ("$t", Millis(e.Modified))));
-                known[e.Name] = Find(id)!;
-            }
-        }
+        try { ReconcileLocked(dir); }
         finally { gate.Release(); }
+    }
+
+    private void ReconcileLocked(long dir)
+    {
+        if (storage is not CryptomatorTresorStorage cs) return;
+        if (PathOf(dir) is not { } path) return;
+        var vault = cs.Vault;
+        List<Core.Cryptomator.CryptomatorVault.Entry> inVault;
+        try { inVault = vault.List("/" + path); }
+        catch (DirectoryNotFoundException) { return; }
+        if (dir == 0) inVault.RemoveAll(e => string.Equals(e.Name, Internal, StringComparison.OrdinalIgnoreCase));
+        // Ein Ordner anstelle einer gleichnamigen Datei (oder umgekehrt) ist etwas Neues
+        var names = inVault.Select(e => (e.Name, e.IsDir)).ToHashSet();
+        var rows = Children(dir);
+        foreach (var r in rows.Where(r => !names.Contains((r.Name, r.IsDir)))) Forget(r);
+        var known = rows.Where(r => names.Contains((r.Name, r.IsDir))).ToDictionary(r => r.Name, StringComparer.Ordinal);
+        foreach (var e in inVault)
+        {
+            var at = Join(path, e.Name);
+            if (known.TryGetValue(e.Name, out var r))
+            {
+                if (!e.IsDir && !r.IsDir && r.Size != e.Size)
+                {
+                    db.Exec("UPDATE files SET size = $s, modified = $t, thumb_small = NULL, thumb_large = NULL WHERE id = $i",
+                        ("$s", e.Size), ("$t", Math.Max(Millis(e.Modified), r.Modified + 1)), ("$i", r.Id));
+                    foreach (var t in new[] { r.ThumbSmall, r.ThumbLarge }) if (t != null) db.Blobs.Delete(t);
+                }
+                continue;
+            }
+            // Gleicher Name in anderer Schreibweise schon da, oder über den Namen nicht erreichbar (Konfliktkopie): auslassen
+            if (known.Keys.Any(k => string.Equals(k, e.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (e.IsDir ? vault.DirIdOf("/" + at) == null : vault.CipherFileOf("/" + at) == null) continue;
+            var id = Convert.ToInt64(db.Scalar("INSERT INTO files(parent, name, is_dir, size, mime, modified, created) VALUES($p, $n, $d, $s, $m, $t, $t) RETURNING id",
+                ("$p", dir), ("$n", e.Name), ("$d", e.IsDir ? 1 : 0), ("$s", e.IsDir ? 0 : e.Size), ("$m", e.IsDir ? null : DavServer.Mime(e.Name)), ("$t", Millis(e.Modified))));
+            known[e.Name] = Find(id)!;
+        }
     }
 
     /// <summary>Kennung eines Ordners nach Pfad; auf dem Weg dorthin wird jeder Ordner abgeglichen (<see cref="Reconcile"/>). Null: gibt es nicht.</summary>
@@ -310,7 +679,7 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         Reconcile(0);
         foreach (var part in rel.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            var next = Children(id).FirstOrDefault(c => c.IsDir && string.Equals(c.Name, part, StringComparison.OrdinalIgnoreCase));
+            var next = Child(id, part, folder: true);
             if (next == null) return null;
             id = next.Id;
             Reconcile(id);

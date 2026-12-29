@@ -36,12 +36,13 @@ export function useBasket() {
 }
 
 /** ZIP über ein Formular (der Browser speichert die Datei selbst). */
-function submitZip(paths: string[], name: string) {
+function submitZip(paths: string[], name: string, more?: (form: HTMLFormElement) => void) {
   const form = document.createElement('form')
   form.method = 'POST'; form.action = '/api/files/zip'; form.style.display = 'none'
   const add = (k: string, v: string) => { const inp = document.createElement('input'); inp.type = 'hidden'; inp.name = k; inp.value = v; form.appendChild(inp) }
   paths.forEach(p => add('paths', p))
   add('name', name)
+  more?.(form)
   document.body.appendChild(form); form.submit(); form.remove()
 }
 
@@ -60,10 +61,11 @@ export function BasketButton() {
   const sizeOf = (i: Item) => i.isDir ? dirSize[i.path] ?? 0 : i.size
   const size = items.reduce((n, i) => n + sizeOf(i), 0)
   const tooBig = limit > 0 && size > limit
+  const more = undefined as ((form: HTMLFormElement, group: Item[]) => void) | undefined
   const download = () => {
     // Je Bereich ein ZIP: Tresor, eigene Cryptomator-Tresore, „Meine Dateien“
     const groups = [items.filter(i => isTresor(i.path)), items.filter(i => isCmv(i.path)), items.filter(i => !isTresor(i.path) && !isCmv(i.path))].filter(g => g.length)
-    groups.forEach((g, n) => setTimeout(() => submitZip(g.map(i => i.path), groups.length > 1 ? `${t('Downloadkorb')} ${n + 1}` : t('Downloadkorb')), n * 800))
+    groups.forEach((g, n) => setTimeout(() => submitZip(g.map(i => i.path), groups.length > 1 ? `${t('Downloadkorb')} ${n + 1}` : t('Downloadkorb'), more && (form => more(form, g))), n * 800))
     basket.clear()
   }
   return (
@@ -100,6 +102,14 @@ export function BasketButton() {
  */
 export function TresorDownloadButton() {
   const [open, setOpen] = useState(false)
+  return <>
+    <RibbonButton icon={<ArrowDownload20Regular />} label={t('Tresor herunterladen')} onClick={() => setOpen(true)} />
+    <TresorDownloadDialog open={open} onOpen={setOpen} />
+  </>
+}
+
+/** previous: nach der Umstellung auf Sanctum meint der Dialog den bisherigen Tresor. */
+export function TresorDownloadDialog({ open, onOpen: setOpen, previous }: { open: boolean; onOpen: (open: boolean) => void; previous?: boolean }) {
   const [info, setInfo] = useState<{ available: boolean; size: number; limit: number } | null>(null)
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -118,17 +128,18 @@ export function TresorDownloadButton() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false); setPassword('') }
   }
-  return <>
-    <RibbonButton icon={<ArrowDownload20Regular />} label={t('Tresor herunterladen')} onClick={() => setOpen(true)} />
+  return (
     <Dialog open={open} onOpenChange={(_, d) => setOpen(d.open)}>
       <DialogSurface style={{ maxWidth: 460 }}>
         <DialogBody>
-          <DialogTitle>{t('Tresor herunterladen')}</DialogTitle>
+          <DialogTitle>{previous ? t('Bisherigen Tresor herunterladen') : t('Tresor herunterladen')}</DialogTitle>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <Text>{t('Als Cryptomator-Tresor (verschlüsselt). Im Web als ZIP-Datei.')}</Text>
             {info && <Text size={200}>{t('Größe: {size}', { size: fmtSize(info.size) })}</Text>}
             {info && !info.available && <Text>{t('Der Tresor liegt noch nicht im Cryptomator-Format vor – einmal mit dem Tresor-Passwort entsperren.')}</Text>}
-            {tooBig && <Text>{t('Größer als die Grenze für ZIP-Downloads ({limit}). Den Tresor bitte über den Datenexport mit WebDAV-Ziel exportieren.', { limit: fmtSize(info!.limit) })}</Text>}
+            {tooBig && <Text>{previous
+              ? t('Größer als die Grenze für ZIP-Downloads ({limit}). Die Grenze kann in der Verwaltung geändert werden.', { limit: fmtSize(info!.limit) })
+              : t('Größer als die Grenze für ZIP-Downloads ({limit}). Den Tresor bitte über den Datenexport mit WebDAV-Ziel exportieren.', { limit: fmtSize(info!.limit) })}</Text>}
             {info?.available && !tooBig && <Input type="password" autoFocus value={password} placeholder={t('Tresor-Passwort')} onChange={(_, d) => setPassword(d.value)}
               onKeyDown={e => { if (e.key === 'Enter' && password) go() }} />}
             {error && <Text style={{ color: tokens.colorPaletteRedForeground1 }}>{error}</Text>}
@@ -140,5 +151,5 @@ export function TresorDownloadButton() {
         </DialogBody>
       </DialogSurface>
     </Dialog>
-  </>
+  )
 }

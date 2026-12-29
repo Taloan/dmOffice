@@ -61,11 +61,10 @@ public class SftpTrustTests
         Assert.IsAssignableFrom<UnauthorizedAccessException>(anders);
     }
 
-    [Fact]
+    [SftpServerFact]
     public Task Echter_Server_erst_nach_Bestaetigung_verbunden() => With(true, async file =>
     {
-        var env = Environment.GetEnvironmentVariable("DMOFFICE_SFTP_TEST");
-        if (string.IsNullOrEmpty(env)) return;   // ohne Testserver übersprungen
+        var env = Environment.GetEnvironmentVariable(SftpServerFactAttribute.Variable)!;
         var (url, user, pass) = Parse(env);
         SftpDriver.TryParse(url, out var host, out var port, out _, out _);
 
@@ -105,11 +104,10 @@ public class SftpTrustTests
         Assert.Contains("SHA256:frueher", File.ReadAllText(file));   // nicht still überschrieben
     });
 
-    [Fact]
+    [SftpServerFact]
     public Task Echter_Server_ohne_Schalter_wie_bisher_gemerkt() => With(false, async file =>
     {
-        var env = Environment.GetEnvironmentVariable("DMOFFICE_SFTP_TEST");
-        if (string.IsNullOrEmpty(env)) return;
+        var env = Environment.GetEnvironmentVariable(SftpServerFactAttribute.Variable)!;
         var (url, user, pass) = Parse(env);
         // Falsches Passwort: der Schlüssel wird vor der Anmeldung gemerkt, keine Verbindung bleibt für andere Tests liegen
         using var d = new SftpDriver(url, user, pass + "-c");

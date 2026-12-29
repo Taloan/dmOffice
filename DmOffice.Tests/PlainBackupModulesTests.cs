@@ -152,6 +152,58 @@ public class PlainBackupModulesTests : IClassFixture<ChatFixture>
         Assert.Equal("Beispiel & Co", line.Attribute("text")!.Value);
         Assert.DoesNotContain("geheim", files["Schlagzeilen/Abos.opml"]);
     });
+
+    [Fact]
+    public Task Nicht_lesbarer_Bereich_behaelt_seine_Kopie_am_Ziel_und_der_Lauf_gilt_als_unvollstaendig() => With(async () =>
+    {
+        var space = _fx.Space("cleo");
+        var target = Directory.CreateTempSubdirectory("dmplain-luecke").FullName;
+        var tmp = Directory.CreateTempSubdirectory("dmplain-luecke-tmp").FullName;
+        var s = new PlainBackupSettings { Enabled = true, Target = PlainBackup.WebDav, Url = "https://" + Guid.NewGuid().ToString("N") + ".example/", Areas = [PlainBackup.Headlines] };
+        var now = new DateTime(2026, 11, 30, 2, 0, 0, DateTimeKind.Utc);
+        async Task<(PlainBackup.Result Result, List<PlainGap> Gaps)> Run()
+        {
+            var gaps = new List<PlainGap>();
+            var items = PlainBackupAreas.Items(space, s, Services, gaps);
+            now = now.AddDays(1);
+            return (await PlainBackup.RunAsync(space.Db, s, new FolderDriver(target), items, tmp, () => "x", null, CancellationToken.None, () => now, gaps), gaps);
+        }
+        var copy = Path.Combine(target, "Schlagzeilen", "Abos.opml");
+        var trash = Path.Combine(target, PlainBackup.Trash);
+        try
+        {
+            space.Db.SetJson(HeadlinesApi.Key, new HeadlinesApi.HlSettings { Sources = [new HeadlinesApi.HlSource { Id = "a", Url = "https://feeds.example/rss", Name = "Beispiel" }] });
+            var first = await Run();
+            Assert.Null(first.Result.Error);
+            Assert.Empty(first.Gaps);
+            Assert.True(File.Exists(copy));
+
+            // Die Angaben des Bereichs lassen sich nicht lesen: Er liefert nichts, obwohl es die Abos noch gibt
+            space.Db.Set(HeadlinesApi.Key, "{kein json");
+            var broken = await Run();
+            Assert.Equal("Schlagzeilen", Assert.Single(broken.Gaps).Folder);
+            Assert.True(File.Exists(copy));
+            Assert.False(Directory.Exists(trash));
+            Assert.Equal(0, broken.Result.Trashed);
+            Assert.True(broken.Result.Failed > 0);
+            Assert.Equal(PlainBackup.GapText + ": Schlagzeilen", broken.Result.Error);
+            Assert.Equal(1L, space.Db.Scalar("SELECT COUNT(*) FROM plain_items WHERE path='Schlagzeilen/Abos.opml'"));
+
+            // Wieder lesbar und wirklich geleert: Erst jetzt gilt die Datei als gelöscht und wandert nach .trash
+            space.Db.SetJson(HeadlinesApi.Key, new HeadlinesApi.HlSettings());
+            var empty = await Run();
+            Assert.Null(empty.Result.Error);
+            Assert.Empty(empty.Gaps);
+            Assert.False(File.Exists(copy));
+            Assert.True(File.Exists(Path.Combine(trash, "Schlagzeilen", "Abos.opml")));
+        }
+        finally
+        {
+            space.Db.SetJson(HeadlinesApi.Key, new HeadlinesApi.HlSettings());
+            space.Db.Exec("DELETE FROM plain_items; DELETE FROM plain_trash;");
+            foreach (var d in new[] { target, tmp }) try { Directory.Delete(d, true); } catch (IOException) { }
+        }
+    });
     // [/feature:headlines]
 
 

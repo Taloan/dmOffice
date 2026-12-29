@@ -21,8 +21,13 @@ const useStyles = makeStyles({
 })
 
 export function MailSourceView({ url,
+  viewOnly, // [feature:junksource]
   info, target, say, failed, onError, onStore, onClose }: {
   url: string
+  // [feature:junksource]
+  /** Junk: nur ansehen und kopieren, nicht speichern */
+  viewOnly?: boolean
+  // [/feature:junksource]
   /** Der Quelltext ließ sich nicht laden (das Fenster schließt sich) */
   onError: (e: unknown) => void
   info: { text: string; error?: boolean } | null
@@ -56,15 +61,20 @@ export function MailSourceView({ url,
           <DialogContent>
             {text == null ? <Spinner style={{ height: '56vh' }} /> : <pre className={s.text} tabIndex={0}>{text.length > SHOWN ? text.slice(0, SHOWN) : text}</pre>}
             {text != null && text.length > SHOWN && <Text size={200}>{
+              // [feature:junksource]
+              viewOnly ? t('Angezeigt wird der Anfang. Kopieren enthält den ganzen Quelltext.') :
+              // [/feature:junksource]
               t('Angezeigt wird der Anfang. Kopieren und Speichern enthalten den ganzen Quelltext.')}</Text>}
             <Text role="status" size={200} block className={info?.error ? s.error : s.info}>{info?.text}</Text>
           </DialogContent>
           <DialogActions fluid>
             <Button icon={<Copy20Regular />} disabled={text == null} onClick={copy}>{t('Kopieren')}</Button>
             {
+              !viewOnly && // [feature:junksource]
               featureOn('attsave') && (target === 'ablage' || featureOn('filearea')) && <Button icon={target === 'ablage' ? <ArrowDownload20Regular /> : <Save20Regular />}
               onClick={() => onStore(target === 'ablage' ? 'browser' : 'ablage')}>{target === 'ablage' ? t('Herunterladen (Browser)') : t('In Ablage speichern')}</Button>}
             {
+              !viewOnly && // [feature:junksource]
               <Button appearance="primary" icon={target === 'ablage' ? <Save20Regular /> : <ArrowDownload20Regular />}
               onClick={() => onStore(target)}>{target === 'ablage' ? t('In Ablage') : t('Herunterladen')}</Button>}
             <Button onClick={onClose}>{t('Schließen')}</Button>

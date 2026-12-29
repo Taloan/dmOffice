@@ -43,7 +43,7 @@ public static class TextIndexApi
             var max = Math.Clamp(limit ?? 100, 1, 500);
             // Mit mir geteilte Ordner: im Index des Besitzers (wenn er die Inhaltssuche eingeschaltet hat), Pfade wie ich sie sehe
             var areas = under.Virtual || under.Path.Length == 0 && !under.Shared
-                ? SharedFiles.Mounts(http).Select(m => new FileLoc(m.Owner, m.Dir.Path, m)).ToList() : [];
+                ? SharedFiles.Mounts(http).Where(m => !under.Virtual || m.Root == under.Path).Select(m => new FileLoc(m.Owner, m.Dir.Path, m)).ToList() : [];
             if (!under.Virtual) areas.Insert(0, under);
             return Results.Ok(new
             {

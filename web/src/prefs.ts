@@ -56,12 +56,19 @@ export interface UiPrefs {
   // Die anderen Bereiche: Reiter im Menueband und Navigationsbereich je Bereich ("calendar", "people", ...)
   bookmarks?: { name: string; url: string }[]        // eigene Lesezeichen in der linken Leiste (hoechstens 5)
   ribbonLabels?: 'both' | 'icons' | 'text'           // Menueband: Symbole und Text, nur Symbole, nur Text
-  ribbonLayouts?: Record<string, { order?: string[]; hidden?: string[]; placement?: Record<string, 'ribbon' | 'more'> }> // [feature:ribboncustom]
+  // [feature:ribboncustom]
+  ribbonLayouts?: Record<string, {
+    order?: string[]; hidden?: string[]; placement?: Record<string, 'ribbon' | 'more'>
+    groups?: { id: string; name?: string; items: string[]; tab?: string }[]; size?: Record<string, 'large' | 'small'> // [feature:ribbongroups]
+  }>
+  // [/feature:ribboncustom]
   ribbonHide?: Record<string, boolean>               // Menueband je Bereich nur beim Darueberfahren zeigen (wie Office)
   sidePane?: Record<string, boolean>
   contactSort?: 'name' | 'family' | 'org'
   taskSort?: 'due' | 'created' | 'title' | 'importance'
   notePreview?: boolean
+  noteCards?: boolean // [feature:notecards]
+  noteCardSize?: number // [feature:notecards]
   /** Hinweis auf die notizi-App in den Notizen weggeklickt */
   notiziTipHidden?: boolean
   /** Notizliste: eigene Reihenfolge (wie in notizi), Geaendert, Erstellt oder Titel */
@@ -101,6 +108,10 @@ export interface UiPrefs {
   /** Tagebuch: gespeicherte Suchen der linken Spalte (Filter, keine Treffer) */
   journalSearches?: { id: string; name: string; journal?: number | null; q?: string; tag?: string; mood?: number; place?: string }[]
   // [/feature:journalnav]
+  // [feature:contacttree]
+  /** Kontakte: gespeicherte Bäume der linken Spalte (Name und Ebenen) */
+  contactTrees?: { name: string; levels: string[] }[]
+  // [/feature:contacttree]
   /** DMS: gespeicherte virtuelle Bäume (Name und Ebenen) */
   dmsTrees?: { name: string; levels: string[] }[]
   /** Haushalt, Inventar: gespeicherte virtuelle Bäume (Name und Ebenen) */
@@ -150,6 +161,10 @@ export interface UiPrefs {
   filesNavTop?: string[]
   /** Dateien: Komfort ein/aus (Einstellungen → Dateien → Bedienung), siehe settings/FilesComfortSettings */
   filesComfort?: { perFolder?: boolean; collapse?: boolean; highlight?: boolean; dragOpen?: boolean; dragDelay?: number; addressBar?: boolean; commander?: boolean; dualTree?: 'shared' | 'own'; typeAhead?: boolean; tabs?: boolean
+    // [feature:navaccordion]
+    // nur einen Bereich der Seitenleiste gleichzeitig aufklappen
+    accordion?: boolean
+    // [/feature:navaccordion]
   }
   /** Dateien: zwei Dateilisten nebeneinander (Kennung dualpane); nicht auf dem Handy */
   filesDual?: boolean
@@ -216,7 +231,8 @@ export function usePrefsState() {
   const pending = useRef<Record<string, unknown>>({})
 
   useEffect(() => {
-    const load = () => api.get<UiPrefs>('/api/settings/ui').then(p => {
+    // Sprache mitgeben: Ohne Wahl in den Einstellungen kennt der Server sie sonst nicht (Pukki, Meldungen, Ordnernamen)
+    const load = () => api.get<UiPrefs>('/api/settings/ui?lang=' + document.documentElement.lang).then(p => {
       // vor dem Laden schon geaenderte Felder behalten
       const local = Object.fromEntries(Object.entries(pending.current).map(([k, v]) => [k, v ?? undefined]))
       const next = { ...p, ...local } as UiPrefs
@@ -244,6 +260,7 @@ export function usePrefsState() {
 
   return { prefs, update }
 }
+
 
 /** Neu zeichnen, wenn sich die Einstellungen aendern (fuer Teile ausserhalb des Kontexts). */
 export function usePrefsVersion(): number {

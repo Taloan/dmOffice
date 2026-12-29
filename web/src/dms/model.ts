@@ -106,8 +106,26 @@ export interface State {
   fixedCount?: number; tresorFixed?: number
   /** Bei geschlossenem Tresor abgelegt, wartet aufs Öffnen */
   tresorWaiting: number
+  // [feature:dmsinternal]
+  /** Einmalige Umstellung auf die geschützte Ablage: läuft (Fortschritt) bzw. danach ein Hinweis */
+  internalProgress?: { done: number; total: number } | null
+  internalNotice?: boolean
+  /** Geschützte Bereiche: interner Ordner (.dms/<Id>) und Name, wie ihn der Benutzer sieht */
+  internalAreas?: InternalArea[] | null
+  // [/feature:dmsinternal]
 }
 
+// [feature:dmsinternal]
+export interface InternalArea { dir: string; name: string; tresor: boolean }
+let internalAreas: InternalArea[] = []
+export const setInternalAreas = (areas: InternalArea[] | null | undefined) => { internalAreas = areas ?? [] }
+/** Pfad eines Dokuments, wie ihn der Benutzer in Dateien bzw. im Tresor sieht: „.dms/<Id>/…“ → „[DMS] Profilname/…“. */
+export function shownPath(path: string, tresor: boolean): string {
+  const lower = path.toLowerCase()
+  const area = internalAreas.find(a => a.tresor === tresor && (lower === a.dir.toLowerCase() || lower.startsWith(a.dir.toLowerCase() + '/')))
+  return area ? area.name + path.slice(area.dir.length) : path
+}
+// [/feature:dmsinternal]
 
 export interface Node { level: string; key: string | null; name: string; count: number; children: Node[] }
 
@@ -227,7 +245,11 @@ export const contentUrl = (d: Doc, tresor: boolean, inline: boolean) => d.mount
   ? `/api/dms/docs/${d.id}/content`
   : tresor
   ? `/api/tresor/files/${d.fileId}/content` + (inline ? '?inline=true' : '')
-  : d.path ? '/api/files/download?' + q({ path: d.path, inline: inline || undefined }) : null
+  // [feature:dmsinternal]
+  : d.path ? '/api/files/download?' + q({ path: shownPath(d.path, false), inline: inline || undefined }) : null
+  // [feature:dmsinternal:else]
+  // : d.path ? '/api/files/download?' + q({ path: d.path, inline: inline || undefined }) : null
+  // [/feature:dmsinternal]
 
 /** Herunterladen unter dem Titel, mehrere als ZIP - über ein Formular, der Browser speichert die Datei selbst. */
 export function downloadDocs(ids: number[], tresor: boolean) {

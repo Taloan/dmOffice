@@ -161,8 +161,9 @@ function Controls({ item, onDone }: { item: ActivityItem; onDone: () => void }) 
   return <div className={s.controls}>
     {item.hold ? btn(t('Fortsetzen'), 'resume', item.hold === 'skipped' ? t('Gleich wieder wie geplant laufen lassen') : t('Dort weitermachen, wo angehalten wurde'))
       : <>
-        {(item.state === 'running' || item.state === 'waiting' || !oneOff) && btn(t('Anhalten'), 'pause', oneOff ? t('Wartet an der aktuellen Datei, bis „Fortsetzen“') : t('Hält an und beginnt keinen neuen Lauf, bis „Fortsetzen“ – auch nach einem Neustart'))}
-        {!oneOff && btn(t('Überspringen'), 'skip', t('Diesen Lauf beenden und bis zum nächsten Termin ruhen'))}
+        {(item.state === 'running' || item.state === 'waiting' || !oneOff) && btn(t('Anhalten'), 'pause', oneOff ? t('Wartet an der aktuellen Datei, bis „Fortsetzen“') : item.state === 'running' || item.state === 'waiting' ? t('Hält an und beginnt keinen neuen Lauf, bis „Fortsetzen“ – auch nach einem Neustart') : t('Beginnt keinen neuen Lauf, bis „Fortsetzen“ – auch nach einem Neustart'))}
+        {/* Überspringen beendet nur einen laufenden oder wartenden Lauf; ruht der Job, gibt es nichts zu überspringen */}
+        {!oneOff && (item.state === 'running' || item.state === 'waiting') && btn(t('Überspringen'), 'skip', t('Diesen Lauf beenden und bis zum nächsten Termin ruhen'))}
       </>}
     {item.state === 'running' && btn(t('Abbrechen'), 'cancel', oneOff ? t('Übertragung beenden; Übertragenes bleibt im Ziel') : t('Nur diesen Lauf beenden; der nächste beginnt wie geplant'))}
   </div>

@@ -156,6 +156,7 @@ public static partial class Pukki
         if (rest.Length == 0) return s;
         rest = Regex.Replace(rest, @"^(?:please|can you|could you|would you)\s+(?=(?:show|tell|list|read|add|put|write|remove|delete|set|cancel|stop|move|make)\b)", "", Ci);
         rest = Regex.Replace(rest, @"^tell me\s+", "", Ci);
+        if (EnglishInputMore(rest) is { } more) return prefix + more;
         foreach (var (rx, to) in InputRules)
         {
             var m = rx.Match(rest);
@@ -172,6 +173,9 @@ public static partial class Pukki
         if (m.Success && (m.Groups["cmd"].Success || m.Groups["suffix"].Success)
             && !Regex.IsMatch(m.Groups["list"].Value, @"^shopping$", Ci)
             && FindTarget(c, "task", m.Groups["list"].Value) is { } to) return Do(c.Services, c.Space, c.Mem, "task", m.Groups["body"].Value, c.Now, to);
+        // „appointment tomorrow 3pm dentist on my Work calendar“ (EnglishAdd); gibt es den Kalender nicht, nennt die Antwort den üblichen
+        var e = Regex.Match(t, @"^appointment\s+(?<body>.+?)\s+(?:on|to|in|into)\s+(?:the|my|our)\s+(?<cal>[\p{L}\d][\p{L}\d \-]*?)\s+calendar" + End, Ci);
+        if (e.Success) return Do(c.Services, c.Space, c.Mem, "event", e.Groups["body"].Value, c.Now, FindTarget(c, "event", e.Groups["cal"].Value));
         var p = Regex.Match(t, @"^(?<list>[\p{L}\d][\p{L}\d \-]{0,30}?)\s*:\s+(?<body>.+)$", Ci | RegexOptions.Singleline);
         if (p.Success && FindTarget(c, "task", p.Groups["list"].Value) is { } to2) return Do(c.Services, c.Space, c.Mem, "task", p.Groups["body"].Value, c.Now, to2);
         return null;
@@ -208,7 +212,7 @@ public static partial class Pukki
         ["Keine Erinnerung"] = "No reminder", ["Mein Termin"] = "My event", ["Von jemand anderem"] = "Someone else's",
         ["Als Notiz speichern"] = "Save as note", ["Als Rezept speichern"] = "Save as recipe", ["Zutaten auf die Einkaufsliste"] = "Ingredients to shopping list",
         ["Erlauben"] = "Allow", ["Nicht erlauben"] = "Don't allow", ["Alle"] = "All", ["Persönlich"] = "Personal", ["Einkauf"] = "Shopping",
-        ["Mein Tagebuch"] = "My journal", ["Alle abbrechen"] = "Cancel all", ["Alle löschen"] = "Delete all",
+        ["Mein Tagebuch"] = "My journal", ["Zusagen"] = "Accept", ["Mit Vorbehalt"] = "Tentative", ["Absagen"] = "Decline", ["Alle abbrechen"] = "Cancel all", ["Alle löschen"] = "Delete all",
     };
 
     private static readonly (Regex Rx, string To)[] LabelRules =
@@ -375,6 +379,8 @@ public static partial class Pukki
         void R(string pattern, string to) => list.Add((new Regex(pattern, RegexOptions.Multiline | RegexOptions.CultureInvariant), m => m.Result(to)));
         void F(string pattern, MatchEvaluator to) => list.Add((new Regex(pattern, RegexOptions.Multiline | RegexOptions.CultureInvariant), to));
         const string Q = @"„(.+?)“";
+        foreach (var (de, en) in MoreSentences()) Sentences[de] = en;
+        MoreRules(R, F);
 
         // Anfang mit Gruß (Lead, Talk)
         R(@"^(Guten Morgen|Guten Abend|Guten Tag|Hallo|Servus|Moin|Grüß Gott|Grüezi)! Was kann ich für dich tun\? Schreib einfach, was ansteht – zum Beispiel „morgen 15 Uhr Zahnarzt“ oder „Milch und Brot“\.",
@@ -457,6 +463,8 @@ public static partial class Pukki
         R(@" – fällig ", " – due ");
         R(@" – für dich", " – for you");
         R(@" – zugewiesen an ", " – assigned to ");
+        // Vor der allgemeinen Regel „– in „…“.“: danach passen diese ganzen Sätze nicht mehr
+        R(@"^(.+?) hat dir die Aufgabe " + Q + @" zugewiesen – in " + Q + @"\.", "$1 assigned you the task “$2” – in “$3”.");
         R(@"– in " + Q + @"\.", "– in “$1”.");
         R(@" Wiederholen kann ich Aufgaben noch nicht – ich habe sie einmal notiert\.", " I can't repeat tasks yet – I've added it once.");
         R(@"^Offene Aufgaben:$", "Open tasks:");
@@ -467,7 +475,6 @@ public static partial class Pukki
         R(@" \(überfällig\)", " (overdue)");
         R(@"^Fällig:$", "Due:");
         R(@"^Fällig (.+?):$", "Due $1:");
-        R(@"^(.+?) hat dir die Aufgabe " + Q + @" zugewiesen – in " + Q + @"\.", "$1 assigned you the task “$2” – in “$3”.");
         R(@"^(.+?) kann ich nur in einer Gruppe etwas zuweisen – dort gibt es eine gemeinsame Liste\. Hier lege ich Aufgaben nur für dich an\.",
             "I can only assign something to $1 in a group – there's a shared list there. Here I only add tasks for you.");
         R(@"^(.+?) sieht die Liste " + Q + @" nicht – zuweisen kann ich nur an (.+)\.", "$1 can't see the list “$2” – I can only assign to $3.");
@@ -689,6 +696,12 @@ public static partial class PukkiParse
         s = Rs(s, @"\bthe\s+(\d{1,2})\s+of\s+", "$1 ");
         s = Rs(s, @"\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})\b(?!:)(?:,?\s+(\d{4}))?",
             "$2 $1 $3");
+        // „from 3 to 10 January“: Tage, keine Uhrzeiten; ein Jahr gilt für beide
+        s = Re(s, @"\b(?:from\s+)?(\d{1,2})\s*(?:to|until|till|-|–)\s*(\d{1,2})\s+(january|february|march|april|may|june|july|august|september|october|november|december)\b(?:,?\s+(\d{4})\b)?", m =>
+        {
+            var month = m.Groups[3].Value + (m.Groups[4].Success ? " " + m.Groups[4].Value : "");
+            return $"vom {m.Groups[1].Value} {month} bis {m.Groups[2].Value} {month}";
+        });
         // Tageszeiten, die einen Tag nennen
         s = Rs(s, @"\b(?:the\s+)?day\s+after\s+tomorrow\b", "übermorgen");
         s = Rs(s, @"\b(?:the\s+)?day\s+before\s+yesterday\b", "vorgestern");
@@ -767,7 +780,8 @@ public static partial class PukkiParse
         s = Rs(s, @"\b(?:on|for)\s+(?=\d{1,2}\.\d{1,2}\.)", "am ");
         s = Rs(s, @"\bfrom\s+(?=\d{1,2}\s+\p{L}+\s+(?:to|until|till)\s+\d)", "vom ");
         s = Rs(s, @"(?<=\d{1,2}\s+\p{L}+)\s+(?:to|until|till)\s+(?=\d{1,2}\s+\p{L}+)", " bis ");
-        // englische Monatskürzel, die Parse nicht kennt
+        // englische Monatsnamen, die Parse nicht kennt - „may“ dort nicht, weil es auch „darf“ heißt („room 3 may be free“)
+        s = Rs(s, @"\b(\d{1,2})\s+may\b(?!\s+(?:be|have|need|not|want|come|go|take|get|still|also)\b)", "$1 mai");
         s = Rs(s, @"\b(\d{1,2})\s+mar\b", "$1 march");
         s = Rs(s, @"\b(\d{1,2})\s+oct\b", "$1 october");
         s = Rs(s, @"\b(\d{1,2})\s+dec\b", "$1 december");

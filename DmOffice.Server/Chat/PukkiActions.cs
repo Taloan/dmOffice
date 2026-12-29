@@ -47,7 +47,7 @@ public static partial class Pukki
         var result = PimStore.Collections(space.Db, PimStore.Calendar).Where(c => Fits(space.Db, c) && !Subscriptions.IsSubscribed(space.Db, c.Id))
             .Select(c => new Target(space, c, false)).ToList();
         foreach (var (share, owner, coll) in SharedLists.For(services.GetRequiredService<ShareStore>(), services.GetRequiredService<Spaces>(), space.User.Id))
-            if (Fits(owner.Db, coll) && !share.ReadOnly.Contains(space.User.Id)) result.Add(new Target(owner, coll, true));
+            if (Fits(owner.Db, coll) && SharedLists.MayEdit(services.GetRequiredService<Spaces>(), share, space.User.Id)) result.Add(new Target(owner, coll, true));
         return result;
     }
 
@@ -114,7 +114,7 @@ public static partial class Pukki
             var share = SharedLists.For(services.GetRequiredService<ShareStore>(), services.GetRequiredService<Spaces>(), space.User.Id)
                 .FirstOrDefault(x => x.Owner.User.Id == d.Owner && x.Coll.Id == d.Collection);
             if (share.Owner == null) throw new KeyNotFoundException("Die Liste ist nicht mehr mit dir geteilt.");
-            if (share.Share.ReadOnly.Contains(space.User.Id)) throw new InvalidOperationException("Die Liste ist nur zum Lesen mit dir geteilt.");
+            if (!SharedLists.MayEdit(services.GetRequiredService<Spaces>(), share.Share, space.User.Id)) throw new InvalidOperationException("Die Liste ist nur zum Lesen mit dir geteilt.");
             owner = share.Owner;
         }
         var task = CalendarModel.Tasks(owner, [d.Collection]).FirstOrDefault(t => t.Uri == d.Text) ?? throw new KeyNotFoundException("Die Aufgabe gibt es nicht mehr.");

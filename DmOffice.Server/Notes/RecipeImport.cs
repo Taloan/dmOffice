@@ -116,12 +116,34 @@ public static class RecipeImport
     {
         var ingredients = Strings(r, "recipeIngredient");
         if (ingredients.Count == 0) ingredients = Strings(r, "ingredients");
+        ingredients = JoinSplit(ingredients);
         var steps = new List<Section>();
         if (r.TryGetProperty("recipeInstructions", out var ins)) ReadSteps(ins, steps, "");
         var image = r.TryGetProperty("image", out var img) ? ImageUrl(img) : null;
         if (image != null && Uri.TryCreate(page, image, out var abs)) image = abs.ToString();
         return new Recipe(Text(r, "name"), Text(r, "description"), Yield(r), Duration(Text(r, "prepTime")), Duration(Text(r, "cookTime")),
             Duration(Text(r, "totalTime")), ingredients.Count > 0 ? [new Section("", ingredients)] : [], steps, image, page.ToString(), Calories: Calories(r));
+    }
+
+    /// <summary>
+    /// Manche Seiten trennen ihre Zutaten an jedem Komma, auch mitten in einer Klammer: „1 ganze Ente (à ca. 2“, „5 kg)“.
+    /// Bleibt eine Klammer offen und schließt die nächste Zeile sie, gehören beide zusammen.
+    /// </summary>
+    internal static List<string> JoinSplit(List<string> lines)
+    {
+        var result = new List<string>();
+        foreach (var line in lines)
+        {
+            if (result.Count > 0 && result[^1] is var before && Opens(before) && Closes(line))
+                result[^1] = before + (char.IsAsciiDigit(before[^1]) && char.IsAsciiDigit(line[0]) ? "," : ", ") + line;
+            else result.Add(line);
+        }
+        return result;
+
+        // Offen geblieben: hinter der letzten öffnenden Klammer kommt keine schließende mehr
+        static bool Opens(string s) => s.LastIndexOf('(') > s.LastIndexOf(')');
+        // Schließt eine Klammer, die nicht in derselben Zeile aufging
+        static bool Closes(string s) => s.IndexOf(')') is >= 0 and var close && (s.IndexOf('(') is var open && (open < 0 || open > close));
     }
 
     /// <summary>Kalorien je Portion aus nutrition.calories („520 kcal“, „520 calories“, 520); kJ umgerechnet; sonst leer.</summary>

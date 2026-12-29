@@ -21,7 +21,8 @@ public static class GalleryInfo
     /// <summary>Je Anfrage höchstens so viele - die Web-Galerie schickt größere Auswahlen in Teilen (mit Fortschritt).</summary>
     public const int MaxItems = 50;
 
-    public static async Task<List<Failure>> WriteAsync(UserSpace space, ServerConfig config, Body body, CancellationToken ct)
+    /// <param name="shown">Notfallsitzung: Fotos, die ein geteiltes Smart-Album dieser Alben erst durch die neuen Angaben zeigte, bleiben, wie sie sind.</param>
+    public static async Task<List<Failure>> WriteAsync(UserSpace space, ServerConfig config, Body body, CancellationToken ct, AlbumStore? shown = null)
     {
         if (body.Items is not { Count: > 0 and <= MaxItems }) throw new ArgumentException($"Ein bis {MaxItems} Fotos je Anfrage.");
         // Ort von Hand (Atlas): ersetzt einen vorhandenen
@@ -37,6 +38,12 @@ public static class GalleryInfo
         var failed = new List<Failure>();
         var items = body.Items.Distinct().ToList();
         var db = space.Db;
+        if (shown != null && AlbumApi.ShownWouldGrow(space, config, shown, items, fields) is { Count: > 0 } grows)
+        {
+            failed.AddRange(grows.Select(id => new Failure(id, id[(id.LastIndexOf('/') + 1)..], DmOffice.Emergency.EmergencyApi.NoIntoShownAlbum)));
+            items = items.Where(id => !grows.Contains(id)).ToList();
+            if (items.Count == 0) return failed;
+        }
 
         // Formate, in die dmOffice nicht schreibt (PNG, GIF, HEIC …): Markierung, Sterne, Farbe, Titel und Tags nur in dmOffice merken,
         // wie ohne „Angaben in die Fotos schreiben“ - statt mit einem Fehler abzubrechen. Nur der Ort braucht die Datei.
@@ -90,7 +97,7 @@ public static class GalleryInfo
             try
             {
                 if (!PhotoMeta.CanWrite(name)) throw new NotSupportedException("In dieses Dateiformat schreibt dmOffice nichts (nur JPEG und RAW).");
-                if (!id.StartsWith("ext:", StringComparison.Ordinal) && (id == SharedFiles.Folder || id.StartsWith(SharedFiles.Folder + "/", StringComparison.Ordinal)))
+                if (!id.StartsWith("ext:", StringComparison.Ordinal) && SharedFiles.Foreign(space.Db, id))
                     throw new UnauthorizedAccessException("Fotos anderer lassen sich hier nicht ändern.");
                 // RAW im Galerie-Ordner ohne XMP-Dateien: die Angaben stünden nirgends, wo die Galerie sie liest
                 if (id.StartsWith("ext:", StringComparison.Ordinal) && PhotoMeta.UsesSidecar(name) && !GalleryFolders.Resolve(space, config, id[4..]).Source.Sidecars)
@@ -222,7 +229,7 @@ public static class GalleryInfo
     private static void Own(UserSpace space, string path, PhotoMeta.Fields fields)
     {
         var db = space.Db;
-        if (path == SharedFiles.Folder || path.StartsWith(SharedFiles.Folder + "/", StringComparison.Ordinal))
+        if (SharedFiles.Foreign(db, path))
             throw new UnauthorizedAccessException("Fotos anderer lassen sich hier nicht ändern.");
         var f = FileStore.Get(db, path) is { IsDir: false } x ? x : throw new KeyNotFoundException("Die Datei gibt es nicht mehr.");
         if (PhotoMeta.IsJpeg(f.Name))
@@ -238,6 +245,7 @@ public static class GalleryInfo
             var text = old != null && FileStore.Data(db, old.Path) is { } b ? Encoding.UTF8.GetString(b) : null;
             var dir = FileStore.Parent(f.Path) ?? "";
             var target = sc ?? (dir.Length == 0 ? "" : dir + "/") + Path.GetFileNameWithoutExtension(f.Name) + ".xmp";
+            using var _ = FileStore.WithoutPlacingCheck(); // die neuen Angaben sind schon geprüft
             FileStore.Put(db, target, Encoding.UTF8.GetBytes(PhotoMeta.WriteXmp(text, fields, packet: text == null)), "application/rdf+xml",
                 ifMatch: old?.Etag, ifNoneMatch: old == null ? "*" : null);
         }

@@ -9,6 +9,7 @@ import { t } from '../i18n'
 import { AdminHeading, AdminCards } from './AdminHeading'
 import { useAdminDraft, useAdminSave } from './draft' // [feature:savemode]
 import { LinkedText } from '../shell/LinkedText'
+import { InstallationId } from '../settings/FraudSettings' // [feature:fraudshare]
 
 /**
  * Spamlisten: Spamhaus-Zugangsschlüssel für den ganzen Server (kommt nie zurück in die Oberfläche) und gemeinsames Junk-Wissen.
@@ -25,7 +26,26 @@ export function SpamListsAdmin({ inSettings, onChanged }: { inSettings?: boolean
   // [feature:adminclean:else]
   // const tabbed = false
   // [/feature:adminclean]
-  useEffect(() => { api.get<{ hasKey: boolean; sharedJunk: boolean }>('/api/admin/spamlists').then(r => { setHasKey(r.hasKey); setShared(r.sharedJunk) }).catch(fail) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // [feature:fraudshare]
+  // null: Kennung aus
+  const [fraud, setFraud] = useState<boolean | null>(null)
+  const [fraudId, setFraudId] = useState<string | null>(null)
+  useEffect(() => {
+    api.get<{ hasKey: boolean; sharedJunk: boolean; fraudShare?: boolean | null; fraudId?: string | null }>('/api/admin/spamlists')
+      .then(r => { setHasKey(r.hasKey); setShared(r.sharedJunk); setFraud(r.fraudShare ?? null); setFraudId(r.fraudId ?? null) }).catch(fail)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const saveFraud = async (on: boolean) => {
+    try {
+      const r = await api.put<{ fraudShare: boolean }>('/api/admin/spamlists/fraud', { on })
+      setFraud(r.fraudShare); notify(t('Gespeichert'))
+      window.dispatchEvent(new Event('dmoffice:mailstatus'))
+      return true
+    } catch (e) { fail(e); return false }
+  }
+  const fraudDraft = useAdminDraft(fraud ?? false, saveFraud)
+  // [feature:fraudshare:else]
+  // useEffect(() => { api.get<{ hasKey: boolean; sharedJunk: boolean }>('/api/admin/spamlists').then(r => { setHasKey(r.hasKey); setShared(r.sharedJunk) }).catch(fail) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:fraudshare]
   // [feature:savemode]
   // Kennung savemode: neuer Schlüssel und Schalter gelten erst mit „Speichern“ im Menüband
   const drafting = useAdminSave({
@@ -79,6 +99,14 @@ export function SpamListsAdmin({ inSettings, onChanged }: { inSettings?: boolean
       {<>
       <AdminHeading hint={t('Von E-Mails, die ein Benutzer als Junk markiert, speichert dmOffice nur Prüfsummen. Jeder Benutzer kann die Teilnahme in seinen Einstellungen deaktivieren.')}>{t('Gemeinsames Junk-Wissen')}</AdminHeading>
       <Switch label={t('Gemeinsames Junk-Wissen verwenden')} checked={sharedShown} onChange={(_, d) => share(d.checked)} />
+      {/* [feature:fraudshare] */}
+      {fraud !== null && <>
+        <AdminHeading>dmOffice Fraud & Junk Prevention</AdminHeading>
+        <Switch label={t('Benutzer können an dmOffice Fraud & Junk Prevention teilnehmen')} checked={drafting ? fraudDraft.value : fraud}
+          onChange={(_, d) => { if (drafting) fraudDraft.set(d.checked); else saveFraud(d.checked) }} />
+        {(fraud || fraudId) && <Field label={t('Kennung der Installation')}><InstallationId id={fraudId} /></Field>}
+      </>}
+      {/* [/feature:fraudshare] */}
       </>}
     </AdminCards>
   )

@@ -91,6 +91,7 @@ public static class PhotoEdits
     {
         // Herkunft und Zeit ändern das Bild nicht
         var e = JsonSerializer.Deserialize<Edit>(json, Json)!;
+        e = e with { Adjust = e.Adjust?.Effective() }; // [feature:photoprocess]
         // [feature:lenscorr]
         // Mit Objektivkorrektur zählt auch der Stand der Profile und Regeln; ohne bleibt der Inhalt wie bisher
         var core = e.Lens == null ? JsonSerializer.Serialize(new { e.Rotate, e.Crop, e.Adjust }, Json)
@@ -178,9 +179,10 @@ public static class PhotoEdits
         var st = StampOf(stamp, edit);
         if (Cache?.Get(scope, "edit", key + "|full", st) is { } hit) return hit;
         if (raw && !PhotoEngine.Configured) return null;
-        // Großzügiger als die 30 s der Vorschau: ein ganzes Foto durch die Engine dauert, dazu wartet es auf andere
+        // Großzügiger als die 30 s der Vorschau: ein ganzes Foto durch die Engine dauert (über 100 MP auf einem ausgelasteten Server
+        // mehrere Minuten), dazu wartet es auf andere
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(120));
+        limit.CancelAfter(TimeSpan.FromSeconds(300));
         try
         {
             await FullGate.WaitAsync(limit.Token);
@@ -229,7 +231,7 @@ public static class PhotoEdits
         // [feature:lenscorr]
         // Objektivkorrektur: Brennweite und Blende aus dem Original, rechnen kann nur die Engine
         System.Text.Json.Nodes.JsonObject? lens = null;
-        if (edit.Lens is { Off: false } && PhotoEngine.Configured) lens = DmOffice.Gallery.LensProfiles.Block(edit.Lens, DmOffice.Gallery.LensProfiles.MetaOf(await Original()), lensUser);
+        if (edit.Lens != null && PhotoEngine.Configured) lens = DmOffice.Gallery.LensProfiles.Block(edit.Lens, DmOffice.Gallery.LensProfiles.MetaOf(await Original()), lensUser);
         if (raw && PhotoEngine.Configured) jpeg = await PhotoEngine.DevelopAsync(await Original(), values.Clamped(), maxEdge, 90, log, ct, lens);
         var develop = !values.IsNeutral || lens != null;
         // [feature:lenscorr:else]

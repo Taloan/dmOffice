@@ -42,7 +42,11 @@ public static class GalleryList
                 Cache.TryGetValue(key, out b);
                 if (b == null || b.Sources != sources || (b.Tag != tag && DateTime.UtcNow - b.At > Grace))
                 {
-                    b = await Task.Run(() => Build(tag, sources, JsonSerializer.SerializeToUtf8Bytes(shape(GalleryFolders.List(space, config)), Json)));
+                    // [feature:galexclctx]
+                    b = await Task.Run(() => Build(tag, sources, JsonSerializer.SerializeToUtf8Bytes(shape(GalleryFolders.Shown(space, config)), Json)));
+                    // [feature:galexclctx:else]
+                    // b = await Task.Run(() => Build(tag, sources, JsonSerializer.SerializeToUtf8Bytes(shape(GalleryFolders.List(space, config)), Json)));
+                    // [/feature:galexclctx]
                     Cache[key] = b;
                 }
             }

@@ -177,10 +177,21 @@ public static class TextExtract
 
     private static Extracted Pdf(byte[] data, bool ocr, ExtractLimits limits, CancellationToken ct)
     {
-        int pages;
+        int pages = 0;
         var sb = new StringBuilder();
-        using (var doc = PdfDocument.Open(data, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true }))
+        // Gelesen wird nur, was entpackt in die Grenzen von PdfGuard passt; danach bleibt, was bis dahin an Text da ist
+        var options = PdfGuard.Options(out var guard);
+        try { Read(); }
+        catch (Exception) when (guard.Exceeded) { }
+        if (guard.Exceeded)
         {
+            var part = Clean(sb.ToString(), limits.MaxChars);
+            return part.Length > 0 ? new(part, "text", "ok", PdfGuard.Note + " – nur ein Teil gelesen") : Extracted.Skip(PdfGuard.Note);
+        }
+
+        void Read()
+        {
+            using var doc = PdfDocument.Open(data, options);
             pages = doc.NumberOfPages;
             for (int i = 1; i <= Math.Min(pages, limits.MaxPages) && sb.Length < limits.MaxChars; i++)
             {

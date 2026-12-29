@@ -14,7 +14,7 @@ namespace DmOffice.Dav;
 public static class PhotoEngine
 {
     // Vollauflösung braucht bei 200-MP-Fotos bis etwa 2 Minuten; Vorschauen begrenzt DevelopAsync selbst kürzer
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(200) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(300) };
 
     private static readonly Lazy<PhotoEngineProcess?> BuiltIn = new(PhotoEngineProcess.FromEnvironment);
 
@@ -51,14 +51,33 @@ public static class PhotoEngine
         return req;
     }
 
+    // [feature:photoprocess]
+    /// <summary>Fassung, in der die Engine rechnet: 2 nur, solange die Kennung photoprocess gilt - sonst bleibt die Entwicklung, wie sie war.</summary>
+    public static int ProcessFor(int wanted) => wanted >= 2 && DmOffice.Core.Features.On(DmOffice.Core.Features.PhotoProcess) ? 2 : 1;
+
+    /// <summary>Fassung, für die die Engine ihren Vorschlag gerechnet hat (steht in ihrer Antwort; eine ältere Engine nennt keine: 1).</summary>
+    public static int ProcessOf(JsonElement answer) =>
+        answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("process", out var p) && p.ValueKind == JsonValueKind.Number && p.GetDouble() >= 2 ? 2 : 1;
+    // [/feature:photoprocess]
+
     /// <summary>Vorschlag: Reglerwerte und eine lesbare Begründung; null, wenn die Engine nicht antwortet.</summary>
-    public static async Task<(PhotoAdjust.Values Values, string? Analysis)?> AnalyzeAsync(byte[] jpeg, string? exifJson, ILogger? log, CancellationToken ct)
+    // [feature:photoprocess]
+    /// <param name="process">Fassung der Entwicklung, für die der Vorschlag gelten soll (ab 2 steht sie dann an den Werten)</param>
+    public static async Task<(PhotoAdjust.Values Values, string? Analysis)?> AnalyzeAsync(byte[] jpeg, string? exifJson, ILogger? log, CancellationToken ct, int process = 1)
+    // [feature:photoprocess:else]
+    // public static async Task<(PhotoAdjust.Values Values, string? Analysis)?> AnalyzeAsync(byte[] jpeg, string? exifJson, ILogger? log, CancellationToken ct)
+    // [/feature:photoprocess]
     {
         using var lease = await ConnectAsync(ct);
         if (lease == null) return null;
         try
         {
-            using var req = Request(lease, HttpMethod.Post, "/analyze");
+            var path = "/analyze";
+            // [feature:photoprocess]
+            process = ProcessFor(process);
+            if (process >= 2) path += "?process=2";
+            // [/feature:photoprocess]
+            using var req = Request(lease, HttpMethod.Post, path);
             req.Content = new ByteArrayContent(jpeg);
             req.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
             if (exifJson != null) req.Headers.TryAddWithoutValidation("X-Exif", exifJson);
@@ -70,6 +89,7 @@ public static class PhotoEngine
             double V(string n) => g.ValueKind == JsonValueKind.Object && g.TryGetProperty(n, out var e) && e.TryGetDouble(out var d) ? d : 0;
             var values = new PhotoAdjust.Values(V("exposure_ev"), V("contrast"), V("highlights"), V("shadows"), V("whites"), V("blacks"),
                 V("temperature_shift"), V("tint_shift"), V("vibrance"), V("saturation"), V("dehaze"), V("clarity")).Clamped();
+            values = values.WithProcess(Math.Min(process, ProcessOf(doc.RootElement))); // [feature:photoprocess]
             var analysis = doc.RootElement.TryGetProperty("analysis", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
             return (values, analysis);
         }
@@ -127,6 +147,7 @@ public static class PhotoEngine
     /// <param name="lens">Objektivkorrektur (Block „lens“, LensProfiles.Block); null: keine</param>
     public static async Task<byte[]?> DevelopAsync(byte[] jpeg, PhotoAdjust.Values v, int? maxEdge, int quality, ILogger? log, CancellationToken ct,
         System.Text.Json.Nodes.JsonObject? lens = null
+        , Action<int>? failed = null // [feature:rawstack]
         )
     // [feature:lenscorr:else]
     // public static async Task<byte[]?> DevelopAsync(byte[] jpeg, PhotoAdjust.Values v, int? maxEdge, int quality, ILogger? log, CancellationToken ct)
@@ -146,6 +167,12 @@ public static class PhotoEngine
                 ["crop"] = new System.Text.Json.Nodes.JsonObject { ["straighten_deg"] = 0 },
             };
             if (lens != null) body["lens"] = lens.DeepClone();   // [feature:lenscorr]
+            if (ProcessFor(v.Process) >= 2) body["process"] = 2; // [feature:photoprocess]
+            // [feature:retouch]
+            if (v.HasRetouch && DmOffice.Core.Features.On(DmOffice.Core.Features.Retouch))
+                body["retouch"] = new System.Text.Json.Nodes.JsonObject(PhotoAdjust.Values.RetouchKeys
+                    .Select(k => KeyValuePair.Create(k, (System.Text.Json.Nodes.JsonNode?)Math.Round(Math.Clamp(v.Retouch(k), 0, 100)))));
+            // [/feature:retouch]
             var corrections = body.ToJsonString();
             using var req = Request(lease, HttpMethod.Post, "/develop?quality=" + quality + (maxEdge is int m ? "&max_edge=" + m : ""));
             req.Content = new ByteArrayContent(jpeg);
@@ -156,6 +183,7 @@ public static class PhotoEngine
             if (maxEdge != null) limit.CancelAfter(TimeSpan.FromSeconds(30));
             // 413: Foto zu groß für die Engine (PHOTO_ENGINE_MAX_PIXELS) - wie jeder Fehler: dmOffice rechnet selbst
             using var res = await Http.SendAsync(req, limit.Token);
+            if (!res.IsSuccessStatusCode) { log?.LogWarning("Photo-Engine /develop: {Status}", (int)res.StatusCode); failed?.Invoke((int)res.StatusCode); return null; } // [feature:rawstack]
             var bytes = await res.Content.ReadAsByteArrayAsync(limit.Token);
             if (!PhotoEdit.IsJpeg(bytes)) return null;
             // Den Farbmischer kennt die Engine nicht: den rechnet dmOffice danach selbst

@@ -95,6 +95,9 @@ public static class Archives
         var entries = new List<ArchiveEntry>();
         int bad = 0;
         bool encrypted = false;
+        var length = stream.CanSeek ? stream.Length : 0;
+        bool TooMuch(long size) => size > MaxTotal || length > 0 && size >= BombMinBytes && size / length > MaxRatio;
+        bool bomb = false;
         void Add(SharpCompress.Common.IEntry e)
         {
             if (entries.Count + bad >= MaxEntries) throw new ArchiveException($"Das Archiv hat mehr als {DmOffice.Core.Num.N(MaxEntries)} Einträge – das ist zu viel zum Öffnen.");
@@ -110,9 +113,16 @@ public static class Archives
         {
             if (format == "tgz")
             {
-                // Gepacktes TAR: nur der Reihe nach lesbar (der Inhalt wird dabei übersprungen, nicht gespeichert)
+                // Gepacktes TAR: nur der Reihe nach lesbar (der Inhalt wird dabei übersprungen, nicht gespeichert).
+                // Überspringen heißt entpacken: vor dem nächsten Eintrag muss die Summe der angegebenen Größen im Rahmen liegen
                 using var reader = ReaderFactory.OpenReader(stream, Options(password));
-                while (reader.MoveToNextEntry()) Add(reader.Entry);
+                long skipped = 0;
+                while (!bomb && reader.MoveToNextEntry())
+                {
+                    Add(reader.Entry);
+                    skipped += Math.Clamp(reader.Entry.Size, 0, MaxTotal + 1);
+                    bomb = TooMuch(skipped);
+                }
             }
             else
             {
@@ -126,15 +136,13 @@ public static class Archives
             throw new ArchiveException("Das Archiv lässt sich nicht lesen – es ist beschädigt oder kein " + Label(format) + ".");
         }
         long total = 0;
-        bool bomb = false;
         foreach (var e in entries.Where(e => !e.IsDir))
         {
             total += e.Size;
             // Packed fehlt bei festen (solid) 7z/RAR-Blöcken - dann zählt unten das Verhältnis des ganzen Archivs
             if (e.Packed > 0 && e.Size >= BombMinBytes && e.Size / e.Packed > MaxRatio) bomb = true;
         }
-        var length = stream.CanSeek ? stream.Length : 0;
-        if (total > MaxTotal || length > 0 && total >= BombMinBytes && total / length > MaxRatio) bomb = true;
+        if (TooMuch(total)) bomb = true;
         return new ArchiveListing(format, encrypted, entries, bad, total, bomb);
     }
 

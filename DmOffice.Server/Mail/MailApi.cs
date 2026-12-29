@@ -33,22 +33,42 @@ public static class MailApi
     {
         /** Tracker-Schutz (Kennung mailtrackers): entfernte Zählpixel und bereinigte Links; null, wenn aus */
         public TrackerInfo? Trackers { get; init; }
+        /** Der Aufbau war zu umfangreich (Zeitgrenze in MailHtml): Html enthält nur den Text; die Oberfläche weist darauf hin */
+        public bool TextOnly { get; init; }
         /** Helpdesk hat sie in den Kein-Ticket-Ordner gelegt (Kennung hdnoticket): Grund als Code; sonst null */
         // [feature:catchalldomains]
         /** Antworten von (Catchall-Domain): Mailkonto, aus dem die Antwort geht, wenn nicht vom Alias; sonst null */
         public string? ReplyAccount { get; init; }
         // [/feature:catchalldomains]
+        /** Merkmale der Mail sind schon gemeldet (gemeinsame Liste aller Installationen); null ohne Teilnahme oder Befund */
+        public FraudShare.Told? Fraud { get; init; } // [feature:fraudshare]
+        /** Eigener Meldestand und ob es einen Hinweis gibt (Klappe „Melden“); null ohne Teilnahme */
+        public FraudShareApi.Stand? Report { get; init; } // [feature:fraudshare]
+        /** Kasten „andere dmOffice-Benutzer“; null ohne Teilnahme oder Befund */
+        public FraudShare.Box? FraudBox { get; init; } // [feature:fraudbox]
+        /** Karten über dem Text; null bei Junk oder gescheiterter Auswertung (dann fragt die Oberfläche /smart und /invite) */
+        public MailCards? Cards { get; init; }
     }
+
+    public record SmartCardItem(string Kind, string Title, DateTime Start, DateTime? End, bool AllDay, string? Location, string? Details, bool InCalendar);
+    public record MailCards(List<SmartCardItem> Smart, InviteDto? Invite);
 
     public record TrackerInfo(int Pixels, int Links);
 
     public record UidsBody(string Folder, List<uint> Uids);
+    public record DiscardBody(uint? DraftUid, string? DraftId); // [feature:maildiscard]
     public record TrustBody(string Token, string Scope);
     public record AiReplyBody(string Folder, uint Uid, string? Mode, string? Hint); // [feature:mailaireply]
     public record FlagsBody(string Folder, List<uint> Uids, bool? Seen, bool? Flagged);
     public record MoveBody(string Folder, List<uint> Uids, string Target);
     /// <summary>Rückgängig: Mails aus Folder (wo sie jetzt liegen) zurück nach Target, gefunden über ihre Message-ID.</summary>
-    public record MoveBackBody(string Folder, string Target, List<string> MessageIds);
+    // [feature:fraudshare]
+    /// <param name="Reported">Davon die Mails, deren Einstufung der Klick geändert hat (uids aus der Antwort): nur ihre wird zurückgenommen</param>
+    /// <param name="Spam">„Als vertrauenswürdig einstufen“ ohne Verschieben: Bewertung vor dem Klick, null: keine</param>
+    public record MoveBackBody(string Folder, string Target, List<string> MessageIds, List<string>? Reported = null, double? Spam = null);
+    // [feature:fraudshare:else]
+    // public record MoveBackBody(string Folder, string Target, List<string> MessageIds);
+    // [/feature:fraudshare]
     /// <param name="TargetAccount">Zielpostfach; null: dasselbe</param>
     /// <param name="Copy">kopieren statt verschieben (Ziehen mit Strg)</param>
     public record TransferBody(string Folder, List<uint> Uids, string? TargetAccount, string Target, bool Copy);
@@ -83,6 +103,7 @@ public static class MailApi
     public static void Map(WebApplication app)
     {
         var api = app.MapGroup("/api/mail").RequireAuthorization();
+        FraudShareApi.Map(api); // [feature:fraudshare]
 
         // Konten des Mailbereichs (Web und App): deaktivierte fehlen (Kennung mailaccountoff), mit all=true kommen sie gekennzeichnet mit
         // (Regeln in den Einstellungen)
@@ -103,6 +124,11 @@ public static class MailApi
             {
                 version = sync.Version(space.User.Id),
                 outbox = MailQueue.Count(space.Db),
+                // [feature:fraudshare]
+                fraud = FraudShare.Shared?.On(space) == true,
+                // Zählt mit jeder Änderung des Bestands: vorgeladene Mails tragen sonst noch den alten Hinweis
+                fraudSeq = FraudShare.Shared?.On(space) == true ? FraudShare.Shared.Seq() : 0,
+                // [/feature:fraudshare]
                 accounts = space.Settings.ActiveMailAccounts().ToDictionary(a => a.Id, a =>
                 {
                     var s = sync.StateOf(space.User.Id, a.Id);
@@ -293,11 +319,19 @@ public static class MailApi
             var detail = Detail(acc, folder, uid, message, images == true, row with { Seen = row.Seen || markSeen == true }, trusted && !junk, junk, db: space.Db)
                 with { Phish = phish, Alias = alias, AliasReply = alias != null && CatchallAliases.CanSendAs(space.Db, account, alias),
                     AliasState = alias != null ? CatchallAliases.StateOf(space.Db, alias) : null };
+            // [feature:fraudshare]
+            if (special is not ("sent" or "drafts") && FraudShare.Shared is { } fraud && fraud.On(space))
+                detail = detail with { Fraud = fraud.TellOf(space, account, message), Report = FraudShareApi.StandOf(space, fraud, account, folder, uid, message)
+                    , FraudBox = fraud.BoxOf(space, account, message) // [feature:fraudbox]
+                };
+            // [/feature:fraudshare]
             // [feature:catchalldomains]
             // Antworten von: Alias (auch nicht angelegt) oder das bei der Domain eingestellte Mailkonto
             if (alias != null && Features.On(Features.CatchallDomains) && CatchallAliases.ReplySender(space.Db, account, alias) is { } reply)
                 detail = detail with { AliasReply = reply.From != null, ReplyAccount = reply.From == null && reply.Account != acc ? reply.Account : null };
             // [/feature:catchalldomains]
+            // Karten über dem Text (Lieferung, Einladung) gleich mitliefern: Kämen sie einzeln nach, rutschte die Mail nach unten
+            if (!junk) detail = detail with { Cards = CardsOf(space, message) };
             return Results.Ok(detail);
         });
 
@@ -357,6 +391,7 @@ public static class MailApi
             var part = parts[body.Index];
             var name = SaveName(part.FileName ?? part.ContentType.Name, body.Index);
             var dir = DmOffice.Dav.FileStore.Normalize(body.Dir ?? "");
+            DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, space, null, dir + "/*");
             DmOffice.Dav.FileStore.EnsureDir(space.Db, dir);
             using var data = new MemoryStream(MailCompose.Decode(part));
             var path = await DmOffice.Dav.FileStore.PutNewAsync(space.Db, DmOffice.Dav.FileStore.Normalize((dir.Length > 0 ? dir + "/" : "") + name), data, part.ContentType.MimeType, ct);
@@ -419,6 +454,14 @@ public static class MailApi
                 score = Math.Round(score, 2), junk, good, nspam, nham,
                 final = final is double f ? Math.Round(f, 2) : (double?)null, rule, verified = sig.VerifiedDomain,
                 alias = rule is "alias-blocked" or "alias-unknown" ? CatchallAliases.Of(CatchallAliases.Load(space.Db), message, acc, account.Email) : null, shared = sig.SharedReports, custom = sig.StrongestRule?.Name, rules = sig.Rules.Select(x => new { id = x.Id, name = x.Name }),
+                // [feature:fraudshare]
+                // Treffer der gemeinsamen Liste aller Installationen: die höchste Zahl eines Merkmals (wie über der Mail), dazu je Art und Klasse
+                // marks = Zahl der Merkmale dieser Mail, count/more = höchste Zahl der Benutzer
+                fraud = sig.Fraud.Told,
+                fraudHits = sig.Fraud.Hits.GroupBy(x => (x.Kind, x.Class)).Select(g =>
+                    (Hit: g.Key, Marks: g.Count(), Told: FraudShare.Told.Of(g.Key.Class, g.Max(x => x.Count)))).Select(x => new { kind = x.Hit.Kind, cls = x.Hit.Class, marks = x.Marks, count = x.Told.Count, more = x.Told.More }),
+                // [/feature:fraudshare]
+                fraudBox = FraudShare.Shared?.BoxOf(space, account, message), // [feature:fraudbox]
                 lists = lists.Select(id => new { id, name = Blocklists.All.FirstOrDefault(l => l.Id == id)?.Name ?? id }),
             });
         });
@@ -426,10 +469,24 @@ public static class MailApi
         api.MapGet("/{acc}/source", async (string acc, string folder, uint uid, HttpContext http, ImapPool pool, CancellationToken ct) =>
         {
             var space = http.Space();
-            if (Junk(space, acc, folder, uid)) return JunkLocked(); // [feature:junklock]
+            // [feature:junksource]
+            // Junk: Quelltext nur zum Ansehen (view=1, als reiner Text), nie als .eml-Datei
+            var view = Features.On(Features.JunkSource) && http.Request.Query["view"] == "1";
+            if (!view && Junk(space, acc, folder, uid)) return JunkLocked(); // [feature:junklock]
+            // [feature:junksource:else]
+            // if (Junk(space, acc, folder, uid)) return JunkLocked(); // [feature:junklock]
+            // [/feature:junksource]
             var message = await Load(space, space.Account(acc), folder, uid, pool, ct);
             var ms = new MemoryStream();
             await message.WriteToAsync(ms, ct);
+            // [feature:junksource]
+            if (view)
+            {
+                http.Response.Headers.XContentTypeOptions = "nosniff";
+                http.Response.Headers.CacheControl = "no-store";
+                return Results.Bytes(ms.ToArray(), "text/plain; charset=utf-8");
+            }
+            // [/feature:junksource]
             return Results.File(ms.ToArray(), "message/rfc822", $"mail-{uid}.eml");
         });
 
@@ -443,6 +500,7 @@ public static class MailApi
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
                 return Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – ihre Anhänge sind gesperrt." }, statusCode: 403);
             var dir = DmOffice.Dav.FileStore.Normalize(body.Dir ?? "");
+            DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, space, null, dir + "/*");
             DmOffice.Dav.FileStore.EnsureDir(space.Db, dir);
             using var data = new MemoryStream();
             await message.WriteToAsync(data, ct);
@@ -553,6 +611,10 @@ public static class MailApi
                         if (isSpam) AutoUnsubscribe.Trigger(space, account, m, body.Folder, body.Uids);
                         // Gemeinsames Junk-Wissen: melden bzw. die eigene Meldung zurücknehmen
                         if (isSpam) JunkPrints.Shared?.Report(space, m); else JunkPrints.Shared?.Withdraw(space, m);
+                        // [feature:fraudshare]
+                        // Verschieben meldet nichts, nimmt aber eine gegenteilige eigene Meldung zurück
+                        if (isSpam || from == "junk") FraudShare.Shared?.Withdraw(space, [SpamFilter.KeyOf(m)], good: isSpam);
+                        // [/feature:fraudshare]
                     }
                     catch (Exception) { /* Lernen ist Zugabe - das Verschieben selbst darf daran nicht scheitern */ }
             if (from == "junk" && to is not ("junk" or "trash")) UnreadIfWanted(space, account, outbox, body.Folder, body.Uids);
@@ -568,6 +630,26 @@ public static class MailApi
             var space = http.Space();
             var account = space.Account(acc);
             var ids = UndoMessageIds(body.MessageIds);
+            // [feature:fraudshare]
+            // „Junk melden“, „Phishing melden“ oder „Als vertrauenswürdig einstufen“ rückgängig: auch die Meldung zurücknehmen; eine frühere gilt dann wieder. Mails, die der Klick
+            // nur verschoben hat, weil sie schon so eingestuft waren, behalten ihre Einstufung. Im Junk-Ordner gemeldet, lagen die Mails schon dort
+            // (Folder = Target) - dann bleibt es dabei. Außerhalb des Junk-Ordners heißt Folder = Target: als vertrauenswürdig eingestuft
+            var (was, back) = (MailStore.Folder(space.Db, acc, body.Folder)?.Special, MailStore.Folder(space.Db, acc, body.Target)?.Special);
+            if (was == "junk" || was == "inbox" && back == "junk" || body.Folder == body.Target)
+            {
+                var undone = UndoMessageIds(body.Reported).Intersect(ids).ToList();
+                FraudShare.Shared?.Withdraw(space, undone.Select(SpamFilter.KeyOfId), good: was != "junk", undo: true);
+                // „Als vertrauenswürdig einstufen“ hatte auch die Betrugswarnung ausgeblendet
+                if (was != "junk" && Features.On(Features.PhishTrust)) foreach (var id in undone) PhishDismissed.Unmark(space.Db, id); // [feature:phishtrust]
+                if (was != "junk" && body.Folder == body.Target)
+                {
+                    foreach (var uid in MailStore.UidsByMessageIds(space.Db, acc, body.Folder, undone))
+                        MailStore.SetSpamScore(space.Db, acc, body.Folder, uid, body.Spam is { } s && double.IsFinite(s) ? Math.Clamp(s, 0, 1) : null);
+                    sync.Touch(space.User.Id);
+                }
+                if (was != "junk") SmartMail.Unconfirmed(space, acc, undone); // [feature:smarthold]
+            }
+            // [/feature:fraudshare]
             if (ids.Count == 0 || body.Folder == body.Target) return Results.Ok(new { count = 0 });
             if (MailStore.Folder(space.Db, acc, body.Folder) == null || MailStore.Folder(space.Db, acc, body.Target) == null)
                 return Results.BadRequest(new { error = "Den Ordner gibt es nicht mehr." });
@@ -696,6 +778,7 @@ public static class MailApi
         });
 
         // Junk: verschieben und lernen. Kein Junk: zurueck in den Posteingang und als gut lernen.
+        // An den gemeinsamen Bestand meldet das nichts, nur /report; eine gegenteilige eigene Meldung nimmt es zurück
         api.MapPost("/{acc}/junk", async (string acc, UidsBody body, HttpContext http, ImapPool pool, MailSync sync, MailOutbox outbox, CancellationToken ct) =>
         {
             var space = http.Space();
@@ -706,6 +789,7 @@ public static class MailApi
                 SpamFilter.Train(space.Db, m, spam: true);
                 // Gemeinsames Junk-Wissen (wenn eingeschaltet): Fingerabdruck melden - schützt die anderen im Haushalt
                 JunkPrints.Shared?.Report(space, m);
+                FraudShare.Shared?.Withdraw(space, [SpamFilter.KeyOf(m)], good: true); // [feature:fraudshare]
                 AutoUnsubscribe.Trigger(space, account, m, body.Folder, body.Uids);
             }
             var junk = MailStore.Folders(space.Db, acc).FirstOrDefault(f => f.Special == "junk")
@@ -726,7 +810,9 @@ public static class MailApi
                 var m = await Load(space, account, body.Folder, uid, pool, ct);
                 SpamFilter.Train(space.Db, m, spam: false);
                 JunkPrints.Shared?.Withdraw(space, m);
+                FraudShare.Shared?.Withdraw(space, [SpamFilter.KeyOf(m)]); // [feature:fraudshare]
             }
+            SmartMail.Confirmed(space); // [feature:smarthold]
             if (inJunk)
             {
                 var inbox = MailStore.Folders(space.Db, acc).First(f => f.Special == "inbox");
@@ -753,6 +839,7 @@ public static class MailApi
             var space = http.Space();
             var m = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             PhishDismissed.Mark(space.Db, MailVirus.KeyOf(m, acc, body.Folder, body.Uid));
+            SmartMail.Confirmed(space); // [feature:smarthold]
             return Results.Ok();
         });
         // [/feature:phishtrust]
@@ -760,7 +847,9 @@ public static class MailApi
         {
             var space = http.Space();
             var check = SafeList.Recall(space.User.Id, body.Token) ?? throw new ArgumentException("Das ist schon zu lange her – bitte die Mail noch einmal öffnen.");
-            return Results.Ok(new { entry = SafeList.Add(space.Db, check, body.Scope) });
+            var entry = SafeList.Add(space.Db, check, body.Scope);
+            SmartMail.Confirmed(space); // [feature:smarthold]
+            return Results.Ok(new { entry });
         });
 
         // ---------------- Termine aus Mails (Pakete, Reisen) ----------------
@@ -769,9 +858,8 @@ public static class MailApi
             var space = http.Space();
             if (Junk(space, acc, folder, uid)) return Results.NoContent(); // [feature:junklock]
             var message = await LoadOpen(space, space.Account(acc), folder, uid, pool, ct);
-            var items = SmartMail.Extract(message, space.Zone, DateTime.UtcNow);
-            if (items.Count == 0) return Results.NoContent();
-            return Results.Ok(items.Select(i => new { i.Kind, i.Title, i.Start, i.End, i.AllDay, i.Location, i.Details, inCalendar = SmartMail.InCalendar(space.Db, i) }));
+            var items = SmartOf(space, message);
+            return items.Count == 0 ? Results.NoContent() : Results.Ok(items);
         });
 
         api.MapPost("/{acc}/smart", async (string acc, UidBody body, HttpContext http, ImapPool pool, CancellationToken ct) =>
@@ -840,11 +928,13 @@ public static class MailApi
         // Wie "An OneNote senden": eine Notiz mit Kopf, Text und Anhaengen - geht auch ohne notizi-Abgleich.
         // Der Text statt des HTML - Newsletter-Tabellen waeren in notizi am PC sonst gesperrte Bloecke.
         // Ruecklink aus einer Notiz: Mail per Message-ID finden (sie kann inzwischen verschoben sein)
-        api.MapGet("/{acc}/find", (string acc, string messageId, HttpContext http) =>
+        // folder: nur dort suchen (nach dem Verschieben, bis der Abgleich sie am neuen Platz eingetragen hat)
+        // at, uid: wo sie zuletzt lag; subject, from: welche von mehreren mit derselben Message-ID gemeint ist
+        api.MapGet("/{acc}/find", (string acc, string messageId, string? folder, string? at, uint? uid, string? subject, string? from, HttpContext http) =>
         {
             var space = http.Space();
             space.Account(acc);
-            return MailStore.ByMessageId(space.Db, acc, messageId) is { } row ? Results.Ok(row) : Results.NotFound(new { error = "Die Mail gibt es hier nicht mehr." });
+            return MailStore.ByMessageId(space.Db, acc, messageId, folder, at, uid, subject, from) is { } row ? Results.Ok(row) : Results.NotFound(new { error = "Die Mail gibt es hier nicht mehr." });
         });
 
         api.MapPost("/{acc}/to-note", async (string acc, ToNotiziBody body, HttpContext http, ImapPool pool, Notes.NotesSync notes, CancellationToken ct) =>
@@ -1044,13 +1134,21 @@ public static class MailApi
         });
 
         // Senden: in den Postausgang (verzoegert zum Zurueckrufen oder zu einer geplanten Zeit), oder sofort
-        api.MapPost("/{acc}/send", async (string acc, HttpRequest request, HttpContext http, ImapPool pool, MailSync sync, CancellationToken ct) =>
+        // sendId: Kennung des Versuchs (App) - eine Wiederholung bekommt die Antwort des ersten Versuchs, die Mail geht nur einmal hinaus
+        api.MapPost("/{acc}/send", async (string acc, string? sendId, HttpRequest request, HttpContext http, ImapPool pool, MailSync sync, CancellationToken ct) =>
         {
             var space = http.Space();
             var account = space.Account(acc);
             // [feature:mailaccountoff]
             if (account.Off) return Results.BadRequest(new { error = "Dieses Mailkonto ist deaktiviert. Aktivieren lässt es sich unter Einstellungen › E-Mail › E-Mail-Konten." });
             // [/feature:mailaccountoff]
+            using var once = await MailSendOnce.EnterAsync(space, sendId, ct);
+            if (once.Answer is { } earlier)
+            {
+                // Anhänge trotzdem annehmen: Bricht der Server das Hochladen ab, sieht der Client nur einen Verbindungsfehler und versucht es ewig
+                await request.Body.CopyToAsync(Stream.Null, ct);
+                return earlier;
+            }
             var (draft, files) = await ReadDraft(request, ct);
             // Als Catchall-Alias senden: nur, wenn das eingeschaltet und die Adresse bekannt ist
             if (!string.IsNullOrEmpty(draft.From) && !CatchallAliases.CanSendAs(space.Db, account, draft.From))
@@ -1064,9 +1162,10 @@ public static class MailApi
             // Ungueltige Adresse: 400 mit Meldung, wie die anderen Eingabefehler
             try
             {
-                message = MailCompose.Build(account, draft, await Attachments(space, source, draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>()));
+                message = MailCompose.Build(account, draft, await Attachments(space, OriginalOf(space, source, draft), draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>())
+                    );
                 OpenPgpMail.Outgoing(space.Db, account, message, draft.Sign ?? OpenPgpKeys.SignsByDefault(space.Db, account.Id),
-                    await Encrypts(space, source, draft, pool, ct));
+                    await Encrypts(space, OriginalOf(space, source, draft), draft, pool, ct));
             }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             if (!message.To.Mailboxes.Any() && !message.Cc.Mailboxes.Any() && !message.Bcc.Mailboxes.Any())
@@ -1087,15 +1186,19 @@ public static class MailApi
             // [/feature:catchalldomains]
             if (at != null)
             {
+                once.Handing();
                 var id = MailQueue.Add(space.Db, account.Id, source.Id, draft, message, at.Value);
                 sync.Touch(space.User.Id);
-                return Results.Ok(new { queued = id, sendAt = at.Value.ToString("o") });
+                return once.Done(new { queued = id, sendAt = at.Value.ToString("o") });
             }
 
             var log = http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("DmOffice.Mail.Send");
+            // Mit Kennung läuft die Übergabe zu Ende, auch wenn das Handy die Verbindung verliert: Die Wiederholung holt sich das Ergebnis
+            Task<List<string>> Out() => Deliver(space, account, source, draft, message, pool, sync, log, once.Given ? CancellationToken.None : ct, once.Handing);
             // [feature:catchalldomains]
             List<string> warnings;
-            try { warnings = await Deliver(space, account, source, draft, message, pool, sync, log, ct); }
+            try { warnings = await Out(); }
+            catch (Exception ex) when (once.Broken(ex)) { log?.LogWarning("Senden {Account}: Übergabe abgebrochen: {Error}", LogNames.Of(space, account), ex.Message); return once.StayUnclear(); }
             catch (Exception ex) when (!string.IsNullOrEmpty(draft.From) && CatchallAliases.SenderRejected(ex))
             {
                 // Lehnt der Mailserver den Alias als Absender ab: die Oberfläche bietet „Mit <Postfach> senden“ und „Für diese Domain immer so“
@@ -1104,12 +1207,12 @@ public static class MailApi
             }
             if (firstAs) CatchallAliases.ConfirmSend(space.Db, draft.From!);
             // [feature:catchalldomains:else]
-            // var warnings = await Deliver(space, account, source, draft, message, pool, sync, log, ct);
+            // List<string> warnings;
+            // try { warnings = await Out(); }
+            // catch (Exception ex) when (once.Broken(ex)) { log?.LogWarning("Senden {Account}: Übergabe abgebrochen: {Error}", LogNames.Of(space, account), ex.Message); return once.StayUnclear(); }
             // [/feature:catchalldomains]
             sync.Touch(space.User.Id);
-            return warnings.Count == 0
-                ? Results.Ok()
-                : Results.Ok(new { sent = true, warning = "Die Mail wurde gesendet. Nicht geklappt hat: " + string.Join("; ", warnings) });
+            return once.Done(warnings.Count == 0 ? null : new { sent = true, warning = "Die Mail wurde gesendet. Nicht geklappt hat: " + string.Join("; ", warnings) });
         }).DisableAntiforgery();
 
         // ---------------- Postausgang ----------------
@@ -1167,6 +1270,24 @@ public static class MailApi
             return Results.Ok();
         });
 
+        // [feature:maildiscard]
+        // Entwurf verwerfen: die gespeicherte Fassung (UID) und alle mit derselben Kennung endgültig aus dem Entwürfe-Ordner löschen
+        api.MapPost("/{acc}/draft/discard", async (string acc, DiscardBody body, HttpContext http, ImapPool pool, MailSync sync, CancellationToken ct) =>
+        {
+            if (!Features.On(Features.MailDiscard)) return Results.NotFound();
+            var space = http.Space();
+            var account = space.Account(acc);
+            await pool.UseAsync(account, ImapPool.Ui, async c =>
+            {
+                if (await MailSync.Special(c, space, account, "drafts", ct) is not { } drafts) return 0;
+                var gone = await RemoveDraftsById(c, space, account, drafts, DraftMessageId(body.DraftId, null), null, ct, all: true);
+                if (body.DraftUid is uint du && !gone.Contains(du)) await RemoveDraft(c, space, account, du, ct);
+                sync.Kick(space.User.Id, acc, drafts.FullName);
+                return 0;
+            }, ct);
+            return Results.Ok();
+        });
+        // [/feature:maildiscard]
         api.MapPost("/{acc}/draft", async (string acc, HttpRequest request, HttpContext http, ImapPool pool, MailSync sync, CancellationToken ct) =>
         {
             var space = http.Space();
@@ -1177,8 +1298,8 @@ public static class MailApi
             MimeMessage message;
             try
             {
-                message = MailCompose.Build(account, draft, await Attachments(space, source, draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>()));
-                if (await Encrypts(space, source, draft, pool, ct)) OpenPgpEncrypt.Draft(space.Db, account, message);
+                message = MailCompose.Build(account, draft, await Attachments(space, OriginalOf(space, source, draft), draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>()));
+                if (await Encrypts(space, OriginalOf(space, source, draft), draft, pool, ct)) OpenPgpEncrypt.Draft(space.Db, account, message);
             }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             var result = await pool.UseAsync(account, ImapPool.Ui, async c =>
@@ -1296,6 +1417,19 @@ public static class MailApi
         Features.On(Features.JunkLock) && (MailStore.Folder(space.Db, acc, folder)?.Special == "junk"
             || (MailStore.Row(space.Db, acc, folder, uid) is { } row && row.Spam >= space.Settings.Spam.SpamCutoff));
 
+    // [/feature:junklock]
+    private static List<SmartCardItem> SmartOf(UserSpace space, MimeMessage message) =>
+        SmartMail.Extract(message, space.Zone, DateTime.UtcNow)
+            .Select(i => new SmartCardItem(i.Kind, i.Title, i.Start, i.End, i.AllDay, i.Location, i.Details, SmartMail.InCalendar(space.Db, i))).ToList();
+
+    /// <summary>Lieferung, Buchung und Einladung zur Mail. Scheitert die Auswertung, fehlt die Angabe, und die Oberfläche fragt einzeln nach.</summary>
+    private static MailCards? CardsOf(UserSpace space, MimeMessage message)
+    {
+        try { return new MailCards(SmartOf(space, message), Invites.Read(space, message)); }
+        catch (Exception) { return null; }
+    }
+
+    // [feature:junklock]
     internal const string JunkLockedText = "Bei Junk-Mails sind Anhänge und diese Aktion gesperrt. Mit „Kein Junk“ wird die Mail freigegeben.";
     internal static IResult JunkLocked() => Results.Json(new { error = JunkLockedText, junk = true }, statusCode: 403);
     // [/feature:junklock]
@@ -1322,17 +1456,21 @@ public static class MailApi
     }
 
     /// <summary>Per SMTP senden, danach Kopie in Gesendet, Original markieren, Entwurf weg, Empfaenger merken.
-    /// Ab dem SMTP-Versand ist die Mail draussen - was danach scheitert, kommt nur als Warnung zurueck.</summary>
+    /// Ab dem SMTP-Versand ist die Mail draussen - was danach scheitert, kommt nur als Warnung zurueck.
+    /// handing: unmittelbar vor der Übergabe an den Mailserver, wenn Verbindung und Anmeldung stehen.</summary>
     internal static async Task<List<string>> Deliver(UserSpace space, MailAccount account, MailAccount source, MailCompose.Draft draft,
-        MimeMessage message, ImapPool pool, MailSync sync, ILogger? log, CancellationToken ct)
+        MimeMessage message, ImapPool pool, MailSync sync, ILogger? log, CancellationToken ct, Action? handing = null)
     {
         using (var smtp = await ImapPool.SmtpAsync(account, ct))
         {
             // Antwort des Mailservers festhalten: "250 ... queued as ..." heisst angenommen - mehr kann der Absender nicht wissen
             smtp.MessageSent += (_, e) => log?.LogInformation("Senden {Account}: Mailserver hat angenommen ({Count} Empfänger): {Response}",
                 LogNames.Of(space, account), message.To.Mailboxes.Count() + message.Cc.Mailboxes.Count() + message.Bcc.Mailboxes.Count(), e.ResponseText);
+            handing?.Invoke();
             await smtp.SendAsync(message, ct);
-            await smtp.DisconnectAsync(true, ct);
+            // Angenommen ist sie: Ein Fehler beim Abmelden darf nicht wie eine nicht gesendete Mail aussehen
+            try { await smtp.DisconnectAsync(true, ct); }
+            catch (Exception ex) { log?.LogInformation("Senden {Account}: Abmelden beim Mailserver: {Error}", LogNames.Of(space, account), ex.Message); }
         }
 
         // Ab hier ist die Mail gesendet - scheitert der Rest, nur eine Warnung, kein Fehler
@@ -1360,21 +1498,23 @@ public static class MailApi
             }, CancellationToken.None));
 
         // Original und alter Entwurf liegen im Quellkonto
+        var original = OriginalOf(space, source, draft);
         if (draft.ReplyFolder is { } rf && draft.ReplyUid is uint ru)
-            await After("Als beantwortet markieren", () => pool.UseAsync(source, ImapPool.Ui, async c =>
+            await After("Als beantwortet markieren", () => pool.UseAsync(original, ImapPool.Ui, async c =>
             {
                 var f = await c.GetFolderAsync(rf, CancellationToken.None);
                 await f.OpenAsync(FolderAccess.ReadWrite, CancellationToken.None);
                 await f.StoreAsync(new[] { new UniqueId(ru) }, new StoreFlagsRequest(StoreAction.Add, MessageFlags.Answered) { Silent = true }, CancellationToken.None);
-                MailStore.SetFlag(space.Db, source.Id, rf, new[] { ru }, "answered", true);
+                MailStore.SetFlag(space.Db, original.Id, rf, new[] { ru }, "answered", true);
             }, CancellationToken.None));
-        if (draft.ForwardFolder is { } ff && draft.ForwardUid is uint fu)
-            await After("Als weitergeleitet markieren", () => pool.UseAsync(source, ImapPool.Ui, async c =>
+        // Antwort mit Anhängen der Ursprungsmail: nur „beantwortet“, nicht auch „weitergeleitet“
+        if (draft.ForwardFolder is { } ff && draft.ForwardUid is uint fu && MarksForwarded(draft))
+            await After("Als weitergeleitet markieren", () => pool.UseAsync(original, ImapPool.Ui, async c =>
             {
                 var f = await c.GetFolderAsync(ff, CancellationToken.None);
                 await f.OpenAsync(FolderAccess.ReadWrite, CancellationToken.None);
                 await f.StoreAsync(new[] { new UniqueId(fu) }, new StoreFlagsRequest(StoreAction.Add, MessageFlags.None) { Silent = true, Keywords = { "$Forwarded" } }, CancellationToken.None);
-                MailStore.SetFlag(space.Db, source.Id, ff, new[] { fu }, "forwarded", true);
+                MailStore.SetFlag(space.Db, original.Id, ff, new[] { fu }, "forwarded", true);
             }, CancellationToken.None));
         if (draft.DraftUid != null || DraftMessageId(draft.DraftId, null) != null)
             await After("Entwurf löschen", () => pool.UseAsync(source, ImapPool.Ui, async c =>
@@ -1427,7 +1567,7 @@ public static class MailApi
             .Distinct(StringComparer.Ordinal).Take(1000).ToList();
 
     /// <summary>Kennung junkread: Mails, die Junk verlassen, wieder als ungelesen markieren (wenn gewünscht).</summary>
-    private static void UnreadIfWanted(UserSpace space, MailAccount account, MailOutbox outbox, string folder, List<uint> uids)
+    internal static void UnreadIfWanted(UserSpace space, MailAccount account, MailOutbox outbox, string folder, List<uint> uids)
     {
         if (Features.On(Features.JunkRead) && space.Settings.Spam.JunkRestoreUnread) SetFlags(space, account, outbox, folder, uids, seen: false, flagged: null);
     }
@@ -1547,6 +1687,21 @@ public static class MailApi
     private static MailAccount SourceOf(UserSpace space, MailAccount sender, MailCompose.Draft d) =>
         string.IsNullOrEmpty(d.SourceAccount) || d.SourceAccount == sender.Id ? sender : space.Account(d.SourceAccount);
 
+    // [feature:mailreplyatt]
+    /// <summary>Konto der beantworteten oder weitergeleiteten Mail: OriginalAccount, sonst das Quellkonto. Anhänge und Kennzeichen der
+    /// Ursprungsmail gehören dorthin, auch wenn der Entwurf schon in einem anderen Postfach liegt.</summary>
+    internal static MailAccount OriginalOf(UserSpace space, MailAccount source, MailCompose.Draft d) =>
+        Features.On(Features.MailReplyAtt) && !string.IsNullOrEmpty(d.OriginalAccount) && d.OriginalAccount != source.Id
+            ? space.Settings.MailAccounts.FirstOrDefault(a => a.Id == d.OriginalAccount) ?? source : source;
+
+    /// <summary>Gilt die Ursprungsmail nach dem Senden als weitergeleitet? Nicht bei einer Antwort (ReplyUid), auch wenn ihre Anhänge mitgehen.</summary>
+    internal static bool MarksForwarded(MailCompose.Draft d) =>
+        d.ForwardFolder != null && d.ForwardUid != null && !(d.ReplyUid != null && Features.On(Features.MailReplyAtt));
+    // [feature:mailreplyatt:else]
+    // internal static MailAccount OriginalOf(UserSpace space, MailAccount source, MailCompose.Draft d) => source;
+    // internal static bool MarksForwarded(MailCompose.Draft d) => d.ForwardFolder != null && d.ForwardUid != null;
+    // [/feature:mailreplyatt]
+
     private static async Task<(MailCompose.Draft, List<IFormFile>)> ReadDraft(HttpRequest request, CancellationToken ct)
     {
         var form = await request.ReadFormAsync(ct);
@@ -1625,6 +1780,7 @@ public static class MailApi
             // Dokument aus dem DMS (Kennung maildms, „dms:Nummer“): die abgelegte Datei, auch aus einem externen Ordner; nur der offene Bereich
             if (raw.StartsWith("dms:") && Features.On(Features.MailDms))
             {
+                if (!Features.On(Features.Dms)) throw new ArgumentException("Ein Dokument aus dem DMS gibt es nicht mehr.");
                 if (!long.TryParse(raw[4..], out var docId) || DmOffice.Dms.DmsHost.Current is not { } host) throw new ArgumentException($"Dokument nicht gefunden: {raw}");
                 DmOffice.Dms.DmsDoc doc;
                 try { doc = DmOffice.Dms.Dms.Get(space.Db, docId); } catch (KeyNotFoundException) { throw new ArgumentException("Ein Dokument aus dem DMS gibt es nicht mehr."); }
@@ -1688,6 +1844,8 @@ public static class MailApi
             Unsubscribe.Offer(m), junk, ListId: m.Headers[HeaderId.ListId], Pgp: Features.On(Features.Pgp) ? OpenPgpMail.Hint(m) : null, Plain: plain && Features.On(Features.MailPlain), Encrypted: OpenPgpDecrypt.Of(m)?.State)
         {
             Trackers = Features.On(Features.MailTrackers) ? new TrackerInfo(sanitized.Trackers, sanitized.CleanedLinks) : null,
+            // Eine reine Textmail verliert dabei nichts
+            TextOnly = sanitized.TextOnly && !plain,
         };
     }
 

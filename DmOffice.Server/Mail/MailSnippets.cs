@@ -8,7 +8,8 @@ namespace DmOffice.Mail;
 /// unter „mail.snippets“ in der eigenen Datenbank. Ist die Funktion aus, antworten alle Pfade mit 404 (Features.Paths).</summary>
 public static partial class MailSnippets
 {
-    public const int MaxCount = 500, MaxTitle = 200, MaxCode = 40, MaxHtml = 256 * 1024;
+    public const int MaxCount = 500, MaxTitle = 200, MaxCode = 40;
+    public const int MaxHtml = 256 * 1024;
     private const string Key = "mail.snippets";
 
     public sealed class Snippet

@@ -1,4 +1,4 @@
-import { Button, Link, MessageBar, MessageBarActions, MessageBarBody, Tooltip } from '@fluentui/react-components'
+import { Button, Link, MessageBar, MessageBarBody, Tooltip } from '@fluentui/react-components'
 import { LockClosed20Filled, LockOpen20Regular, ShieldCheckmark20Filled, ShieldCheckmark20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn, Message } from '../api'
@@ -7,6 +7,7 @@ import { t } from '../i18n'
 import { copyText } from '../shell/browser'
 import { askConfirm } from '../shell/context'
 import { KnownKey, PgpKeyDialog } from './PgpKeys'
+import { PaneNotice } from './PaneNotice'
 
 // OpenPGP (Mail/OpenPgp*.cs, docs/openpgp-konzept.md): Signatur in der Lese-Ansicht, Signieren beim Verfassen
 
@@ -48,7 +49,8 @@ export function PgpSignButton({ sign, onChange }: { sign: boolean; onChange: (v:
   )
 }
 
-export interface PgpRecipient { email: string; state: 'confirmed' | 'unconfirmed' | 'missing'; fingerprint?: string | null }
+/** several: mehrere unbestätigte Schlüssel bekannt, verwendet wird der zuerst bekannte */
+export interface PgpRecipient { email: string; state: 'confirmed' | 'unconfirmed' | 'missing'; fingerprint?: string | null; several?: boolean }
 
 /** Adresse aus „Name <a@b.de>“ */
 const addressOf = (v: string) => (/<([^<>]+)>\s*$/.exec(v)?.[1] ?? v).trim().toLowerCase()
@@ -71,7 +73,8 @@ export function usePgpEncrypt(available: boolean, recipients: string[], bcc: boo
   }, [active, key])
   const list = active && found?.key === key ? found.list : []
   const missing = list.filter(r => r.state === 'missing').map(r => r.email)
-  const unconfirmed = list.filter(r => r.state === 'unconfirmed').map(r => r.email)
+  const unconfirmed = list.filter(r => r.state === 'unconfirmed' && !r.several).map(r => r.email)
+  const several = list.filter(r => r.state === 'unconfirmed' && r.several).map(r => r.email)
   /** Grund, aus dem sich die Mail so nicht senden lässt */
   const problem = !active ? null
     : !available ? t('Für dieses Konto gibt es keinen OpenPGP-Schlüssel (Einstellungen → E-Mail → OpenPGP).')
@@ -79,7 +82,7 @@ export function usePgpEncrypt(available: boolean, recipients: string[], bcc: boo
         : missing.length ? t('Zum Verschlüsseln fehlt ein gültiger Schlüssel für: {who}', { who: missing.join(', ') }) : null
   return {
     /** Knopf zeigen: auch ohne eigenen Schlüssel, wenn es durch die beantwortete Mail aktiviert ist - sonst ließe es sich nicht abschalten */
-    shown: on && (available || !!initial), on: active, value: on ? encrypt : undefined, problem, unconfirmed, set: setEncrypt,
+    shown: on && (available || !!initial), on: active, value: on ? encrypt : undefined, problem, unconfirmed, several, set: setEncrypt,
   }
 }
 export type PgpEncryptState = ReturnType<typeof usePgpEncrypt>
@@ -96,10 +99,30 @@ export function PgpEncryptButton({ state, onChange }: { state: PgpEncryptState; 
 export function PgpEncryptStatus({ state }: { state: PgpEncryptState }) {
   if (!state.on) return null
   return (
-    <MessageBar intent={state.problem ? 'warning' : 'info'} icon={state.problem ? undefined : <LockClosed20Filled color="#1F9E77" />} layout="multiline" style={{ flexShrink: 0 }}>
+    <MessageBar intent={state.problem || state.several.length ? 'warning' : 'info'} icon={state.problem || state.several.length ? undefined : <LockClosed20Filled color="#1F9E77" />} layout="multiline" style={{ flexShrink: 0 }}>
       <MessageBarBody>
         {state.problem ?? t('Text und Anhänge werden verschlüsselt. Der Betreff bleibt lesbar.')}
         {!state.problem && state.unconfirmed.length > 0 && <> {t('Noch nicht bestätigter Schlüssel: {who}', { who: state.unconfirmed.join(', ') })}</>}
+        {!state.problem && state.several.length > 0 && <> {t('Für {who} sind mehrere unbestätigte Schlüssel bekannt. Solange keiner bestätigt ist, verwendet dmOffice den zuerst bekannten.', { who: state.several.join(', ') })}</>}
+      </MessageBarBody>
+    </MessageBar>
+  )
+}
+
+/**
+ * Antwort auf eine entschlüsselte Mail: Das Zitat enthält ihren Klartext. Geht die Antwort an eine andere Adresse als den Absender
+ * (Antwortadresse weicht ab oder Empfänger geändert), warnen - so ließe sich sonst ein untergeschobener alter Geheimtext
+ * entschlüsselt abholen. Senden bleibt möglich.
+ */
+export function PgpReplyWarning({ from, recipients }: { from?: string; recipients: string[] }) {
+  if (!from) return null
+  const sender = from.toLowerCase()
+  const other = [...new Set(recipients.map(addressOf).filter(x => x.includes('@') && x.toLowerCase() !== sender))]
+  if (!other.length) return null
+  return (
+    <MessageBar intent="warning" layout="multiline" style={{ flexShrink: 0 }}>
+      <MessageBarBody>
+        {t('Die verschlüsselte Mail kam von {from}. Die Antwort geht an {to}. Das Zitat enthält den entschlüsselten Text.', { to: other.join(', '), from })}
       </MessageBarBody>
     </MessageBar>
   )
@@ -151,14 +174,12 @@ export type PgpState = ReturnType<typeof usePgpSignature>
 export const pgpIntent = (state: PgpState, from?: string) => state.sig ? bar(state.sig, from).intent : state.keyAdded ? 'info' : null
 
 /** Balken über dem Inhalt einer signierten Mail; bei Mails, die nur einen Schlüssel mitbringen, ein kurzer Hinweis */
-export function PgpBarView({ message, state, className }: { message: Message; state: PgpState; className?: string }) {
+export function PgpBarView({ message, state }: { message: Message; state: PgpState }) {
   const { fail, notify } = useApp()
   const { sig, keyAdded, load } = state
   const [shown, setShown] = useState<KnownKey | null>(null)
   if (!sig) return keyAdded ? (
-    <MessageBar intent="info" className={className} layout="singleline">
-      <MessageBarBody>{t('Der OpenPGP-Schlüssel des Absenders wurde gespeichert (noch nicht bestätigt).')}</MessageBarBody>
-    </MessageBar>
+    <PaneNotice>{t('Der OpenPGP-Schlüssel des Absenders wurde gespeichert (noch nicht bestätigt).')}</PaneNotice>
   ) : null
 
   const { intent, text } = bar(sig, message.from?.address)
@@ -179,21 +200,14 @@ export function PgpBarView({ message, state, className }: { message: Message; st
     try { await load(true) } catch (e) { fail(e) }
   }
   return (
-    <MessageBar intent={intent} className={className} layout="multiline">
-      <MessageBarBody>
-        {text}
-        {sig.partial && <> {t('Nur ein Teil der Mail ist signiert.')}</>}
-        {sig.fingerprint && <> <Tooltip content={t('Fingerabdruck: {fp}', { fp: fingerprintText(sig.fingerprint) })} relationship="description">
-          <Link inline onClick={async () => { if (await show()) return; if (await copyText(sig.fingerprint!)) notify(t('Fingerabdruck kopiert')) }}>{t('Fingerabdruck')}</Link>
-        </Tooltip></>}
-        {shown && <PgpKeyDialog k={shown} onClose={() => setShown(null)} onChanged={() => { load().catch(fail) }} />}
-      </MessageBarBody>
-      {(sig.state === 'unconfirmed' || (sig.state === 'unknown' && !sig.wkdTried)) && (
-        <MessageBarActions>
-          {sig.state === 'unconfirmed' && <Button size="small" onClick={confirm}>{t('Schlüssel bestätigen')}</Button>}
-          {sig.state === 'unknown' && <Button size="small" onClick={lookup}>{t('Beim Anbieter suchen')}</Button>}
-        </MessageBarActions>
-      )}
-    </MessageBar>
+    <PaneNotice intent={intent} actions={sig.state === 'unconfirmed' ? <Button size="small" onClick={confirm}>{t('Schlüssel bestätigen')}</Button>
+      : sig.state === 'unknown' && !sig.wkdTried ? <Button size="small" onClick={lookup}>{t('Beim Anbieter suchen')}</Button> : undefined}>
+      {text}
+      {sig.partial && <> {t('Nur ein Teil der Mail ist signiert.')}</>}
+      {sig.fingerprint && <> <Tooltip content={t('Fingerabdruck: {fp}', { fp: fingerprintText(sig.fingerprint) })} relationship="description">
+        <Link inline onClick={async () => { if (await show()) return; if (await copyText(sig.fingerprint!)) notify(t('Fingerabdruck kopiert')) }}>{t('Fingerabdruck')}</Link>
+      </Tooltip></>}
+      {shown && <PgpKeyDialog k={shown} onClose={() => setShown(null)} onChanged={() => { load().catch(fail) }} />}
+    </PaneNotice>
   )
 }

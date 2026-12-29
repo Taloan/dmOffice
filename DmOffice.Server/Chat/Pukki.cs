@@ -435,6 +435,15 @@ public static partial class Pukki
         var target = to ?? (uri == null ? Preferred(services, space, "event", title) : null) ?? new Target(space, Mail.Invites.DefaultCalendar(space), false);
         var cal = target.Coll;
         var input = new EventInput { Calendar = cal.Id, Title = title, AllDay = w.Start == null, Uri = uri, RRule = uri == null ? w.Repeat : null, Reminder = reminder, Notify = false };
+        // Korrektur an einer Serie („nein, erst ab Montag“): Gemeint ist ihr Beginn, nicht irgendein Vorkommen in der Nähe
+        EventDto? Series(string of) => PimStore.Object(target.Owner.Db, cal.Id, of) is { } stored ? CalendarModel.MasterOf(stored, space.Zone) : null;
+        var first = uri == null ? null : Series(uri);
+        if (first != null)
+        {
+            input.Instance = first.Start;
+            // „jeden Werktag“ hat Pukki so genannt: Passt der neue Tag nicht dazu, bleibt die Serie, wie sie ist
+            input.KeepRule = first.RRule?.Contains(',') == true;
+        }
         if (w.Start is { } st)
         {
             var start = day.ToDateTime(st);
@@ -461,6 +470,10 @@ public static partial class Pukki
             : SpeaksEnglish
                 ? $"{(uri == null ? "Added" : "Changed")}: {when} {what} – in calendar “{cal.Name}”{artName}."
                 : $"{(uri == null ? "Eingetragen" : "Geändert")}: {when} {what} – im Kalender „{cal.Name}“{artName}.";
+        // „jeden Montag“ auf einen Dienstag verlegt: sagen, dass die Wiederholung mitgewandert ist
+        if (first?.RRule != null && Series(uri!) is { RRule: { } rule } && rule != first.RRule)
+            text += L($" Die Wiederholung liegt jetzt auf {day.ToString("dddd", CultureInfo.GetCultureInfo("de-DE"))}.",
+                $" It now repeats on {day.ToString("dddd", CultureInfo.GetCultureInfo("en-US"))}.");
         if (reminder != null)
             text += ChatSettings.Of(space.Db).PukkiReminders
                 ? SpeaksEnglish
@@ -476,12 +489,14 @@ public static partial class Pukki
         var chat = services.GetRequiredService<ChatStore>();
         var users = services.GetRequiredService<UserStore>();
         if (users.ById(to) == null) return;
+        using var voice = ForAccount(services.GetRequiredService<Spaces>().Get(to));
         Ensure(chat, to);
         var room = chat.DirectRoom(to, Id) ?? chat.OpenDirect(to, Id);
         var who = users.ById(by)?.DisplayName ?? "Jemand";
         chat.Post(Id, room, $"{who} hat dir die Aufgabe „{title}“ zugewiesen – in „{list}“.",
             refs: [new ChatRef(ChatRef.TypeTask, owner, title, Mode: ChatRef.Show, Collection: collection, Item: uri)]);
     }
+
 
     /// <summary>„Ben soll den Müll rausbringen“, „für Ben: Müll rausbringen“, „Müll rausbringen – für Ben“: wer, und der Rest.</summary>
     internal static (string? Who, string Text) SplitAssignee(string text)
@@ -666,7 +681,7 @@ public static partial class Pukki
             .FirstOrDefault(c => c.Components.Contains("VTODO") && Lists.TypeOf(space.Db, c.Id) == Lists.Shop && !Subscriptions.IsSubscribed(space.Db, c.Id));
         if (own != null) return (space, own);
         foreach (var (share, owner, coll) in SharedLists.For(services.GetRequiredService<ShareStore>(), services.GetRequiredService<Spaces>(), space.User.Id))
-            if (coll.Components.Contains("VTODO") && Lists.TypeOf(owner.Db, coll.Id) == Lists.Shop && !share.ReadOnly.Contains(space.User.Id)) return (owner, coll);
+            if (coll.Components.Contains("VTODO") && Lists.TypeOf(owner.Db, coll.Id) == Lists.Shop && SharedLists.MayEdit(services.GetRequiredService<Spaces>(), share, space.User.Id)) return (owner, coll);
         var created = PimStore.CreateCollection(space.Db, PimStore.Calendar, Guid.NewGuid().ToString("N")[..12], "Einkauf", null, "VTODO");
         Lists.Update(space.Db, created.Id, Lists.Shop, null);
         return (space, created);
@@ -707,7 +722,7 @@ public static partial class Pukki
     private static string JoinAnd(IEnumerable<string> items, bool quote = false)
     {
         var list = items.Select(i => quote ? $"„{i}“" : i).ToList();
-        return list.Count <= 1 ? string.Join("", list) : string.Join(", ", list.Take(list.Count - 1)) + " und " + list[^1];
+        return list.Count <= 1 ? string.Join("", list) : string.Join(", ", list.Take(list.Count - 1)) + L(" und ", " and ") + list[^1];
     }
 
     /// <summary>
@@ -944,7 +959,10 @@ public static partial class Pukki
 
     private static string Cap(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s[1..];
 
-    public static DateTime Now(UserSpace space) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow + Shift, space.Zone);
+    public static DateTime Now(UserSpace space) => TimeZoneInfo.ConvertTimeFromUtc(UtcNow, space.Zone);
+
+    /// <summary>Pukkis Uhr in UTC: für alles, was mit eingetragenen Zeiten verglichen oder daraus gerechnet wird.</summary>
+    internal static DateTime UtcNow => DateTime.UtcNow + Shift;
 
     /// <summary>Nur für Tests: Pukkis Uhr verstellen (der Sprachkorpus prüft so jeden Wochentag und den späten Abend).</summary>
     internal static TimeSpan Shift;
@@ -1085,7 +1103,7 @@ public sealed class PukkiService(ChatStore chat, Spaces spaces, IServiceProvider
                 // [/feature:journal]
                 if (Pukki.Overview(services, space, today, today) is { } text)
                     chat.Post(Pukki.Id, room, Pukki.L("Guten Morgen! ", "Good morning! ") + text + (extra.Length > 0 ? "\n\n" + extra : ""), actions: Pukki.DoneActions(services, space, today, today));
-                else if (extra.Length > 0) chat.Post(Pukki.Id, room, "Guten Morgen! " + extra, mood: "kaffee");
+                else if (extra.Length > 0) chat.Post(Pukki.Id, room, Pukki.L("Guten Morgen! ", "Good morning! ") + extra, mood: "kaffee");
             }
         }
 
@@ -1095,7 +1113,7 @@ public sealed class PukkiService(ChatStore chat, Spaces spaces, IServiceProvider
 
         // [/feature:journal]
         // Noch einmal erinnern (Knopf oder „noch mal“): kommt auch, wenn Erinnerungen sonst aus sind - ausdrücklich gewünscht
-        foreach (var (title, start) in Pukki.DueSnoozes(chat, user, DateTime.UtcNow))
+        foreach (var (title, start) in Pukki.DueSnoozes(chat, user, Pukki.UtcNow))
         {
             chat.Post(Pukki.Id, room, Pukki.ReminderText(space, title, start, " (noch einmal)"), actions: Pukki.SnoozeActions(title, start));
             Pukki.RememberReminder(chat, user, title, start);
@@ -1115,7 +1133,7 @@ public sealed class PukkiService(ChatStore chat, Spaces spaces, IServiceProvider
         }
 
         // Abgelaufene Timer: immer melden - ausdrücklich gestellt
-        foreach (var timer in Pukki.DueTimers(chat, user, DateTime.UtcNow))
+        foreach (var timer in Pukki.DueTimers(chat, user, Pukki.UtcNow))
             chat.Post(Pukki.Id, room, Pukki.TimerDoneText(timer));
 
         if (s.PukkiReminders)
@@ -1152,7 +1170,8 @@ public sealed class PukkiService(ChatStore chat, Spaces spaces, IServiceProvider
         var result = new List<(string, DateTime, int)>();
         // Erinnerungen reichen höchstens eine Woche voraus
         var cals = PimStore.Collections(space.Db, PimStore.Calendar).Where(c => c.Components.Contains("VEVENT")).Select(c => (space, c))
-            .Concat(SharedLists.For(services.GetRequiredService<ShareStore>(), spaces, space.User.Id).Where(x => x.Coll.Components.Contains("VEVENT")).Select(x => (x.Owner, x.Coll)));
+            .Concat(SharedLists.For(services.GetRequiredService<ShareStore>(), spaces, space.User.Id)
+                .Where(x => x.Coll.Components.Contains("VEVENT")).Select(x => (x.Owner, x.Coll)));
         foreach (var (owner, coll) in cals)
             foreach (var e in CalendarModel.Events(owner, from, to.AddDays(8), [coll.Id]).Where(e => e.Reminder != null))
             {

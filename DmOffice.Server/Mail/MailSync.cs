@@ -125,40 +125,55 @@ public sealed class MailSync : BackgroundService
         var running = new ConcurrentDictionary<string, Task>();
         while (!stop.IsCancellationRequested)
         {
-            foreach (var space in _spaces.Working())
-            {
-                // Deaktivierte Konten (Kennung mailaccountoff) ruhen: kein Abruf, keine Wiedervorlage, kein Entfernen nach Zeit
-                foreach (var account in space.Settings.ActiveMailAccounts())
-                {
-                    if (string.IsNullOrEmpty(account.ImapHost)) continue;
-                    var key = Key(space.User.Id, account.Id);
-                    if (running.TryGetValue(key, out var t) && !t.IsCompleted) continue;
-                    var state = StateOf(space.User.Id, account.Id);
-                    bool full, quick;
-                    string[] folders;
-                    var quickEvery = QuickEvery;
-                    // [feature:mailpush]
-                    // Meldet der Mailserver Neues selbst (IDLE), ist der Minutentakt nur noch Sicherheitsnetz - Fälliges der
-                    // Wiedervorlage und des Entfernens nach Zeit kommt trotzdem pünktlich
-                    if (PushLive?.Invoke(space.User.Id, account.Id) == true && !DueWork(space, account)) quickEvery = QuickEveryPush;
-                    // [/feature:mailpush]
-                    lock (state)
-                    {
-                        full = state.KickFull || state.LastFull == null || DateTime.UtcNow - state.LastFull > FullEvery;
-                        quick = full || state.LastQuick == null || DateTime.UtcNow - state.LastQuick > quickEvery || state.KickFolders.Count > 0;
-                        folders = state.KickFolders.ToArray();
-                        state.KickFolders.Clear();
-                        state.KickFull = false;
-                    }
-                    if (!quick && (state.PendingBodies == 0 || state.Failed)) continue;
-                    running[key] = Task.Run(() => RunAccount(space, account, state, full, folders, stop), stop);
-                    // [feature:mailpush]
-                    // Während des Durchgangs angestoßen (IDLE meldet Neues): gleich danach weiter, nicht erst nach 15 s
-                    _ = running[key].ContinueWith(_ => { lock (state) if (state.KickFull || state.KickFolders.Count > 0) _wake.Release(); }, TaskScheduler.Default);
-                    // [/feature:mailpush]
-                }
-            }
+            Round(running, stop);
             try { await _wake.WaitAsync(TimeSpan.FromSeconds(15), stop); } catch (OperationCanceledException) { break; }
+        }
+    }
+
+    /// <summary>Eine Runde über alle Konten: Fälliges anstoßen. Ist eine Datenbank gerade zu (Reparatur) oder nicht lesbar, kommt sie in der nächsten Runde dran; der Dienst und mit ihm der Server laufen weiter.</summary>
+    internal void Round(ConcurrentDictionary<string, Task> running, CancellationToken stop)
+    {
+        foreach (var space in _spaces.Working())
+            try { StartDue(space, running, stop); _unreadable.Remove(space.User.Id); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // Einmal ins Protokoll, nicht alle 15 Sekunden
+                if (_unreadable.Add(space.User.Id)) _log.LogWarning("Mail-Sync für {User}: {Error}", space.User.Login, e.Message);
+            }
+    }
+    private readonly HashSet<string> _unreadable = [];
+
+    private void StartDue(UserSpace space, ConcurrentDictionary<string, Task> running, CancellationToken stop)
+    {
+        // Deaktivierte Konten (Kennung mailaccountoff) ruhen: kein Abruf, keine Wiedervorlage, kein Entfernen nach Zeit
+        foreach (var account in space.Settings.ActiveMailAccounts())
+        {
+            if (string.IsNullOrEmpty(account.ImapHost)) continue;
+            var key = Key(space.User.Id, account.Id);
+            if (running.TryGetValue(key, out var t) && !t.IsCompleted) continue;
+            var state = StateOf(space.User.Id, account.Id);
+            bool full, quick;
+            string[] folders;
+            var quickEvery = QuickEvery;
+            // [feature:mailpush]
+            // Meldet der Mailserver Neues selbst (IDLE), ist der Minutentakt nur noch Sicherheitsnetz - Fälliges der
+            // Wiedervorlage und des Entfernens nach Zeit kommt trotzdem pünktlich
+            if (PushLive?.Invoke(space.User.Id, account.Id) == true && !DueWork(space, account)) quickEvery = QuickEveryPush;
+            // [/feature:mailpush]
+            lock (state)
+            {
+                full = state.KickFull || state.LastFull == null || DateTime.UtcNow - state.LastFull > FullEvery;
+                quick = full || state.LastQuick == null || DateTime.UtcNow - state.LastQuick > quickEvery || state.KickFolders.Count > 0;
+                folders = state.KickFolders.ToArray();
+                state.KickFolders.Clear();
+                state.KickFull = false;
+            }
+            if (!quick && (state.PendingBodies == 0 || state.Failed)) continue;
+            running[key] = Task.Run(() => RunAccount(space, account, state, full, folders, stop), stop);
+            // [feature:mailpush]
+            // Während des Durchgangs angestoßen (IDLE meldet Neues): gleich danach weiter, nicht erst nach 15 s
+            _ = running[key].ContinueWith(_ => { lock (state) if (state.KickFull || state.KickFolders.Count > 0) _wake.Release(); }, TaskScheduler.Default);
+            // [/feature:mailpush]
         }
     }
 
@@ -441,6 +456,7 @@ public sealed class MailSync : BackgroundService
     private async Task SyncFolder(ImapClient c, UserSpace space, MailAccount account, FolderRow row, State state, CancellationToken ct)
     {
         var db = space.Db;
+        MailStore.Ensure(db); // früher Bearbeitetes übernehmen, bevor neue Mails dazukommen
         var f = await c.GetFolderAsync(row.Path, ct);
         await f.OpenAsync(FolderAccess.ReadOnly, ct);
 
@@ -697,9 +713,9 @@ public sealed class MailSync : BackgroundService
     }
 
     /// <summary>Unbearbeitete Mails im Posteingang durch Spamfilter und Regeln. Bearbeitet heisst: je Konto
-    /// nach Message-ID gemerkt - kommt eine Mail zurueck (Erneut erinnern, Kein Junk, von Hand), laeuft
+    /// nach MailStore.ProcessKey gemerkt - kommt eine Mail zurueck (Erneut erinnern, Kein Junk, von Hand), laeuft
     /// nichts noch einmal. Gibt zurueck, ob Mails nach einem Fehler noch offen sind.</summary>
-    private async Task<bool> ProcessNew(ImapClient c, UserSpace space, MailAccount account, IMailFolder inbox,
+    internal async Task<bool> ProcessNew(ImapClient c, UserSpace space, MailAccount account, IMailFolder inbox,
         HashSet<uint> fresh, DateTime since, CancellationToken ct)
     {
         var db = space.Db;
@@ -713,11 +729,13 @@ public sealed class MailSync : BackgroundService
         MailStore.PruneProcessed(db, ProcessedKeep);
         var keys = MailStore.ProcessKeys(db, account.Id, inbox.FullName);
         var known = MailStore.Processed(db, account.Id);
+        MailStore.AdoptProcessed(db, account.Id, keys.Values, known);
         var open = keys.Where(k => !known.TryGetValue(k.Value, out var p) || p.Stage < MailStore.StageDone).ToList();
         if (open.Count == 0) return false;
 
         // Nichts zu tun: trotzdem merken, sonst liefen sie spaeter doch noch (Regel neu, Rueckkehr)
         if (rules.Count == 0 && !spamActive && !settings.Spam.Enabled && !learnKnown && settings.Spam.Lists.Count == 0 && !settings.FocusOn(account) && !settings.CategoriesOn(account)
+            && FraudShare.Shared?.On(space) != true // [feature:fraudshare]
             && !CatchallAliases.ActiveFor(db, account))
         {
             MailStore.SetProcessed(db, account.Id, open.Select(k => k.Value).Distinct(), MailStore.StageDone);
@@ -745,6 +763,7 @@ public sealed class MailSync : BackgroundService
         }
         if (settled.Count > 0) MailStore.SetProcessed(db, account.Id, settled.Distinct(), MailStore.StageDone);
         if (todo.Count == 0) return false;
+        if (FraudShare.Shared is { } fraud) await fraud.BeforeCheck(space, ct); // [feature:fraudshare]
 
         bool pending = false;
         await inbox.OpenAsync(FolderAccess.ReadWrite, ct);
@@ -778,6 +797,7 @@ public sealed class MailSync : BackgroundService
         return pending;
     }
 
+
     // [feature:junkrecheck]
     /// <summary>So alt darf eine neue Mail im Junk-Ordner höchstens sein, damit sie als „vom Mailanbieter abgelegt“ gilt. Ältere hat
     /// jemand von Hand dorthin verschoben (beim Verschieben bleibt das Eingangsdatum).</summary>
@@ -808,8 +828,8 @@ public sealed class MailSync : BackgroundService
         var done = MailStore.Processed(db, account.Id);
         var open = heads.Where(h => (h.InternalDate ?? DateTimeOffset.MinValue).UtcDateTime >= floor)
             // Ohne Message-ID lässt sich nicht erkennen, ob sie schon im Posteingang war: Urteil des Anbieters gilt
-            .Select(h => (h.UniqueId, Key: h.Envelope?.MessageId?.Trim().Trim('<', '>').Trim()))
-            .Where(h => !string.IsNullOrEmpty(h.Key) && !done.ContainsKey("mid:" + h.Key))
+            .Select(h => (h.UniqueId, Key: MailStore.ProcessKey(h.Envelope)))
+            .Where(h => h.Key != null && !MailStore.Known(done, h.Key, out _))
             .ToList();
         if (open.Count == 0) return result;
         var (nspam, nham) = SpamFilter.Counts(db);
@@ -819,14 +839,13 @@ public sealed class MailSync : BackgroundService
         await junk.OpenAsync(FolderAccess.ReadWrite, ct);
         var settled = new List<string>();
         IMailFolder? inbox = null;
-        foreach (var (uid, mid) in open)
+        foreach (var (uid, key) in open)
         {
             MimeMessage m;
             try { m = await junk.GetMessageAsync(uid, ct); }
             catch (MessageNotFoundException) { continue; }
-            var key = "mid:" + mid;
             // Hat dmOffice selbst nach Junk verschoben (aus einem anderen Ordner oder auf einem anderen Gerät)
-            if (JunkLearn.WasMoved(db, m)) { settled.Add(key); continue; }
+            if (JunkLearn.WasMoved(db, m)) { settled.Add(key!); continue; }
             var signals = SpamSignals.Of(m, [account.ImapHost, PhishCheck.DomainOf(account.Email)]);
             // Zurückholen nur bei bestätigter Absenderdomain: eine bloß bekannte Adresse kann gefälscht sein
             bool trusted = SpamSignals.Trusted(space, m, signals, verifiedOnly: true).Trusted;
@@ -847,7 +866,7 @@ public sealed class MailSync : BackgroundService
                 using var ms = new MemoryStream();
                 await m.WriteToAsync(ms, ct);
                 if (ms.Length <= account.MaxCachedMb * 1024L * 1024L) result.Stay[uid.Id] = (ms.ToArray(), m, score);
-                settled.Add(key);
+                settled.Add(key!);
             }
         }
         if (settled.Count > 0) MailStore.SetProcessed(db, account.Id, settled.Distinct(), MailStore.StageDone);
@@ -864,12 +883,13 @@ public sealed class MailSync : BackgroundService
         catch (Exception e) when (e is not OperationCanceledException) { /* Zugabe: das Verschieben darf daran nicht scheitern */ }
     }
 
-    private async Task ProcessOne(ImapClient c, UserSpace space, MailAccount account, IMailFolder inbox, UniqueId uid,
+    internal async Task ProcessOne(ImapClient c, UserSpace space, MailAccount account, IMailFolder inbox, UniqueId uid,
         string key, int stage, List<MailRule> rules, bool spamActive, CancellationToken ct)
     {
         var settings = space.Settings;
         var message = await Fetch(inbox, space, account, uid, ct);
         if (message == null) return;
+        var fraudSeq = FraudShare.Shared is { } share && share.On(space) ? share.Seq() : 0; // [feature:fraudshare]
         // Virenprüfung (wenn eingeschaltet): Mails mit Anhang einmal beim Eingang
         try { await MailVirus.CheckAsync(space, account, inbox.FullName, uid.Id, message, ct); }
         catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException) { _log.LogWarning("Virenscanner: {Error}", e.Message); }
@@ -940,6 +960,8 @@ public sealed class MailSync : BackgroundService
             }
         }
 
+        // Bleibt vorerst im Posteingang: für neue Einträge der gemeinsamen Liste 48 Stunden merken (nicht beim Neu-Einordnen alter Mails)
+        if (key.Length > 0) FraudShare.Shared?.Remember(space, account, inbox.FullName, uid.Id, message, fraudSeq); // [feature:fraudshare]
         // Prio-Posteingang: Relevant oder Sonstige (nach Inhalt, Absender, Gelerntem)
         if (settings.FocusOn(account))
             MailStore.SetFocus(space.Db, account.Id, inbox.FullName, new[] { uid.Id }, Focus.Classify(space, message));
@@ -1005,7 +1027,8 @@ public sealed class MailSync : BackgroundService
         }
     }
 
-    private async Task Apply(ImapClient c, UserSpace space, MailAccount account, IMailFolder inbox, UniqueId uid,
+    /// <returns>Hat die Mail ihren Ordner verlassen?</returns>
+    private async Task<bool> Apply(ImapClient c, UserSpace space, MailAccount account, IMailFolder inbox, UniqueId uid,
         string key, int stage, MimeMessage message, RuleOutcome o, CancellationToken ct)
     {
         // Weiterleiten und Kopieren nur einmal - auch wenn danach etwas scheitert und die Mail wiederholt wird
@@ -1100,7 +1123,8 @@ public sealed class MailSync : BackgroundService
         // Verschieben in ein anderes eigenes Konto: erst dort ablegen, dann hier entfernen - scheitert das Ablegen, bleibt die Mail
         if (!o.Delete && o.MoveTo != null && OtherAccount(space, account, o.MoveTo) is { } dest)
         {
-            if (await AppendTo(space, account, inbox, uid, message, dest.Account, dest.Folder, ct))
+            var there = await AppendTo(space, account, inbox, uid, message, dest.Account, dest.Folder, ct);
+            if (there)
             {
                 if (c.Capabilities.Contains(MailKit.Net.Imap.ImapCapability.UidPlus))
                 {
@@ -1113,7 +1137,7 @@ public sealed class MailSync : BackgroundService
             }
             // Entfernen nach Zeit gilt für Mails im eigenen Konto; im anderen findet sie die Kennung nicht
             Touch(space.User.Id);
-            return;
+            return there;
         }
 
         string? moveTo = o.Delete ? (await Special(c, space, account, "trash", ct))?.FullName : o.MoveTo is { } mt ? Local(account, mt) : null;
@@ -1137,6 +1161,7 @@ public sealed class MailSync : BackgroundService
             expiries.Add(new() { Account = account.Id, Folder = where, Uid = whereUid, MessageId = message.MessageId, At = DateTime.UtcNow.AddDays(dd), Kind = MailExpiry.Destroy, Subject = message.Subject ?? "" });
         if (expiries.Count > 0) await MailExpiry.ScheduleAsync(space.Db, expiries);
         Touch(space.User.Id);
+        return where != inbox.FullName;
     }
 
     /// <summary>„Konto|Ordner“ eines anderen eigenen Kontos (Kennung ruleforward)? Sonst null - auch beim eigenen Konto.</summary>
@@ -1221,7 +1246,7 @@ public sealed class MailSync : BackgroundService
     /// </summary>
     public async Task<RuleRun> RunRule(UserSpace space, MailRule rule, ImapPool pool, CancellationToken ct)
     {
-        var once = new MailRule { Name = rule.Name, Enabled = true, Match = rule.Match, Conditions = rule.Conditions, Actions = rule.Actions };
+        var once = new MailRule { Id = rule.Id, Name = rule.Name, Enabled = true, Match = rule.Match, Conditions = rule.Conditions, Actions = rule.Actions };
         bool needsBody = rule.Conditions.Any(c => c.Field is "body" or "any");
         int seen = 0, hit = 0;
         foreach (var account in space.Settings.ActiveMailAccounts().Where(a => rule.AccountId == null || a.Id == rule.AccountId))

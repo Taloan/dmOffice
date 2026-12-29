@@ -1,6 +1,7 @@
 import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip, makeStyles, tokens } from '@fluentui/react-components'
 import {
   ArrowRedo20Regular, ArrowUndo20Regular, Attach20Regular, Cloud20Regular, CloudLink20Regular, Desktop20Regular, DocumentSignature20Regular, Highlight20Regular, Image20Regular,
+  Delete20Regular, // [feature:maildiscard]
   ImageMultiple20Regular, Important20Regular, Link20Regular, LockClosed20Filled, LockOpen20Regular, MailCheckmark20Regular, Save20Regular, ShieldCheckmark20Filled, ShieldCheckmark20Regular,
   TextAlignCenter20Regular, TextAlignLeft20Regular, TextAlignRight20Regular, TextBold20Regular, TextBulletListLtr20Regular, TextClearFormatting20Regular,
   TextColor20Regular, TextFont20Regular, TextFontSize20Regular, TextIndentDecreaseLtr20Regular, TextIndentIncreaseLtr20Regular, TextItalic20Regular,
@@ -10,6 +11,8 @@ import {
 import { useEffect, useState } from 'react'
 import { t } from '../i18n'
 import { RibbonButton, RibbonDivider } from '../shell/Ribbon'
+import { RibbonSection } from '../shell/Ribbon' // [feature:ribbongroups]
+import { RibbonFreeGroup, useRibbonGroups } from '../shell/RibbonGroups' // [feature:ribbongroups]
 import { RichEditorHandle, Swatches, colors, marks } from '../shell/RichEditor'
 import { featureOn } from '../api'
 import { SnippetMenu } from './SnippetControls' // [feature:mailsnippets]
@@ -18,8 +21,9 @@ import { AiReplyMenu, aiHtml, useAiReply } from './AiReply' // [feature:mailaire
 
 const useStyles = makeStyles({
   group: { display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0, padding: '0 4px' },
-  body: { display: 'grid', gridAutoFlow: 'column', gridTemplateRows: 'repeat(2, 30px)', columnGap: '2px', rowGap: '2px', alignItems: 'center', height: '62px' },
-  label: { fontSize: '11px', lineHeight: '14px', color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap' },
+  // Zusammen 70px wie die großen Knöpfe des Menübands, sonst springt das Menüband beim Wechsel zwischen Lesen und Schreiben
+  body: { display: 'grid', gridAutoFlow: 'column', gridTemplateRows: 'repeat(2, 28px)', columnGap: '2px', rowGap: '2px', alignItems: 'center', height: '58px' },
+  label: { fontSize: '11px', lineHeight: '12px', color: tokens.colorNeutralForeground3, whiteSpace: 'nowrap' },
   on: { backgroundColor: tokens.colorNeutralBackground1Selected },
 })
 
@@ -30,8 +34,10 @@ const STATES = ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnordered
 
 function Group({ label, children }: { label: string; children: React.ReactNode }) {
   const s = useStyles()
+  if (useRibbonGroups()) return <RibbonFreeGroup name={label}><div className={s.body}>{children}</div></RibbonFreeGroup> // [feature:ribbongroups]
   return <div className={s.group} role="group" aria-label={label}><div className={s.body}>{children}</div><span className={s.label}>{label}</span></div>
 }
+;(Group as { ribbonGroup?: boolean }).ribbonGroup = true // [feature:ribbongroups]
 
 export type AttachSource = 'computer' | 'gallery' | 'files' | 'dms'
 /** Anhang, Freigabelink oder Bild im Text */
@@ -50,6 +56,8 @@ export interface MessageRibbonProps {
   /** Weitere Umschalter der Nachricht hinter „Signieren“ (Nachfassen, Mit Passwort) */
   options?: React.ReactNode
   onSave: () => void
+  /** Entwurf verwerfen (Kennung maildiscard) */
+  onDiscard?: () => void // [feature:maildiscard]
   /** Text geändert (Textbaustein eingefügt) */
   onChange?: () => void
   snippetContext?: () => SnippetContext // [feature:mailsnippets]
@@ -107,7 +115,13 @@ export function MessageRibbon({ editor, active, onAttach, onSignature, important
       </MenuPopover>
     </Menu>
   )
-  return <>
+  // [feature:ribbongroups]
+  const inGroups = (content: React.ReactNode) => <RibbonSection area="mailcompose">{content}</RibbonSection>
+  return inGroups(
+  // [feature:ribbongroups:else]
+  // return (
+  // [/feature:ribbongroups]
+  <>
     <Group label={t('Rückgängig')}>
       {btn(t('Rückgängig (Strg+Z)'), <ArrowUndo20Regular />, 'undo')}
       {btn(t('Wiederholen (Strg+Y)'), <ArrowRedo20Regular />, 'redo')}
@@ -156,5 +170,7 @@ export function MessageRibbon({ editor, active, onAttach, onSignature, important
     {more.options}
     <RibbonDivider />
     <RibbonButton icon={<Save20Regular />} label={t('Entwurf speichern')} onClick={onSave} />
+    {more.onDiscard && <RibbonButton icon={<Delete20Regular />} label={t('Verwerfen')} onClick={more.onDiscard} />} {/* [feature:maildiscard] */}
   </>
+  )
 }

@@ -53,6 +53,7 @@ interface Info {
   name: string; owner: string; mode: 'read' | 'upload' | 'drop'; expires: string | null; isDir: boolean; path: string; item: Item; items: Item[]
   /** Endungen fuer den Office-Betrachter (nur bei "nur ansehen" und eingestelltem Office-Server) */
   office?: string[]
+  /** Notiz an die Empfänger (Links aus einem Teamspeicher) */
 }
 
 export default function PublicShare({ token }: { token: string }) {

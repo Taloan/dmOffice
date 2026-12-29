@@ -38,6 +38,9 @@ public static class FileMeta
     public static void Ensure(UserDb db)
     {
         if (Ensured.TryGetValue(db, out _)) return;
+        // Einer nach dem anderen: Zwei gleichzeitige Zugriffe ergänzten sonst dieselbe Spalte („duplicate column name“)
+        using var hold = db.HoldWrites();
+        if (Ensured.TryGetValue(db, out _)) return;
         db.Exec(@"CREATE TABLE IF NOT EXISTS file_meta (
                 path TEXT PRIMARY KEY, etag TEXT, ok INTEGER NOT NULL DEFAULT 1,
                 taken INTEGER, camera TEXT, lens TEXT, focal REAL, aperture REAL, exposure REAL, iso INTEGER,
@@ -173,6 +176,13 @@ public static class FileMeta
             Store(db, path, "away:" + etag, null);
     }
 
+    /// <summary>Zu welchem Stand (ETag) die Angaben je Pfad gelesen sind - auch für Dateien, in denen nichts stand.</summary>
+    internal static Dictionary<string, string> ReadStates(UserDb db)
+    {
+        Ensure(db);
+        return db.Query("SELECT path, etag FROM file_meta WHERE etag IS NOT NULL", r => (r.GetString(0), r.GetString(1))).ToDictionary(x => x.Item1, x => x.Item2, StringComparer.Ordinal);
+    }
+
     /// <summary>Gleich neu lesen (nach dem Schreiben von Metadaten), statt auf den Hintergrund-Job zu warten.</summary>
     public static void Refresh(UserSpace space, string path)
     {
@@ -194,24 +204,41 @@ public static class FileMeta
         Gallery.Sidecar.Data? d = null;
         try { if (FileStore.Get(db, sc) is { Size: <= Gallery.Sidecar.MaxBytes } && FileStore.Data(db, sc) is { } x) d = Gallery.Sidecar.Read(x); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        return WithSidecar(path, row, d);
+    }
+
+    /// <summary>Angaben eines RAW-Fotos zusammen mit denen seiner Sidecar-Datei (null: keine oder nichts Lesbares darin).</summary>
+    internal static Row? WithSidecar(string path, Row? row, Gallery.Sidecar.Data? d)
+    {
         if (d == null) return row;
         row ??= new Row(path, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         if (d.Lat != null) row = row with { Lat = d.Lat, Lon = d.Lon };
         // Nur ein Ort in der Sidecar-Datei: der Rest bleibt aus dem Foto
-        if (d is { Title: null, Description: null, Rating: null, Label: null, Pick: null, Keywords.Count: 0 }) return row;
+        if (!d.HasInfo) return row;
         return row with { Title = d.Title, Description = d.Description, Rating = d.Rating, Label = d.Label, Pick = d.Pick, Keywords = d.Keywords.Count > 0 ? string.Join("\n", d.Keywords) : null };
     }
 
     /// <summary>Pfad der Sidecar-Datei eines Fotos in der Ablage („foto.arw.xmp“ vor „foto.xmp“, Groß-/Kleinschreibung egal) oder null.</summary>
-    public static string? SidecarOf(UserDb db, string path)
+    public static string? SidecarOf(UserDb db, string path) => SidecarsOf(db, path).FirstOrDefault();
+
+    /// <summary>Klein geschrieben wie von lower() in SQLite: nur A bis Z.</summary>
+    internal static string Lower(string path) => string.Create(path.Length, path, (to, from) => { for (var i = 0; i < to.Length; i++) to[i] = char.IsAsciiLetterUpper(from[i]) ? (char)(from[i] | 0x20) : from[i]; });
+
+    /// <summary>Pfade, unter denen die Sidecar-Datei eines Fotos liegen kann (klein geschrieben), der vorrangige zuerst.</summary>
+    internal static string[] SidecarPaths(string path)
     {
         var parent = FileStore.Parent(path) ?? "";
         var dir = parent.Length == 0 ? "" : parent + "/";
         var name = path[(path.LastIndexOf('/') + 1)..];
-        var a = (dir + name + ".xmp").ToLowerInvariant();
-        var b = (dir + Path.GetFileNameWithoutExtension(name) + ".xmp").ToLowerInvariant();
-        return db.Query("SELECT path FROM files WHERE parent = $d AND is_dir = 0 AND (lower(path) = $a OR lower(path) = $b)", r => r.GetString(0), ("$d", parent), ("$a", a), ("$b", b))
-            .OrderByDescending(p => p.Length).FirstOrDefault();
+        return [Lower(dir + name + ".xmp"), Lower(dir + Path.GetFileNameWithoutExtension(name) + ".xmp")];
+    }
+
+    /// <summary>Alle Sidecar-Dateien, die zu einem Foto in der Ablage passen; die erste gilt.</summary>
+    internal static List<string> SidecarsOf(UserDb db, string path)
+    {
+        var at = SidecarPaths(path);
+        return db.Query("SELECT path FROM files WHERE parent = $d AND is_dir = 0 AND (lower(path) = $a OR lower(path) = $b)", r => r.GetString(0),
+            ("$d", FileStore.Parent(path) ?? ""), ("$a", at[0]), ("$b", at[1])).OrderByDescending(p => p.Length).ToList();
     }
 
     private static void Store(UserDb db, string path, string? etag, Row? r) =>
@@ -227,12 +254,15 @@ public static class FileMeta
     /// <summary>Fotos und Videos mit Aufnahmezeit in [from, to) (ms, UTC) - über den Index file_meta_taken (Tagebuch: Fotos des Tages).</summary>
     public static List<Row> Taken(UserDb db, long from, long to) => List(db, null, from, to);
 
-    private static List<Row> List(UserDb db, string? folder, long? from, long? to)
+    /// <summary>Alle Fotos und Videos mit den Angaben aus den Dateien, ohne die nur in der Datenbank (PhotoMarks).</summary>
+    internal static List<Row> InFiles(UserDb db) => List(db, null, null, null, marks: false);
+
+    private static List<Row> List(UserDb db, string? folder, long? from, long? to, bool marks = true)
     {
         Ensure(db);
         // Angaben nur in der Datenbank (PhotoMarks) gehen vor denen aus der Datei
         Gallery.PhotoMarks.Ensure(db);
-        string C(string c) => Gallery.PhotoMarks.Col("m", c);
+        string C(string c) => marks ? Gallery.PhotoMarks.Col("m", c) : "m." + c;
         var cols = $"m.path, m.taken, m.camera, m.lens, m.focal, m.aperture, m.exposure, m.iso, m.lat, m.lon, m.width, m.height, m.duration, {C("rating")}, {C("title")}, {C("keywords")}, {C("label")}, {C("description")}, {C("pick")}";
         var sql = from != null
             ? $"SELECT {cols} FROM file_meta m INDEXED BY file_meta_taken LEFT JOIN photo_marks pm ON pm.key = m.path WHERE m.ok = 1 AND m.taken >= $a AND m.taken < $b"
@@ -427,7 +457,7 @@ public sealed class FileMetaJob(Spaces spaces, ILogger<FileMetaJob> log) : Backg
         {
             await Task.Run(() =>
             {
-                foreach (var space in spaces.All())
+                foreach (var space in spaces.Owners())
                 {
                     if (ct.IsCancellationRequested) return;
                     try

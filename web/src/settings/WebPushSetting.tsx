@@ -1,9 +1,10 @@
 import { Button, MessageBar, MessageBarBody, Switch } from '@fluentui/react-components'
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { isIos, usePwa } from '../pwa'
+import { browserPush } from '../webPush'
 import { Hint, Section } from './parts'
 
 /** Web Push geht nur mit Service Worker, Push-Manager und HTTPS (oder localhost). */
@@ -27,7 +28,13 @@ export function WebPushSetting() {
 
   useEffect(() => {
     if (!possible) return
-    navigator.serviceWorker.getRegistration('/').then(reg => reg?.pushManager.getSubscription() ?? null).then(setSub).catch(() => setSub(null))
+    let live = true
+    // Der Server bindet das Abo an die Sitzung und löscht es mit ihr; das des Browsers bleibt. Deshalb hier für die jetzige Sitzung eintragen
+    browserPush().then(async s => {
+      if (s) try { await api.post('/api/push/web/subscribe', s.toJSON()) } catch (e) { if (e instanceof ApiError) s = null }
+      if (live) setSub(s)
+    }).catch(() => { if (live) setSub(null) })
+    return () => { live = false }
   }, [possible])
 
   const turn = async (on: boolean) => {

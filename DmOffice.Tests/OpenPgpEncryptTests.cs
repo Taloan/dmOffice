@@ -78,6 +78,22 @@ public class OpenPgpEncryptTests
     }
 
     [Fact]
+    public void Unbestaetigt_gilt_der_zuerst_bekannte_Schluessel()
+    {
+        var db = Db();
+        var first = OpenPgpKeys.Generate(Db(), Anna.Id, "Anna", Anna.Email);
+        OpenPgpKeys.Store(db, first.Public, OpenPgpKeys.Attached);
+        Assert.Equal(new OpenPgpEncrypt.Recipient(Anna.Email, "unconfirmed", first.Fingerprint), OpenPgpEncrypt.Check(db, Anna.Email));
+        db.Exec("UPDATE pgp_keys SET added=added-100 WHERE fingerprint=$f", ("$f", first.Fingerprint));
+        // Später mit einer gefälschten Mail untergeschoben: verdrängt den bekannten nicht, wird aber gemeldet
+        var late = OpenPgpKeys.Generate(Db(), Anna.Id, "Anna", Anna.Email);
+        OpenPgpKeys.Store(db, late.Public, OpenPgpKeys.Attached);
+        Assert.Equal(new OpenPgpEncrypt.Recipient(Anna.Email, "unconfirmed", first.Fingerprint, true), OpenPgpEncrypt.Check(db, Anna.Email));
+        OpenPgpKeys.Confirm(db, late.Fingerprint);
+        Assert.Equal(new OpenPgpEncrypt.Recipient(Anna.Email, "confirmed", late.Fingerprint), OpenPgpEncrypt.Check(db, Anna.Email));
+    }
+
+    [Fact]
     public void Entwurf_ist_nur_fuer_den_Absender_lesbar()
     {
         var db = Db();

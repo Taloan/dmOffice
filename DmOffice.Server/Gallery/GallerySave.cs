@@ -140,6 +140,10 @@ public static class GallerySave
                     key != null ? own[key].ToList() : []));
             }
             if (plan.Count == 0) return Results.NotFound(new { error = "Diese Fotos gibt es nicht mehr." });
+            // Notfallsitzung: keine Kopien in einen Ordner, den andere sehen
+            foreach (var dir in plan.Select(p => p.Dir).Distinct()) DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, space, null, dir + "/*");
+            FileStore.GuardPlacing(space.Db, () => plan.Select(p => FileStore.NewAt(p.Dir + "/" + p.Name, p.Mime,
+                p.Modified > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(p.Modified).UtcDateTime : null)));
             if (!Running.TryAdd(space.User.Id, true)) return Results.Conflict(new { error = "Es werden gerade schon Fotos in die Ablage gesichert. Bitte warten, bis das fertig ist." });
             var log = logs.CreateLogger("DmOffice.Gallery.Save");
             var skipKnown = s.SaveSkipKnown;

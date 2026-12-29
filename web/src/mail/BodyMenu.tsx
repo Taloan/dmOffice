@@ -3,6 +3,7 @@ import { MenuDivider, MenuItem } from '@fluentui/react-components'
 import {
   ArrowDownload20Regular, ArrowReply20Regular, ArrowReplyAll20Regular, Copy20Regular, Delete20Regular, Image20Regular, Link20Regular, Note20Regular, Open20Regular, Print20Regular,
   SelectAllOn20Regular, TaskListAdd20Regular,
+  Attach20Regular, // [feature:mailreplyatt]
 } from '@fluentui/react-icons'
 import { RefObject, useRef, useState } from 'react'
 import { featureOn } from '../api'
@@ -23,10 +24,17 @@ interface Options {
   /** Alle Aktionen zur Mail wie in der Liste; ohne: die kurze Auswahl hier */
   onMailMenu?: (at: At) => void
   onReply: (all: boolean) => void
+  /** „Mit Anhängen antworten“; ohne (keine Anhänge, Junk) fehlt der Eintrag */
+  onReplyAttachments?: () => void // [feature:mailreplyatt]
+  /** Klick in den Mailtext: die Seite um den Rahmen bemerkt ihn nicht */
+  onTouch?: () => void // [feature:mailconvactions]
   onPrint: () => void
   onDelete: () => void
 }
-interface Hit { at: At; text: string; link?: string; image?: HTMLImageElement }
+interface Hit {
+  at: At; text: string; link?: string; image?: HTMLImageElement
+  html?: string
+}
 
 /** mailto-Adresse ohne Betreff und weitere Angaben; null, wenn keine darin steht */
 export const mailtoAddress = (href: string): string | null => {
@@ -44,6 +52,7 @@ export const titleOf = (text: string, fallback: string) => {
   const first = text.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? ''
   return (first.length > 120 ? first.slice(0, 119).trimEnd() + '…' : first) || fallback
 }
+
 
 const toPng = (img: HTMLImageElement) => new Promise<Blob>((ok, no) => {
   const c = document.createElement('canvas')
@@ -83,9 +92,12 @@ export function useBodyMenu(o: Options) {
     const link = /^https?:/i.test(href) ? href : undefined
     const image = target?.tagName === 'IMG' && ownImage(target as HTMLImageElement) ? target as HTMLImageElement : undefined
     if (!text && !link && !image && onMailMenu) { onMailMenu(at); return }
-    setHit({ at, text, link, image })
+    setHit({
+      at, text, link, image,
+    })
   }
   const ref = useRef(onContext); ref.current = onContext
+  const touch = useRef(o.onTouch); touch.current = o.onTouch // [feature:mailconvactions]
   const known = useRef(new WeakSet<Document>())
   /** Nach jedem Laden des Rahmens (neues Dokument) und schon davor, solange seine Bilder noch laden */
   const attach = () => {
@@ -93,6 +105,7 @@ export function useBodyMenu(o: Options) {
     if (!featureOn('pimmenus') || !d || known.current.has(d)) return
     known.current.add(d)
     d.addEventListener('contextmenu', e => ref.current(e))
+    d.addEventListener('pointerdown', () => touch.current?.()) // [feature:mailconvactions]
   }
 
   const copySelection = async () => {
@@ -127,18 +140,19 @@ export function useBodyMenu(o: Options) {
         <MenuItem icon={<Note20Regular />} onClick={run(() => goPim('note', { title: o.subject || titleOf(hit.text, ''), html: textToHtml(hit.text) }))}>{t('Notiz aus Markierung')}</MenuItem>
       </>}
       {hit.link && <>
-        {hit.text && <MenuDivider />}
+        {(hit.text || hit.html) && <MenuDivider />}
         <MenuItem icon={<Open20Regular />} onClick={run(() => window.open(hit.link, '_blank', 'noopener,noreferrer'))}>{t('Link öffnen')}</MenuItem>
         <MenuItem icon={<Link20Regular />} onClick={run(() => copy(hit.link!, t('Link kopiert')))}>{t('Link kopieren')}</MenuItem>
       </>}
       {hit.image && <>
-        {(hit.text || hit.link) && <MenuDivider />}
+        {(hit.text || hit.link || hit.html) && <MenuDivider />}
         {canCopyImage() && <MenuItem icon={<Image20Regular />} onClick={run(() => copyImage(hit.image!))}>{t('Bild kopieren')}</MenuItem>}
         <MenuItem icon={<ArrowDownload20Regular />} onClick={run(() => saveImage(hit.image!))}>{t('Bild speichern')}</MenuItem>
       </>}
       {plain && <>
         {!o.junk && <MenuItem icon={<ArrowReply20Regular />} onClick={run(() => o.onReply(false))}>{t('Antworten')}</MenuItem>}
         {!o.junk && <MenuItem icon={<ArrowReplyAll20Regular />} onClick={run(() => o.onReply(true))}>{t('Allen antworten')}</MenuItem>}
+        {!o.junk && o.onReplyAttachments && <MenuItem icon={<Attach20Regular />} onClick={run(o.onReplyAttachments)}>{t('Mit Anhängen antworten')}</MenuItem>} {/* [feature:mailreplyatt] */}
         <MenuItem icon={<Print20Regular />} onClick={run(o.onPrint)}>{t('Drucken')}</MenuItem>
       </>}
       {!plain && <MenuDivider />}

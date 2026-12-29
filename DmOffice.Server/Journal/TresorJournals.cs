@@ -43,8 +43,7 @@ public static class TresorJournals
     {
         name = name.Trim();
         if (name.Length == 0) throw new ArgumentException("Bitte einen Namen eingeben.");
-        db.Exec("INSERT INTO journals(name, color, created) VALUES($n, $c, $t)", ("$n", name), ("$c", color), ("$t", Ics.Stamp()));
-        return Find(db, Convert.ToInt64(db.Scalar("SELECT MAX(id) FROM journals")))!;
+        return Find(db, Convert.ToInt64(db.Scalar("INSERT INTO journals(name, color, created) VALUES($n, $c, $t) RETURNING id", ("$n", name), ("$c", color), ("$t", Ics.Stamp()))))!;
     }
 
     public static void Rename(TresorDb db, long id, string name, string? color)
@@ -321,7 +320,12 @@ public static class TresorJournals
                 : $"{JournalMediaStore.Root}/{TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, space.Zone):yyyy/MM}/{f.Name}";
             target = FreeName(db, target);
             await using (var s = FileStore.OpenRead(user, f.Path))
-                await PutAsync(db, target, s, string.IsNullOrEmpty(f.Mime) ? JournalMediaStore.MimeOf(f.Name) : f.Mime, f.Modified, ct);
+            using (var read = new CryptomatorPaths.HashingStream(s))
+            {
+                await PutAsync(db, target, read, string.IsNullOrEmpty(f.Mime) ? JournalMediaStore.MimeOf(f.Name) : f.Mime, f.Modified, ct);
+                // Danach wird im Ursprung endgültig gelöscht: erst zurücklesen und vergleichen
+                await CryptomatorPaths.RequireSame(read, () => Open(db, Media(db, target) ?? throw new KeyNotFoundException("Nicht gefunden.")), ct);
+            }
             map[m.Path] = target;
         }
         return JournalStore.MapMedia(data, p => map.GetValueOrDefault(p)) ?? data;
@@ -338,7 +342,11 @@ public static class TresorJournals
             if (FileStore.Parent(target) is { Length: > 0 } dir) FileStore.EnsureDir(user, dir);
             target = FileStore.FreeName(user, target);
             await using (var s = Open(db, f))
-                await FileStore.PutAsync(user, target, s, f.Mime, ct: ct);
+            using (var read = new CryptomatorPaths.HashingStream(s))
+            {
+                await FileStore.PutAsync(user, target, read, f.Mime, ct: ct);
+                await CryptomatorPaths.RequireSame(read, () => FileStore.OpenRead(user, target), ct);
+            }
             map[m.Path] = target;
         }
         return JournalStore.MapMedia(data, p => map.GetValueOrDefault(p)) ?? data;

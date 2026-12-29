@@ -79,14 +79,51 @@ public sealed class TresorDb : ISqlStore, IDisposable
     /// <summary>Nach den Kern-Schritten: Schemaschritte der Plugins in der Tresor-Datenbank (Plugins/PluginSchemas). Null: keine.</summary>
     public static Action<SqliteConnection>? PluginSteps { get; set; }
 
+    /// <summary>Der Tresor wird gerade geschlossen oder gehört einem früheren Bestand: Niemand darf noch hineinschreiben.</summary>
+    internal volatile bool Retired;
+    internal void CheckRetired() { if (Retired) throw new TresorClosedException(); }
+
+    private int _connections;
+
+    /// <summary>Nach <see cref="Retired"/> warten, bis schon begonnene Zugriffe fertig sind. true: Es schreibt niemand mehr.</summary>
+    internal bool Settle(TimeSpan wait)
+    {
+        for (var clock = System.Diagnostics.Stopwatch.StartNew(); Volatile.Read(ref _connections) > 0; Thread.Sleep(5))
+            if (clock.Elapsed > wait) return false;
+        return true;
+    }
+
     public SqliteConnection Open()
     {
+        // Erst zählen, dann prüfen: Wer hier noch durchkommt, auf den wartet Settle
+        Interlocked.Increment(ref _connections);
+        try
+        {
+            CheckRetired();
+            var conn = OpenAnyway();
+            var closed = 0;
+            conn.StateChange += (_, e) =>
+            {
+                if (e.CurrentState == System.Data.ConnectionState.Closed && Interlocked.Exchange(ref closed, 1) == 0) Interlocked.Decrement(ref _connections);
+            };
+            return conn;
+        }
+        catch { Interlocked.Decrement(ref _connections); throw; }
+    }
+
+    /// <summary>Auch noch während des Schließens - nur für das Schließen selbst.</summary>
+    internal SqliteConnection OpenAnyway()
+    {
         var conn = new SqliteConnection(_connectionString);
-        conn.Open();
-        using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL;";
-        pragma.ExecuteNonQuery();
-        return conn;
+        try
+        {
+            conn.Open();
+            using var pragma = conn.CreateCommand();
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000; PRAGMA synchronous=NORMAL;";
+            pragma.ExecuteNonQuery();
+            return conn;
+        }
+        catch { conn.Dispose(); throw; }
     }
 
     private static object? Scalar(SqliteConnection conn, string sql)

@@ -53,6 +53,14 @@ public class RecipeImportTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public void Am_Komma_getrennte_Zutaten_gehoeren_wieder_zusammen()
+    {
+        var page = """<script type="application/ld+json">{"@type":"Recipe","name":"Ente","recipeIngredient":["1 ganze Ente (à ca. 2","5 kg)","2 Äpfel (Boskop","säuerlich)","Salz","Butter (weich)","1 Dose Tomaten (400 g","Zucker","b) Pfeffer"]}</script>""";
+        var r = RecipeImport.FromHtml(page, new Uri("https://example.org/ente"))!;
+        Assert.Equal(["1 ganze Ente (à ca. 2,5 kg)", "2 Äpfel (Boskop, säuerlich)", "Salz", "Butter (weich)", "1 Dose Tomaten (400 g", "Zucker", "b) Pfeffer"], r.Ingredients.Single().Items);
+    }
+
+    [Fact]
     public void Notiz_hat_die_Gestalt_der_Vorlage()
     {
         var r = RecipeImport.FromHtml(Page, new Uri("https://www.kochseite.de/rezepte/kuerbissuppe"))!;

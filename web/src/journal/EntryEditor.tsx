@@ -11,10 +11,11 @@ import { PickPhotoDialog } from '../files/PickPhotoDialog'
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
-import { sendToChat } from '../chat/SendToChat'
+import { canSendToChat, sendToChat } from '../chat/SendToChat'
 import { Item, KindIcon, Thumb, hasThumb, ownSource } from '../files/common'
 import { t } from '../i18n'
 import { DayEvent, dayOf, Entry, EntryInput, fileUrl, Found, inTresor, isAudio, isImage, isVideo, journalApi, Media, MOODS, Place, Ref, uploadMedia } from './api'
+import type { PlaceMatch } from './api' // [feature:placesearch]
 import { JournalThumb } from './JournalThumb'
 import { undoAllOn } from '../shell/undo'
 import { SuggestDialog, SuggestPick } from './SuggestDialog'
@@ -117,6 +118,11 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
   const [events, setEvents] = useState<DayEvent[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [looking, setLooking] = useState(false)
+  // [feature:placesearch]
+  // Ortssuche: Treffer zum eingetippten Namen, null = keine Liste offen
+  const [matches, setMatches] = useState<PlaceMatch[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  // [/feature:placesearch]
   const [upload, setUpload] = useState<{ done: number; total: number } | null>(null)
   const [picker, setPicker] = useState<'files' | 'notes' | 'gallery' | null>(null)
   const [suggesting, setSuggesting] = useState(false)
@@ -165,10 +171,31 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
       const r = await journalApi.lookup(p.lat, p.lon, new Date(when).toISOString())
       if (r.weather) setWeather(w => w || r.weather!)
       if (r.place) setPlace(x => (x.name ? x : { ...x, name: r.place }))
-      if (!quiet && !r.weather && !r.place) notify(t('Dazu gibt es gerade keine Angaben.'))
+      if (!quiet && !r.weather && !r.place) notify(t('Dazu gibt es gerade keine Angaben.'), undefined, 'info')
     } catch (e) { if (!quiet) fail(e) } finally { setLooking(false) }
   }
 
+  // [feature:placesearch]
+  /** Ort zum eingetippten Namen suchen: frühere Einträge und - eingeschaltet - OpenStreetMap. */
+  const findPlace = async () => {
+    const text = place.name?.trim() ?? ''
+    if (text.length < 2 || searching) return
+    setSearching(true)
+    try {
+      const r = await journalApi.geocode(text)
+      if (r.length) setMatches(r)
+      else notify(lookup ? t('Zu diesem Namen wurde kein Ort gefunden.')
+        : t('Kein früherer Eintrag hat diesen Ort. Für die Suche im Internet muss im Tagebuch die Einstellung „Wetter und Ortsnamen aus dem Internet holen“ aktiviert sein.'), undefined, 'info')
+    } catch (e) { fail(e) } finally { setSearching(false) }
+  }
+  /** Treffer übernehmen: Name und Koordinaten, dazu das Wetter (nur leere Felder werden gefüllt). */
+  const pickPlace = (m: PlaceMatch) => {
+    const p = { name: m.name, lat: m.lat, lon: m.lon }
+    setPlace(p)
+    setMatches(null)
+    fetchLookup(p, date, true)
+  }
+  // [/feature:placesearch]
 
   /** Neues Foto: Datum und Ort aus dem Bild übernehmen, solange der Eintrag noch keine hat. */
   const adopt = (found: Found[]) => {
@@ -211,7 +238,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
       }
       rec.start()
       setRecording(rec)
-    } catch { notify(t('Das Mikrofon lässt sich nicht verwenden.')) }
+    } catch { notify(t('Das Mikrofon lässt sich nicht verwenden.'), undefined, 'info') }
   }
 
   const here = () => {
@@ -220,7 +247,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
       const p = { ...place, lat: Math.round(pos.coords.latitude * 1e6) / 1e6, lon: Math.round(pos.coords.longitude * 1e6) / 1e6 }
       setPlace(p)
       fetchLookup(p, date, true)
-    }, () => notify(t('Den Standort gibt der Browser nicht heraus.')))
+    }, () => notify(t('Den Standort gibt der Browser nicht heraus.'), undefined, 'info'))
   }
 
   // Vorschlag: zum Auswählen - Termine, Erledigtes und die Fotos des Tages aus der Galerie
@@ -254,7 +281,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
 
   const save = async () => {
     const empty = !title.trim() && !(editor.current?.innerText ?? '').trim() && media.length === 0 && refs.length === 0
-    if (empty) { notify(t('Der Eintrag ist noch leer.')); return }
+    if (empty) { notify(t('Der Eintrag ist noch leer.'), undefined, 'info'); return }
     setBusy(true)
     try {
       const body: EntryInput = {
@@ -381,9 +408,37 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
                 </Field>
                 <Field label={t('Ort')}>
                   <div className={s.place}>
-                    <Input style={{ flex: 1 }} value={place.name ?? ''} readOnly={readOnly} placeholder={t('Name des Orts')} onChange={(_, d) => setPlace(p => ({ ...p, name: d.value }))} />
+                    {/* [feature:placesearch] */}
+                    <Input style={{ flex: 1 }} value={place.name ?? ''} readOnly={readOnly} placeholder={t('Name des Orts')}
+                      onChange={(_, d) => { setPlace(p => ({ ...p, name: d.value })); setMatches(null) }}
+                      onKeyDown={e => { if (e.key === 'Enter' && featureOn('placesearch')) { e.preventDefault(); findPlace() } }} />
+                    {!readOnly && featureOn('placesearch') && (place.name?.trim().length ?? 0) >= 2 && (
+                      <Tooltip content={t('Ort suchen')} relationship="label">
+                        <Button icon={searching ? <Spinner size="tiny" /> : <Search20Regular />} disabled={searching} onClick={findPlace} />
+                      </Tooltip>
+                    )}
+                    {/* [feature:placesearch:else] */}
+                    {/* <Input style={{ flex: 1 }} value={place.name ?? ''} readOnly={readOnly} placeholder={t('Name des Orts')} onChange={(_, d) => setPlace(p => ({ ...p, name: d.value }))} /> */}
+                    {/* [/feature:placesearch] */}
                     {!readOnly && <Tooltip content={t('Aktuellen Standort übernehmen')} relationship="label"><Button icon={<Location20Regular />} onClick={here} /></Tooltip>}
                   </div>
+                  {/* [feature:placesearch] */}
+                  {matches && (
+                    <div className={s.pickList} role="listbox" aria-label={t('Gefundene Orte')}>
+                      {matches.map((m, i) => (
+                        <div key={i} className={s.pickRow} role="option" aria-selected={false} tabIndex={0} onClick={() => pickPlace(m)}
+                          onKeyDown={e => { if (e.key === 'Enter') pickPlace(m) }}>
+                          <Location20Regular />
+                          <div style={{ minWidth: 0 }}>
+                            <Text block weight="semibold">{m.name}</Text>
+                            <Text block size={200}>{m.own ? t('Aus früheren Einträgen') : m.detail ?? ''}</Text>
+                          </div>
+                        </div>
+                      ))}
+                      <Button size="small" appearance="transparent" style={{ alignSelf: 'flex-start' }} onClick={() => setMatches(null)}>{t('Schließen')}</Button>
+                    </div>
+                  )}
+                  {/* [/feature:placesearch] */}
                   {place.lat != null && place.lon != null && (
                     <Text className={s.coords}>
                       <a href={mapLink(place)} target="_blank" rel="noreferrer">{fmtCoords(place)}</a>{' '}
@@ -413,7 +468,7 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
             {/* Über die ganze Breite und einzeilig - sonst werden die Knöpfe hoch und der Inhalt verschwindet im Rollbereich */}
             <DialogActions fluid style={{ flexWrap: 'wrap', whiteSpace: 'nowrap' }}>
               {entry && !readOnly && <Button appearance="subtle" icon={<Delete20Regular />} onClick={remove} style={{ marginRight: 'auto' }}>{t('Löschen')}</Button>}
-              {entry && own && !inTresor(entry.journal) && featureOn('chat') && <Button appearance="subtle" icon={<Chat20Regular />} onClick={toChat}>{t('Im Chat zeigen …')}</Button>}
+              {entry && own && !inTresor(entry.journal) && canSendToChat() && <Button appearance="subtle" icon={<Chat20Regular />} onClick={toChat}>{t('Im Chat zeigen …')}</Button>}
               <Button onClick={cancel}>{readOnly ? t('Schließen') : t('Abbrechen')}</Button>
               {!readOnly && <Button appearance="primary" disabled={busy || !!upload || !!recording} onClick={save}>{busy ? <Spinner size="tiny" /> : t('Speichern')}</Button>}
             </DialogActions>
@@ -436,7 +491,9 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
         try { adopt(await journalApi.fromFiles(items.map(i => i.path), target)) } catch (e) { fail(e) }
       }} />}
       {/* Ganze Galerie (die Fotos des Tages bietet „Vorschlag“): eigene über die Dateiablage, Galerie-Ordner ohne „ext:“ */}
-      {picker === 'gallery' && <PickPhotoDialog title={t('Aus der dmOffice-Galerie')} onClose={() => setPicker(null)} onPickMany={async items => {
+      {picker === 'gallery' && <PickPhotoDialog title={t('Aus der dmOffice-Galerie')} onClose={() => setPicker(null)}
+        startDay={day} // [feature:pickdays]
+        onPickMany={async items => {
         setPicker(null)
         const ext = items.filter(i => i.path.startsWith('ext:')), own = items.filter(i => !i.path.startsWith('ext:'))
         try {

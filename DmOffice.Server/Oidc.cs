@@ -334,12 +334,13 @@ public static class Oidc
         var name = CookieName(http, IdCookie);
         var raw = http.Request.Cookies[name];
         http.Response.Cookies.Delete(name, new CookieOptions { Path = "/api/auth", Secure = http.Request.IsHttps });
-        if (raw == null || !Ready(config) || !config.Current.Oidc.LogoutAtProvider) return null;
+        if (raw == null || !Ready(config)) return null;
         try
         {
             var stored = JsonSerializer.Deserialize<IdStored>(Protector(dp, PurposeId).Unprotect(raw));
             // Nur die Sitzung, die sich über den Anbieter angemeldet hat - nicht eine spätere im selben Browser
             if (stored == null || stored.S != CookieSessions.Of(http.User)) return null;
+            if (!config.Current.Oidc.LogoutAtProvider) return null;
             var p = await Discover(factory, config.Current.Oidc.Issuer!, http.RequestAborted);
             if (p.EndSession == null) return null;
             return p.EndSession + (p.EndSession.Contains('?') ? "&" : "?") + "id_token_hint=" + Uri.EscapeDataString(stored.T)

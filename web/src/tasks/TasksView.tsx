@@ -1,4 +1,4 @@
-import { sendToChat } from '../chat/SendToChat'
+import { canSendToChat, sendToChat } from '../chat/SendToChat'
 import { fmtStamp } from '../shell/hooks'
 import {
   Button, Checkbox, Dropdown, Field, Input, Option, SearchBox, Text, Textarea, makeStyles, mergeClasses, tokens, Link, Switch,
@@ -20,7 +20,7 @@ import { copyText, saveUrl } from '../shell/browser'
 import { ColorMenu, ContextMenu, TargetMenu, askConfirm, askText, isTyping, useContextMenu, useMultiSelect } from '../shell/context'
 import { pressable, useNavStyles } from '../shell/nav'
 import { Cloud16Regular, Cloud20Regular, Person16Regular, Person20Regular, TaskListLtr24Regular, TaskListSquareLtr20Regular } from '@fluentui/react-icons'
-import { graphAccounts, graphTitle } from '../calendar/graph'
+import { graphAccounts, graphTitle, isTeams } from '../calendar/graph'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { RibbonButton, RibbonDivider, RibbonHeader, useSidePane } from '../shell/Ribbon'
 import { EmptyState } from '../shell/EmptyState'
@@ -28,7 +28,8 @@ import { SidePane, useBackClose, useIsMobile } from '../shell/mobile'
 import { usePrefs } from '../prefs'
 import { ShoppingList, ListMeta, doneMode, sectionWords } from './ShoppingList'
 import { composeItem, itemOf, sectionLabel, sectionStored } from './shopParse'
-import { api, Collection, featureOn, Task } from '../api'
+import { api, canLeaveShared, Collection, featureOn, may, Task } from '../api'
+import type { Right } from '../api'
 import { useApp } from '../App'
 import { CollectionDialog, removeCollection } from '../calendar/CollectionDialog'
 import { ShareDialog } from '../calendar/ShareDialog'
@@ -97,6 +98,8 @@ const dueDay = (due: string) => {
   return isNaN(d.getTime()) ? due.slice(0, 10) : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
+const mineOf = (x: Task, mine: string | string[]) => !!x.assignee && [mine].flat().includes(x.assignee)
+
 /** Zwischenablage für Aufgaben (Kennung taskclip): Strg+C/X in der Liste, Strg+V in einer anderen Liste; ausgeschnitten wird verschoben. */
 let taskClip: { tasks: Task[]; cut: boolean } | null = null
 
@@ -120,6 +123,9 @@ export default function TasksView() {
     api.get<{ id: string; displayName: string }[]>('/api/pim/people').then(list => setNames(Object.fromEntries([...list.map(p => [p.id, p.displayName]), [me.id, me.displayName]]))).catch(() => {})
   }, [me.id, me.displayName])
   const [lists, setLists] = useState<Collection[]>([])
+  /** Unter welchen Kennungen ich in dieser Liste zuständig sein kann */
+  const mineIn = (id: number): string[] => [me.id,
+  ]
   const [tasks, setTasks] = useState<Task[]>([])
   // Liste aus der Adresse (#/tasks/<id>): gibt es sie nicht, kommt ein Hinweis statt einer stillen Umleitung
   const wanted = useRef<number | null>(null)
@@ -168,6 +174,7 @@ export default function TasksView() {
   const addInput = useRef<HTMLInputElement>(null)
   const curList = typeof view === 'number' ? lists.find(l => l.id === view) : undefined
   const listType = curList?.listType ?? 'tasks'
+  const inList = true
   const [meta, setMeta] = useState<ListMeta | null>(null)
   const loadMeta = () => { if (curList && listType !== 'tasks') api.get<ListMeta>(`/api/pim/lists/${curList.id}`).then(setMeta).catch(fail); else setMeta(null) }
   useEffect(() => { setMeta(null); loadMeta() }, [curList?.id, listType]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -251,7 +258,7 @@ export default function TasksView() {
     if (query) list = list.filter(hit)
     else if (view === 'today') list = list.filter(x => x.due && dueDay(x.due) <= now)
     else if (view === 'important') list = list.filter(x => x.priority > 0 && x.priority <= 4)
-    else if (view === 'mine') list = list.filter(x => x.assignee === me.id)
+    else if (view === 'mine') list = list.filter(x => mineOf(x, mineIn(x.list)))
     else if (view === 'planned') list = list.filter(x => x.due)
     else if (typeof view === 'number') list = list.filter(x => x.list === view)
     const imp = (x: Task) => (x.priority > 0 ? x.priority : 10)
@@ -260,7 +267,7 @@ export default function TasksView() {
       : sort === 'title' ? (a, b) => a.title.localeCompare(b.title, locale, { sensitivity: 'base' })
       : sort === 'importance' ? (a, b) => imp(a) - imp(b) || byDue(a, b)
       : byDue)
-  }, [tasks, view, sort, query])
+  }, [tasks, view, sort, query, lists]) // eslint-disable-line react-hooks/exhaustive-deps
   const open = shown.filter(x => !x.completed)
   const done = shown.filter(x => x.completed)
 
@@ -269,6 +276,8 @@ export default function TasksView() {
   const order = useMemo(() => (effType === 'tasks' ? [...open, ...(showDone ? done : [])] : shown).map(x => x.id), [open, done, shown, showDone, effType]) // eslint-disable-line react-hooks/exhaustive-deps
   const ms = useMultiSelect<string>(order)
   useEffect(() => { ms.clear() }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Andere Liste oder Ansicht: Eine Aufgabe, die dort nicht vorkommt, bleibt nicht rechts stehen
+  useEffect(() => { if (selected && !detailDirty.current && !shown.some(x => x.id === selected.id)) setSelected(null) }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
   const picked = tasks.filter(x => ms.selected.includes(x.id))
   type Ctx = { kind: 'task'; ids: string[] } | { kind: 'list'; l: Collection } | { kind: 'side' } | { kind: 'main' }
   const cm = useContextMenu<Ctx>()
@@ -298,7 +307,7 @@ export default function TasksView() {
   /** Ablegen auf Liste (verschieben, mit Strg kopieren), "Mein Tag" (heute faellig) oder "Wichtig". */
   const dropTarget = (key: View) => ({
     onDragOver: (e: React.DragEvent) => {
-      if (!e.dataTransfer.types.includes(DRAG)) return
+      if (!e.dataTransfer.types.includes(DRAG) || typeof key === 'number' && !mayIn(key, 'create')) return
       e.preventDefault()
       e.dataTransfer.dropEffect = typeof key === 'number' && e.ctrlKey ? 'copy' : 'move'
       setDropOn(key)
@@ -310,11 +319,12 @@ export default function TasksView() {
       const list = tasks.filter(x => ids.includes(x.id))
       if (!list.length) return
       e.preventDefault()
-      if (key === 'today') patchMany(list, () => ({ due: today(), dueAllDay: true }))
-      else if (key === 'important') patchMany(list, () => ({ priority: 1 }))
+      const edit = list.filter(x => mayIn(x.list, 'write'))
+      if (key === 'today') patchMany(edit, () => ({ due: today(), dueAllDay: true }))
+      else if (key === 'important') patchMany(edit, () => ({ priority: 1 }))
       else if (typeof key === 'number') {
         if (e.ctrlKey) copyMany(list, key)
-        else patchMany(list.filter(x => x.list !== key), () => ({ moveTo: key }))
+        else patchMany(edit.filter(x => x.list !== key && mayIn(x.list, 'delete')), () => ({ moveTo: key }))
       }
     },
   })
@@ -346,13 +356,17 @@ export default function TasksView() {
     else if (e.ctrlKey && k.toLowerCase() === 'a') { e.preventDefault(); ms.all() }
     else if (e.ctrlKey && k.toLowerCase() === 'n') { e.preventDefault(); newTask() }
     else if ((k === 'Enter' || k === 'F2') && picked.length) { e.preventDefault(); select(picked[0]) }
-    else if (k === ' ' && picked.length) { e.preventDefault(); const to = !picked.every(x => x.completed); patchMany(picked, () => ({ completed: to, percent: to ? 100 : 0 })) }
+    else if (k === ' ' && picked.length) { e.preventDefault(); toggleMany(picked) }
     else if (k === 'ArrowDown' || k === 'ArrowUp') {
       e.preventDefault()
       const dir = k === 'ArrowDown' ? 1 : -1, shift = e.shiftKey
       // Die Aufgabe rechts folgt der Auswahl - geänderte erst nach Rückfrage verlassen
       if (await mayLeave()) { detailDirty.current = false; ms.step(dir, shift) }
     }
+  }
+  /** Auswahl abhaken; sind schon alle erledigt, wieder öffnen. */
+  const toggleMany = (list: Task[]) => {
+    const to = !list.every(x => x.completed); patchMany(list, () => ({ completed: to, percent: to ? 100 : 0 }))
   }
   const renameList = async (l: Collection) => {
     const name = await askText(t('Umbenennen'), l.name)
@@ -375,8 +389,8 @@ export default function TasksView() {
     if (!x) return null
     if (x.kind === 'side') return <MenuItem icon={<TaskListAdd20Regular />} onClick={() => setListDialog('new')}>{t('Neue Liste')}</MenuItem>
     if (x.kind === 'main') return <>
-      {!system && <MenuItem icon={<TaskListAdd20Regular />} onClick={newTask}>{listType === 'tasks' ? t('Neue Aufgabe') : t('list|Neuer Eintrag')}</MenuItem>}
-      {clipOn && clip && !sysView && pasteTarget != null && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteInto(pasteTarget)}>{t('Einfügen')}</MenuItem>}
+      {!system && canAdd && <MenuItem icon={<TaskListAdd20Regular />} onClick={newTask}>{listType === 'tasks' ? t('Neue Aufgabe') : t('list|Neuer Eintrag')}</MenuItem>}
+      {clipOn && clip && !sysView && pasteTarget != null && mayIn(pasteTarget, 'create') && <MenuItem icon={<ClipboardPaste20Regular />} secondaryContent={t('Strg+V')} onClick={() => pasteInto(pasteTarget)}>{t('Einfügen')}</MenuItem>}
       {!system && order.length > 0 && <MenuItem icon={<CheckboxChecked20Regular />} onClick={ms.all}>{t('Alle auswählen')}</MenuItem>}
       <MenuItem icon={showDone ? <EyeOff20Regular /> : <Eye20Regular />} onClick={() => setShowDone(v => !v)}>{showDone ? t('Erledigte ausblenden') : t('Erledigte zeigen')}</MenuItem>
     </>
@@ -384,16 +398,16 @@ export default function TasksView() {
       const l = x.l
       return <>
         <MenuItem icon={<Open20Regular />} onClick={() => setView(l.id)}>{t('Öffnen')}</MenuItem>
-        <MenuItem icon={<TaskListAdd20Regular />} onClick={() => { setView(l.id); setTimeout(() => addInput.current?.focus(), 50) }}>{l.listType === 'tasks' || !l.listType ? t('Neue Aufgabe') : t('list|Neuer Eintrag')}</MenuItem>
-        {clipOn && clip && canWriteList(l.id) && <MenuItem icon={<ClipboardPaste20Regular />} onClick={() => pasteInto(l.id)}>{t('Hier einfügen')}</MenuItem>}
-        <MenuDivider />
+        {may(l, 'create') && <MenuItem icon={<TaskListAdd20Regular />} onClick={() => { setView(l.id); setTimeout(() => addInput.current?.focus(), 50) }}>{l.listType === 'tasks' || !l.listType ? t('Neue Aufgabe') : t('list|Neuer Eintrag')}</MenuItem>}
+        {clipOn && clip && may(l, 'create') && <MenuItem icon={<ClipboardPaste20Regular />} onClick={() => pasteInto(l.id)}>{t('Hier einfügen')}</MenuItem>}
+        {(!l.owner || !l.graph && mayAll(l)) && <MenuDivider />}
         {!l.owner && <>
           <MenuItem icon={<Edit20Regular />} onClick={() => setListDialog(l)}>{t('Bearbeiten …')}</MenuItem>
           <MenuItem icon={<Rename20Regular />} onClick={() => renameList(l)}>{t('Umbenennen')}</MenuItem>
           <ColorMenu current={l.color} onPick={c => { cm.close(); if (c) colorList(l, c) }} />
         </>}
         {/* Microsoft To Do kennt nur Aufgaben - Menge, Einheit und Abteilung gingen beim Abgleich verloren */}
-        {!l.graph && <Menu>
+        {!l.graph && mayAll(l) && <Menu>
           <MenuTrigger disableButtonEnhancement><MenuItem icon={<TextBulletListSquare20Regular />}>{t('Listentyp')}</MenuItem></MenuTrigger>
           <MenuPopover>
             <MenuList checkedValues={{ type: [l.listType ?? 'tasks'] }} onCheckedValueChange={(_, d) => { cm.close(); setListMeta(l.id, { type: d.checkedItems[0] }) }}>
@@ -406,9 +420,9 @@ export default function TasksView() {
         {!l.owner && featureOn('sharing') && <MenuItem icon={<People20Regular />} onClick={() => setShareDialog(l)}>{t('Teilen …')}</MenuItem>}
         {linksOn && hasMail && !l.showOnly && tasks.some(y => y.list === l.id && !y.completed) && <MenuItem icon={<Mail20Regular />} onClick={() => mailTasks(l.name, tasks.filter(y => y.list === l.id && !y.completed))}>{t('Per E-Mail senden')}</MenuItem>}
         {!l.owner && <MenuItem icon={<ArrowExport20Regular />} onClick={() => saveUrl(`/api/pim/export/${l.id}`)}>{t('Exportieren (.ics)')}</MenuItem>}
-        <MenuDivider />
+        {canLeaveShared(l) && <MenuDivider />}
         {l.owner
-          ? <MenuItem icon={<PersonDelete20Regular />} onClick={() => leave(l)}>{t('Nicht mehr anzeigen')}</MenuItem>
+          ? canLeaveShared(l) && <MenuItem icon={<PersonDelete20Regular />} onClick={() => leave(l)}>{t('Nicht mehr anzeigen')}</MenuItem>
           : l.graph
             ? <MenuItem icon={<Cloud20Regular />} onClick={() => { location.hash = '#/settings/accounts' }}>{t('Microsoft-Abgleich …')}</MenuItem>
             : <MenuItem icon={<Delete20Regular />} onClick={() => deleteList(l)}>{t('Löschen')}</MenuItem>}
@@ -423,17 +437,21 @@ export default function TasksView() {
     // Artikel und Einträge aus Einkaufs- und Checklisten sind keine Vorlage für Termin oder Notiz
     const plain = one && (lists.find(l => l.id === one.list)?.listType ?? 'tasks') === 'tasks' ? one : null
     const sendable = !sel.some(y => shownList(y.list))
+    const edit = sel.every(y => mayIn(y.list, 'write')), drop = sel.every(y => mayIn(y.list, 'delete'))
+    const tick = edit
+    const into = lists.filter(l => may(l, 'create'))
+    const moveTo = edit && drop ? into.filter(l => !(lists1.size === 1 && lists1.has(l.id))) : []
     return <>
       {sel.length > 1 && <MenuItem disabled>{t('{n} Aufgaben ausgewählt', { n: sel.length })}</MenuItem>}
       {one && <MenuItem icon={<Open20Regular />} onClick={() => select(one)}>{t('Öffnen')}</MenuItem>}
-      <MenuDivider />
-      <MenuItem icon={<CheckmarkCircle20Regular />} onClick={() => patchMany(sel, () => ({ completed: !allDone, percent: allDone ? 0 : 100 }))}>
+      {(tick || edit || linksOn) && <MenuDivider />}
+      {tick && <MenuItem icon={<CheckmarkCircle20Regular />} onClick={() => toggleMany(sel)}>
         {allDone ? t('Als nicht erledigt markieren') : t('Als erledigt markieren')}
-      </MenuItem>
-      <MenuItem icon={allImp ? <Star20Filled /> : <Star20Regular />} onClick={() => patchMany(sel, () => ({ priority: allImp ? 0 : 1 }))}>
+      </MenuItem>}
+      {edit && <MenuItem icon={allImp ? <Star20Filled /> : <Star20Regular />} onClick={() => patchMany(sel, () => ({ priority: allImp ? 0 : 1 }))}>
         {allImp ? t('Nicht mehr wichtig') : t('Als wichtig markieren')}
-      </MenuItem>
-      <Menu>
+      </MenuItem>}
+      {edit && <Menu>
         <MenuTrigger disableButtonEnhancement><MenuItem icon={<CalendarClock20Regular />}>{t('Fällig')}</MenuItem></MenuTrigger>
         <MenuPopover>
           <MenuList>
@@ -444,21 +462,21 @@ export default function TasksView() {
             <MenuItem onClick={() => { cm.close(); patchMany(sel, () => ({ due: null })) }}>{t('Kein Fälligkeitsdatum')}</MenuItem>
           </MenuList>
         </MenuPopover>
-      </Menu>
+      </Menu>}
       {linksOn && one?.due && <MenuItem icon={<CalendarLtr20Regular />} onClick={() => showDay(dueDate(one.due!))}>{t('Tag im Kalender anzeigen')}</MenuItem>}
       {linksOn && sendable && (plain
         ? <TaskCreate task={plain} hasMail={hasMail} close={cm.close} />
         : hasMail && <MenuItem icon={<Mail20Regular />} onClick={() => mailTasks(one?.title ?? (lists1.size === 1 ? lists.find(l => lists1.has(l.id))?.name : undefined) ?? t('Aufgaben'), sel)}>{t('Per E-Mail senden')}</MenuItem>)}
       <MenuDivider />
-      {clipOn && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} disabled={!sel.some(y => canWriteList(y.list))} onClick={() => toClip(sel, true)}>{t('Ausschneiden')}</MenuItem>}
+      {clipOn && edit && drop && <MenuItem icon={<Cut20Regular />} secondaryContent={t('Strg+X')} onClick={() => toClip(sel, true)}>{t('Ausschneiden')}</MenuItem>}
       {clipOn && <MenuItem icon={<Copy20Regular />} secondaryContent={t('Strg+C')} onClick={() => toClip(sel, false)}>{t('Kopieren')}</MenuItem>}
-      <TargetMenu kind="move" targets={lists.filter(l => !(lists1.size === 1 && lists1.has(l.id))).map(l => ({ id: l.id, label: l.owner ? `${l.name} · ${l.owner}` : l.name }))}
-        onPick={id => patchMany(sel.filter(y => y.list !== id), () => ({ moveTo: Number(id) }))} />
-      {sel.some(y => !shownList(y.list)) && <TargetMenu kind="copy" targets={lists.map(l => ({ id: l.id, label: l.owner ? `${l.name} · ${l.owner}` : l.name }))}
+      {edit && drop && <TargetMenu kind="move" targets={moveTo.map(l => ({ id: l.id, label: l.owner ? `${l.name} · ${l.owner}` : l.name }))}
+        onPick={id => patchMany(sel.filter(y => y.list !== id), () => ({ moveTo: Number(id) }))} />}
+      {sel.some(y => !shownList(y.list)) && <TargetMenu kind="copy" targets={into.map(l => ({ id: l.id, label: l.owner ? `${l.name} · ${l.owner}` : l.name }))}
         onPick={id => copyMany(sel, Number(id))} />}
-      <MenuDivider />
-      {sel.every(x => x.list > 0) && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(x => ({ type: 'task' as const, collection: x.list, item: x.uri })))}>{t('Im Chat …')}</MenuItem>}
-      <MenuItem icon={<Delete20Regular />} onClick={() => removeMany(sel)}>{t('Löschen')}</MenuItem>
+      {(sel.every(x => x.list > 0) && canSendToChat() || drop) && <MenuDivider />}
+      {sel.every(x => x.list > 0) && canSendToChat() && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(sel.map(x => ({ type: 'task' as const, collection: x.list, item: x.uri })))}>{t('Im Chat …')}</MenuItem>}
+      {drop && <MenuItem icon={<Delete20Regular />} onClick={() => removeMany(sel)}>{t('Löschen')}</MenuItem>}
     </>
   }
 
@@ -473,7 +491,9 @@ export default function TasksView() {
       await api.post('/api/pim/tasks', body(task))
       await load()
       return true
-    } catch (e) { fail(e); return false }
+    } catch (e) {
+      fail(e); return false
+    }
   }
   /** Mehrere Aufgaben auf einmal aendern (Rechtsklick, Ziehen) - danach einmal neu laden. */
   const patchMany = async (list: Task[], patch: (x: Task) => Partial<Task> & { moveTo?: number }) => {
@@ -498,7 +518,7 @@ export default function TasksView() {
     window.addEventListener('dmoffice:mailaccounts', on)
     return () => window.removeEventListener('dmoffice:mailaccounts', on)
   }, [linksOn])
-  const normalList = (l: Collection) => (l.listType ?? 'tasks') === 'tasks' && !l.subscription && l.canWrite !== false && !l.showOnly
+  const normalList = (l: Collection) => (l.listType ?? 'tasks') === 'tasks' && !l.subscription && may(l, 'create')
   // Aufgabe aus einem anderen Bereich (Termin, E-Mail, Notiz, Kontakt): in der gezeigten Liste, sonst in der ersten eigenen anlegen und öffnen
   usePimLink('task', listsLoaded && loaded, async x => {
     const projects = new Set<number>()
@@ -525,11 +545,14 @@ export default function TasksView() {
     } catch (e) { fail(e) }
   })
   // ---------------- Zwischenablage (taskclip) ----------------
-  const canWriteList = (id: number) => { const l = lists.find(x => x.id === id); return !!l && l.canWrite !== false && !l.showOnly }
+  const mayIn = (id: number, ...need: Right[]) => may(lists.find(x => x.id === id), ...need)
+  /** Listentyp, Abteilungen, Vorschläge und Aufräumen: nur wer ändern, anlegen und löschen darf */
+  const mayAll = (l: Collection | undefined) => may(l, 'write', 'create', 'delete')
+  const canAdd = typeof view !== 'number' || !curList || may(curList, 'create')
   // Einfügen in die gezeigte Liste; in Mein Tag, Wichtig, Alle … in die erste beschreibbare (wie „Aufgabe hinzufügen“)
-  const pasteTarget = typeof view === 'number' ? view : lists.find(l => l.canWrite !== false && !l.showOnly)?.id
+  const pasteTarget = typeof view === 'number' ? view : lists.find(l => may(l, 'create'))?.id
   const toClip = (list: Task[], cut: boolean) => {
-    const ok = list.filter(x => !shownList(x.list) && (!cut || canWriteList(x.list)))
+    const ok = list.filter(x => !shownList(x.list) && (!cut || mayIn(x.list, 'write', 'delete')))
     if (!ok.length) return
     setClip({ tasks: ok, cut })
     // Auch als Text in die Zwischenablage des Systems (zum Einfügen in andere Programme)
@@ -538,7 +561,7 @@ export default function TasksView() {
   }
   const pasteInto = async (target: number | undefined) => {
     const c = clip
-    if (!c || target == null || !canWriteList(target)) return
+    if (!c || target == null || !mayIn(target, 'create')) return
     // Mit dem aktuellen Stand (etag) der Aufgaben, falls sie inzwischen geändert wurden
     const fresh = c.tasks.map(x => tasks.find(y => y.id === x.id) ?? x)
     if (c.cut) {
@@ -549,8 +572,8 @@ export default function TasksView() {
     if (target !== view) notify(t('In „{name}“ eingefügt', { name: lists.find(l => l.id === target)?.name ?? '' }))
   }
   // Löschen (taskclip): eine Aufgabe ohne Rückfrage, mehrere mit; danach „Rückgängig“ wie bei Terminen und Kontakten
-  const removeUndo = async (list: Task[]) => {
-    if (list.length > 1 && !await askConfirm('', t('{n} Aufgaben löschen? Es gibt dafür keinen Papierkorb, nur direkt danach „Rückgängig“.', { n: list.length }), t('Löschen'))) return
+  const removeUndo = async (list: Task[], asked = false) => {
+    if (!asked && list.length > 1 && !await askConfirm('', t('{n} Aufgaben löschen? Es gibt dafür keinen Papierkorb, nur direkt danach „Rückgängig“.', { n: list.length }), t('Löschen'))) return
     const gone: { x: Task; data: string }[] = []
     try {
       for (const x of list) {
@@ -565,6 +588,7 @@ export default function TasksView() {
     })
   }
   const removeMany = async (list: Task[]) => {
+    list = list.filter(x => mayIn(x.list, 'delete'))
     if (!list.length) return
     if (clipOn) { await removeUndo(list); return }
     if (!await askConfirm('', list.length === 1 ? t('Aufgabe löschen?') : t('{n} Aufgaben löschen?', { n: list.length }), t('Löschen'))) return
@@ -595,7 +619,7 @@ export default function TasksView() {
   }
   const add = () => {
     if (!title.trim()) return
-    const list = typeof view === 'number' ? view : lists.find(l => l.canWrite !== false && !l.showOnly)?.id
+    const list = typeof view === 'number' ? view : lists.find(l => may(l, 'create'))?.id
     if (!list) {
       notify(t('Es gibt noch keine Aufgabenliste. Lege zuerst eine an.'), undefined, 'warning')
       setListDialog('new')
@@ -622,6 +646,8 @@ export default function TasksView() {
     try { await api.del(`/api/pim/tasks/${task.list}/${encodeURIComponent(task.uri)}`); setSelected(null); load() } catch (e) { fail(e) }
   }
 
+  const mayFinishTask = (x: Task) =>
+    mayIn(x.list, 'write')
   const count = (f: (x: Task) => boolean) => tasks.filter(x => !x.completed && f(x)).length
   const nav = (key: View, icon: JSX.Element, label: string, n: number) => (
     <div className={mergeClasses(nv.row, view === key && nv.active, dropOn === key && nv.drop)} onClick={() => setView(key)} {...pressable(() => setView(key))} title={label}
@@ -646,8 +672,8 @@ export default function TasksView() {
           {!task.due && searching && <div className={s.due}>{lists.find(l => l.id === task.list)?.name}</div>}
           {task.assignee && <div className={s.due}><Person16Regular />{task.assignee === me.id ? t('Mir zugewiesen') : names[task.assignee] ?? '…'}</div>}
         </div>
-        <Button appearance="transparent" icon={task.priority > 0 && task.priority <= 4 ? <Star20Filled color={tokens.colorPaletteYellowForeground1} /> : <Star20Regular />}
-          onClick={e => { e.stopPropagation(); star(task) }} aria-label={t('Wichtig')} />
+        {(mayIn(task.list, 'write') || isImportant(task)) && <Button appearance="transparent" disabled={!mayIn(task.list, 'write')} icon={isImportant(task) ? <Star20Filled color={tokens.colorPaletteYellowForeground1} /> : <Star20Regular />}
+          onClick={e => { e.stopPropagation(); star(task) }} aria-label={t('Wichtig')} />}
       </div>
     )
   }
@@ -664,8 +690,8 @@ export default function TasksView() {
       title={l.graph ? graphTitle(l) : l.owner ? t('Geteilt von {name}', { name: l.owner }) : l.sharedWith?.length ? t('Geteilt mit {names}', { names: l.sharedWith.map(x => x.name).join(', ') }) : l.name}>
       {l.listType === 'shop' ? <Cart20Regular color={l.color ?? undefined} /> : l.listType === 'check' ? <CheckboxChecked20Regular color={l.color ?? undefined} />
         : <TaskListLtr20Regular color={l.color ?? undefined} />}
-      <span className={nv.name}>{l.name}{l.owner && <span className={s.owner}> · {l.owner}</span>}</span>
-      {(l.owner || !!l.sharedWith?.length) && <People16Regular className={s.shared} />}
+      <span className={nv.name}>{l.name}{l.owner && !isTeams(l) && <span className={s.owner}> · {l.owner}</span>}</span>
+      {(l.owner && !isTeams(l) || !!l.sharedWith?.length) && <People16Regular className={s.shared} />}
       {l.graph?.lastError && <Cloud16Regular style={{ color: 'var(--colorPaletteRedForeground1)' }} />}
       <span className={nv.count}>{count(x => x.list === l.id) || ''}</span>
       <Button className="dm-more" appearance="transparent" size="small" icon={<MoreHorizontal16Regular />} aria-label={t('Mehr')}
@@ -678,23 +704,25 @@ export default function TasksView() {
       {/* Menueband ueber die ganze Breite wie in Office - auch ueber dem Navigationsbereich */}
       <RibbonHeader area="tasks" onMenu={toggleSide}
         start={<>
-          <RibbonButton primary icon={<TaskListAdd20Regular />} label={listType === 'tasks' ? t('Neue Aufgabe') : t('list|Neuer Eintrag')} onClick={newTask} />
-          <RibbonDivider />
+          {canAdd && <RibbonButton primary icon={<TaskListAdd20Regular />} label={listType === 'tasks' ? t('Neue Aufgabe') : t('list|Neuer Eintrag')} onClick={newTask} />}
+          {canAdd && <RibbonDivider />}
+          {mayAll(curList) && <>
           {listType === 'shop' && <RibbonButton icon={<Broom20Regular />} label={t('Abgehakte löschen')} onClick={() => listAction('clear')} />}
           {listType === 'check' && <RibbonButton icon={<ArrowReset20Regular />} label={t('Zurück\u00ADsetzen')} title={t('Alle Haken entfernen – für das nächste Mal')} onClick={() => listAction('reset')} />}
           {listType !== 'tasks' && <RibbonButton icon={<TextBulletListSquare20Regular />} label={sectionWords(listType === 'check').many} onClick={() => setSectionsDialog(true)} />}
           {listType !== 'tasks' && <RibbonButton icon={<ArrowImport20Regular />} label={t('Vorschläge importieren')} onClick={() => setImportDialog(true)} />}
           {listType !== 'tasks' && <RibbonDivider />}
-          <RibbonButton icon={<CheckmarkCircle20Regular />} label={selected?.completed ? t('Nicht erledigt') : t('Erledigt')} disabled={!selected}
+          </>}
+          <RibbonButton icon={<CheckmarkCircle20Regular />} label={selected?.completed ? t('Nicht erledigt') : t('Erledigt')} disabled={!selected || !mayFinishTask(selected)}
             onClick={() => { if (selected) { toggle(selected); setSelected(null) } }} />
-          <RibbonButton icon={<Star20Regular />} label={t('Wichtig')} disabled={!selected} pressed={!!selected && selected.priority > 0 && selected.priority <= 4}
+          <RibbonButton icon={<Star20Regular />} label={t('Wichtig')} disabled={!selected || !mayIn(selected.list, 'write')} pressed={!!selected && selected.priority > 0 && selected.priority <= 4}
             onClick={() => { if (selected) { star(selected); setSelected(null) } }} />
-          <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!selected && !picked.length} onClick={() => removeMany(picked.length ? picked : selected ? [selected] : [])} />
+          <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!(picked.length ? picked : selected ? [selected] : []).some(x => mayIn(x.list, 'delete'))} onClick={() => removeMany(picked.length ? picked : selected ? [selected] : [])} />
           <RibbonDivider />
           <RibbonButton icon={<TaskListLtr20Regular />} label={t('Neue Liste')} onClick={() => setListDialog('new')} />
         </>}
         view={<>
-          <Menu>
+          {inList && <Menu>
             <MenuTrigger disableButtonEnhancement><RibbonButton icon={<ArrowSort20Regular />} label={t('Sortieren')} /></MenuTrigger>
             <MenuPopover>
               <MenuList checkedValues={{ sort: [sort] }} onCheckedValueChange={(_, d) => update({ taskSort: d.checkedItems[0] as any })}>
@@ -704,8 +732,8 @@ export default function TasksView() {
                 <MenuItemRadio name="sort" value="created">{t('Erstellt (neueste zuerst)')}</MenuItemRadio>
               </MenuList>
             </MenuPopover>
-          </Menu>
-          {curList && listType !== 'tasks' && (
+          </Menu>}
+          {curList && listType !== 'tasks' && mayAll(curList) && (
             <Menu>
               <MenuTrigger disableButtonEnhancement><RibbonButton icon={<CheckboxChecked20Regular />} label={t('Abgehakte')} /></MenuTrigger>
               <MenuPopover>
@@ -717,7 +745,7 @@ export default function TasksView() {
               </MenuPopover>
             </Menu>
           )}
-          <RibbonButton icon={showDone ? <Eye20Regular /> : <EyeOff20Regular />} label={t('Erledigte zeigen')} pressed={showDone} onClick={() => setShowDone(v => !v)} />
+          {inList && <RibbonButton icon={showDone ? <Eye20Regular /> : <EyeOff20Regular />} label={t('Erledigte zeigen')} pressed={showDone} onClick={() => setShowDone(v => !v)} />}
           <RibbonDivider />
           <RibbonButton icon={<PanelLeft20Regular />} label={t('Ordnerbereich')} pressed={sidePane} onClick={toggleSide} />
         </>} />
@@ -726,7 +754,7 @@ export default function TasksView() {
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }} onContextMenu={e => cm.open(e, { kind: 'side' })}>
         {nav('today', <WeatherSunny20Regular />, t('Mein Tag'), count(x => !!x.due && dueDay(x.due) <= today()))}
         {nav('important', p3 ? <Star20Regular /> : <Important20Regular />, t('Wichtig'), count(x => x.priority > 0 && x.priority <= 4))}
-        {nav('mine', <Person20Regular />, t('Mir zugewiesen'), count(x => x.assignee === me.id))}
+        {nav('mine', <Person20Regular />, t('Mir zugewiesen'), count(x => mineOf(x, mineIn(x.list))))}
         {nav('planned', <CalendarClock20Regular />, t('Geplant'), count(x => !!x.due))}
         {nav('all', p3 ? <TaskListSquareLtr20Regular /> : <TaskListLtr20Regular />, p3 ? t('Alle Aufgaben') : t('Alle'), count(() => true))}
         {/* Systemliste: gekennzeichnete Mails - nicht umbenennbar, nicht loeschbar */}
@@ -740,6 +768,7 @@ export default function TasksView() {
         <div className={nv.section}><span style={{ flex: 1 }}>{t('Meine Listen')}</span>
           <Button appearance="subtle" size="small" icon={<TaskListAdd20Regular />} aria-label={t('Neue Liste')} title={t('Neue Liste')} onClick={() => setListDialog('new')} />
         </div>
+        {ownLists.map(listNav)}
         <Link className={nv.link} onClick={() => setListDialog('new')}>{t('+ Neue Liste')}</Link>
         {graphAccounts(lists).map(g => <div key={g.account} style={{ display: 'contents' }}>
           <div className={nv.section} title={g.email}><Cloud16Regular /><span style={{ flex: 1, marginLeft: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t('Outlook · {name}', { name: g.name })}</span></div>
@@ -779,7 +808,7 @@ export default function TasksView() {
         {view === 'notizi' && !searching && <NotiziTasks menus={linksOn} list={noteTasks.list} reload={noteTasks.load} showDone={showDone} setShowDone={setShowDone} />}
         {searching && shown.length === 0 && <Text style={{ color: tokens.colorNeutralForeground3 }}>{t('Keine Aufgaben zu „{q}“.', { q: search.trim() })}</Text>}
         {curList && listType !== 'tasks' && meta && !searching && (
-          <ShoppingList listId={curList.id} meta={meta} tasks={shown} showHidden={showDone} selectedId={selected?.id} inputRef={addInput} color={curList.color}
+          <ShoppingList listId={curList.id} meta={meta} tasks={shown} showHidden={showDone} selectedId={selected?.id} inputRef={addInput} color={curList.color} canAdd={may(curList, 'create')} canWrite={may(curList, 'write')} canAll={mayAll(curList)}
             onAdd={async x => { await save({ list: curList.id, ...x }); loadMeta() }}
             onToggle={toggle} onEdit={x => { select(x) }} onContext={rowMenu} onDragStart={dragRow}
             onForget={async item => { try { await api.post(`/api/pim/lists/${curList.id}/forget`, { item }); loadMeta() } catch (e) { fail(e) } }}
@@ -789,7 +818,7 @@ export default function TasksView() {
             }}
             onPhotoRemove={async item => { try { await api.del(`/api/pim/lists/${curList.id}/photo?item=${encodeURIComponent(item)}`); loadMeta() } catch (e) { fail(e) } }} />
         )}
-        {!system && listType === 'tasks' && <form className={s.add} onSubmit={e => { e.preventDefault(); add() }}>
+        {!system && listType === 'tasks' && canAdd && <form className={s.add} onSubmit={e => { e.preventDefault(); add() }}>
           <Input ref={addInput} style={{ flex: 1 }} placeholder={p3 ? t('Aufgabe hinzufügen') : t('Aufgabe hinzufügen – z. B. „Zahnarzt morgen Nachmittag“')} value={title} onChange={(_, d) => { setTitle(d.value); if (!d.value) setIgnoreDate(false) }} contentBefore={<Add20Regular />} />
           {/* Erkanntes Datum in der Eingabezeile, damit die Liste darunter nicht springt */}
           {!ignoreDate && parsed && <DateHint nd={parsed} onIgnore={() => setIgnoreDate(true)} />}
@@ -812,15 +841,15 @@ export default function TasksView() {
       </div>
       {!p3 && selected && detailW.handle('left')}
       {(!p3 || mobile) && selected && (
-        <TaskDetail onContext={linksOn ? e => rowMenu(e, selected) : undefined} width={p3 ? undefined : detailW.width} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={me.id} onClose={() => { select(null) }} dirtyRef={detailDirty}
-          onSave={async x => { await save(x); setSelected(null) }} onDelete={() => remove(selected)} />
+        <TaskDetail onContext={linksOn ? e => rowMenu(e, selected) : undefined} width={p3 ? undefined : detailW.width} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={mineIn(selected.list)} canDelete={mayIn(selected.list, 'delete')} onClose={() => { select(null) }} dirtyRef={detailDirty}
+          onSave={async x => { if (await save(x)) setSelected(null) }} onDelete={() => remove(selected)} />
       )}
       {/* Rechts immer der Inhaltsbereich: gewählte Aufgabe, erste Ansicht oder Hinweis */}
       {/* [feature:panes3] */}
       {p3 && listW.handle('right')}
       {p3 && !mobile && <div className={s.right}>
-        {selected ? <TaskDetail fill onContext={linksOn ? e => rowMenu(e, selected) : undefined} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={me.id} onClose={() => { select(null) }} dirtyRef={detailDirty}
-            onSave={async x => { await save(x); setSelected(null) }} onDelete={() => remove(selected)} />
+        {selected ? <TaskDetail fill onContext={linksOn ? e => rowMenu(e, selected) : undefined} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={mineIn(selected.list)} canDelete={mayIn(selected.list, 'delete')} onClose={() => { select(null) }} dirtyRef={detailDirty}
+            onSave={async x => { if (await save(x)) setSelected(null) }} onDelete={() => remove(selected)} />
           : loaded && tasks.length === 0 && !searching && !sysView && effType === 'tasks'
             ? <EmptyState icon={<TaskListLtr24Regular />} title={t('Noch keine Aufgaben')}
                 text={t('Trage oben eine Aufgabe ein. Ein Datum wie „morgen Nachmittag“ erkennt dmOffice von selbst.')}
@@ -842,8 +871,11 @@ export default function TasksView() {
   )
 }
 
-function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelete, width, dirtyRef, fill, onContext }: {
-  task: Task; lists: Collection[]; sections?: string[]; check?: boolean; me: string; onSave: (x: any) => void; onClose: () => void; onDelete: () => void
+function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelete, width, dirtyRef, fill, onContext, canDelete,
+}: {
+  /** Löschen und in eine andere Liste verschieben */
+  canDelete: boolean
+  task: Task; lists: Collection[]; sections?: string[]; check?: boolean; me: string[]; onSave: (x: any) => void; onClose: () => void; onDelete: () => void
   width?: number
   /** Rechtsklick außerhalb der Felder: Menü der Aufgabe */
   onContext?: (e: React.MouseEvent) => void
@@ -862,8 +894,10 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
   dirtyRef.current = JSON.stringify(cur) !== start || moveTo !== task.list
   useEffect(() => () => { dirtyRef.current = false }, [dirtyRef])
   // Zugewiesen an (Version 2): die Leute der Liste - nur bei geteilten Listen gibt es mehr als einen
-  const [people, setPeople] = useState<{ id: string; displayName: string }[]>([])
-  useEffect(() => { api.get<{ id: string; displayName: string }[]>(`/api/pim/lists/${moveTo}/people`).then(setPeople).catch(() => setPeople([])) }, [moveTo])
+  const [people, setPeople] = useState<{ id: string; login: string; displayName: string }[]>([])
+  useEffect(() => { api.get<{ id: string; login: string; displayName: string }[]>(`/api/pim/lists/${moveTo}/people?roles=1`).then(setPeople).catch(() => setPeople([])) }, [moveTo])
+  const multi = false, together = false, locked = false
+  const targets = lists.filter(l => l.id === task.list || canDelete && may(l, 'create'))
   return (
     <div className={mergeClasses(s.detail, fill && s.fill)} style={width ? { width } : undefined}
       onContextMenu={e => { if (onContext && !(e.target as HTMLElement).closest('input, textarea') && !window.getSelection()?.toString()) onContext(e) }}>
@@ -872,48 +906,49 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
         <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label={t('Schließen')} />
       </div>}
       {typed ? <>
-        <Field label={t('Artikel')}><Input value={cur.item ?? ''} onChange={(_, d) => set({ item: d.value })} /></Field>
+        <Field label={t('Artikel')}><Input readOnly={locked} value={cur.item ?? ''} onChange={(_, d) => set({ item: d.value })} /></Field>
         <div style={{ display: 'flex', gap: 8 }}>
-          <Field label={t('Menge')} style={{ flex: 1 }}><Input value={cur.qty ?? ''} onChange={(_, d) => set({ qty: d.value })} /></Field>
-          <Field label={t('Einheit')} style={{ flex: 1 }}><Input value={cur.unit ?? ''} onChange={(_, d) => set({ unit: d.value })} placeholder="kg, l, Stk …" /></Field>
+          <Field label={t('Menge')} style={{ flex: 1 }}><Input readOnly={locked} value={cur.qty ?? ''} onChange={(_, d) => set({ qty: d.value })} /></Field>
+          <Field label={t('Einheit')} style={{ flex: 1 }}><Input readOnly={locked} value={cur.unit ?? ''} onChange={(_, d) => set({ unit: d.value })} placeholder="kg, l, Stk …" /></Field>
         </div>
         <Field label={sectionWords(!!check).one}>
-          <Dropdown value={cur.section ? sectionLabel(cur.section) : sectionWords(!!check).none} selectedOptions={[cur.section ?? '']} onOptionSelect={(_, d) => set({ section: d.optionValue ?? '' })}>
+          <Dropdown disabled={locked} value={cur.section ? sectionLabel(cur.section) : sectionWords(!!check).none} selectedOptions={[cur.section ?? '']} onOptionSelect={(_, d) => set({ section: d.optionValue ?? '' })}>
             <Option value="" text={sectionWords(!!check).none}>{sectionWords(!!check).none}</Option>
             {sections!.map(x => <Option key={x} value={x}>{sectionLabel(x)}</Option>)}
           </Dropdown>
         </Field>
-      </> : <Field label={t('Titel')}><Input value={cur.title} onChange={(_, d) => set({ title: d.value })} /></Field>}
-      {!typed && <Field label={t('Fällig')}><Input type="date" value={cur.due ? dueDay(cur.due) : ''} onChange={(_, d) => set({ due: d.value || null, dueAllDay: true })} /></Field>}
+      </> : <Field label={t('Titel')}><Input readOnly={locked} value={cur.title} onChange={(_, d) => set({ title: d.value })} /></Field>}
+      {!typed && <Field label={t('Fällig')}><Input type="date" readOnly={locked} value={cur.due ? dueDay(cur.due) : ''} onChange={(_, d) => set({ due: d.value || null, dueAllDay: true })} /></Field>}
       {!typed && <Field label={t('Priorität')}>
-        <Dropdown value={cur.priority === 0 ? t('Keine') : cur.priority <= 4 ? t('Hoch') : cur.priority === 5 ? t('Mittel') : t('Niedrig')}
+        <Dropdown disabled={locked} value={cur.priority === 0 ? t('Keine') : cur.priority <= 4 ? t('Hoch') : cur.priority === 5 ? t('Mittel') : t('Niedrig')}
           selectedOptions={[String(cur.priority)]} onOptionSelect={(_, d) => set({ priority: Number(d.optionValue) })}>
           <Option value="0">{t('Keine')}</Option><Option value="1">{t('Hoch')}</Option><Option value="5">{t('Mittel')}</Option><Option value="9">{t('Niedrig')}</Option>
         </Dropdown>
       </Field>}
-      {!typed && (people.length > 1 || cur.assignee) && <Field label={t('Zugewiesen an')}>
+      {!multi && !typed && (people.length > 1 || cur.assignee) && <Field label={t('Zugewiesen an')}>
         {featureOn('filterpick') ? <FilterSelect value={cur.assignee ?? ''} none={t('Niemandem')} unknown="…" onChange={v => set({ assignee: v })}
-          items={people.map(p => ({ id: p.id, label: p.id === me ? t('Mir') : p.displayName }))} /> :
-        <Dropdown value={cur.assignee ? (cur.assignee === me ? t('Mir') : people.find(p => p.id === cur.assignee)?.displayName ?? '…') : t('Niemandem')}
+          items={people.map(p => ({ id: p.id, label: me.includes(p.id) ? t('Mir') : p.displayName }))} /> :
+        <Dropdown value={cur.assignee ? (me.includes(cur.assignee) ? t('Mir') : people.find(p => p.id === cur.assignee)?.displayName ?? '…') : t('Niemandem')}
           selectedOptions={[cur.assignee ?? '']} onOptionSelect={(_, d) => set({ assignee: d.optionValue || '' })}>
           <Option value="">{t('Niemandem')}</Option>
-          {people.map(p => <Option key={p.id} value={p.id}>{p.id === me ? t('Mir') : p.displayName}</Option>)}
+          {people.map(p => <Option key={p.id} value={p.id}>{me.includes(p.id) ? t('Mir') : p.displayName}</Option>)}
         </Dropdown>}
       </Field>}
-      <Switch label={t('Erledigt')} checked={cur.completed} onChange={(_, d) => set({ completed: d.checked })} />
+      <Switch label={together ? t('Für alle erledigt') : t('Erledigt')} checked={cur.completed} disabled={locked} onChange={(_, d) => set({ completed: d.checked })} />
       <Field label={t('Liste')}>
-        {featureOn('filterpick') ? <FilterSelect value={String(moveTo)} onChange={v => setMoveTo(Number(v))} items={lists.map(l => ({ id: String(l.id), label: l.name }))} /> :
+        {targets.length < 2 || locked ? <Input readOnly value={lists.find(l => l.id === moveTo)?.name ?? ''} /> :
+        featureOn('filterpick') ? <FilterSelect value={String(moveTo)} onChange={v => setMoveTo(Number(v))} items={targets.map(l => ({ id: String(l.id), label: l.name }))} /> :
         <Dropdown value={lists.find(l => l.id === moveTo)?.name ?? ''} selectedOptions={[String(moveTo)]} onOptionSelect={(_, d) => setMoveTo(Number(d.optionValue))}>
-          {lists.map(l => <Option key={l.id} value={String(l.id)}>{l.name}</Option>)}
+          {targets.map(l => <Option key={l.id} value={String(l.id)}>{l.name}</Option>)}
         </Dropdown>}
       </Field>
-      <Field label={t('Notiz')}><Textarea value={cur.description ?? ''} onChange={(_, d) => set({ description: d.value })} rows={8} resize="vertical" /></Field>
+      <Field label={t('Notiz')}><Textarea readOnly={locked} value={cur.description ?? ''} onChange={(_, d) => set({ description: d.value })} rows={8} resize="vertical" /></Field>
       <div style={{ display: 'flex', gap: 8 }}>
-        <Button appearance="primary" onClick={() => onSave({
+        {!locked && <Button appearance="primary" onClick={() => onSave({
           ...cur, moveTo: moveTo !== task.list ? moveTo : undefined,
           ...(typed ? { title: composeItem({ qty: cur.qty ?? '', unit: cur.unit ?? '', item: cur.item ?? '' }) || cur.title } : {}),
-        })}>{t('Speichern')}</Button>
-        <Button icon={<Delete20Regular />} onClick={async () => { if (await askConfirm('', t('Aufgabe löschen?'), t('Löschen'))) onDelete() }}>{t('Löschen')}</Button>
+        })}>{t('Speichern')}</Button>}
+        {canDelete && <Button icon={<Delete20Regular />} onClick={async () => { if (await askConfirm('', t('Aufgabe löschen?'), t('Löschen'))) onDelete() }}>{t('Löschen')}</Button>}
       </div>
       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{t('Angelegt {date}', { date: fmtStamp(cur.created) })}</Text>
     </div>

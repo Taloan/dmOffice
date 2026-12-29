@@ -11,7 +11,8 @@ import { api, featureOn, fmtSize, q } from '../api'
 import { DmsFileInfo } from '../dms/DmsFileInfo'
 import { t } from '../i18n'
 import { failedText } from './failedText'
-import { Item, KindIcon, ShownName, Thumb, hasThumb, plainName, kindLabel, kindOf, ownSource, parentOf } from './common'
+import { Item, KindIcon, ShownName, Thumb, hasThumb, plainName, kindLabel, kindOf, ownSource, parentOf, unstack } from './common'
+import { stackJpg } from './common' // [feature:rawfront]
 import { Link, copyText, linkStatus } from './Dialogs'
 import { extPlace, gallerySource, isExt } from './GalleryFolders'
 import { FilterAttr, Meta, dimsOf, fmtAperture, fmtDuration, fmtExposure, labelColor, labelName, MARK_LABELS } from './PhotoFilter'
@@ -91,13 +92,14 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
 }) {
   const s = useStyles()
   const [info, setInfo] = useState<Info | null>(null)
+  let mayWrite = !!info && info.canWrite !== false
   // Aufnahmeort groß (Dialog mit Zoom)
   const [bigMap, setBigMap] = useState(false)
   // Rechtsklick in die Karte: Aufnahmeort an diese Stelle (wie Verorten, geht ins Foto)
   const relocate = async (p: Item, lat: number, lon: number) => {
     if (!await askConfirm(t('Aufnahmeort setzen'), t('Aufnahmeort von „{name}“ an diese Stelle setzen?', { name: p.name }), t('Setzen'))) return
     try {
-      const r = await api.post<{ failed: { name: string; error: string }[] }>('/api/gallery/info', { items: [p.path], lat, lon })
+      const r = await api.post<{ failed: { name: string; error: string }[] }>('/api/gallery/info', { items: unstack([p]).map(x => x.path), lat, lon })
       if (r.failed?.length) fail(new Error(failedText(r.failed)))
       else notify(t('Aufnahmeort gesetzt'))
       onChanged()
@@ -109,6 +111,18 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
     api.get<Info>('/api/files/info?' + q({ path: item.path })).then(setInfo).catch(() => setInfo(null))
   }, [item?.path, item?.etag]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(load, [load, version])
+  // [feature:rawfront]
+  // Stapel mit dem RAW vorn: Freigaben, Links, Chat und Dokumente gehören zum JPG
+  const [jpgInfo, setJpgInfo] = useState<Info | null>(null)
+  const jpg = item && !isExt(item) && stackJpg(item) !== item ? stackJpg(item).path : null
+  useEffect(() => {
+    setJpgInfo(null)
+    if (!jpg) return
+    let live = true
+    api.get<Info>('/api/files/info?' + q({ path: jpg })).then(x => { if (live) setJpgInfo(x) }).catch(() => { })
+    return () => { live = false }
+  }, [jpg, version])
+  // [/feature:rawfront]
 
   const restore = async (id: number) => {
     if (!item || !await askConfirm('', t('Diese Version wiederherstellen? Der jetzige Inhalt bleibt als Version erhalten.'))) return
@@ -137,9 +151,9 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
             const place = async (lat: number, lon: number) => {
               if (!await askConfirm(t('Aufnahmeort setzen'), t('Aufnahmeort von {n} Fotos an diese Stelle setzen?', { n: photos.length }), t('Setzen'))) return
               try {
-                const failed: { name: string; error: string }[] = []
-                for (let k = 0; k < photos.length; k += 50) {
-                  const r = await api.post<{ failed: { name: string; error: string }[] }>('/api/gallery/info', { items: photos.slice(k, k + 50).map(x => x.path), lat, lon })
+                const failed: { name: string; error: string }[] = [], all = unstack(photos)
+                for (let k = 0; k < all.length; k += 50) {
+                  const r = await api.post<{ failed: { name: string; error: string }[] }>('/api/gallery/info', { items: all.slice(k, k + 50).map(x => x.path), lat, lon })
                   failed.push(...(r.failed ?? []))
                 }
                 if (failed.length) fail(new Error(failedText(failed)))
@@ -163,7 +177,15 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
       </aside>
     )
   }
-  const i = info?.item ?? item
+  let i = info?.item ?? item
+  let shares = info
+  let linkedId = i.fileId
+  // [feature:rawfront]
+  if (jpg) {
+    i = { ...i, stack: item.stack, favorite: item.favorite }
+    if (jpgInfo) { linkedId = jpgInfo.item.fileId; if (jpgInfo.people?.length || jpgInfo.links.length) shares = jpgInfo }
+  }
+  // [/feature:rawfront]
   const kind = kindOf(i)
   // Galerie: Angabe als Verweis - setzt sie in der Filterleiste
   const pick = (what: [FilterAttr, string?][], text: React.ReactNode) => !onFilter ? text
@@ -199,7 +221,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
             {info && i.isDir && <span className={s.muted}> · {t('{f} Dateien, {d} Ordner', { f: info.files, d: info.folders })}</span>}</span>
           <span className={s.key}>{t('Geändert')}</span><span className={s.val}>{pick([['year'], ['month']], when(info?.item.modified ?? i.modified))}</span>
           {i.created && <><span className={s.key}>{t('Erstellt')}</span><span className={s.val}>{fmtStamp(i.created)}</span></>}
-          {info?.owner && <><span className={s.key}>{t('Besitzer')}</span><span className={s.val}>{info.owner} · {info.showOnly ? t('nur ansehen') : info.canWrite ? t('du darfst bearbeiten') : t('nur lesen')}</span></>}
+          {info?.owner && <><span className={s.key}>{t('Besitzer')}</span><span className={s.val}>{info.owner} · {info.showOnly ? t('nur ansehen') : mayWrite ? t('du darfst bearbeiten') : t('nur lesen')}</span></>}
           {i.path && !isExt(i) && <><span className={s.key}>{t('Ort')}</span>
             <span className={s.val}><a href="#" onClick={e => { e.preventDefault(); onOpenFolder(parentOf(i.path), i.path) }}>{'/' + parentOf(i.path)}</a></span></>}
           {/* Galerie-Ordner: lesbar, öffnet den externen Ordner unter Dateien */}
@@ -264,22 +286,22 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
           {labels}
         </>}
         {!i.isDir && (kindOf(i) === 'image' || /\.(heic|arw|cr[23]|nef|raf|dng|orf|rw2)$/i.test(i.name)) && !i.path.startsWith('alb:') && <AllTags item={i} />}
-        {info?.people && info.people.length > 0 && <>
+        {shares?.people && shares.people.length > 0 && <>
           <Divider style={{ flexGrow: 0 }} />
-          <span className={s.section}><People20Regular style={{ verticalAlign: 'middle' }} /> {info.people.length === 1 ? t('Geteilt mit einem Benutzer') : t('Geteilt mit {n} Benutzern', { n: info.people.length })}</span>
-          {info.people.map(p => <span key={p.id} className={s.muted}>{p.displayName} · {rightLabel()[rightOf(p)]}</span>)}
-          <Button size="small" onClick={() => onShare(i)}>{t('Freigabe verwalten')}</Button>
+          <span className={s.section}><People20Regular style={{ verticalAlign: 'middle' }} /> {shares.people.length === 1 ? t('Geteilt mit einem Benutzer') : t('Geteilt mit {n} Benutzern', { n: shares.people.length })}</span>
+          {shares.people.map(p => <span key={p.id} className={s.muted}>{p.displayName} · {rightLabel()[rightOf(p)]}</span>)}
+          <Button size="small" onClick={() => onShare(shares!.item)}>{t('Freigabe verwalten')}</Button>
         </>}
-        {info && info.links.length > 0 && <>
+        {shares && shares.links.length > 0 && <>
           <Divider style={{ flexGrow: 0 }} />
-          <span className={s.section}><Link20Regular style={{ verticalAlign: 'middle' }} /> {t('Freigegeben über {n} Link(s)', { n: info.links.length })}</span>
-          {info.links.map(l => (
+          <span className={s.section}><Link20Regular style={{ verticalAlign: 'middle' }} /> {t('Freigegeben über {n} Link(s)', { n: shares.links.length })}</span>
+          {shares.links.map(l => (
             <span key={l.id} className={s.muted}>{linkStatus(l.mode)}{l.expires ? ' · ' + t('bis {date}', { date: fmtIsoDay(l.expires) }) : ''}{l.hasPassword ? ' · ' + t('mit Passwort') : ''}</span>
           ))}
-          <Button size="small" onClick={() => onShare(i)}>{t('Links verwalten')}</Button>
+          <Button size="small" onClick={() => onShare(shares!.item)}>{t('Links verwalten')}</Button>
         </>}
-        {info && !i.isDir && !!i.fileId && !info.owner && featureOn('chat') && <ChatShared fileId={i.fileId} />}
-        {info && !i.isDir && !!i.fileId && !info.owner && featureOn('dms') && <DmsFileInfo fileId={i.fileId} />}
+        {info && !i.isDir && !!linkedId && !info.owner && featureOn('chat') && <ChatShared fileId={linkedId} />}
+        {info && !i.isDir && !!linkedId && !info.owner && featureOn('dms') && <DmsFileInfo fileId={linkedId} />}
         {info && !i.isDir && !noVersions() && <>
           <Divider style={{ flexGrow: 0 }} />
           <span className={s.section}><History20Regular style={{ verticalAlign: 'middle' }} /> {t('Frühere Versionen')}</span>
@@ -291,7 +313,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
                   <Button size="small" appearance="subtle" icon={<ArrowDownload20Regular />} as="a"
                     href={'/api/files/download?' + q({ path: i.path, version: v.id })} />
                 </Tooltip>}
-                {info.canWrite !== false && <Button size="small" onClick={() => restore(v.id)}>{t('Wiederherstellen')}</Button>}
+                {mayWrite && <Button size="small" onClick={() => restore(v.id)}>{t('Wiederherstellen')}</Button>}
               </div>
             ))}
         </>}
@@ -299,6 +321,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
     </aside>
   )
 }
+
 
 /** Alle Angaben in der Datei (EXIF, XMP, IPTC, Hersteller) - erst auf Knopfdruck, die Datei muss dafür gelesen werden. */
 function AllTags({ item }: { item: Item }) {
@@ -334,8 +357,9 @@ function AllTags({ item }: { item: Item }) {
   </>
 }
 
-/** Titel, Beschreibung usw. schreiben; der Server nimmt höchstens 50 Fotos je Anfrage - größere Auswahl in Teilen. */
-async function writeInfo(items: Item[], body: object) {
+/** Titel, Beschreibung usw. schreiben; der Server nimmt höchstens 50 Fotos je Anfrage - größere Auswahl in Teilen. Stapel samt RAW. */
+async function writeInfo(front: Item[], body: object) {
+  const items = unstack(front)
   const failed: { name: string; error: string }[] = []
   for (let k = 0; k < items.length; k += 50) {
     const r = await api.post<{ failed: { name: string; error: string }[] }>('/api/gallery/info', { items: items.slice(k, k + 50).map(i => i.path), ...body })

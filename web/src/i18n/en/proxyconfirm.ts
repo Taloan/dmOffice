@@ -22,7 +22,12 @@ export const proxyconfirm: Record<string, string> = {
   'Steht dmOffice hinter einem Reverse-Proxy, nennt dieser die Adresse des Besuchers in X-Forwarded-For. Das gilt nur von bestätigten Proxys und von dieser Maschine selbst; bei allen anderen Absendern zählt ihre eigene Adresse, auch für Sperren und Bremsen.':
     'If dmOffice runs behind a reverse proxy, the proxy names the visitor’s address in X-Forwarded-For. This is accepted only from confirmed proxies and from this machine itself; for all other senders their own address counts, also for blocks and rate limits.',
   'Bis {time} werden Proxys, die schon vor dem Update galten, automatisch übernommen.': 'Until {time}, proxies that were already accepted before the update are adopted automatically.',
+  'Kein weiterer Absender hat X-Forwarded-*-Kopfzeilen geschickt.': 'No other sender has sent X-Forwarded-* headers.',
   'Bisher hat kein Absender X-Forwarded-*-Kopfzeilen geschickt.': 'No sender has sent X-Forwarded-* headers so far.',
+  // [feature:proxystrict]
+  'Zusätzlich gelten die Netze aus DMOFFICE_TRUSTED_PROXIES als Proxy: {nets}': 'The networks from DMOFFICE_TRUSTED_PROXIES are accepted as proxies as well: {nets}',
+  'Ein nicht bestätigter Absender kann als Reverse-Proxy bestätigt werden. Die Bestätigung wirkt sofort.': 'A sender that is not confirmed can be confirmed as a reverse proxy. The confirmation takes effect immediately.',
+  // [/feature:proxystrict]
   // Meldungen des Servers
   'Diesen Absender gibt es nicht in der Liste.': 'This sender is not in the list.',
   'Die Liste der Reverse-Proxys ist nicht aktiv.': 'The list of reverse proxies is not active.',

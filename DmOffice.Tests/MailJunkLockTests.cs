@@ -77,4 +77,51 @@ public class MailJunkLockTests : IClassFixture<ChatFixture>
         }
         finally { Features.Set(before); }
     }
+
+    /// <summary>Lieferung und Einladung kommen mit der Mail, sonst rutschte ihr Text beim Öffnen nach unten; bei Junk fehlen sie.</summary>
+    [Fact]
+    public async Task Karten_kommen_mit_der_Mail_und_nicht_bei_Junk()
+    {
+        var space = _fx.Space("dora");
+        if (!space.Settings.MailAccounts.Any(a => a.Id == "acc-karten"))
+            space.UpdateSettings(s => s.MailAccounts.Add(new MailAccount { Id = "acc-karten", Name = "Karten", Email = "dora@mailbox.example" }));
+        var db = space.Db;
+        MailStore.ReplaceFolders(db, "acc-karten", new() { ("INBOX", "Posteingang", "/", "inbox", true), ("Junk", "Junk", "/", "junk", true) });
+        void Put(string folder, uint uid, string? html, string? ics)
+        {
+            var m = new MimeMessage { Subject = "Test" };
+            m.From.Add(new MailboxAddress("Shop", "info@shop.example"));
+            m.To.Add(new MailboxAddress("Dora", "dora@mailbox.example"));
+            var b = new BodyBuilder { HtmlBody = html ?? "<p>Text</p>" };
+            if (ics != null) b.Attachments.Add("invite.ics", System.Text.Encoding.UTF8.GetBytes(ics), new ContentType("text", "calendar"));
+            m.Body = b.ToMessageBody();
+            var ms = new MemoryStream(); m.WriteTo(ms);
+            db.Exec(@"INSERT INTO mail(account,folder,uid,message_id,subject,from_name,from_addr,recipients,date,size,seen,flagged,has_att,cached)
+                      VALUES('acc-karten',$f,$u,$id,'Test','Shop','info@shop.example','{}',$d,10,0,0,0,1)",
+                ("$f", folder), ("$u", (long)uid), ("$id", m.MessageId), ("$d", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            MailStore.StoreRaw(db, "acc-karten", folder, uid, ms.ToArray(), m);
+        }
+        var day = DateTime.UtcNow.Date.AddDays(3);
+        var paket = $$$"""
+            <html><head><script type="application/ld+json">{"@context":"http://schema.org","@type":"ParcelDelivery","expectedArrivalFrom":"{{{day:yyyy-MM-dd}}}T10:00:00+01:00",
+            "expectedArrivalUntil":"{{{day:yyyy-MM-dd}}}T14:00:00+01:00","carrier":{"@type":"Organization","name":"DHL"}}</script></head><body>Paket</body></html>
+            """;
+        var ics = string.Join("\r\n", "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:karte-1", $"DTSTART:{day:yyyyMMdd}T100000Z", $"DTEND:{day:yyyyMMdd}T110000Z",
+            "SUMMARY:Besprechung", "ORGANIZER:mailto:info@shop.example", "ATTENDEE:mailto:dora@mailbox.example", "END:VEVENT", "END:VCALENDAR", "");
+        Put("INBOX", 1, paket, null); Put("INBOX", 2, null, ics); Put("INBOX", 3, null, null); Put("Junk", 4, paket, ics);
+
+        var http = _fx.As("dora");
+        async Task<JsonElement> Get(string path) => await http.GetFromJsonAsync<JsonElement>("/api/mail/acc-karten/" + path);
+        var smart = (await Get("message?folder=INBOX&uid=1")).GetProperty("cards").GetProperty("smart");
+        Assert.Equal(1, smart.GetArrayLength());
+        // Dieselben Angaben wie einzeln abgefragt
+        Assert.Equal((await Get("smart?folder=INBOX&uid=1")).GetRawText(), smart.GetRawText());
+        var second = (await Get("message?folder=INBOX&uid=2")).GetProperty("cards");
+        Assert.Equal((await Get("invite?folder=INBOX&uid=2")).GetRawText(), second.GetProperty("invite").GetRawText());
+        Assert.Equal("Besprechung", second.GetProperty("invite").GetProperty("title").GetString());
+        var none = (await Get("message?folder=INBOX&uid=3")).GetProperty("cards");
+        Assert.Equal(0, none.GetProperty("smart").GetArrayLength());
+        var junk = await Get("message?folder=Junk&uid=4");
+        Assert.True(!junk.TryGetProperty("cards", out var c) || c.ValueKind == JsonValueKind.Null);
+    }
 }

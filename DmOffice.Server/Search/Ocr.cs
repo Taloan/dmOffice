@@ -139,7 +139,8 @@ public static class Ocr
     /// Bild als TSV (je Wort Block, Absatz, Zeile, Position, Hoehe, Text) - fuer den Rezept-Scan, der Spalten und Schriftgroesse braucht.
     /// Das Bild muss aufrecht und in einem Format sein, das tesseract liest (PNG, JPG).
     /// </summary>
-    public static string ImageTsv(byte[] data, string ext, TimeSpan timeout, CancellationToken ct, string psm = "3")
+    /// <param name="dpi">Auflösung des Bilds, wenn sie bekannt ist (0 = Tesseract schätzt). Falsch geschätzt gehen in Tabellen Zellen verloren.</param>
+    public static string ImageTsv(byte[] data, string ext, TimeSpan timeout, CancellationToken ct, string psm = "3", int dpi = 0)
     {
         var tools = Current;
         if (!tools.Available) throw new InvalidOperationException(tools.Reason ?? "Keine Texterkennung.");
@@ -148,7 +149,7 @@ public static class Ocr
         {
             var file = Path.Combine(dir, "bild" + ext);
             File.WriteAllBytes(file, data);
-            return Tesseract(file, timeout, ct, "tsv", psm);
+            return Tesseract(file, timeout, ct, "tsv", psm, dpi);
         }
         finally { Clean(dir); }
     }
@@ -250,15 +251,23 @@ public static class Ocr
         finally { Clean(dir); }
     }
 
-    private static string Tesseract(string file, TimeSpan timeout, CancellationToken ct, string? format = null, string psm = "3")
+    private static string Tesseract(string file, TimeSpan timeout, CancellationToken ct, string? format = null, string psm = "3", int dpi = 0)
     {
         var tools = Current;
         var env = TesseractEnv(tools);
-        var args = new List<string> { file, "stdout", "-l", tools.Languages, "--psm", psm };
-        if (format != null) args.Add(format);
+        var args = TesseractArgs(file, tools.Languages, format, psm, dpi);
         var (code, output, err) = Run(tools.Tesseract!, args, env, timeout, ct);
         if (code != 0) throw new InvalidOperationException("Tesseract: " + Short(err));
         return output;
+    }
+
+    /// <summary>Aufruf von tesseract; das Ausgabeformat steht am Ende.</summary>
+    internal static List<string> TesseractArgs(string file, string languages, string? format, string psm, int dpi)
+    {
+        var args = new List<string> { file, "stdout", "-l", languages, "--psm", psm };
+        if (dpi > 0) args.AddRange(["--dpi", dpi.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        if (format != null) args.Add(format);
+        return args;
     }
 
     private static string Short(string s) => s.Length > 300 ? s[..300] : s.Trim();
@@ -272,15 +281,89 @@ public static class Ocr
 
     private const string PrLimit = "/usr/bin/prlimit";
 
+    /// <summary>So viel Fehlerausgabe wird behalten; der Rest wird gelesen (sonst stockt das Werkzeug) und verworfen.</summary>
+    internal const int ErrorMost = 64 * 1024;
+
     /// <summary>Programm ausfuehren: niedrige Prioritaet, Speichergrenze, Ausgabe einsammeln, nach der Zeitgrenze beenden.</summary>
+    /// <param name="most">Höchste Ausgabe in Bytes: Darüber wird das Werkzeug beendet und <see cref="InvalidDataException"/> geworfen.
+    /// Eine präparierte Datei kann sonst mit wenigen KB beliebig viel Ausgabe im Speicher des Servers erzeugen.</param>
     internal static (int Code, string Output, string Error) Run(string exe, IEnumerable<string> args, IDictionary<string, string>? env,
-        TimeSpan timeout, CancellationToken ct = default)
+        TimeSpan timeout, CancellationToken ct = default, long most = long.MaxValue)
+    {
+        using var p = Start(exe, args, env, piped: false);
+        using var output = new MemoryStream();
+        using var error = new MemoryStream();
+        var read = Collect(p, p.StandardOutput.BaseStream, output, most, stop: true, ct);
+        var err = Collect(p, p.StandardError.BaseStream, error, ErrorMost, stop: false, ct);
+        Finish(p, exe, timeout, ct, read, err);
+        return (p.ExitCode, Text(output), Text(error));
+    }
+
+    private static string Text(MemoryStream s) => System.Text.Encoding.UTF8.GetString(s.GetBuffer(), 0, (int)s.Length);
+
+    /// <summary>Ausgabe bis zur Grenze behalten. Darüber: mit <paramref name="stop"/> das Werkzeug beenden (false zurück), sonst weiterlesen und verwerfen.</summary>
+    private static async Task<bool> Collect(Process p, Stream from, MemoryStream to, long most, bool stop, CancellationToken ct)
+    {
+        var buffer = new byte[81920];
+        int n;
+        while ((n = await from.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            var keep = (int)Math.Min(n, most - to.Length);
+            to.Write(buffer, 0, keep);
+            if (keep == n || !stop) continue;
+            try { p.Kill(true); } catch { /* schon weg */ }
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>Auf das Werkzeug und seine Leitungen warten; auch nach Frist oder Abbruch bleibt kein Leser unbeobachtet zurück.</summary>
+    private static void Finish(Process p, string exe, TimeSpan timeout, CancellationToken ct, Task<bool> read, params Task[] others)
+    {
+        try { Wait(p, exe, timeout, ct); }
+        catch
+        {
+            foreach (var t in others.Append(read)) _ = t.ContinueWith(x => x.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            throw;
+        }
+        foreach (var t in others) t.GetAwaiter().GetResult();
+        if (!read.GetAwaiter().GetResult()) throw new InvalidDataException($"{Path.GetFileName(exe)} gab mehr aus als erlaubt.");
+    }
+
+    /// <summary>
+    /// Wie <see cref="Run"/>, aber Eingabe und Ausgabe laufen als Bytes über Standardeingabe und -ausgabe: Der Inhalt berührt keinen
+    /// Datenträger (Dateien aus einem Tresor). <paramref name="most"/> wie bei <see cref="Run"/>.
+    /// </summary>
+    internal static (int Code, byte[] Output) RunPiped(string exe, IEnumerable<string> args, byte[] input, TimeSpan timeout, CancellationToken ct = default,
+        long most = long.MaxValue)
+    {
+        using var p = Start(exe, args, null, piped: true);
+        using var output = new MemoryStream();
+        var read = Collect(p, p.StandardOutput.BaseStream, output, most, stop: true, ct);
+        var error = Collect(p, p.StandardError.BaseStream, new MemoryStream(), 0, stop: false, ct);
+        // Nebenher schreiben: Das Werkzeug kann schon ausgeben, bevor es alles gelesen hat
+        var write = Feed(p, input);
+        Finish(p, exe, timeout, ct, read, error, write);
+        return (p.ExitCode, output.ToArray());
+    }
+
+    private static async Task Feed(Process p, byte[] input)
+    {
+        // Endet das Werkzeug vor dem Ende der Eingabe, ist die Leitung zu - es zählt dann sein Rückgabewert
+        try { await p.StandardInput.BaseStream.WriteAsync(input).ConfigureAwait(false); }
+        catch (IOException) { }
+        try { p.StandardInput.Close(); }
+        catch (IOException) { }
+    }
+
+    private static Process Start(string exe, IEnumerable<string> args, IDictionary<string, string>? env, bool piped)
     {
         // Unter Linux mit Speichergrenze (prlimit aus util-linux): die Werkzeuge lesen Dateien von aussen (Mailanhaenge,
         // Uploads). Eine riesige PDF-Seite oder ein praepariertes Bild soll nur das Werkzeug beenden, nicht den Container.
         var limited = OperatingSystem.IsLinux() && File.Exists(PrLimit);
         var psi = new ProcessStartInfo(limited ? PrLimit : exe)
         {
+            RedirectStandardInput = piped,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -290,6 +373,8 @@ public static class Ocr
         if (limited)
         {
             psi.ArgumentList.Add("--as=" + (2L * 1024 * 1024 * 1024));
+            // Kein Speicherabbild: Bricht das Werkzeug ab (etwa an der Speichergrenze), stünde der Inhalt der Datei sonst auf dem Datenträger
+            psi.ArgumentList.Add("--core=0");
             psi.ArgumentList.Add("--");
             psi.ArgumentList.Add(exe);
         }
@@ -301,10 +386,14 @@ public static class Ocr
                 || k.Contains("TOKEN", StringComparison.OrdinalIgnoreCase))
                 psi.Environment.Remove(k);
         if (env != null) foreach (var (k, v) in env) psi.Environment[k] = v;
-        using var p = Process.Start(psi) ?? throw new InvalidOperationException(exe + " startet nicht.");
+        var p = Process.Start(psi) ?? throw new InvalidOperationException(exe + " startet nicht.");
         try { p.PriorityClass = ProcessPriorityClass.Idle; } catch { /* nicht ueberall erlaubt */ }
-        var output = p.StandardOutput.ReadToEndAsync(ct);
-        var error = p.StandardError.ReadToEndAsync(ct);
+        return p;
+    }
+
+    /// <summary>Auf das Ende warten, nach der Zeitgrenze beenden.</summary>
+    private static void Wait(Process p, string exe, TimeSpan timeout, CancellationToken ct)
+    {
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -317,6 +406,5 @@ public static class Ocr
             ct.ThrowIfCancellationRequested();
             throw new TimeoutException($"{Path.GetFileName(exe)} brauchte länger als {timeout.TotalSeconds:0} s.");
         }
-        return (p.ExitCode, output.GetAwaiter().GetResult(), error.GetAwaiter().GetResult());
     }
 }

@@ -27,7 +27,9 @@ public static class AdminApi
     public record DbReplaceBody(string Name, string Stand);
     public record CacheBody(bool Limited, double TargetGb, double MinFreeGb, string? Usage = null, double? SizeGb = null, bool? SizeLimited = null);
     public record StorageBody(bool Mirror, string? Endpoint, string? Region, string? Bucket, string? Prefix, string? AccessKey, string? SecretKey,
-        string? Target = null, string? WebDavUrl = null, string? WebDavUser = null, string? WebDavPassword = null, string? Folder = null);
+        string? Target = null, string? WebDavUrl = null, string? WebDavUser = null, string? WebDavPassword = null, string? Folder = null,
+        string[]? ConfirmClosed = null);
+    public record GiveUpBody(int Count);
     public record AiBody(string? Provider, string? Endpoint, string? Model, string? ApiKey, bool WebSearch = false, string? Location = null);
     public record ServerBody(long DefaultFileQuotaMb);
     public record SpamListsBody(string? Key);
@@ -89,6 +91,7 @@ public static class AdminApi
                 if (!body.On) off.Add(body.Id);
                 s.ModulesOff = off;
             });
+            // Ohne das Modul kann kein Gerät mehr sperren: Ordner mit Servermitarbeit gleich schließen
             return Results.Ok(Modules());
         });
 
@@ -241,6 +244,11 @@ public static class AdminApi
             {
                 f.Name = (f.Name ?? "").Trim(); f.Path = (f.Path ?? "").Trim();
                 if (f.Name.Length == 0) return Results.BadRequest(new { error = "Jeder Ordner braucht einen Namen." });
+                // Auf bestimmte Personen beschränkt, aber keine gewählt: Gespeichert hieße die leere Liste „alle“
+                f.Users ??= [];
+                if (f.Restricted == true && f.Users.All(string.IsNullOrWhiteSpace))
+                    return Results.BadRequest(new { error = $"„{f.Name}“: Wähle mindestens eine Person, die den Ordner sehen soll." });
+                f.Restricted = null;
                 // Andere Arten (WebDAV, SFTP, OneDrive, pCloud): Zugang prüfen, Geheimnisse vom gespeicherten Stand
                 var old = string.IsNullOrWhiteSpace(f.Id) ? null : saved.FirstOrDefault(x => x.Id == f.Id);
                 if (await DmOffice.Storage.ServerMounts.PrepareAsync(f, old, config, http.Space().User.Id, DmOffice.Storage.ExternalFolders.OAuth, done, ct) is { } problem)
@@ -337,7 +345,9 @@ public static class AdminApi
                 || Where(target, body.Endpoint, body.Bucket, body.Prefix, body.WebDavUrl, body.Folder) != Where(cur.StorageTarget ?? "s3", cur.S3Endpoint, cur.S3Bucket, cur.S3Prefix, cur.StorageWebDavUrl, cur.StorageFolder)
                 || (target == "s3" && ((body.Region ?? "").Trim() != (cur.S3Region ?? "") || (body.AccessKey ?? "").Trim() != (cur.S3AccessKey ?? "") || body.SecretKey is { Length: > 0 }))
                 || (target == "webdav" && ((body.WebDavUser ?? "").Trim() != (cur.StorageWebDavUser ?? "") || body.WebDavPassword is { Length: > 0 }));
-            if ((off || dropsKey || moves) && mirror.NotHome() is { Count: > 0 } away)
+            // Konten, deren Datenbank sich nicht öffnen lässt: Was ihnen hier fehlt, weiß gerade niemand
+            var closed = new List<ClosedAccount>();
+            if ((off || dropsKey || moves) && mirror.NotHome(closed) is { Count: > 0 } away)
             {
                 var only = $"Noch {DmOffice.Core.Num.N(away.Count)} Dateiinhalte ({Size(away.Bytes)}) liegen nur im Storage Extender.";
                 if (off || dropsKey)
@@ -347,7 +357,7 @@ public static class AdminApi
                 {
                     using var candidate = S3Mirror.RemoteOf(target, body.Endpoint?.Trim().TrimEnd('/'), body.Region?.Trim(), body.Bucket?.Trim(), body.AccessKey?.Trim(),
                         body.SecretKey ?? config.S3SecretKey(), body.WebDavUrl?.Trim(), body.WebDavUser?.Trim(), body.WebDavPassword ?? config.StorageWebDavPassword(), body.Folder?.Trim());
-                    notThere = await mirror.MissingAtAsync(candidate, body.Prefix, ct);
+                    notThere = await mirror.MissingAtAsync(candidate, body.Prefix, ct, closed);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -356,19 +366,34 @@ public static class AdminApi
                 if (notThere > 0)
                     return Results.Json(new { error = only + $" Unter den neuen Angaben fehlen davon {DmOffice.Core.Num.N(notThere)} – nichts geändert." }, statusCode: 409);
             }
+            // Ihre Dateien liegen vielleicht nur dort: anhalten und nennen. Weiter geht es mit Bestätigung für genau diese Konten
+            var atRisk = off || dropsKey || moves ? await mirror.AtRiskAsync(closed, dropsKey, ct) : [];
+            if (atRisk.Any(c => body.ConfirmClosed?.Contains(c.Id) != true))
+                return Results.Json(new
+                {
+                    error = "Nichts geändert. Die Datenbank dieser Konten lässt sich nicht öffnen, ihre Dateien liegen möglicherweise nur im Storage Extender: " + string.Join(", ", atRisk.Select(c => c.Name)),
+                    code = "closed-accounts", accounts = atRisk.Select(c => new { id = c.Id, name = c.Name }),
+                }, statusCode: 409);
             var storageBefore = S3Mirror.LocationOf(config.Current);
             var settingsBefore = config.Current;
+            var placeBefore = FormerTargets.Snapshot("storage", settingsBefore);
             config.Update(s =>
             {
+                if (atRisk.Count > 0 && placeBefore != null) HeldAccounts.Add(s, atRisk, placeBefore);
                 if (s.StorageTarget != target) s.S3Mirror = false;   // neues Ziel: erst pruefen, dann einschalten
                 s.StorageTarget = target; s.StorageWebDavUrl = body.WebDavUrl?.Trim(); s.StorageWebDavUser = body.WebDavUser?.Trim(); s.StorageFolder = body.Folder?.Trim();
                 s.S3Endpoint = body.Endpoint?.Trim().TrimEnd('/'); s.S3Region = body.Region?.Trim(); s.S3Bucket = body.Bucket?.Trim();
                 s.S3Prefix = body.Prefix?.Trim().Trim('/'); s.S3AccessKey = body.AccessKey?.Trim();
+                if (dropsKey && FormerTargets.Snapshot("storage", s) is { } here) HeldAccounts.DropSecrets(s, here);
             });
             if (body.SecretKey != null) config.SetS3SecretKey(body.SecretKey.Length == 0 ? null : body.SecretKey);
             if (body.WebDavPassword != null) config.SetStorageWebDavPassword(body.WebDavPassword.Length == 0 ? null : body.WebDavPassword);
             // Anderer Ort: das bisherige Ziel merken - seine alten Daten lassen sich später löschen
-            FormerTargets.Track(config, "storage", settingsBefore);
+            FormerTargets.Track(config, "storage", settingsBefore, held: placeBefore != null && config.Current.HeldAccounts.Any(h => HeldAccounts.SamePlace(h.At, placeBefore)));
+            // Vorgemerkte Konten brauchen die zuletzt gültigen Zugangsdaten: beim Umstellen die bisherigen, sonst die eben eingetragenen
+            var placeNow = FormerTargets.Snapshot("storage", config.Current);
+            if (placeBefore != null && placeNow != null && !HeldAccounts.SamePlace(placeBefore, placeNow)) await mirror.RenewHeldAsync(placeBefore);
+            await mirror.RenewHeldAsync(placeNow);
             // Das Files-Backup auf diesem Ziel zieht mit um und beginnt dort neu
             if (!config.Current.FilesBackupOwnTarget && S3Mirror.LocationOf(config.Current) != storageBefore) files.TargetChanged();
             // Beim ersten Einschalten die Vorgabe festlegen; aeltere Einstellungen in Prozent bleiben wirksam, bis sie jemand aendert
@@ -378,6 +403,8 @@ public static class AdminApi
                 // Neu eingeschaltet: Optimal; wer ihn schon nutzt, behält Maximal (so verhielt er sich bisher)
                 if (body.Mirror && !s.S3Mirror && s.S3Usage == null && Features.On(Features.ExtenderUsage)) s.S3Usage = S3Mirror.UsageOpt;
                 s.S3Mirror = body.Mirror && S3Mirror.Configured(s, config.S3SecretKey());
+                if (s.S3Mirror) s.StorageUsed = true;
+                else if (FormerTargets.Snapshot("storage", s) is { } here && (placeBefore == null || !HeldAccounts.SamePlace(here, placeBefore))) s.StorageUsed = false;
             });
             if (config.Current.S3Mirror) mirror.Kick();
             return Results.Ok(StorageState(config, mirror, backup, files));
@@ -387,7 +414,7 @@ public static class AdminApi
             config.Current.FormerTargets.Select(f => new
             {
                 f.Id, f.Purpose, f.Target, where = FormerTargets.Describe(f), f.Replaced, inUse = FormerTargets.StillUsed(f, config.Current),
-                emptyPrefix = string.IsNullOrWhiteSpace(f.Prefix), run = FormerTargets.RunOf(f.Id),
+                emptyPrefix = string.IsNullOrWhiteSpace(f.Prefix), run = FormerTargets.RunOf(f.Id), held = HeldAt(config.Current, f),
             }));
         api.MapPost("/storage/former/{id}/count", async (string id, ServerConfig config, CancellationToken ct) =>
         {
@@ -402,9 +429,14 @@ public static class AdminApi
             catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
             return Results.Accepted();
         });
+        // Was sich bei einem Konto vom früheren Ort nicht holen lässt: darauf verzichten - gilt nur für die bestätigte Zahl
+        api.MapPost("/storage/held/{id}/give-up", (string id, GiveUpBody body, ServerConfig config, S3Mirror mirror, S3Backup backup, FilesBackup files) =>
+            mirror.GiveUp(id, body.Count) is { } error ? Results.Json(new { error }, statusCode: 409) : Results.Ok(StorageState(config, mirror, backup, files)));
         api.MapDelete("/storage/former/{id}", (string id, ServerConfig config) =>
         {
             if (FormerTargets.RunOf(id) is { Busy: true }) return Results.BadRequest(new { error = "Das Löschen läuft gerade." });
+            if (config.Current is var now && now.FormerTargets.FirstOrDefault(x => x.Id == id) is { } f && HeldAt(now, f) is { Count: > 0 } held)
+                return Results.Json(new { error = "Dort liegen noch Dateien, die dmOffice nicht geholt hat. Vergessen lässt sich das Ziel erst, wenn sie geholt sind oder du darauf verzichtest. Betroffene Konten: " + string.Join(", ", held) }, statusCode: 409);
             config.Update(s => s.FormerTargets.RemoveAll(x => x.Id == id));
             return Results.NoContent();
         });
@@ -575,6 +607,13 @@ public static class AdminApi
             if (!FilesBackup.Configured(config)) return Results.BadRequest(new { error = "Das Ziel des Files-Backups ist noch nicht vollständig eingerichtet." });
             return await ProbeTarget(() => FilesBackup.RemoteOf(config), FilesBackup.PrefixOf(config.Current), ct);
         });
+        // „Erneut holen“: nach einer Wiederherstellung noch Fehlendes gleich noch einmal vom Files-Backup holen
+        api.MapPost("/storage/files-backup/restore", (ServerConfig config, S3Mirror mirror, S3Backup backup, FilesBackup files) =>
+        {
+            if (!BackupRules.FilesOn(config.Current) || !FilesBackup.Configured(config)) return Results.BadRequest(new { error = "Das Files-Backup ist nicht eingeschaltet." });
+            if (files.Restore is not { Running: true }) files.RequestRestore();
+            return Results.Ok(StorageState(config, mirror, backup, files));
+        });
         api.MapPost("/storage/backup/test", async (ServerConfig config, CancellationToken ct) =>
         {
             if (!S3Backup.TargetConfigured(config)) return Results.BadRequest(new { error = "Das Ziel des Core-Backups ist noch nicht vollständig eingerichtet." });
@@ -599,13 +638,28 @@ public static class AdminApi
         });
 
         // Spamlisten: Spamhaus-Zugangsschluessel (der Schluessel selbst geht nie zurueck)
-        api.MapGet("/spamlists", (ServerConfig config) => new { hasKey = !string.IsNullOrEmpty(config.SpamhausKey()), sharedJunk = config.Current.SharedJunk });
+        api.MapGet("/spamlists", (ServerConfig config
+            , FraudShare fraud // [feature:fraudshare]
+            ) => new { hasKey = !string.IsNullOrEmpty(config.SpamhausKey()), sharedJunk = config.Current.SharedJunk
+            , fraudShare = Features.On(Features.FraudShare) ? !config.Current.FraudShareOff : (bool?)null // [feature:fraudshare]
+            , fraudId = Features.On(Features.FraudShare) ? fraud.Status().Id : null // [feature:fraudshare]
+        });
         // Gemeinsames Junk-Wissen (Mail/JunkPrints.cs) für den ganzen Server ein- oder ausschalten
         api.MapPut("/spamlists/shared", (SharedJunkBody body, ServerConfig config) =>
         {
             config.Update(s => s.SharedJunk = body.On);
             return Results.Ok(new { sharedJunk = body.On });
         });
+        // [feature:fraudshare]
+        // „dmOffice Fraud & Junk Prevention“ (Mail/FraudShare.cs) für den ganzen Server erlauben oder abschalten
+        api.MapPut("/spamlists/fraud", (SharedJunkBody body, ServerConfig config, FraudShare fraud) =>
+        {
+            if (!Features.On(Features.FraudShare)) return Results.NotFound();
+            config.Update(s => s.FraudShareOff = !body.On);
+            if (body.On) fraud.Reopened();
+            return Results.Ok(new { fraudShare = body.On });
+        });
+        // [/feature:fraudshare]
         // Zusätzliche Erkennungsregeln (Mail/SpamRules.cs): Liste, Prüfen eines Ausdrucks, Einfügen im SpamAssassin-Format
         object RulesState(ServerConfig config)
         {
@@ -888,13 +942,19 @@ public static class AdminApi
         return null;
     }
 
+    /// <summary>Konten, deren Dateien an diesem früheren Ziel bleiben müssen - auch wenn es nur eine andere Angabe desselben Orts ist.</summary>
+    private static List<string> HeldAt(ServerSettings s, FormerTarget f) =>
+        HeldAccounts.NamesAt(s, f) is { Count: > 0 } names ? names
+        : FormerTargets.RunOf(f.Id) is { Kept: true } ? s.HeldAccounts.Select(h => h.Name).Distinct().ToList() : [];
+
     private static object StorageState(ServerConfig config, S3Mirror mirror, S3Backup backup, FilesBackup files)
     {
         var s = config.Current;
         return new { mirror = s.S3Mirror, endpoint = s.S3Endpoint, region = s.S3Region, bucket = s.S3Bucket, prefix = s.S3Prefix, accessKey = s.S3AccessKey,
             target = s.StorageTarget, webDavUrl = s.StorageWebDavUrl, webDavUser = s.StorageWebDavUser, hasWebDavPassword = !string.IsNullOrEmpty(config.StorageWebDavPassword()), folder = s.StorageFolder,
             hasSecret = !string.IsNullOrEmpty(config.S3SecretKey()), configured = S3Mirror.Configured(s, config.S3SecretKey()), status = mirror.Status, notHome = mirror.NotHomeRecent() is var (count, bytes) ? new { count, bytes } : null,
-            backup = new { enabled = s.S3Backup, at = s.S3BackupAt ?? "03:00", keepCount = BackupRules.KeepCount(s), everyHours = s.S3BackupEveryHours, scheduleKind = s.S3BackupScheduleKind, everyCount = s.S3BackupEveryCount, everyUnit = s.S3BackupEveryUnit, weekday = s.S3BackupWeekday, cron = s.S3BackupCron, blocked = backup.Blocked(), status = backup.Status,
+            held = mirror.HeldNames() is { Names.Count: > 0 } held ? new { names = held.Names, waiting = held.Waiting, open = held.Open, stuck = held.Stuck.Select(x => new { id = x.Id, name = x.Name, count = x.Count, damaged = x.Damaged }) } : null,
+            backup = new { enabled = s.S3Backup, at = s.S3BackupAt ?? "03:00", keepCount = BackupRules.KeepCount(s), everyHours = s.S3BackupEveryHours, scheduleKind = s.S3BackupScheduleKind, everyCount = s.S3BackupEveryCount, everyUnit = s.S3BackupEveryUnit, weekday = s.S3BackupWeekday, cron = s.S3BackupCron, blocked = backup.Blocked(), status = backup.Status, incomplete = S3Backup.Incomplete(backup.Status),
                 overdue = s.S3Backup && backup.Status.LastRun is { } ran && BackupRules.Overdue(s, ran, DateTime.UtcNow), holdDeletes = S3Backup.HoldDeletes(s, paths: files.Paths, DateTime.UtcNow), nextRun = s.S3Backup ? S3Backup.NextRun(s, DateTime.Now, backup.Status.LastRun) : (DateTime?)null,
                 own = s.BackupOwnTarget, target = s.BackupTarget, endpoint = s.BackupS3Endpoint, region = s.BackupS3Region, bucket = s.BackupS3Bucket, prefix = s.BackupS3Prefix,
                 accessKey = s.BackupS3AccessKey, hasSecret = !string.IsNullOrEmpty(config.BackupS3SecretKey()), webDavUrl = s.BackupWebDavUrl, webDavUser = s.BackupWebDavUser,

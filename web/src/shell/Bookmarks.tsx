@@ -4,9 +4,18 @@ import { useState } from 'react'
 import { t } from '../i18n'
 import { askConfirm, askText } from './context'
 import { usePrefs } from '../prefs'
+import { Folder24Regular } from '@fluentui/react-icons' // [feature:folderbm]
+import { featureOn } from '../api' // [feature:folderbm]
 
 export const MAX_BOOKMARKS = 5
 
+// [feature:folderbm]
+/** Ordner aus Dateibaum oder Liste in die Leiste ziehen: {"hash": "#/files/…", "name": "…"} */
+export const DRAG_FOLDER = 'application/x-dmoffice-folder'
+/** Lesezeichen auf einen Ordner: Adresse innerhalb von dmOffice statt Web-Adresse */
+const isFolder = (url: string) => featureOn('folderbm') && url.startsWith('#/files/')
+const folderPath = (url: string) => url.slice('#/files/'.length).split('/').map(p => { try { return decodeURIComponent(p) } catch { return p } }).join('/')
+// [/feature:folderbm]
 
 const useStyles = makeStyles({
   line: { width: '28px', height: '1px', backgroundColor: tokens.colorNeutralStroke2, margin: '6px 0' },
@@ -18,6 +27,10 @@ const useStyles = makeStyles({
     ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover, color: tokens.colorBrandForeground1 },
   },
   add: { width: '36px', height: '28px', minWidth: '36px', color: tokens.colorNeutralForeground3 },
+  // [feature:folderbm]
+  folder: { position: 'relative', display: 'grid', placeItems: 'center', width: '24px', height: '24px' },
+  folderLetter: { position: 'absolute', top: '7px', fontSize: '10px', fontWeight: 700, lineHeight: 1 },
+  // [/feature:folderbm]
 })
 
 /** Nur Web-Adressen - kein javascript: oder data: aus einem gezogenen Link. */
@@ -52,12 +65,33 @@ export function Bookmarks() {
     save([...list, { url, name: (name?.trim() || nameOf(url)).slice(0, 60) }])
   }
   const letter = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? '•').toUpperCase()
-  const accepts = (types: readonly string[]) => types.includes('text/uri-list') || types.includes('text/plain')
-  const dropFolder = (_e: React.DragEvent) => false
-  const tipOf = (b: { name: string; url: string }) => `${b.name} – ${nameOf(b.url)}`
-  const follow = (url: string) => { window.open(url, '_blank', 'noopener,noreferrer') }
-  const markOf = (b: { name: string; url: string }) => letter(b.name)
-  const addTip = t('Lesezeichen hinzufügen – oder einen Link hierher ziehen')
+  // [feature:folderbm]
+  const folders = featureOn('folderbm')
+  const accepts = (types: readonly string[]) => (folders && types.includes(DRAG_FOLDER)) || types.includes('text/uri-list') || types.includes('text/plain')
+  /** Gezogener Ordner: als Lesezeichen aufnehmen; false, wenn kein Ordner gezogen wurde */
+  const dropFolder = (e: React.DragEvent) => {
+    const raw = folders ? e.dataTransfer.getData(DRAG_FOLDER) : ''
+    if (!raw) return false
+    try {
+      const f = JSON.parse(raw) as { hash?: unknown; name?: unknown }
+      if (typeof f.hash === 'string' && isFolder(f.hash)) add(f.hash, typeof f.name === 'string' ? f.name : undefined)
+    } catch { /* keine gültigen Ordnerangaben */ }
+    return true
+  }
+  const tipOf = (b: { name: string; url: string }) => isFolder(b.url) ? `${b.name} – ${folderPath(b.url) || t('Meine Dateien')}` : `${b.name} – ${nameOf(b.url)}`
+  const follow = (url: string) => { if (isFolder(url)) location.hash = url; else window.open(url, '_blank', 'noopener,noreferrer') }
+  const markOf = (b: { name: string; url: string }) => isFolder(b.url)
+    ? <span className={s.folder}><Folder24Regular /><span className={s.folderLetter}>{letter(b.name)}</span></span>
+    : letter(b.name)
+  const addTip = folders ? t('Lesezeichen hinzufügen – oder einen Link oder Ordner hierher ziehen') : t('Lesezeichen hinzufügen – oder einen Link hierher ziehen')
+  // [feature:folderbm:else]
+  // const accepts = (types: readonly string[]) => types.includes('text/uri-list') || types.includes('text/plain')
+  // const dropFolder = (_e: React.DragEvent) => false
+  // const tipOf = (b: { name: string; url: string }) => `${b.name} – ${nameOf(b.url)}`
+  // const follow = (url: string) => { window.open(url, '_blank', 'noopener,noreferrer') }
+  // const markOf = (b: { name: string; url: string }) => letter(b.name)
+  // const addTip = t('Lesezeichen hinzufügen – oder einen Link hierher ziehen')
+  // [/feature:folderbm]
   const ask = async () => {
     const raw = await askText(t('Lesezeichen hinzufügen'), 'https://', t('Adresse'), t('Weiter'))
     const url = raw ? cleanUrl(raw) : null

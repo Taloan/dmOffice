@@ -9,6 +9,7 @@ import { useApp } from '../App'
 import { t } from '../i18n'
 import { CALENDAR_KINDS } from './kinds'
 import { askConfirm, askText } from '../shell/context'
+import { FieldGroup } from '../shell/FieldGroup'
 
 const palette = ['#0F6CBD', '#13A10E', '#CA5010', '#C239B3', '#E3008C', '#986F0B', '#038387', '#8764B8', '#D13438', '#69797E']
 
@@ -144,10 +145,10 @@ export function CollectionDialog({ kind, collection, onClose, tasks, defaultKind
                   <Field label={t('Enthält')} hint={withEvents && withTasks
                     ? t('Erscheint im Kalender und als Aufgabenliste – auch auf dem Handy, dort zweimal mit demselben Namen.')
                     : withTasks ? t('Erscheint als Aufgabenliste.') : t('Erscheint als Kalender.')}>
-                    <div style={{ display: 'flex', gap: 16 }}>
+                    <FieldGroup style={{ display: 'flex', gap: 16 }}>
                       <Switch label={t('Termine')} checked={withEvents} onChange={(_, d) => setWithEvents(d.checked)} />
                       <Switch label={t('Aufgaben')} checked={withTasks} onChange={(_, d) => setWithTasks(d.checked)} />
-                    </div>
+                    </FieldGroup>
                   </Field>
                   {withEvents && (
                     <Field label={t('Art')} hint={CALENDAR_KINDS.find(k => k.key === calKind)?.hint()}>

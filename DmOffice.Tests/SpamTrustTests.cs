@@ -58,6 +58,36 @@ public class SpamTrustTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public void Eigene_Sicherheitsmail_nie_Junk_Nachahmung_schon()
+    {
+        var (space, other) = (_fx.Space("anna"), _fx.Space("ben"));
+        var account = new MailAccount { Id = "acc-notice", Name = "Anna", Email = "ich@gmx.example" };
+        var m = new MimeMessage { Subject = "Neue Anmeldung an deinem dmOffice-Konto", Body = new TextPart("plain") { Text = "Neue Anmeldung an deinem dmOffice-Konto: Firefox\n\nFalls du das nicht warst, ändere bitte sofort dein Passwort." } };
+        m.From.Add(new MailboxAddress("dmOffice", account.Email)); m.To.Add(new MailboxAddress("Anna", account.Email));
+        SecurityMails.Send(space.Db, account, m);
+        var raw = Encoding.UTF8.GetString((byte[])space.Db.Scalar("SELECT raw FROM mail_queue WHERE account='acc-notice'")!);
+        static MimeMessage Load(string s) => MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(s)));
+        // Wie sie ankommt: mit Kopfzeilen der Mailserver, sogar mit gescheiterter Prüfung
+        const string way = "Received: from mail-out.example ([203.0.113.7]) by mx.gmx.net with ESMTPS; Tue, 27 Oct 2026 09:04:00 +0100\r\nAuthentication-Results: mx.gmx.net; spf=fail; dmarc=fail header.from=gmx.example\r\n";
+        var arrived = Load(way + raw);
+        var r = SpamSignals.Of(arrived);
+        Assert.Equal((true, "own-notice"), SpamSignals.Trusted(space, arrived, r));
+        Assert.Equal((true, "own-notice"), SpamSignals.Trusted(space, arrived, r, verifiedOnly: true));
+        Assert.True(SpamSignals.Adjust(0.99, r, true, false, space.Settings.Spam, "own-notice").Score < space.Settings.Spam.HamCutoff);
+
+        // Dieselbe Message-ID mit anderem Text, mit Link als HTML, mit Antwortadresse; derselbe Text mit anderer Message-ID; bei einem anderen Benutzer
+        bool Own(MimeMessage x) => SpamSignals.Trusted(space, x, SpamSignals.Of(x)).Rule == "own-notice";
+        var text = Load(way + raw); ((TextPart)text.Body).Text += "\nhttps://betrug.example";
+        var html = Load(way + raw); html.Body = new TextPart("html") { Text = "<a href='https://betrug.example'>Neue Anmeldung</a>" };
+        var reply = Load(way + raw); reply.ReplyTo.Add(new MailboxAddress("", "a@betrug.example"));
+        var id = Load(way + raw); id.MessageId = "fremd@gmx.example";
+        var from = Load(way + raw); from.From.Clear(); from.From.Add(new MailboxAddress("dmOffice", "a@betrug.example"));
+        foreach (var fake in new[] { text, html, reply, id, from }) Assert.False(Own(fake));
+        Assert.NotEqual("own-notice", SpamSignals.Trusted(other, arrived, r).Rule);
+        space.Db.Exec("DELETE FROM mail_queue WHERE account='acc-notice'");
+    }
+
+    [Fact]
     public void Adressbuch_schuetzt_nicht_vor_gefaelschtem_Absender()
     {
         var space = _fx.Space("ben");

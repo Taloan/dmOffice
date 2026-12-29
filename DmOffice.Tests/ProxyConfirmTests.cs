@@ -94,4 +94,22 @@ public class ProxyConfirmTests : IDisposable
         Assert.DoesNotContain(pc.List(), e => e.Address == "203.0.113.0");
     }
 
+    // [feature:proxystrict]
+    [Fact]
+    public void Bestaetigte_gelten_zusaetzlich_zu_eingetragenen_Netzen()
+    {
+        var pc = new ProxyConfirm(File, [], T0) { Fixed = ProxyTrust.Networks("10.208.85.1/32", true) };
+        // Aus DMOFFICE_TRUSTED_PROXIES: gilt sofort und steht nicht in der Liste
+        Assert.True(pc.Trusted(IPAddress.Parse("10.208.85.1"), null, T0));
+        Assert.Empty(pc.List());
+        // Anderer Absender: festgehalten, nach Bestätigung übernommen - ohne Neustart
+        var other = IPAddress.Parse("172.18.0.1");
+        Assert.False(pc.Trusted(other, "office.example", T0.AddMinutes(1)));
+        Assert.Equal(ProxyConfirm.Seen, Assert.Single(pc.List()).State);
+        pc.Confirm("172.18.0.1", "admin");
+        Assert.True(pc.Trusted(other, null, T0.AddMinutes(2)));
+        Assert.True(pc.Trusted(IPAddress.Parse("10.208.85.1"), null, T0.AddMinutes(2)));
+        Assert.False(pc.Trusted(IPAddress.Parse("192.168.178.20"), null, T0.AddMinutes(2)));
+    }
+    // [/feature:proxystrict]
 }

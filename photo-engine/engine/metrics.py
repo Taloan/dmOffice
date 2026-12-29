@@ -23,16 +23,36 @@ _CASCADES: dict[str, cv2.CascadeClassifier] = {}
 
 # ---------------------------------------------------------------- Laden
 
-def load_image(data: bytes, max_edge: int = MAX_EDGE) -> tuple[np.ndarray, dict]:
+# [feature:photoprocess]
+def load_scene(data: bytes, shape: tuple[int, ...]):
+    """Szenendaten eines RAW in der Größe des Analysebildes (Höhe, Breite) - None bei anderen Formaten."""
+    if not rawio.is_raw(data):
+        return None
+    _, scene = rawio.decode(data, half=True, scene=True, camera="full")
+    return scene.resized(int(shape[1]), int(shape[0]))
+
+
+def load_image(data: bytes, max_edge: int = MAX_EDGE, camera: str = "") -> tuple[np.ndarray, dict]:
     """Dekodiert JPG/PNG/RAW, wendet EXIF-Orientierung an, verkleinert auf max_edge.
 
     Rückgabe: RGB uint8, EXIF-Dict. Koordinaten der Antwort beziehen sich auf
     das *aufrecht gedrehte* Bild (EXIF-Orientierung angewendet).
-    """
+    camera: Grundentwicklung eines RAW nach dem Kamerabild (Fassung 2), siehe rawio.decode."""
+# [feature:photoprocess:else]
+# def load_image(data: bytes, max_edge: int = MAX_EDGE) -> tuple[np.ndarray, dict]:
+#     """Dekodiert JPG/PNG/RAW, wendet EXIF-Orientierung an, verkleinert auf max_edge.
+#
+#     Rückgabe: RGB uint8, EXIF-Dict. Koordinaten der Antwort beziehen sich auf
+#     das *aufrecht gedrehte* Bild (EXIF-Orientierung angewendet)."""
+# [/feature:photoprocess]
     if rawio.is_raw(data):
         thumb = rawio.embedded_jpeg(data)
         exif = read_exif(thumb) if thumb is not None else {}
-        im = Image.fromarray(rawio.decode(data, half=True))  # bereits aufrecht
+        # [feature:photoprocess]
+        im = Image.fromarray(rawio.decode(data, half=True, camera=camera))  # bereits aufrecht
+        # [feature:photoprocess:else]
+        # im = Image.fromarray(rawio.decode(data, half=True))  # bereits aufrecht
+        # [/feature:photoprocess]
         if max(im.size) > max_edge:
             im.thumbnail((max_edge, max_edge), Image.LANCZOS)
         exif["raw"] = True

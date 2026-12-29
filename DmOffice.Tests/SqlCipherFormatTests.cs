@@ -30,8 +30,8 @@ public class SqlCipherFormatTests : IDisposable
     [Fact]
     public void Datei_von_SQLCipher_4_bleibt_lesbar_und_beschreibbar()
     {
-        // Sonderzeichen im Pfad: die URI-Form muss sie maskieren
-        var sub = Path.Combine(_dir, "a #1 50% ?x");
+        // Sonderzeichen im Pfad: die URI-Form muss sie maskieren. Ein „?“ ist unter Windows in Namen nicht erlaubt
+        var sub = Path.Combine(_dir, OperatingSystem.IsWindows() ? "a #1 50% x" : "a #1 50% ?x");
         Directory.CreateDirectory(sub);
         var file = Path.Combine(sub, "alt.db");
         File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sqlcipher4.db"), file);

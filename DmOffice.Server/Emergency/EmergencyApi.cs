@@ -152,8 +152,16 @@ public static class EmergencyApi
         // Nichts, was nach dem Zurücknehmen weiter Daten nach außen gibt: Weiterleitungen, Datensicherung, externe Ziele, Links
         if (!get && (Starts(p, "/api/settings/rules") || Starts(p, "/api/plainbackup") || Starts(p, "/api/files/external") || Starts(p, "/api/files/links")
             || Starts(p, "/api/gallery/albums") && p.Contains("/links"))) return true;
+        // Kein neues oder geändertes Importprofil der Galerie: es sortierte auch später weiter Fotos um, etwa in einen geteilten Ordner.
+        // Die Vorschau bleibt frei, Anstoßen auch, solange dadurch kein geteiltes Smart-Album wachsen könnte (prüft der Aufruf selbst)
+        if (!get && Starts(p, "/api/gallery/imports") && !p.EndsWith("/run", StringComparison.OrdinalIgnoreCase) && !p.EndsWith("/preview", StringComparison.OrdinalIgnoreCase)) return true;
+        // Ebenso im DMS: Ablageprofile und Quellen ordneten auch später weiter Dokumente ein. Vorschau, Anstoßen und Neu-Ablegen bleiben frei
+        if (!get && (Starts(p, "/api/dms/profiles") || Starts(p, "/api/dms/sources") || Starts(p, "/api/dms/mail-sources"))
+            && !p.EndsWith("/run", StringComparison.OrdinalIgnoreCase) && !p.EndsWith("/preview", StringComparison.OrdinalIgnoreCase)
+            && !p.EndsWith("/refile", StringComparison.OrdinalIgnoreCase)) return true;
         // Keine Freigaben und Mitgliedschaften an andere Konten: sie gälten über das Zurücknehmen hinaus
-        if (!get && (Segment(p, "shares") || Segment(p, "members") || Segment(p, "invite") || Segment(p, "access"))) return true;
+        if (!get && (Segment(p, "shares") || Segment(p, "members") || Segment(p, "invite") || Segment(p, "access")
+            || Segment(p, "team"))) return true; // team: Projektteam, macht Mitglieder der Aufgabenliste
         return false;
     }
 
@@ -167,6 +175,139 @@ public static class EmergencyApi
         return p;
     }
 
+    /// <summary>Läuft diese Anfrage in einer Notfallsitzung (im Konto des Besitzers, über einen gewährten Notfallzugang)?</summary>
+    public static bool InSession(HttpContext http) => http.User.FindFirst(SessionClaim) != null;
+
+    /// <summary>Antworttext für alles, was eine Notfallsitzung nicht darf.</summary>
+    public const string NotAllowed = "Im Notfallzugang nicht erlaubt.";
+
+    /// <summary>Antworttext, wenn in einer Notfallsitzung etwas in einen geteilten Ordner soll.</summary>
+    public const string NoIntoSharedFolder = "Im Notfallzugang lässt sich nichts in einen geteilten Ordner verschieben oder kopieren.";
+
+    /// <summary>Antworttext, wenn ein Foto in einer Notfallsitzung an einen Ort soll, an dem es ein Smart-Album zeigt, das andere sehen.</summary>
+    public const string NoIntoShownAlbum = "Im Notfallzugang lässt sich das hier nicht ablegen: Ein geteiltes Smart-Album würde es zeigen.";
+
+    /// <summary>Antworttext, wenn in einer Notfallsitzung eine Sidecar-Datei wegfallen soll und ein Smart-Album, das andere sehen, das Foto ohne sie zeigte.</summary>
+    public const string NoGoneFromShownAlbum = "Im Notfallzugang lässt sich das nicht löschen: Ein geteiltes Smart-Album würde danach ein weiteres Foto zeigen.";
+
+    /// <summary>Antworttext, wenn in einer Notfallsitzung etwas in einen geteilten Kalender, eine geteilte Liste oder ein geteiltes Adressbuch soll.</summary>
+    public const string NoIntoSharedList = "Im Notfallzugang lässt sich nichts in einen geteilten Kalender, eine geteilte Liste oder ein geteiltes Adressbuch verschieben.";
+
+    /// <summary>
+    /// Notfallsitzung: Was der Besitzer mit anderen teilt, wächst nicht. Nichts aus seiner übrigen Ablage wandert in einen Ordner, den er
+    /// mit anderen teilt oder für den es einen öffentlichen Link gibt (auch einen abgelaufenen: der Besitzer kann ihn verlängern) - weder
+    /// verschoben noch kopiert. Freigabe und Link gälten dafür weiter, auch nach dem Zurücknehmen des Notfallzugangs.
+    /// Innerhalb desselben geteilten Ordners bleibt alles frei. from und to: Pfade in der Ablage des Besitzers; from null: von außerhalb.
+    /// </summary>
+    public static void NoMoveIntoShared(HttpContext http, UserSpace owner, string? from, string to)
+    {
+        if (!InSession(http)) return;
+        var shares = http.RequestServices.GetRequiredService<FolderShareStore>();
+        foreach (var at in SharedAbove(shares, owner.Db, FileStore.Parent(to)))
+            if (from?.StartsWith(at + "/", StringComparison.Ordinal) != true) throw new UnauthorizedAccessException(NoIntoSharedFolder);
+    }
+
+    /// <summary>Der Ordner und die darüber, soweit der Besitzer sie teilt oder es einen öffentlichen Link dafür gibt.</summary>
+    private static List<string> SharedAbove(FolderShareStore shares, UserDb db, string? folder)
+    {
+        var shared = new List<string>();
+        for (var at = folder; !string.IsNullOrEmpty(at); at = FileStore.Parent(at))
+            if (FileStore.Get(db, at) is { } dir && (shares.Of(db.UserId, dir.FileId) != null || Links.List(db, dir.FileId).Count > 0)) shared.Add(at);
+        return shared;
+    }
+
+    /// <summary>
+    /// Wie <see cref="NoMoveIntoShared(HttpContext, UserSpace, string?, string)"/>, für Orte, wie die Sitzung sie anspricht. Dazu gehört
+    /// der Weg in einen Ordner, den andere mit dem Besitzer teilen, und in einen Teamspeicher: Was dort liegt, sehen die anderen weiter.
+    /// </summary>
+    public static void NoMoveIntoShared(HttpContext http, FileLoc from, FileLoc to)
+    {
+        if (!InSession(http)) return;
+        if (to.Mount != null)
+        {
+            if (from.Mount == null || from.Db != to.Db || from.Mount.Share.Id != to.Mount.Share.Id) throw new UnauthorizedAccessException(NoIntoSharedFolder);
+            // Innerhalb derselben Freigabe: frei, außer in einen Ordner darin, den noch andere sehen
+            NoMoveIntoShared(http, to.Space, from.Path, to.Path);
+            return;
+        }
+        NoMoveIntoShared(http, to.Space, from.Mount == null && from.Db == to.Db ? from.Path : null, to.Path);
+    }
+
+    /// <summary>Wie oben, für etwas, das von außerhalb der Dateiablage kommt (Tresor).</summary>
+    public static void NoMoveIntoShared(HttpContext http, FileLoc to)
+    {
+        if (!InSession(http)) return;
+        if (to.Mount != null) throw new UnauthorizedAccessException(NoIntoSharedFolder);
+        NoMoveIntoShared(http, to.Space, null, to.Path);
+    }
+
+    /// <summary>
+    /// Prüfung für alles, was in einer Notfallsitzung in der Ablage des Besitzers einen neuen Ort bekommt: Kein Smart-Album mit Mitgliedern
+    /// oder öffentlichem Link zeigt dadurch mehr als vorher - es zeigte die Fotos auch nach dem Zurücknehmen des Notfallzugangs. Und
+    /// nichts, was es in der Ablage, im Tresor oder im DMS schon gibt, landet in einem Ordner, den andere sehen - gleich, wer es dorthin
+    /// legt (auch das DMS beim Einordnen). Neu Hochgeladenes darf dorthin. Ein Hintergrundlauf aus der Sitzung behält die Prüfung; nach
+    /// einem Tag gilt er nicht mehr als Teil der Anfrage.
+    /// </summary>
+    private static Action<UserDb, IReadOnlyList<FileStore.Placed>> Placing(IServiceProvider services, string? owner)
+    {
+        var spaces = services.GetRequiredService<Spaces>();
+        var albums = services.GetRequiredService<DmOffice.Gallery.AlbumStore>();
+        var shares = services.GetRequiredService<FolderShareStore>();
+        var until = DateTime.UtcNow.AddDays(1);
+        return (db, items) =>
+        {
+            if (db.UserId != owner || DateTime.UtcNow > until) return;
+            foreach (var folder in items.Where(i => i.Elsewhere || (i.From?.Path ?? i.Meta) != null).GroupBy(i => FileStore.Parent(i.To.Path)))
+                foreach (var at in SharedAbove(shares, db, folder.Key))
+                    if (folder.Any(i => i.Elsewhere || !(i.From?.Path ?? i.Meta)!.StartsWith(at + "/", StringComparison.Ordinal)))
+                        throw new UnauthorizedAccessException(NoIntoSharedFolder);
+            if (DmOffice.Gallery.AlbumApi.ShownWouldGrow(spaces.Get(owner), albums, items))
+                throw new UnauthorizedAccessException(items.All(i => i.Gone) ? NoGoneFromShownAlbum : NoIntoShownAlbum);
+        };
+    }
+
+    /// <summary>Notfallsitzung: wie oben, für ein neues Foto in einem Galerie-Ordner, das aus dem Foto <paramref name="from"/> entsteht.</summary>
+    public static void NoneIntoShownAlbum(HttpContext http, string source, string from, string to)
+    {
+        if (!InSession(http)) return;
+        if (DmOffice.Gallery.AlbumApi.ShownWouldGrow(http.Space(), http.RequestServices.GetRequiredService<ServerConfig>(),
+                http.RequestServices.GetRequiredService<DmOffice.Gallery.AlbumStore>(), source, from, to))
+            throw new UnauthorizedAccessException(NoIntoShownAlbum);
+    }
+
+    /// <summary>Notfallsitzung: wie oben, für alles, was die Galerie sonst wachsen lässt; <paramref name="grows"/> prüft es mit den Alben.</summary>
+    public static void NoneIntoShownAlbum(HttpContext http, Func<DmOffice.Gallery.AlbumStore, bool> grows)
+    {
+        if (InSession(http) && grows(http.RequestServices.GetRequiredService<DmOffice.Gallery.AlbumStore>())) throw new UnauthorizedAccessException(NoIntoShownAlbum);
+    }
+
+    /// <summary>
+    /// Notfallsitzung: Kein vorhandener Eintrag wandert in einen Kalender, eine Liste oder ein Adressbuch, das mit anderen geteilt ist -
+    /// dort bliebe er für die anderen sichtbar, auch nach dem Zurücknehmen des Notfallzugangs. owner: wem das Ziel gehört.
+    /// </summary>
+    public static void NoMoveIntoSharedList(HttpContext http, UserSpace owner, long collection)
+    {
+        if (!InSession(http)) return;
+        if (owner.User.Id != http.Space().User.Id || http.RequestServices.GetRequiredService<DmOffice.Pim.ShareStore>().Of(owner.User.Id, collection) != null)
+            throw new UnauthorizedAccessException(NoIntoSharedList);
+    }
+
+    /// <summary>
+    /// Notfallsitzung: Keine Notiz und kein Ordner wandert in einen Notizordner, den der Besitzer mit anderen teilt (er selbst oder ein
+    /// Ordner darüber). Innerhalb desselben geteilten Ordners bleibt alles frei.
+    /// </summary>
+    /// <param name="from">Ordner, in dem die Notiz bisher liegt, oder der Ordner, der umgehängt wird (null: oberste Ebene).</param>
+    /// <param name="to">Zielordner (null oder leer: oberste Ebene).</param>
+    public static void NoMoveIntoSharedNotes(HttpContext http, UserSpace owner, DmOffice.Notes.NotesDb db, string? from, string? to)
+    {
+        if (!InSession(http)) return;
+        var shares = http.RequestServices.GetRequiredService<DmOffice.Pim.ShareStore>();
+        var seen = new HashSet<string>();
+        for (var at = to; !string.IsNullOrEmpty(at) && seen.Add(at); at = db.FolderParent(at))
+            if (shares.OfFolder(owner.User.Id, at) != null && (string.IsNullOrEmpty(from) || !db.FolderTree(at).Contains(from)))
+                throw new UnauthorizedAccessException(NoIntoSharedFolder);
+    }
+
     // Ein verlorenes Handy (App-Passwort) darf anfragen und widersprechen, aber die Notfallpakete nicht aendern
     private static bool ViaDevice(HttpContext http) => http.User.HasClaim(c => c.Type == Auth.DeviceClaim);
     private const string DeviceError = "Notfallzugänge richtest du im Browser ein.";
@@ -178,7 +319,14 @@ public static class EmergencyApi
     private static bool Starts(string p, string prefix) =>
         p.Equals(prefix, StringComparison.OrdinalIgnoreCase) || p.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
 
-    public static void Use(WebApplication app) => app.Use(async (ctx, next) =>
+    public static void Use(WebApplication app)
+    {
+        // Was eine Notfallsitzung ins DMS gab, ordnet der Hintergrund später ein - mit derselben Prüfung
+        DmOffice.Dms.DmsImport.EmergencyCheck = owner => FileStore.CheckPlacing(Placing(app.Services, owner));
+        app.Use(Guard);
+    }
+
+    private static async Task Guard(HttpContext ctx, RequestDelegate next)
     {
         if (ctx.User.FindFirst(SessionClaim) != null && Blocked(ctx.Request.Path, ctx.Request.Method))
         {
@@ -186,8 +334,9 @@ public static class EmergencyApi
             await ctx.Response.WriteAsJsonAsync(new { error = "Im Notfallzugang nicht erlaubt." });
             return;
         }
-        await next();
-    });
+        if (!InSession(ctx)) { await next(ctx); return; }
+        using (FileStore.CheckPlacing(Placing(ctx.RequestServices, ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)))) await next(ctx);
+    }
 
     public static void Map(WebApplication app)
     {
@@ -380,7 +529,7 @@ public static class EmergencyApi
             return list;
         });
 
-        api.MapPut("/packages", (PackageBody body, HttpContext http, EmergencyStore store) =>
+        api.MapPut("/packages", (PackageBody body, HttpContext http, EmergencyStore store, EmergencyService svc) =>
         {
             if (ViaDevice(http)) return Results.Json(new { error = DeviceError }, statusCode: 403);
             var space = http.Space();
@@ -401,7 +550,11 @@ public static class EmergencyApi
                 LinkBase = PublicAddress.Base(http),
                 // Nur für die Prüfung „etwas freigegeben“: Text und Dateien haben eigene Wege
                 HasText = body.Content || before?.HasText == true, Files = before?.Files ?? new(),
-            });
+            }, out var revoked);
+            // Wer aus dem Paket genommen wurde und schon Zugriff hatte, erfährt, dass er beendet ist. Eine Person ohne Konto steht jetzt
+            // nicht mehr im Paket: ihre Mailadresse kommt aus dem Stand davor
+            foreach (var r in revoked)
+                svc.Revoked(p, r, before?.Contacts.FirstOrDefault(c => c.UserId == r.Requester && p.Contacts.All(k => k.Id != c.Id)));
             return Results.Ok(new { p.Id });
         });
 

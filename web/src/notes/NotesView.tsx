@@ -13,11 +13,15 @@ import {
   CheckboxChecked20Regular, Code20Regular, CalendarAdd20Regular, History20Regular,
 } from '@fluentui/react-icons'
 import { noteText } from './noteText'
+import { createNoteOutbox, sameBlocks, sendResult, type Outcome, type SendResult, type StuckNote } from './noteOutbox'
 import { goPim, textToHtml, usePimLink, writeMail } from '../shell/pimLinks'
 import { ArrowDownload20Regular, Mail20Regular, TaskListAdd20Regular } from '@fluentui/react-icons'
 import { NoteVersionsDialog } from './NoteVersions'
-import { sendToChat } from '../chat/SendToChat'
+import { canSendToChat, sendToChat } from '../chat/SendToChat'
+import { NoteCards } from './NoteCards' // [feature:notecards]
+import { Grid20Regular } from '@fluentui/react-icons' // [feature:notecards]
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { e2eFetch } from '../e2e'
 import { afterLogin, api, Collection, demoMode, featureOn, fmtSize, q } from '../api'
 import { OPEN_COLOR, requestTresorOpen, useTresor } from '../tresor/tresor'
@@ -32,7 +36,7 @@ import { RecipeScanDialog } from './RecipeScanDialog'
 import { fixContrast } from './contrast'
 import { lang, t, tError } from '../i18n'
 import { Snippet } from '../shell/Snippet'
-import { MenuItemRadio, MenuDivider } from '@fluentui/react-components'
+import { MenuItemRadio, MenuDivider, ToolbarDivider } from '@fluentui/react-components'
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components' // [feature:noteimg]
 import { NoteAdd20Regular, Database20Regular, PanelLeft20Regular, TextDescription20Regular, Settings20Regular, ArrowLeft20Regular,
   Open20Regular, Rename20Regular, MoreHorizontal16Regular, ArrowSort20Regular, StarOff20Regular, ChevronDown16Regular, ChevronRight16Regular, People20Regular, People16Regular, Chat20Regular, PersonDelete20Regular, SelectAllOff20Regular } from '@fluentui/react-icons'
@@ -40,6 +44,9 @@ import { ColorMenu, ContextMenu, TargetMenu, askConfirm, askText, isTyping, useC
 import { pressable, useNavStyles } from '../shell/nav'
 import { NoteTags, tagLabel } from './NoteTags'
 import { FolderChip } from './FolderChip' // [feature:notefolderlabel]
+import { NumberSymbol20Regular, Table20Regular, TableDeleteColumn20Regular, TableDeleteRow20Regular, TableDismiss20Regular, TableInsertColumn20Regular, TableInsertRow20Regular, TableResizeColumn20Regular } from '@fluentui/react-icons' // [feature:notetables]
+import { ColumnWidthDialog, TableSizeDialog, autoWidth, buildTable, caretIn, cellOf, deleteColumn, deleteRow, deleteTable, emptyPara, evenWidth, insertColumn, insertRow, measureColumns, prepTable, setColumnWidth, tabFrom, unprepTable } from './noteTables' // [feature:notetables]
+import { useNoteParity } from './noteParity' // [feature:noteparity]
 import { Camera20Regular, Cloud20Regular, Desktop20Regular, ImageMultiple20Regular, Link20Regular, Search20Regular, Tag20Regular } from '@fluentui/react-icons'
 import { Item, Source, ownSource } from '../files/common'
 import { gallerySource } from '../files/GalleryFolders'
@@ -59,9 +66,9 @@ import { Note24Regular } from '@fluentui/react-icons'
 const notiziTip = true
 
 const useStyles = makeStyles({
-  outer: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 },
+  outer: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 },
   root: { display: 'flex', flex: 1, minWidth: 0, minHeight: 0, position: 'relative' },
-  column: { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 },
+  column: { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 },
   panes: { flex: 1, display: 'flex', minHeight: 0, minWidth: 0 },
   side: { width: '220px', flexShrink: 0, borderRight: `1px solid ${tokens.colorNeutralStroke2}` },
   twisty: { width: '16px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: '-4px' },
@@ -86,14 +93,14 @@ const useStyles = makeStyles({
   cardTitle: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 0 },
   cardText: { fontSize: '12px', color: tokens.colorNeutralForeground3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', marginTop: '2px', lineHeight: '16px' },
   cardDate: { fontSize: '11px', color: tokens.colorNeutralForeground4, marginTop: 'auto' },
-  editor: { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 },
+  editor: { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 },
   // Handy: offene Notiz im Vollbild ueber der Liste; am Desktop ohne eigene Box
   editorWrap: { display: 'contents', '@media (max-width: 767px)': { display: 'flex', flexDirection: 'column', position: 'absolute', inset: 0, zIndex: 15, backgroundColor: tokens.colorNeutralBackground1 } },
   head: { display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 12px', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   titleInput: { flex: 1 },
   bar: { borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, padding: '2px 8px', flexWrap: 'wrap' },
   // Neutral wie die App, die Notizfarbe nur als Streifen oben
-  paper: { flex: 1, overflowY: 'auto', padding: '20px 28px', '@media (max-width: 767px)': { padding: '12px 14px' }, fontSize: '15px', color: tokens.colorNeutralForeground1, backgroundColor: tokens.colorNeutralBackground1 },
+  paper: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '20px 28px', '@media (max-width: 767px)': { padding: '12px 14px' }, fontSize: '15px', color: tokens.colorNeutralForeground1, backgroundColor: tokens.colorNeutralBackground1 },
   stripe: { height: '6px', flexShrink: 0 },
   atts: { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '8px 12px', borderTop: `1px solid ${tokens.colorNeutralStroke2}` },
   att: { display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 4px 2px 10px', borderRadius: tokens.borderRadiusMedium, border: `1px solid ${tokens.colorNeutralStroke2}`, fontSize: '13px' },
@@ -137,10 +144,51 @@ async function sizedFile(blob: Blob, name: string, size: ImageSize): Promise<Fil
 }
 // [/feature:noteimg]
 
+/** Blöcke vom Server so geschrieben, wie der Editor seine eigenen schreibt (über das DOM): Gleicher Inhalt sieht dann gleich aus. */
+const asEditorBlocks = (blocks: string[]) => blocks.flatMap(html => {
+  const tpl = inertDoc().createElement('template')
+  tpl.innerHTML = html.trim().startsWith('<') ? html : `<p>${html}</p>`
+  return Array.from(tpl.content.children).map(c => c.outerHTML)
+})
+
 /** Grundpfad der Notizen: offener Bereich oder eine notizi-Datenbank im Tresor (/api/notes/vault/<Ordner>). Gilt für die ganze Ansicht samt Editor. */
 let NB = '/api/notes'
 /** Wie der Server (NotesApi.MaxNoteFile): größere Dateien gehören in die Dateiablage. */
 const MAX_NOTE_FILE = 50 * 1024 * 1024
+
+/**
+ * Text, der beim Verlassen einer Notiz nicht beim Server ankam: bleibt im Speicher und geht hinaus, sobald der Server wieder
+ * antwortet. Solange etwas liegt, alle paar Sekunden und bei wiederkehrendem Netz ein Versuch, und die Seite warnt vor dem Schließen.
+ * Ohne die Dialoge der übrigen Aufrufe (Anmeldung, Tresor öffnen): die kämen sonst bei jedem Versuch von selbst wieder.
+ * Was der Server endgültig ablehnt, wird nicht weiter gesendet: Die Notizen bieten den Text zum Sichern an (stuckNotes).
+ */
+let stuckNotes: StuckNote[] = []
+const stuckSubs = new Set<() => void>()
+let outboxWarns = false
+/** Letzter Stand gerade geschlossener Notizen, der noch zum Server unterwegs ist */
+let leavingSaves: Promise<unknown> = Promise.resolve()
+const outboxAgain = () => { noteOutbox.flush() }
+const outboxWarn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
+let outboxTimer: number | undefined
+const noteOutbox = createNoteOutbox(async (method, url, body) => {
+  const r = await e2eFetch(url, method === 'GET' ? { credentials: 'same-origin' } : { method, headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body })
+  return { status: r.status, data: r.ok ? await r.json().catch(() => null) : null }
+}, (n, open) => {
+  if (open && outboxTimer === undefined) {
+    outboxTimer = window.setInterval(outboxAgain, 15000)
+    window.addEventListener('online', outboxAgain)
+  } else if (!open && outboxTimer !== undefined) {
+    clearInterval(outboxTimer); outboxTimer = undefined
+    window.removeEventListener('online', outboxAgain)
+  }
+  if (!!n !== outboxWarns) {
+    outboxWarns = !!n
+    if (n) window.addEventListener('beforeunload', outboxWarn)
+    else window.removeEventListener('beforeunload', outboxWarn)
+  }
+  stuckNotes = noteOutbox.stuck()
+  stuckSubs.forEach(f => f())
+}, blocks => asEditorBlocks(blocks))
 
 
 interface NoteListItem { created?: string; image?: string | null; id: number; syncId: string; folder: string | null; title: string; snippet: string; color: string; modified: string; important: boolean; attachments: number; archived: string | null; deleted: string | null
@@ -150,7 +198,7 @@ interface NoteListItem { created?: string; image?: string | null; id: number; sy
   match?: { name: string; snippet: string } | null
   /** Schlagwoerter (Version 2) */
   tags?: string[] | null }
-interface NoteFolder { syncId: string; parent: string | null; name: string; sharedWith?: { id: string; name: string; readOnly?: boolean; level?: string }[] | null }
+interface NoteFolder { syncId: string; parent: string | null; name: string; sortOrder?: number; sharedWith?: { id: string; name: string; readOnly?: boolean; level?: string }[] | null }
 /** Ein mit mir geteilter Ordner samt Unterordnern (der oberste ohne Eltern) */
 interface SharedRoot { share: number; root: string; owner: string; name: string; canWrite: boolean; showOnly?: boolean; folders: NoteFolder[] }
 /** Wofür das Menü im Editor offen ist: Anhang oder Bild im Text */
@@ -241,6 +289,7 @@ export default function NotesView() {
   NB = vault ? `/api/notes/vault/${encodeURIComponent(vault)}` : '/api/notes'
   useEffect(() => () => { NB = '/api/notes' }, [])
   const tresorSt = useTresor()
+  const shutOld = false, frozen = false
   const vaultName = vault ? dbs?.tresor?.find(d => d.folder === vault)?.name ?? vault : null
   const [switching, setSwitching] = useState(false)
   const loadDbs = () => api.get('/api/notes/databases').then(setDbs).catch(() => {})
@@ -261,16 +310,51 @@ export default function NotesView() {
     window.addEventListener('hashchange', open)
     return () => window.removeEventListener('hashchange', open)
   }, [])
+  /**
+   * Vor einem Wechsel der Datenbank hinter einer Adresse: Die offene Notiz schließt und speichert ihren letzten Stand,
+   * liegengebliebener Text geht hinaus. false: Es liegt noch Text für die bisherige Datenbank - danach käme er in der anderen an.
+   */
+  const settled = async (base: string, close = true) => {
+    if (close) flushSync(() => setSelected(null))
+    await leavingSaves
+    await noteOutbox.flush()
+    if (!noteOutbox.holds(base)) return true
+    notify(t('Ein Text ist noch nicht gespeichert.'), t('Die Datenbank lässt sich erst wechseln oder verschieben, wenn er gespeichert ist.'), 'warning')
+    return false
+  }
+  // Text, den der Server weder in der Notiz noch als Kopie annimmt: hier holt ihn sich die Person, danach kann er weg
+  const [stuck, setStuck] = useState(stuckNotes)
+  useEffect(() => {
+    const f = () => setStuck(stuckNotes)
+    stuckSubs.add(f); f()
+    return () => { stuckSubs.delete(f) }
+  }, [])
+  const stuckKept = useRef(new WeakSet<StuckNote>())
+  const stuckFile = (p: StuckNote) => {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([p.text], { type: 'text/plain;charset=utf-8' }))
+    a.download = t('Nicht gespeicherter Text') + '.txt'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+    stuckKept.current.add(p)
+  }
+  const stuckCopy = async (p: StuckNote) => {
+    try { await navigator.clipboard.writeText(p.text); stuckKept.current.add(p); notify(t('Kopiert')) } catch (e) { fail(e) }
+  }
+  const stuckDrop = async (p: StuckNote) => {
+    if (!stuckKept.current.has(p) && !await askConfirm(t('Text entfernen'), t('Der Text ist weder als Datei gesichert noch kopiert. Nach dem Entfernen ist er verloren.'), t('Entfernen'))) return
+    noteOutbox.drop(p)
+  }
   const switchDb = async (folder: string) => {
-    if (vault) { NB = '/api/notes'; setVault(null) }
+    if (vault) { NB = '/api/notes'; setVault(null); setSelected(null) }
     if (folder === '__new') {
       const name = await askText(t('Neue Datenbank'), '', t('Name der neuen Datenbank (wird im Abgleichordner angelegt)'), t('Anlegen'))
       if (!name?.trim()) return
       folder = name.trim()
     }
     setSwitching(true)
-    setSelected(null)
     try {
+      if (!await settled('/api/notes')) return
       setStatus(await api.post('/api/notes/database', { folder }))
       await Promise.all([loadDbs(), loadNotes(), loadFolders()])
     } catch (e) { fail(e) } finally { setSwitching(false) }
@@ -278,6 +362,13 @@ export default function NotesView() {
   const query = useDebounced(search, 300)
   const { prefs, update } = usePrefs()
   const preview = prefs.notePreview ?? true
+  // [feature:notecards]
+  const cardsOn = featureOn('notecards') && !!prefs.noteCards
+  // [feature:notecards:else]
+  // const cardsOn = false
+  // [/feature:notecards]
+  // Ordner, Tag oder Liste wählen zeigt deren Inhalt; eine offene Notiz schließt sich dabei
+  const showView = (v: View) => { setView(v); setSearch(''); setSelected(null) }
   const [sidePane, toggleSide, closeSide] = useSidePane('notes')
   // Handy: Zurueck-Taste schliesst die offene Notiz
   useBackClose(selected != null, () => setSelected(null))
@@ -304,8 +395,12 @@ export default function NotesView() {
           important: false, attachments: x.attachments, archived: null, deleted: null, image: x.image, owner: x.owner })) }))
       }).catch(fail)
     const params = query ? { q: query } : view.kind === 'folder' ? { folder: view.id ?? '' } : view.kind === 'tag' ? { view: 'tag', tag: view.tag } : { view: view.kind }
-    return api.get(NB + '?' + q(params as any)).then(setNotes).catch(fail)
-  }, [view, query, fail, vault]) // eslint-disable-line react-hooks/exhaustive-deps
+    // [feature:notecards]
+    return api.get(NB + '?' + q((cardsOn ? { ...params, cards: 1 } : params) as any)).then(setNotes).catch(fail)
+    // [feature:notecards:else]
+    // return api.get(NB + '?' + q(params as any)).then(setNotes).catch(fail)
+    // [/feature:notecards]
+  }, [view, query, fail, vault, cardsOn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     api.get('/api/settings/notizi').then(setConfig).catch(() => setConfig({}))
@@ -336,7 +431,10 @@ export default function NotesView() {
   // Was von anderen Geraeten kommt, alle 30 Sekunden nachladen
   useEffect(() => {
     const iv = setInterval(() => { if (!document.hidden) { loadNotes(); api.get(NB + '/status').then(setStatus).catch(() => {}) } }, 30000)
-    return () => clearInterval(iv)
+    // Wieder sichtbar (Reiter in dmOffice Drive bleibt im Hintergrund geladen): gleich den neuen Stand holen
+    const shown = () => { if (!document.hidden) { loadNotes(); api.get(NB + '/status').then(setStatus).catch(() => {}); window.dispatchEvent(new Event('dmoffice:notes-remote')) } }
+    document.addEventListener('visibilitychange', shown)
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', shown) }
   }, [loadNotes])
 
   const sync = async () => {
@@ -353,7 +451,7 @@ export default function NotesView() {
   }
   // [/feature:notefolderlabel]
   const curShare = view.kind === 'folder' ? shareOf(view.id) : undefined
-  const canCreate = !curShare || curShare.canWrite
+  const canCreate = !frozen && (!curShare || curShare.canWrite)
   const creating = useRef(false)
   const create = async () => {
     if (!canCreate || creating.current) return
@@ -384,15 +482,16 @@ export default function NotesView() {
 
   // ---------------- notizi-Datenbanken im Tresor ----------------
   const openVault = async (folder: string) => {
-    if (!await requestTresorOpen()) return
+    if (!await requestTresorOpen({ enter: !vault })) return
     setSelected(null); setSearch(''); setView({ kind: 'all' }); setVault(folder)
     if (mobileRef.current) closeSide()
   }
   const toTresor = async (d: { folder: string; title: string }) => {
     if (!await askConfirm(t('In den Tresor verschieben'), t('„{name}“ in den Tresor verschieben? Die Notizen sind danach nur noch bei entsperrtem Tresor zu sehen. Andere Geräte erhalten Änderungen erst, wenn der Tresor in dmOffice entsperrt ist.', { name: d.title }), t('Verschieben'))) return
     if (!await requestTresorOpen()) return
-    setSwitching(true); setSelected(null)
+    setSwitching(true)
     try {
+      if (!await settled('/api/notes')) return
       await api.post(`/api/notes/databases/${encodeURIComponent(d.folder)}/tresor`)
       await loadDbs()
       setView({ kind: 'all' }); setVault(d.folder)
@@ -405,6 +504,7 @@ export default function NotesView() {
     if (!await requestTresorOpen()) return
     setSwitching(true)
     try {
+      if (!await settled(`/api/notes/vault/${encodeURIComponent(folder)}`, vault === folder)) return
       await api.post(`/api/notes/databases/${encodeURIComponent(folder)}/out`)
       if (vault === folder) { setSelected(null); setVault(null) }
       await loadDbs()
@@ -413,7 +513,8 @@ export default function NotesView() {
   }
   const tresorRow = async () => {
     if (!tresorSt?.open) { if (await requestTresorOpen()) loadDbs(); return }
-    if (!dbs?.tresor?.length) notify(t('Im Tresor liegt noch keine notizi-Datenbank. Verschieben geht über „Datenbank“ → „In den Tresor verschieben“.'))
+    if (!dbs?.tresor?.length) notify(
+      t('Im Tresor liegt noch keine notizi-Datenbank. Verschieben geht über „Datenbank“ → „In den Tresor verschieben“.'))
   }
 
   // Rezept per Link: der Server liest das schema.org-Rezept der Seite und legt eine Notiz in der Rezeptvorlage an
@@ -434,9 +535,11 @@ export default function NotesView() {
   }
 
   const newFolder = async (parent: string | null = null) => {
+    if (frozen) return
+    const base = NB
     const name = await askText(parent ? t('Neuer Unterordner') : t('Neuer Ordner'), '', t('Name des Ordners'), t('Anlegen'))
     if (!name) return
-    try { await api.post(NB + '/folders', { name, parent }); loadFolders() } catch (e) { fail(e) }
+    try { await api.post(base + '/folders', { name, parent }); loadFolders() } catch (e) { fail(e) }
   }
 
   // ---------------- Auswahl, Kontextmenue, Tastatur, Ziehen ----------------
@@ -479,7 +582,9 @@ export default function NotesView() {
     await loadNotes()
   }
   const metaMany = async (ids: number[], body: any) => {
-    try { for (const id of ids) await api.put(`${NB}/${id}/meta`, body) } catch (e) { fail(e) }
+    if (frozen) return
+    const base = NB
+    try { for (const id of ids) await api.put(`${base}/${id}/meta`, body) } catch (e) { fail(e) }
     // Weg aus der Liste: im Ordner verschoben, oder in einen geteilten Ordner (dort unter neuer Kennung)
     afterChange(ids, body.folder !== undefined && (view.kind === 'folder' || !!shareOf(body.folder)))
   }
@@ -506,27 +611,32 @@ export default function NotesView() {
   // Einheitliches Rückgängig (Kennung undoall): in den Papierkorb gelegte Notizen zurückholen - nur eigene (Wiederherstellen darf nur der Besitzer)
   const loadNotesRef = useRef(loadNotes)
   loadNotesRef.current = loadNotes
-  const offerTrashUndo = (ids: number[]) => {
-    const own = ids.filter(id => id > 0), base = NB
+  const offerTrashUndo = (ids: number[], base: string) => {
+    const own = ids.filter(id => id > 0)
     if (!undoAllOn() || !own.length) return
     undoable(own.length === 1 ? t('Notiz in den Papierkorb gelegt') : t('{n} Notizen in den Papierkorb gelegt', { n: own.length }), async () => {
       try { for (const id of own) await api.post(`${base}/${id}/restore`) } finally { loadNotesRef.current() }
     })
   }
   const actionMany = async (ids: number[], a: 'archive' | 'restore' | 'trash') => {
+    if (frozen) return
+    const base = NB
     const done: number[] = []
-    try { for (const id of ids) { await api.post(`${NB}/${id}/${a}`); done.push(id) } } catch (e) { fail(e) }
-    if (a === 'trash') offerTrashUndo(done)
+    try { for (const id of ids) { await api.post(`${base}/${id}/${a}`); done.push(id) } } catch (e) { fail(e) }
+    if (a === 'trash') offerTrashUndo(done, base)
     afterChange(ids, true)
   }
   const destroyMany = async (ids: number[]) => {
+    if (frozen) return
+    // Die Nummern gelten nur in diesem Bereich: Schließt der Tresor während der Rückfrage, darf nichts im offenen Bereich gelöscht werden
+    const base = NB
     if (!await askConfirm('', ids.length === 1 ? t('Endgültig löschen? Auch auf allen anderen Geräten.') : t('{n} Notizen endgültig löschen? Auch auf allen anderen Geräten.', { n: ids.length }), t('Endgültig löschen'))) return
-    try { for (const id of ids) await api.del(`${NB}/${id}`) } catch (e) { fail(e) }
+    try { for (const id of ids) await api.del(`${base}/${id}`) } catch (e) { fail(e) }
     afterChange(ids, true)
   }
   const removeMany = (ids: number[]) => { if (ids.length) (inTrash ? destroyMany(ids) : actionMany(ids, 'trash')) }
   // Menüband (wie bei Mail und Aufgaben): wirkt auf die markierten Notizen, sonst auf die offene
-  const target = picked.length ? picked : items.filter(n => n.id === selected)
+  const target = frozen ? [] : picked.length ? picked : items.filter(n => n.id === selected)
   const targetIds = target.map(n => n.id)
   const targetTheirs = target.some(n => n.id < 0)
   const targetImportant = target.length > 0 && target.every(n => n.important)
@@ -561,11 +671,14 @@ export default function NotesView() {
     if (id != null) cardsRef.current?.querySelector(`[data-note="${id}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [mx.selected])
   const renameFolder = async (f: NoteFolder) => {
+    if (frozen) return
+    const base = NB
     const name = await askText(t('Umbenennen'), f.name)
     if (!name || name === f.name) return
-    try { await api.put(`${NB}/folders/${f.syncId}`, { name }); loadFolders() } catch (err) { fail(err) }
+    try { await api.put(`${base}/folders/${f.syncId}`, { name }); loadFolders() } catch (err) { fail(err) }
   }
   const deleteFolder = async (f: NoteFolder) => {
+    if (frozen) return
     // Keine Rückfrage: nur leere Ordner lassen sich löschen, es geht nichts verloren
     try {
       await api.del(`${NB}/folders/${f.syncId}`)
@@ -584,6 +697,51 @@ export default function NotesView() {
   const moveFolder = async (id: string, parent: string | null) => {
     try { await api.post(`${NB}/folders/${id}/move`, { parent }); loadFolders() } catch (err) { fail(err) }
   }
+  // [feature:notefolderorder]
+  /** Ordner vor oder hinter einen anderen setzen (gleiche Ebene wie dieser): Position zwischen den Nachbarn. */
+  const placeFolder = async (id: string, target: NoteFolder, edge: 'before' | 'after') => {
+    const sibs = folders.filter(f => f.parent === target.parent && f.syncId !== id)
+    const at = sibs.findIndex(f => f.syncId === target.syncId)
+    const ord = (i: number) => sibs[i]?.sortOrder ?? i
+    const here = ord(at)
+    const next = edge === 'before' ? (at > 0 ? ord(at - 1) : here - 2) : (at < sibs.length - 1 ? ord(at + 1) : here + 2)
+    try { await api.post(`${NB}/folders/${id}/move`, { parent: target.parent, sortOrder: (here + next) / 2 }); loadFolders() } catch (err) { fail(err) }
+  }
+  const [dropEdge, setDropEdge] = useState<{ id: string; edge: 'before' | 'after' } | null>(null)
+  /** Ziehen eines Ordners über einen eigenen Ordner: oberes oder unteres Viertel ordnet davor oder danach ein, die Mitte macht ihn zum Unterordner. */
+  const edgeOf = (e: React.DragEvent): 'before' | 'after' | null => {
+    if (!featureOn('notefolderorder') || !e.dataTransfer.types.includes(DRAG_FOLDER)) return null
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const y = e.clientY - r.top
+    return y < r.height * 0.25 ? 'before' : y > r.height * 0.75 ? 'after' : null
+  }
+  const folderDrop = (f: NoteFolder) => {
+    const inner = dropTarget(f.syncId, { notes: ids => metaMany(ids, { folder: f.syncId }), folder: id => moveFolder(id, f.syncId) })
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        const edge = edgeOf(e)
+        if (!frozen && edge && dragFolder.current && dragFolder.current !== f.syncId && !below(dragFolder.current).includes(f.parent ?? '')) {
+          e.preventDefault(); e.stopPropagation(); setDropOn(null); setDropEdge({ id: f.syncId, edge }); return
+        }
+        setDropEdge(null); inner.onDragOver(e)
+      },
+      onDragLeave: () => { setDropEdge(d => (d?.id === f.syncId ? null : d)); inner.onDragLeave() },
+      onDrop: (e: React.DragEvent) => {
+        const edge = dropEdge?.id === f.syncId ? dropEdge.edge : null
+        setDropEdge(null)
+        if (edge && dragFolder.current && e.dataTransfer.types.includes(DRAG_FOLDER)) {
+          e.preventDefault(); e.stopPropagation()
+          const id = dragFolder.current
+          dragFolder.current = null
+          setDropOn(null)
+          if (id !== f.syncId) placeFolder(id, f, edge)
+          return
+        }
+        inner.onDrop(e)
+      },
+    }
+  }
+  // [/feature:notefolderorder]
   /** Ordner selbst und alle darunter - dorthin laesst er sich nicht verschieben. */
   const below = (id: string): string[] => [id, ...folders.filter(f => f.parent === id).flatMap(f => below(f.syncId))]
   const depthOf = (f: NoteFolder): number => (f.parent ? 1 + depthOf(folders.find(x => x.syncId === f.parent) ?? { ...f, parent: null }) : 0)
@@ -600,6 +758,7 @@ export default function NotesView() {
   /** Ablageziel: Ordner (Notizen und Ordner), "Ohne Ordner", "Wichtig", "Archiv", "Papierkorb". */
   const dropTarget = (key: string, accept: { notes?: (ids: number[]) => void; folder?: (id: string) => void }) => ({
     onDragOver: (e: React.DragEvent) => {
+      if (frozen) return
       const notesOk = accept.notes && e.dataTransfer.types.includes(DRAG_NOTES)
       const folderOk = accept.folder && e.dataTransfer.types.includes(DRAG_FOLDER) && dragFolder.current && !below(dragFolder.current).includes(key)
       if (!notesOk && !folderOk) return
@@ -625,17 +784,17 @@ export default function NotesView() {
     if (!x) return null
     if (x.kind === 'vault') return <>
       <MenuItem icon={<Open20Regular />} onClick={() => openVault(x.folder)}>{t('Öffnen')}</MenuItem>
-      <MenuItem icon={<LockOpen20Regular />} onClick={() => fromTresor(x.folder)}>{t('Aus dem Tresor holen')}</MenuItem>
+      {!shutOld && <MenuItem icon={<LockOpen20Regular />} onClick={() => fromTresor(x.folder)}>{t('Aus dem Tresor holen')}</MenuItem>}
     </>
-    if (x.kind === 'side') return <MenuItem icon={<FolderAdd20Regular />} onClick={() => newFolder()}>{t('Neuer Ordner')}</MenuItem>
+    if (x.kind === 'side') return frozen ? null : <MenuItem icon={<FolderAdd20Regular />} onClick={() => newFolder()}>{t('Neuer Ordner')}</MenuItem>
     if (x.kind === 'list') return <>
-      <MenuItem icon={<NoteAdd20Regular />} onClick={create} disabled={!canCreate}>{t('Neue Notiz')}</MenuItem>
+      {!frozen && <MenuItem icon={<NoteAdd20Regular />} onClick={create} disabled={!canCreate}>{t('Neue Notiz')}</MenuItem>}
       {items.length > 0 && <MenuItem icon={<CheckboxChecked20Regular />} onClick={mx.all}>{t('Alle auswählen')}</MenuItem>}
     </>
     if (x.kind === 'folder' && x.sh) {
       const f = x.f, sh = x.sh
       return <>
-        <MenuItem icon={<Open20Regular />} onClick={() => { setView({ kind: 'folder', id: f.syncId }); setSearch('') }}>{t('Öffnen')}</MenuItem>
+        <MenuItem icon={<Open20Regular />} onClick={() => showView({ kind: 'folder', id: f.syncId })}>{t('Öffnen')}</MenuItem>
         {sh.canWrite && <MenuItem icon={<NoteAdd20Regular />} onClick={async () => {
           try { const r = await api.post(NB, { folder: f.syncId }); setView({ kind: 'folder', id: f.syncId }); setSearch(''); setSelected(r.id) } catch (err) { fail(err) }
         }}>{t('Neue Notiz')}</MenuItem>}
@@ -649,8 +808,9 @@ export default function NotesView() {
     if (x.kind === 'folder') {
       const f = x.f
       const parentOf = folders.find(y => y.syncId === f.parent)
+      if (frozen) return <MenuItem icon={<Open20Regular />} onClick={() => showView({ kind: 'folder', id: f.syncId })}>{t('Öffnen')}</MenuItem>
       return <>
-        <MenuItem icon={<Open20Regular />} onClick={() => { setView({ kind: 'folder', id: f.syncId }); setSearch('') }}>{t('Öffnen')}</MenuItem>
+        <MenuItem icon={<Open20Regular />} onClick={() => showView({ kind: 'folder', id: f.syncId })}>{t('Öffnen')}</MenuItem>
         <MenuItem icon={<NoteAdd20Regular />} onClick={async () => {
           try { const r = await api.post(NB, { folder: f.syncId }); setView({ kind: 'folder', id: f.syncId }); setSearch(''); setSelected(r.id) } catch (err) { fail(err) }
         }}>{t('Neue Notiz')}</MenuItem>
@@ -672,6 +832,7 @@ export default function NotesView() {
     if (!sel.length) return null
     const ids = sel.map(n => n.id)
     const one = sel.length === 1 ? sel[0] : null
+    if (frozen) return one ? <MenuItem icon={<Open20Regular />} onClick={() => setSelected(one.id)}>{t('Öffnen')}</MenuItem> : <MenuItem disabled>{t('{n} Notizen ausgewählt', { n: sel.length })}</MenuItem>
     const allImp = sel.every(n => n.important)
     // Mit mir geteilte Notizen: nur Bearbeiten innerhalb ihres Ordners, nichts archivieren oder endgültig löschen
     const theirs = sel.some(n => n.id < 0)
@@ -707,7 +868,7 @@ export default function NotesView() {
         {one && !vault && <MenuItem icon={<CalendarAdd20Regular />} onClick={() => eventFrom(one.id)}>{t('Termin erstellen')}</MenuItem>}
         {one && !vault && featureOn('pimmenus') && <MenuItem icon={<TaskListAdd20Regular />} onClick={() => taskFrom(one.id)}>{t('Aufgabe erstellen')}</MenuItem>}
         {one && !vault && featureOn('pimmenus') && hasMail && <MenuItem icon={<Mail20Regular />} onClick={() => mailFrom(one.id)}>{t('Per E-Mail senden')}</MenuItem>}
-        {ids.every(id => id > 0) && !vault && featureOn('chat') && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(ids.map(id => ({ type: 'note', noteId: id })))}>{t('Im Chat …')}</MenuItem>}
+        {ids.every(id => id > 0) && !vault && canSendToChat() && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(ids.map(id => ({ type: 'note', noteId: id })))}>{t('Im Chat …')}</MenuItem>}
         {one && one.id > 0 && !vault && featureOn('sharing') && <MenuItem icon={<People20Regular />} onClick={() => setShareNote({ id: one.id, title: one.title })}>{t('Teilen …')}</MenuItem>}
         {one && featureOn('notesversions') && <MenuItem icon={<History20Regular />} onClick={() => showVersions(one.id)}>{t('Frühere Versionen …')}</MenuItem>}
         <MenuDivider />
@@ -727,20 +888,29 @@ export default function NotesView() {
     list.filter(f => f.parent === parent).flatMap(f => {
       const kids = list.some(x => x.parent === f.syncId)
       const shut = closed.includes(f.syncId)
+      // [feature:notefolderorder]
+      const drops = sh ? dropTarget(f.syncId, { notes: ids => metaMany(ids, { folder: f.syncId }) }) : folderDrop(f)
+      const dragEnd = () => setDropEdge(null)
+      const edgeLine = dropEdge?.id === f.syncId ? { boxShadow: `inset 0 ${dropEdge.edge === 'before' ? 2 : -2}px 0 ${tokens.colorBrandStroke1}` } : undefined
+      // [feature:notefolderorder:else]
+      // const drops = dropTarget(f.syncId, sh ? { notes: ids => metaMany(ids, { folder: f.syncId }) } : { notes: ids => metaMany(ids, { folder: f.syncId }), folder: id => moveFolder(id, f.syncId) })
+      // const dragEnd = () => {}
+      // const edgeLine = {}
+      // [/feature:notefolderorder]
       return [
         <div key={f.syncId} className={mergeClasses(nv.row, view.kind === 'folder' && view.id === f.syncId && nv.active, dropOn === f.syncId && nv.drop)}
-          style={{ paddingLeft: 4 + depth * 14 }} tabIndex={0} title={sh && f.syncId === sh.root ? t('{name} (von {owner})', { name: f.name, owner: sh.owner }) : f.name}
-          onClick={() => { setView({ kind: 'folder', id: f.syncId }); setSearch('') }}
+          style={{ paddingLeft: 4 + depth * 14, ...edgeLine }} tabIndex={0} title={sh && f.syncId === sh.root ? t('{name} (von {owner})', { name: f.name, owner: sh.owner }) : f.name}
+          onClick={() => showView({ kind: 'folder', id: f.syncId })}
           onContextMenu={e => cm.open(e, { kind: 'folder', f, sh })}
           onKeyDown={e => {
-            if (e.key === 'Enter') { setView({ kind: 'folder', id: f.syncId }); setSearch('') }
+            if (e.key === 'Enter') showView({ kind: 'folder', id: f.syncId })
             else if (sh) return
             else if (e.key === 'F2') { e.preventDefault(); renameFolder(f) }
             else if (e.key === 'Delete') { e.preventDefault(); deleteFolder(f) }
           }}
-          draggable={!sh} onDragStart={e => { dragFolder.current = f.syncId; e.dataTransfer.setData(DRAG_FOLDER, f.syncId); e.dataTransfer.effectAllowed = 'move' }}
-          onDragEnd={() => { dragFolder.current = null }}
-          {...dropTarget(f.syncId, sh ? { notes: ids => metaMany(ids, { folder: f.syncId }) } : { notes: ids => metaMany(ids, { folder: f.syncId }), folder: id => moveFolder(id, f.syncId) })}>
+          draggable={!sh && !frozen} onDragStart={e => { dragFolder.current = f.syncId; e.dataTransfer.setData(DRAG_FOLDER, f.syncId); e.dataTransfer.effectAllowed = 'move' }}
+          onDragEnd={() => { dragFolder.current = null; dragEnd() }}
+          {...drops}>
           <span className={s.twisty} onClick={e => { if (kids) { e.stopPropagation(); setClosed(c => shut ? c.filter(x => x !== f.syncId) : [...c, f.syncId]) } }}>
             {kids && (shut ? <ChevronRight16Regular /> : <ChevronDown16Regular />)}
           </span>
@@ -781,7 +951,7 @@ export default function NotesView() {
       : v.kind === 'all' ? { folder: (id: string) => moveFolder(id, null) } : {}
     return (
       <div className={mergeClasses(nv.row, view.kind === v.kind && (v.kind !== 'folder' || (view as any).id === (v as any).id) && (v.kind !== 'tag' || (view as any).tag === v.tag) && nv.active, dropOn === key && nv.drop)}
-        onClick={() => { setView(v); setSearch('') }} {...pressable(() => { setView(v); setSearch('') })} {...dropTarget(key, drop)}>
+        onClick={() => showView(v)} {...pressable(() => showView(v))} {...dropTarget(key, drop)}>
         {icon}<span className={nv.name}>{label}</span><span className={nv.count}>{n || ''}</span>
       </div>
     )
@@ -801,7 +971,7 @@ export default function NotesView() {
           <RibbonButton icon={<Search20Regular />} label={t('Rezepte suchen')} onClick={() => setRecipeSearch(true)} disabled={switching || !!vault} />
           </>}
           <RibbonDivider />
-          <RibbonButton icon={<FolderAdd20Regular />} label={t('Neuer Ordner')} onClick={() => newFolder()} />
+          <RibbonButton icon={<FolderAdd20Regular />} label={t('Neuer Ordner')} disabled={frozen} onClick={() => newFolder()} />
           <RibbonDivider />
           <RibbonButton icon={targetImportant ? <Star20Filled color={tokens.colorPaletteYellowForeground1} /> : <Star20Regular />} label={t('Wichtig')}
             pressed={targetImportant} disabled={!target.length || inTrash} onClick={() => metaMany(targetIds, { important: !targetImportant })} />
@@ -830,7 +1000,7 @@ export default function NotesView() {
             <RibbonDivider />
             {featureOn('sharing') && <RibbonButton icon={<People20Regular />} label={t('Teilen')} title={t('Teilen …')} disabled={target.length !== 1 || target[0].id <= 0 || inTrash}
               onClick={() => setShareNote({ id: target[0].id, title: target[0].title })} />}
-            {featureOn('chat') && <RibbonButton icon={<Chat20Regular />} label={t('Im Chat')} title={t('Im Chat …')} disabled={!target.length || targetTheirs || inTrash}
+            {canSendToChat() && <RibbonButton icon={<Chat20Regular />} label={t('Im Chat')} title={t('Im Chat …')} disabled={!target.length || targetTheirs || inTrash}
               onClick={() => sendToChat(targetIds.map(id => ({ type: 'note', noteId: id })))} />}
             <RibbonButton icon={<CalendarAdd20Regular />} label={t('Termin erstellen')} disabled={target.length !== 1 || targetTheirs || inTrash} onClick={() => eventFrom(target[0].id)} />
           </>}
@@ -860,14 +1030,14 @@ export default function NotesView() {
                       <MenuItem key={'t:' + d.folder} icon={dbs.tresorOpen ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}
                         onClick={() => openVault(d.folder)}>{d.name ?? d.folder}</MenuItem>
                     ))}
-                    <Menu>
+                    {!shutOld && <Menu>
                       <MenuTrigger disableButtonEnhancement><MenuItem>{t('In den Tresor verschieben')}</MenuItem></MenuTrigger>
                       <MenuPopover><MenuList>
                         {dbs.list.filter(d => d.passwordFits).length === 0 && <MenuItem disabled>{t('Keine Datenbank im offenen Bereich')}</MenuItem>}
                         {dbs.list.filter(d => d.passwordFits).map(d => <MenuItem key={d.folder} onClick={() => toTresor(d)}>{d.title}</MenuItem>)}
                       </MenuList></MenuPopover>
-                    </Menu>
-                    {(dbs.tresor ?? []).length > 0 && <Menu>
+                    </Menu>}
+                    {(dbs.tresor ?? []).length > 0 && !shutOld && <Menu>
                       <MenuTrigger disableButtonEnhancement><MenuItem>{t('Aus dem Tresor holen')}</MenuItem></MenuTrigger>
                       <MenuPopover><MenuList>
                         {(dbs.tresor ?? []).map(d => <MenuItem key={d.folder} onClick={() => fromTresor(d.folder)}>{d.name ?? d.folder}</MenuItem>)}
@@ -882,7 +1052,10 @@ export default function NotesView() {
           {config?.enabled && <RibbonButton icon={<ArrowSync20Regular />} label={t('Abgleichen')} onClick={sync} disabled={status?.running} />}
         </>}
         view={<>
-          <RibbonButton icon={<TextDescription20Regular />} label={t('Vorschau­text')} pressed={preview} onClick={() => update({ notePreview: !preview })} />
+          {/* [feature:notecards] */}
+          {featureOn('notecards') && <RibbonButton icon={<Grid20Regular />} label={t('Karten')} title={t('Als Karten anzeigen')} pressed={cardsOn} onClick={() => { update({ noteCards: !cardsOn }); setSelected(null) }} />}
+          {/* [/feature:notecards] */}
+          {!cardsOn && <RibbonButton icon={<TextDescription20Regular />} label={t('Vorschau­text')} pressed={preview} onClick={() => update({ notePreview: !preview })} />}
           <Menu>
             <MenuTrigger disableButtonEnhancement><RibbonButton icon={<ArrowSort20Regular />} label={t('Sortieren')} /></MenuTrigger>
             <MenuPopover>
@@ -938,10 +1111,13 @@ export default function NotesView() {
         <div style={{ flex: 1, minHeight: 16 }} />
         {nav({ kind: 'archive' }, <Archive20Regular />, t('Archiv'), notes?.archived)}
         {nav({ kind: 'trash' }, <Delete20Regular />, t('Papierkorb'), notes?.trashed)}
-        {tresorSt && featureOn('vault') && <>
+        {tresorSt && featureOn('vault')
+          && <>
           <div className={nv.row} onClick={tresorRow} {...pressable(tresorRow)}
-            title={tresorSt.open ? t('Tresor – entsperrt') : tresorSt.exists ? t('Tresor – gesperrt') : t('Tresor')}>
-            {tresorSt.open ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}<span className={nv.name}>{t('Tresor')}</span>
+            title={
+              tresorSt.open ? t('Tresor – entsperrt') : tresorSt.exists ? t('Tresor – gesperrt') : t('Tresor')}>
+            {tresorSt.open ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}<span className={nv.name}>{
+              t('Tresor')}</span>
           </div>
           {tresorSt.open && (dbs?.tresor ?? []).map(d => (
             <div key={d.folder} className={mergeClasses(nv.row, vault === d.folder && nv.active)} style={{ paddingLeft: 28 }}
@@ -960,8 +1136,30 @@ export default function NotesView() {
         </div>
       </SidePane>
       <div className={s.column}>
-      <div className={s.panes}>
-      <div className={s.list} style={listW.width ? { width: listW.width, position: 'relative' } : undefined}>
+      {stuck.length > 0 && (
+        <MessageBar intent="error" layout="multiline" style={{ margin: '10px 10px 0', flexShrink: 0 }}>
+          <MessageBarBody>
+            {stuck.length === 1 ? t('Ein Text ließ sich nicht speichern.') : t('{n} Texte ließen sich nicht speichern.', { n: stuck.length })}{' '}
+            {t('Sichere ihn als Datei oder kopiere ihn und entferne ihn danach. Er bleibt nur erhalten, solange dmOffice geöffnet ist.')}
+          </MessageBarBody>
+          <MessageBarActions>
+            <Button size="small" onClick={() => stuckFile(stuck[0])}>{t('Als Datei sichern')}</Button>
+            <Button size="small" onClick={() => { void stuckCopy(stuck[0]) }}>{t('Kopieren')}</Button>
+            <Button size="small" onClick={() => { void stuckDrop(stuck[0]) }}>{t('Entfernen')}</Button>
+          </MessageBarActions>
+        </MessageBar>
+      )}
+      <div className={s.panes}
+      >
+      {/* [feature:notecards] */}
+      {cardsOn && selected == null && !noNotes && <NoteCards items={items} loading={!notes} thumbOf={img => `${NB}/blob/${encodeURIComponent(img)}?thumb=160`} size={prefs.noteCardSize ?? 200} onSize={v => update({ noteCardSize: v })} mobile={mobile}
+        search={search} onSearch={setSearch} empty={notes && (notes.items.length > 0 || search) ? t('Keine Notizen.') : null}
+        onOpen={id => { mx.pick(id); setSelected(id) }} onMenu={cardMenu}
+        onDragStart={(e, id) => { e.dataTransfer.setData(DRAG_NOTES, JSON.stringify([id])); e.dataTransfer.effectAllowed = 'move' }}
+        folderOf={folderChip} /* [feature:notefolderlabel] */
+        />}
+      {/* [/feature:notecards] */}
+      {!cardsOn && <div className={s.list} style={listW.width ? { width: listW.width, position: 'relative' } : undefined}>
         {listW.handle('right', true)}
         <div style={{ padding: 10 }}><SearchBox placeholder={t('Notizen durchsuchen')} value={search} onChange={(_, d) => setSearch(d.value)} style={{ width: '100%' }}
           onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); cardsRef.current?.focus(); mx.step(1, false) } }} /></div>
@@ -970,12 +1168,13 @@ export default function NotesView() {
           {!notes ? <Spinner /> : items.length === 0 ? (notes.items.length > 0 || search ? <Text style={{ padding: 8, color: tokens.colorNeutralForeground3 }}>{t('Keine Notizen.')}</Text> : null)
             : items.map(n => (
               <div key={n.id} data-note={n.id} role="option" aria-selected={mx.selected.includes(n.id) || selected === n.id} className={mergeClasses(s.card, !preview && s.cardShort, mx.selected.includes(n.id) && s.cardMulti, selected === n.id && s.cardSel)}
-                onClick={e => clickCard(e, n.id)} onContextMenu={e => cardMenu(e, n.id)} draggable={!mobile}
+                onClick={e => clickCard(e, n.id)} onContextMenu={e => cardMenu(e, n.id)} draggable={!mobile && !frozen}
                 onDragStart={e => { e.dataTransfer.setData(DRAG_NOTES, JSON.stringify(mx.selected.includes(n.id) ? mx.selected : [n.id])); e.dataTransfer.effectAllowed = 'move' }}
                 style={{ borderTopColor: n.color || '#FFF9A8', paddingRight: n.image ? 84 : undefined }}>
                 {n.image && <img className={s.cardThumb} src={`${NB}/blob/${encodeURIComponent(n.image)}?thumb=160`} alt="" loading="lazy" draggable={false}
                   onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />}
-                <div className={s.cardTitle} title={n.title}>{n.important && '★ '}{n.title}</div>
+                <div className={s.cardTitle} title={n.title}>
+                  {n.important && '★ '}{n.title}</div>
                 {n.match ? <div className={s.cardText}>📎 {t('im Anhang {name}', { name: n.match.name })}: <Snippet text={n.match.snippet} /></div>
                   : preview && n.snippet && <div className={s.cardText}>{n.snippet}</div>}
                 <div className={s.cardDate}>{fmtDate(n.modified)}{n.attachments > 0 && ` · 📎 ${n.attachments}`}{n.owner && ` · ${t('von {name}', { name: n.owner })}`}{n.tags?.length ? ' · ' + n.tags.map(x => '#' + tagLabel(x)).join(' ') : ''}
@@ -995,8 +1194,8 @@ export default function NotesView() {
               onClick={() => update({ notiziTipHidden: true })} />} />
           </MessageBar>
         )}
-      </div>
-      {picked.length > 1 ? (
+      </div>}
+      {picked.length > 1 && !cardsOn ? (
         // Mehrere markiert: die Befehle im Menüband wirken auf alle markierten (wie in Outlook)
         <div className={mergeClasses(s.empty, s.emptyPane)} style={{ flexDirection: 'column', gap: 12 }}
           onContextMenu={featureOn('pimmenus') ? e => cm.open(e, { kind: 'note', ids: picked.map(n => n.id) }) : undefined}>
@@ -1005,18 +1204,22 @@ export default function NotesView() {
         </div>
       ) : selected ? (
         <div className={s.editorWrap}><RibbonSlot.Provider value={edSlot}>
-          <NoteEditor key={`${selected}-${editorRev}`} id={selected} folders={folders} shared={shared} sharedTargets={sharedTargets} focusTitle={renameId === selected} onTitleFocused={() => setRenameId(null)} focusText={typeInId === selected} onTextFocused={() => setTypeInId(null)}
+          {
+          <NoteEditor key={`${NB}-${selected}-${editorRev}`} base={NB} id={selected} folders={folders} shared={shared} sharedTargets={sharedTargets} focusTitle={renameId === selected} onTitleFocused={() => setRenameId(null)} focusText={typeInId === selected} onTextFocused={() => setTypeInId(null)}
             onHeadMenu={e => { if (items.some(n => n.id === selected)) cm.open(e, { kind: 'note', ids: [selected] }) }}
             showVersions={versionsId === selected} onVersionsShown={() => setVersionsId(null)}
             onFolder={featureOn('notefolderlabel') ? openFolder : undefined} /* [feature:notefolderlabel] */
-            onChanged={onChanged} onGone={onGone} onOpen={onOpen} notify={notify} fail={fail} onBack={() => setSelected(null)} knownTags={allTags.map(x => x.tag)} />
+            onChanged={onChanged} onGone={onGone} onOpen={onOpen} notify={notify} fail={fail} onBack={() => { setSelected(null); mx.clear() }} cardBack={cardsOn} knownTags={allTags.map(x => x.tag)}
+            onTrash={featureOn('noteparity') && !inTrash && !frozen && selected > 0 ? () => actionMany([selected], 'trash') : undefined} /* [feature:noteparity] */
+          />}
         </RibbonSlot.Provider>
         </div>
-      ) : (
+      ) : cardsOn && !noNotes ? null : (
         noNotes
           ? <EmptyState icon={<Note24Regular />} title={t('Noch keine Notizen')}
             action={canCreate ? { label: t('Neue Notiz'), icon: <NoteAdd20Regular />, onClick: create } : undefined} />
-          : <div className={mergeClasses(s.empty, s.emptyPane)}><Text>{t('Wähle eine Notiz aus oder lege eine neue an.')}</Text></div>
+          : <div className={mergeClasses(s.empty, s.emptyPane)}><Text>{
+            t('Wähle eine Notiz aus oder lege eine neue an.')}</Text></div>
       )}
       </div>
       </div>
@@ -1040,7 +1243,7 @@ export default function NotesView() {
   )
 }
 
-function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onOpen, notify, fail, onBack, focusTitle, onTitleFocused, focusText, onTextFocused, knownTags, showVersions, onVersionsShown, onHeadMenu,
+function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGone, onOpen, notify, fail, onBack, cardBack, onTrash, onDetach, flushRef, focusTitle, onTitleFocused, focusText, onTextFocused, knownTags, showVersions, onVersionsShown, onHeadMenu,
   onFolder, // [feature:notefolderlabel]
 }: {
   // [feature:notefolderlabel]
@@ -1049,8 +1252,11 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   // [/feature:notefolderlabel]
   /** Rechtsklick auf den Kopf der Notiz: dasselbe Menü wie in der Liste */
   onHeadMenu: (e: React.MouseEvent) => void
+  /** Adresse der Notizen, aus denen diese stammt (eigene oder die eines Tresors). Sie gilt für alles, was der Editor lädt und
+   *  speichert, auch für den letzten Stand beim Verlassen: Die Ansicht zeigt dann vielleicht schon einen anderen Bereich. */
+  base: string
   knownTags: string[]; focusText?: boolean; onTextFocused?: () => void; showVersions?: boolean; onVersionsShown?: () => void
-  id: number; folders: NoteFolder[]; shared: SharedRoot[]; sharedTargets: () => { id: string; label: string; depth: number }[]; onChanged: () => void; onGone: () => void; onOpen: (id: number) => void; onBack: () => void; focusTitle?: boolean; onTitleFocused?: () => void
+  id: number; folders: NoteFolder[]; shared: SharedRoot[]; sharedTargets: () => { id: string; label: string; depth: number }[]; onChanged: () => void; onGone: () => void; onOpen: (id: number) => void; onBack: () => void; cardBack?: boolean; onTrash?: () => void; onDetach?: (screenX: number, screenY: number) => void; flushRef?: React.MutableRefObject<(() => Promise<void>) | null>; focusTitle?: boolean; onTitleFocused?: () => void
   notify: (t: string, b?: string, i?: any) => void; fail: (e: unknown) => void
   /** In den Papierkorb gelegt (für „Rückgängig“, Kennung undoall) */
 }) {
@@ -1060,6 +1266,14 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const [title, setTitle] = useState('')
   const titleRef = useRef<HTMLInputElement>(null)
   const em = useContextMenu<EditorMenu>()
+  const tagInput = useRef<HTMLInputElement>(null)
+  // [feature:notetables]
+  const tm = useContextMenu<{ cell: HTMLTableCellElement }>()
+  const [tableDlg, setTableDlg] = useState(false)
+  const [widthDlg, setWidthDlg] = useState<{ cell: HTMLTableCellElement; current: number } | null>(null)
+  /** Schreibmarke vor dem Öffnen der Größenwahl: der Dialog nimmt sie dem Editor weg. */
+  const tableAt = useRef<Range | null>(null)
+  // [/feature:notetables]
   const [saving, setSaving] = useState<'idle' | 'dirty' | 'saving' | 'saved'>('idle')
   const root = useRef<HTMLDivElement | null>(null)
   // Das Element ueber das Aushaengen hinaus festhalten - beim Notizwechsel ist root.current schon null
@@ -1077,6 +1291,8 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const [conflict, setConflict] = useState(false)
   const conflictRef = useRef(false)
   conflictRef.current = conflict
+  // Abgelehnt, weil der Server nicht antwortete oder selbst einen Fehler hatte
+  const [unreachable, setUnreachable] = useState(false)
   // Speichern unterwegs; Zaehler, damit eine vor dem Speichern gestellte Abfrage danach nicht mehr zaehlt
   const inFlight = useRef(false)
   const saveRun = useRef(0)
@@ -1091,11 +1307,16 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   const dirty = useRef(false)
   // Speichern nacheinander, sonst schickt der zweite Aufruf eine veraltete Version
   const chain = useRef<Promise<void>>(Promise.resolve())
+  // Abgeschickte Stände ohne Antwort: Der Server kann einen davon übernommen haben
+  type Sent = { copy: string[]; blocks: ({ i: number } | { html: string })[]; nodes: (HTMLElement | null)[]; snap: string[] }
+  const unanswered = useRef<Sent[]>([])
 
   /** Laedt die Notiz. Den Editor nur neu aufbauen, wenn sich der Inhalt geaendert hat und nichts offen ist. */
   const load = useCallback(async (force = false) => {
     try {
-      const n = await api.get<NoteDetail>(`${NB}/${id}`)
+      // Liegt von dieser Notiz noch nicht angekommener Text: erst der, sonst stünde hier der ältere Stand
+      if (noteOutbox.has(base, id)) await noteOutbox.flush()
+      const n = await api.get<NoteDetail>(`${base}/${id}`)
       // Neuer Stand von außen: die Liste links zieht mit (Titel, Vorschau)
       if (version.current !== undefined && n.version !== version.current) onChangedRef.current()
       setNote(n)
@@ -1104,6 +1325,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
       if (force || version.current === undefined || (n.version !== version.current && !dirty.current)) {
         version.current = n.version
         dirty.current = false
+        unanswered.current = []
         setRev(r => r + 1)
       }
       return true
@@ -1125,8 +1347,10 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
       if (document.hidden || inFlight.current || version.current === undefined) return
       const run = saveRun.current
       try {
-        const n = await api.get<NoteDetail>(`${NB}/${id}`)
+        const n = await api.get<NoteDetail>(`${base}/${id}`)
         if (run !== saveRun.current || inFlight.current || n.version === version.current) return
+        // Der andere Stand ist der eigene, dessen Antwort ausblieb: von dort weiter speichern, nichts zu entscheiden
+        if (dirty.current && root.current && adoptOwn(root.current, n, unanswered.current)) { save(); return }
         if (dirty.current) {
           setConflict(true)
           setRejected(sharedNote ? t('Die Notiz wurde inzwischen von jemand anderem geändert.') : t('Die Notiz wurde inzwischen auf einem anderen Gerät geändert.'))
@@ -1164,13 +1388,14 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
       const tpl = document.createElement('template')
       tpl.innerHTML = html.trim().startsWith('<') ? html : `<p>${html}</p>`
       const nodes = Array.from(tpl.content.children) as HTMLElement[]
+      nodes.forEach(node => { if (featureOn('notetables') && node.tagName === 'TABLE') prepTable(node) }) // [feature:notetables]
       nodes.forEach(node => node.querySelectorAll('img').forEach(img => {
         const src = img.getAttribute('src') || ''
         // Nur Namen von Anhängen (wie der Server sie prüft), kodiert in die Adresse
         if (src.startsWith('blob:')) {
           const name = src.slice(5)
           if (!/^[A-Za-z0-9._-]+$/.test(name) || /^\.+$/.test(name)) { img.removeAttribute('src'); return }
-          img.setAttribute('data-blob', name); img.setAttribute('src', `${NB}/blob/${encodeURIComponent(name)}`)
+          img.setAttribute('data-blob', name); img.setAttribute('src', `${base}/blob/${encodeURIComponent(name)}`)
         }
       }))
       return nodes
@@ -1184,6 +1409,8 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
       nodes.slice(1).forEach(n => el.appendChild(n))
     })
     if (!el.children.length) el.appendChild(document.createElement('p'))
+    // Leere Absätze brauchen einen Umbruch: Sonst haben sie keine Höhe, und der Browser schreibt den ersten Text neben den Absatz
+    for (const p of Array.from(el.children)) if (p.tagName === 'P' && !p.childNodes.length) p.appendChild(document.createElement('br'))
     fixContrast(el)
     ser0.current = Array.from(el.children).map(c => ser(c as HTMLElement))
     if (caret) setCaret(el, caret)
@@ -1217,6 +1444,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     clone.removeAttribute('contenteditable')
     clone.removeAttribute('data-dm-contrast')
     clone.querySelectorAll('[data-dm-sel]').forEach(e => e.removeAttribute('data-dm-sel'))
+    if (featureOn('notetables') && clone.tagName === 'TABLE') unprepTable(clone) // [feature:notetables]
     clone.querySelectorAll('[data-dm-contrast]').forEach(e => e.removeAttribute('data-dm-contrast'))
     clone.querySelectorAll('img[data-blob]').forEach(img => {
       img.setAttribute('src', 'blob:' + img.getAttribute('data-blob'))
@@ -1257,6 +1485,15 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         div.replaceWith(...out)
       }
     }
+    // Neue Listen legt der Browser in den Absatz hinein; gespeichert würde daraus eine Leerzeile vor der Liste
+    for (const p of Array.from(el.children)) {
+      const list = p.tagName === 'P' && p.childNodes.length === 1 ? p.firstElementChild : null
+      if (!list || !/^(UL|OL)$/.test(list.tagName)) continue
+      const i = p.getAttribute('data-i')
+      if (i !== null) list.setAttribute('data-i', i)
+      moved.set(p, list)
+      p.replaceWith(list)
+    }
     if (!mark || !moved.size) return
     const at = (n: Node, o: number): [Node, number] => n.isConnected ? [n, o] : moved.has(n) ? [moved.get(n)!, moved.get(n)!.childNodes.length >= o ? o : 0] : [el, 0]
     try {
@@ -1291,36 +1528,57 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     setSaving('saving')
     inFlight.current = true
     saveRun.current++
-    let stale = false
+    const body = JSON.stringify({ blocks, plain: text, version: version.current })
+    const sent: Sent = { copy, blocks, nodes, snap }
+    // Antwort des Servers; null: keine
+    let status: number | null = null
     try {
-      const body = JSON.stringify({ blocks, plain: text, version: version.current })
-      const put = () => e2eFetch(`${NB}/${id}/content`, {
+      const put = () => e2eFetch(`${base}/${id}/content`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body,
         // Beim Verlassen der Seite soll die Anfrage das Schließen überstehen; der Browser erlaubt das nur für kleine Anfragen
         keepalive: leaving && body.length < 40000,
       })
       // Sitzung abgelaufen: nach der Anmeldung im Dialog noch einmal
-      const r = await afterLogin(`${NB}/${id}/content`, await put(), put)
+      const r = await afterLogin(`${base}/${id}/content`, await put(), put)
       const data = await r.json().catch(() => null)
-      stale = r.status === 409
-      if (!r.ok) throw new Error(data?.error || r.statusText)
-      version.current = data?.version
-      renumber(el, blocks, nodes, snap, data?.protected ?? null)
+      status = r.status
+      // Neuerer Stand gemeldet: Es kann der eigene sein, dessen Antwort ausblieb. Dann gilt er als gespeichert;
+      // war es ein früherer Versuch, geht der Text von heute gleich hinterher
+      const own = status === 409 ? await api.get<NoteDetail>(`${base}/${id}`).then(n => adoptOwn(el, n, [sent, ...unanswered.current]), () => null) : null
+      if (own && own !== sent) { await doSave(plain, leaving); return }
+      if (own) status = 200
+      else {
+        if (!r.ok) throw new Error(data?.error || r.statusText)
+        version.current = data?.version
+        renumber(el, blocks, nodes, snap, data?.protected ?? null)
+        unanswered.current = []
+      }
       setSaving(dirty.current ? 'dirty' : 'saved')
       setRejected(null)
       setConflict(false)
       onChanged()
     } catch (e) {
       const message = e instanceof TypeError ? t('Keine Verbindung zum Server.') : tError(e instanceof Error ? e.message : String(e))
+      const result = sendResult(status)
+      // Ohne Antwort oder mit einem Fehler des Servers ist offen, ob der Stand übernommen wurde
+      if (status === null || status >= 500) {
+        const open = unanswered.current
+        // Derselbe Inhalt noch einmal: nur der jüngste Versuch zählt; sonst die letzten paar
+        if (open.length && open[open.length - 1].copy.join('\n') === copy.join('\n')) open[open.length - 1] = sent
+        else if (open.push(sent) > 20) open.shift()
+      }
       if (!alive.current) {
-        // Schon woanders: der Hinweis im Editor wäre nicht mehr zu sehen
-        if (stale) keepAsCopy(copy, text)
-        else fail(new Error(message))
+        // Schon woanders: der Hinweis im Editor wäre nicht mehr zu sehen. Angekommen ist der Text nur, wenn der Server es bestätigt hat -
+        // sonst bleibt er liegen und wird nachgesendet bzw. eine eigene Kopie
+        if (result === 'ok') fail(new Error(message))
+        else keepForLater(body, copy, text, result)
         return
       }
       dirty.current = true
       setSaving('dirty')
-      setConflict(stale)
+      setConflict(result === 'stale')
+      // Keine Antwort oder Fehler des Servers: das kann sich von selbst geben. Fehlende Anmeldung nicht - der Dialog käme sonst immer wieder
+      setUnreachable(status === null || status >= 500)
       setRejected(message)
     } finally { inFlight.current = false }
   }
@@ -1339,16 +1597,43 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
 
   /** Das Getippte als eigene neue Notiz sichern: im selben Ordner, wenn das geht, sonst bei den eigenen Notizen. */
   const copyToNote = async (blocks: string[], text: string) => {
-    const r = await api.post<{ id: number }>(NB, { folder: note?.single ? null : note?.folder })
-      .catch(() => api.post<{ id: number }>(NB, { folder: null }))
-    await api.put(`${NB}/${r.id}/content`, { blocks: blocks.map(html => ({ html })), plain: text })
+    const r = await api.post<{ id: number }>(base, { folder: note?.single ? null : note?.folder })
+      .catch(() => api.post<{ id: number }>(base, { folder: null }))
+    await api.put(`${base}/${r.id}/content`, { blocks: blocks.map(html => ({ html })), plain: text })
     return r.id
   }
-  /** Nach dem Verlassen der Notiz: nichts geht verloren, die Meldung sagt, wo der Text jetzt liegt. */
-  const keepAsCopy = (blocks: string[], text: string) => {
-    copyToNote(blocks, text)
-      .then(() => { notify(t('Die Notiz wurde inzwischen geändert. Dein Text liegt jetzt in einer eigenen Kopie.'), undefined, 'warning'); onChanged() })
-      .catch(fail)
+  /**
+   * Nach dem Verlassen der Notiz: nichts geht verloren, die Meldung sagt, wo der Text jetzt liegt.
+   * body: die abgeschickte Anfrage (null: nur als Kopie sichern), first: wie der Versuch des Editors ausging.
+   */
+  const keepForLater = (body: string | null, blocks: string[], text: string, first: SendResult | undefined) => {
+    const done = (how: Outcome) => {
+      if (how === 'locked') notify(t('Der Tresor ist geschlossen. Dein Text wird gespeichert, sobald du ihn wieder öffnest.'), t('Lass dmOffice so lange geöffnet.'), 'warning')
+      else if (how === 'waiting') notify(t('Keine Verbindung zum Server. Dein Text wird gespeichert, sobald sie wieder steht.'), t('Lass dmOffice so lange geöffnet.'), 'warning')
+      else if (how === 'stuck') fail(new Error(t('Dein Text ließ sich nicht speichern. In den Notizen kannst du ihn als Datei sichern oder kopieren.')))
+      else {
+        if (how === 'saved') notify(t('Dein Text ist jetzt gespeichert.'))
+        else if (how === 'copiedStale') notify(t('Die Notiz wurde inzwischen geändert. Dein Text liegt jetzt in einer eigenen Kopie.'), undefined, 'warning')
+        else notify(t('Die Notiz ließ sich nicht speichern. Dein Text liegt jetzt in einer eigenen Kopie.'), undefined, 'warning')
+        onChangedRef.current()
+      }
+    }
+    noteOutbox.add({ base, id, body, blocks, text, folder: note?.single ? null : note?.folder ?? null, done }, first)
+  }
+  const keepAsCopy = (blocks: string[], text: string) => keepForLater(null, blocks, text, 'stale')
+
+  /**
+   * Ist der Stand des Servers einer der eigenen abgeschickten? Dann ist er die neue Grundlage: Version und Nummern von dort.
+   * Liefert den Stand, der es war - sonst null, und nichts ändert sich.
+   */
+  const adoptOwn = (el: HTMLElement, n: NoteDetail, sent: Sent[]) => {
+    const theirs = asEditorBlocks(n.blocks)
+    const own = sent.find(a => sameBlocks(a.copy, theirs))
+    if (!own) return null
+    version.current = n.version
+    renumber(el, own.blocks, own.nodes, own.snap, n.protected)
+    unanswered.current = []
+    return own
   }
 
   /** Nach dem Speichern: Nummern im Editor auf die neue Version umstellen. */
@@ -1401,6 +1686,8 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         if (conflictRef.current) keepAsCopyRef.current(blocksOf(root.current), root.current.innerText)
         else save(root.current.innerText)
       }
+      // Auch ein Speichern, das schon lief: Wer die Datenbank wechselt, wartet darauf
+      leavingSaves = Promise.allSettled([leavingSaves, chain.current])
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1413,7 +1700,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     const onLeave = (e: BeforeUnloadEvent) => {
       const typed = titleRef.current?.value
       const titleOpen = typed !== undefined && !titleRef.current?.readOnly && typed !== titleSaved.current
-      if (titleOpen) api.put(`${NB}/${id}/meta`, typed ? { customTitle: typed } : { clearCustomTitle: true }).catch(() => {})
+      if (titleOpen) api.put(`${base}/${id}/meta`, typed ? { customTitle: typed } : { clearCustomTitle: true }).catch(() => {})
       if (!titleOpen && !dirty.current && !inFlight.current && timer.current === undefined) return
       sendNow()
       e.preventDefault()
@@ -1432,7 +1719,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
 
   const meta = async (body: any) => {
     try {
-      await flush(); await api.put(`${NB}/${id}/meta`, body)
+      await flush(); await api.put(`${base}/${id}/meta`, body)
       // In einen geteilten Ordner kopiert: die Notiz hat dort eine neue Kennung, die Liste zeigt sie unter „Mit mir geteilt“
       if (id > 0 && body.folder && shared.some(x => x.folders.some(f => f.syncId === body.folder))) { onGone(); return }
       await load(); onChanged()
@@ -1468,6 +1755,15 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   }
   /** Nach einem Fehler ohne Konflikt (Verbindung weg): noch einmal versuchen. */
   const retry = () => { setRejected(null); save() }
+  // Server nicht erreichbar: von selbst wieder versuchen, sobald das Netz zurück ist und sonst alle paar Sekunden.
+  // Der Hinweis bleibt so lange stehen; nach anderen Ablehnungen (Rechte, neuerer Stand) entscheidet die Person
+  useEffect(() => {
+    if (!rejected || conflict || !unreachable) return
+    const again = () => { if (dirty.current && !inFlight.current && timer.current === undefined) save() }
+    const iv = setInterval(again, 15000)
+    window.addEventListener('online', again)
+    return () => { clearInterval(iv); window.removeEventListener('online', again) }
+  }, [rejected, conflict, unreachable, save])
   /** Bei Konflikt: den Editorinhalt als neue Notiz sichern, diese bleibt unveraendert. */
   const saveAsCopy = async () => {
     const el = root.current
@@ -1481,7 +1777,9 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
       onOpen(copy)
     } catch (e) { fail(e) }
   }
-  const exec = (cmd: string, value?: string) => { document.execCommand('styleWithCSS', false, 'true'); document.execCommand(cmd, false, value); changed() }
+  const exec = (cmd: string, value?: string) => {
+    if (featureOn('noteparity') && (cmd === 'indent' || cmd === 'outdent')) { parity.indent(cmd === 'indent'); return } // [feature:noteparity]
+    document.execCommand('styleWithCSS', false, 'true'); document.execCommand(cmd, false, value); changed() }
 
   /** Der Absatz bzw. Listenpunkt, in dem die Schreibmarke steht (innerhalb des Editors). */
   const currentBlock = (): HTMLElement | null => {
@@ -1512,6 +1810,49 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     if (!b.getAttribute('style')) b.removeAttribute('style')
     changed()
   }
+
+  // [feature:notetables]
+  /** Größenwahl öffnen: Schreibmarke merken, damit die Tabelle dort eingefügt wird. */
+  const askTable = () => {
+    const r = window.getSelection()
+    tableAt.current = r && r.rangeCount && root.current?.contains(r.getRangeAt(0).startContainer) ? r.getRangeAt(0).cloneRange() : null
+    setTableDlg(true)
+  }
+  /** Tabelle hinter den Block mit der Schreibmarke (oder ans Ende), dahinter immer ein leerer Absatz zum Weiterschreiben. */
+  const insertTable = (rows: number, cols: number, header: boolean) => {
+    setTableDlg(false)
+    const el = root.current
+    if (!el) return
+    let top: Node | null = tableAt.current?.startContainer ?? null
+    while (top && top.parentNode !== el) top = top.parentNode
+    const table = buildTable(rows, cols, header)
+    el.insertBefore(table, top ? (top as Element).nextSibling : null)
+    if (!table.nextElementSibling) el.appendChild(emptyPara())
+    el.focus()
+    caretIn(table.rows[0].cells[0])
+    changed()
+  }
+  const tableDo = (cell: HTMLTableCellElement, act: () => void) => { act(); root.current?.focus(); changed() }
+  const tableMenu = (cell: HTMLTableCellElement) => {
+    const el = root.current!
+    const table = cell.closest('table')!
+    return <>
+      <MenuItem icon={<TableInsertRow20Regular />} onClick={() => tableDo(cell, () => insertRow(cell, false))}>{t('Zeile darüber einfügen')}</MenuItem>
+      <MenuItem icon={<TableInsertRow20Regular />} onClick={() => tableDo(cell, () => insertRow(cell, true))}>{t('Zeile darunter einfügen')}</MenuItem>
+      <MenuItem icon={<TableDeleteRow20Regular />} onClick={() => tableDo(cell, () => deleteRow(el, cell))}>{t('Zeile löschen')}</MenuItem>
+      <MenuDivider />
+      <MenuItem icon={<TableInsertColumn20Regular />} onClick={() => tableDo(cell, () => insertColumn(cell, false))}>{t('Spalte links einfügen')}</MenuItem>
+      <MenuItem icon={<TableInsertColumn20Regular />} onClick={() => tableDo(cell, () => insertColumn(cell, true))}>{t('Spalte rechts einfügen')}</MenuItem>
+      <MenuItem icon={<TableDeleteColumn20Regular />} onClick={() => tableDo(cell, () => deleteColumn(el, cell))}>{t('Spalte löschen')}</MenuItem>
+      <MenuDivider />
+      <MenuItem onClick={() => tableDo(cell, () => autoWidth(table))}>{t('Spaltenbreite automatisch')}</MenuItem>
+      <MenuItem onClick={() => tableDo(cell, () => evenWidth(table))}>{t('Spalten gleich breit')}</MenuItem>
+      <MenuItem icon={<TableResizeColumn20Regular />} onClick={() => setWidthDlg({ cell, current: measureColumns(table)[cell.cellIndex] ?? 120 })}>{t('Breite dieser Spalte …')}</MenuItem>
+      <MenuDivider />
+      <MenuItem icon={<TableDismiss20Regular />} onClick={() => tableDo(cell, () => deleteTable(el, table))}>{t('Tabelle löschen')}</MenuItem>
+    </>
+  }
+  // [/feature:notetables]
 
   /** Kaestchen wie in notizi: ☐ am Zeilenanfang; noch einmal entfernt es. */
   const toggleCheckbox = () => {
@@ -1599,8 +1940,8 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         for (const f of images) {
           const form = new FormData()
           form.append('file', f, f.name || 'bild.png')
-          const { name } = await api.form<{ name: string }>(`${NB}/images?note=${id}`, form)
-          html += `<p><img src="${NB}/blob/${name}" data-blob="${name}" style="max-width:100%" /></p>`
+          const { name } = await api.form<{ name: string }>(`${base}/images?note=${id}`, form)
+          html += `<p><img src="${base}/blob/${name}" data-blob="${name}" style="max-width:100%" /></p>`
         }
         // [feature:noteimg]
         // Inzwischen eine andere Notiz offen: nicht dort einfügen, sondern unten an diese Notiz anhängen
@@ -1638,12 +1979,12 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
   // [feature:noteimg]
   /** Bild in diese Notiz, obwohl sie nicht mehr offen ist: neuer Block am Ende, die übrigen unverändert. */
   const appendElsewhere = async (html: string) => {
-    const n = await api.get<NoteDetail>(`${NB}/${id}`)
+    const n = await api.get<NoteDetail>(`${base}/${id}`)
     const blocks = [...n.blocks.map((_, i) => ({ i })), { html: html.replace(/<img src="[^"]*" data-blob="([^"]+)"/g, '<img src="blob:$1"') }]
     const div = document.createElement('div')
     div.innerHTML = n.blocks.join('')
     const plain = Array.from(div.children).map(c => c.textContent ?? '').join('\r\n')
-    await api.put(`${NB}/${id}/content`, { blocks, plain, version: n.version })
+    await api.put(`${base}/${id}/content`, { blocks, plain, version: n.version })
     notify(t('Das Bild steht jetzt am Ende der Notiz „{title}“.', { title: n.title }))
   }
 
@@ -1710,16 +2051,28 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     if (Array.from(files).some(x => x.size > MAX_NOTE_FILE)) { fail(new Error(featureOn('filearea') ? t('Zu groß für eine Notiz (höchstens 50 MB je Datei). Größere Dateien gehören in die Dateiablage.') : t('Zu groß für eine Notiz (höchstens 50 MB je Datei).'))) /* [feature:desktop] */; return }
     try {
       await flush()
-      if (await up.run((onProgress, signal) => sendFiles(`${NB}/${id}/attachments`, Array.from(files).map(file => ({ file })), onProgress, signal)) === undefined) return
+      if (await up.run((onProgress, signal) => sendFiles(`${base}/${id}/attachments`, Array.from(files).map(file => ({ file })), onProgress, signal)) === undefined) return
       await load(); notify(t('Angehängt'))
     } catch (e) { fail(e) }
   }
 
+  // [feature:noteparity]
+  const parity = useNoteParity({
+    root, noteId: note ? id : undefined, readOnly: !note || note.readOnly || !!note.deleted || note.canWrite === false, titleRef, changed,
+    attachments: note?.attachments ?? [], blobBase: `${base}/blob`, upload,
+    openAttachment: name => { const a = note?.attachments.find(x => x.name === name); if (!a) return false; const l = document.createElement('a'); l.href = `${base}/blob/${a.blob}?` + q({ download: true, file: a.name }); l.download = a.name; l.click(); return true },
+    onTrash: note && !note.deleted && note.canWrite !== false && !note.readOnly ? onTrash : undefined,
+    onOverview: mobile || cardBack ? onBack : undefined,
+    say: text => notify(text),
+  })
+  // [/feature:noteparity]
   if (!note) return <Spinner style={{ margin: 'auto' }} />
   const bg = note.color || '#FFF9A8'
   const inTrash = !!note.deleted
   // Mit mir geteilt: Besitzer, und ob ich nur lesen darf
   const locked = note.canWrite === false
+  let lockedHint = featureOn('noteimg') ? t('Tabellen und andere Blöcke aus notizi bearbeitest du in notizi für Windows – hier bleiben sie unverändert.') : t('Tabellen und Bilder bearbeitet notizi für Windows – hier bleiben sie unverändert.')
+  if (featureOn('notetables')) lockedHint = t('Diese Blöcke aus notizi lassen sich nur in notizi für Windows bearbeiten. Hier bleiben sie unverändert.') // [feature:notetables]
 
   const tb = (label: string, icon: JSX.Element, cmd: string, value?: string) => (
     <Tooltip content={label} relationship="label">
@@ -1747,10 +2100,10 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
 
   const removeAtt = async (name: string) => {
     if (!await askConfirm('', t('„{name}“ entfernen?', { name }))) return
-    await api.del(`${NB}/${id}/attachments/${encodeURIComponent(name)}`).catch(fail)
+    await api.del(`${base}/${id}/attachments/${encodeURIComponent(name)}`).catch(fail)
     load()
   }
-  const attUrl = (a: NoteDetail['attachments'][number]) => `${NB}/blob/${a.blob}?` + q({ download: true, file: a.name })
+  const attUrl = (a: NoteDetail['attachments'][number]) => `${base}/blob/${a.blob}?` + q({ download: true, file: a.name })
   // Rechtsklick auf Anhang und Bild (Kennung pimmenus)
   const editorMenu = (x: EditorMenu) => x.kind === 'att'
     ? <>
@@ -1769,11 +2122,19 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     // : null
     // [/feature:noteimg]
 
+
   return (
     <div className={s.editor}>
       <ContextMenu at={em.ctx?.at} onClose={em.close}>{em.ctx && editorMenu(em.ctx.data)}</ContextMenu>
-      <div className={s.head} onContextMenu={e => { if (featureOn('pimmenus') && !(e.target as HTMLElement).closest('input')) onHeadMenu(e) }}>
-        {mobile && <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={onBack} aria-label={t('Zurück')} title={t('Zurück')} />}
+      {/* [feature:notetables] */}
+      <ContextMenu at={tm.ctx?.at} onClose={tm.close}>{tm.ctx && tableMenu(tm.ctx.data.cell)}</ContextMenu>
+      {tableDlg && <TableSizeDialog onPick={insertTable} onClose={() => setTableDlg(false)} />}
+      {widthDlg && <ColumnWidthDialog index={widthDlg.cell.cellIndex} current={widthDlg.current} onClose={() => setWidthDlg(null)}
+        onOk={px => { const c = widthDlg.cell; setWidthDlg(null); tableDo(c, () => setColumnWidth(c.closest('table')!, c.cellIndex, px)) }} />}
+      {/* [/feature:notetables] */}
+      <div className={s.head} onContextMenu={e => { if (featureOn('pimmenus') && !(e.target as HTMLElement).closest('input')) onHeadMenu(e) }}
+>
+        {(mobile || cardBack) && <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={onBack} aria-label={t('Zurück')} title={t('Zurück')} />}
         <Input ref={titleRef} className={s.titleInput} appearance="underline" placeholder={note.title} value={title} readOnly={locked}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur() } }}
           onChange={(_, d) => setTitle(d.value)} onBlur={() => title !== (note.customTitle ?? '') && meta(title ? { customTitle: title } : { clearCustomTitle: true })} />
@@ -1795,7 +2156,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
           </Menu>
         </RibbonActions>}
         {/* Frühere Versionen: am Computer im Menüband („Versionen“) */}
-        {versionsOpen && <NoteVersionsDialog base={NB} id={id} onClose={() => setVersionsOpen(false)} onRestored={() => { load(true); onChanged() }} />}
+        {versionsOpen && <NoteVersionsDialog base={base} id={id} onClose={() => setVersionsOpen(false)} onRestored={() => { load(true); onChanged() }} />}
         {pickFrom === 'gallery' && <PickPhotoDialog title={t('Aus der dmOffice-Galerie')} onClose={() => setPickFrom(null)} sizeChoice={featureOn('noteimg')} onPickMany={(items, size) => { setPickFrom(null); fromServer(items, gallerySource, size) }} />}
         {pickFrom === 'files' && <StoredFilesDialog onClose={() => setPickFrom(null)} sizeChoice={featureOn('noteimg')} onPick={(items, size) => { setPickFrom(null); fromServer(items, ownSource, size) }} />}
         {/* [feature:noteimg] */}
@@ -1813,7 +2174,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         {/* [/feature:noteimg] */}
         <input ref={fileInput} type="file" multiple hidden onChange={e => { pickedOnDevice(e.target.files); e.target.value = '' }} />
       </div>
-      <NoteTags tags={note.tags ?? []} known={knownTags} readOnly={locked || inTrash} onChange={tags => meta({ tags })}
+      <NoteTags tags={note.tags ?? []} known={knownTags} readOnly={locked || inTrash} onChange={tags => meta({ tags })} inputRef={tagInput}
         lead={onFolder && note.folder ? (f => f && <FolderChip size="medium" name={f.name} onOpen={() => onFolder(f.syncId)} />)(folders.find(x => x.syncId === note.folder) ?? shared.flatMap(x => x.folders).find(x => x.syncId === note.folder)) : undefined} /* [feature:notefolderlabel] */
       />
       <Toolbar size="small" className={s.bar}>
@@ -1821,25 +2182,46 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         {tb(t('Kursiv'), <TextItalic20Regular />, 'italic')}
         {tb(t('Unterstrichen'), <TextUnderline20Regular />, 'underline')}
         {tb(t('Durchgestrichen'), <TextStrikethrough20Regular />, 'strikeThrough')}
-        {picker(t('Textfarbe'), <TextColor20Regular />, textColors, 'foreColor')}
-        {picker(t('Hervorheben'), <Highlight20Regular />, marks, 'hiliteColor')}
+        <ToolbarDivider />
         {tb(t('Aufzählung'), <TextBulletListLtr20Regular />, 'insertUnorderedList')}
         {tb(t('Nummerierung'), <TextNumberListLtr20Regular />, 'insertOrderedList')}
         <Tooltip content={t('Kästchen (Aufgabe) – anklicken hakt ab')} relationship="label">
           <Button appearance="subtle" size="small" icon={<CheckboxChecked20Regular />} onMouseDown={e => e.preventDefault()} onClick={toggleCheckbox} disabled={note.readOnly || inTrash} />
         </Tooltip>
+        {/* [feature:notetables] */}
+        {featureOn('notetables') && <Tooltip content={t('Tags der Notiz ändern')} relationship="label">
+          <Button appearance="subtle" size="small" icon={<NumberSymbol20Regular />} onMouseDown={e => e.preventDefault()} onClick={() => tagInput.current?.focus()} disabled={locked || inTrash} />
+        </Tooltip>}
+        {/* [/feature:notetables] */}
+        <ToolbarDivider />
         {tb(t('Linksbündig'), <TextAlignLeft20Regular />, 'justifyLeft')}
         {tb(t('Zentriert'), <TextAlignCenter20Regular />, 'justifyCenter')}
         {tb(t('Rechtsbündig'), <TextAlignRight20Regular />, 'justifyRight')}
+        <ToolbarDivider />
         {tb(t('Einzug verkleinern'), <TextIndentDecreaseLtr20Regular />, 'outdent')}
         {tb(t('Einzug vergrößern'), <TextIndentIncreaseLtr20Regular />, 'indent')}
+        <ToolbarDivider />
+        {/* [feature:notetables] */}
+        {featureOn('notetables') && <Tooltip content={t('Tabelle einfügen')} relationship="label">
+          <Button appearance="subtle" size="small" icon={<Table20Regular />} onMouseDown={e => e.preventDefault()} onClick={askTable} disabled={note.readOnly || inTrash} />
+        </Tooltip>}
+        {/* [/feature:notetables] */}
         <Tooltip content={t('Codeblock (Strg+Umschalt+C)')} relationship="label">
           <Button appearance="subtle" size="small" icon={<Code20Regular />} onMouseDown={e => e.preventDefault()} onClick={toggleCode} disabled={note.readOnly || inTrash} />
         </Tooltip>
+        {picker(t('Textfarbe'), <TextColor20Regular />, textColors, 'foreColor')}
+        {picker(t('Hervorheben'), <Highlight20Regular />, marks, 'hiliteColor')}
+        {/* Anhängen auch hier, wie in der Leiste der Haftnotiz */}
+        {!demoMode.on && <Menu>
+          <MenuTrigger disableButtonEnhancement><Tooltip content={t('Datei anhängen')} relationship="label">
+            <Button appearance="subtle" size="small" icon={<Attach20Regular />} disabled={locked} />
+          </Tooltip></MenuTrigger>
+          <MenuPopover><MenuList>{attachItems}</MenuList></MenuPopover>
+        </Menu>}
         <span style={{ flex: 1 }} />
         {inserting && <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'inline-flex', gap: 6, alignItems: 'center', marginRight: 8 }}><Spinner size="extra-tiny" /> {t('Bild wird eingefügt …')}</Text>}
         {note.protected.some(Boolean) && (
-          <Tooltip content={featureOn('noteimg') ? t('Tabellen und andere Blöcke aus notizi bearbeitest du in notizi für Windows – hier bleiben sie unverändert.') : t('Tabellen und Bilder bearbeitet notizi für Windows – hier bleiben sie unverändert.')} relationship="description">
+          <Tooltip content={lockedHint} relationship="description">
             <Text size={200} style={{ color: tokens.colorNeutralForeground3, display: 'inline-flex', gap: 4, alignItems: 'center' }}><LockClosed16Regular /> {t('gesperrte Blöcke')}</Text>
           </Tooltip>
         )}
@@ -1861,7 +2243,7 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
           ? t('Geteilt von {name} – du darfst sie nur lesen.', { name: note.owner })
           : t('Geteilt von {name} – Änderungen werden automatisch gespeichert, andere sehen sie nach wenigen Sekunden. Schreiben zwei gleichzeitig, fragt dmOffice nach.', { name: note.owner })}</MessageBarBody></MessageBar>
       )}
-      {note.readOnly && !locked && <MessageBar intent="warning"><MessageBarBody>{t('Diese Notiz lässt sich hier nur lesen.')}</MessageBarBody></MessageBar>}
+      {(locked ? !note.owner : note.readOnly) && <MessageBar intent="warning"><MessageBarBody>{t('Diese Notiz lässt sich hier nur lesen.')}</MessageBarBody></MessageBar>}
       {inTrash && (
         <MessageBar intent="info"><MessageBarBody>{t('Im Papierkorb.')}</MessageBarBody></MessageBar>
       )}
@@ -1877,6 +2259,10 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
         </div>
       )}
       {/* [/feature:noteimg] */}
+      {/* [feature:noteparity] */}
+      {parity.findBar}
+      {parity.ui}
+      {/* [/feature:noteparity] */}
       <div className={`${s.paper} ${isDark ? 'dm-paper-dark' : 'dm-paper-light'}`}>
         <div ref={setRoot} className="dm-editor" contentEditable={!note.readOnly && !inTrash} suppressContentEditableWarning onInput={() => { if (imgSel) selectImage(null); changed() }} spellCheck
           // Enter legt Absätze an, keine <div> (die gelten auf dem Server als gesperrter Block)
@@ -1905,6 +2291,13 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
             // [/feature:noteimg]
             onEditorClick()
           }}
+          // [feature:notetables]
+          onContextMenuCapture={e => {
+            if (!featureOn('notetables') || note.readOnly || inTrash || !root.current) return
+            const cell = cellOf(root.current, e.target as Node)
+            if (cell) tm.open(e, { cell })
+          }}
+          // [/feature:notetables]
           // [feature:noteimg]
           onContextMenu={e => {
             const img = (e.target as HTMLElement).closest('img')
@@ -1941,6 +2334,13 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
           onKeyDown={e => {
             if (e.ctrlKey && e.key === 's') { e.preventDefault(); clearTimeout(timer.current); timer.current = undefined; save() }
             else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); toggleCode() }
+            // [feature:notetables]
+            else if (e.key === 'Tab' && featureOn('notetables') && root.current && !e.ctrlKey && !e.altKey) {
+              const sel = window.getSelection()
+              const cell = sel?.rangeCount ? cellOf(root.current, sel.anchorNode) : null
+              if (cell) { e.preventDefault(); if (tabFrom(cell, e.shiftKey)) changed() }
+            }
+            // [/feature:notetables]
           }} />
       </div>
       {note.attachments.length > 0 && (
@@ -1961,3 +2361,4 @@ function NoteEditor({ id, folders, shared, sharedTargets, onChanged, onGone, onO
     </div>
   )
 }
+

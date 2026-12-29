@@ -12,8 +12,9 @@ namespace DmOffice.Mail;
 /// </summary>
 public static class OpenPgpEncrypt
 {
-    /// <summary>State: confirmed, unconfirmed (Schlüssel kam nur per Mail) oder missing.</summary>
-    public sealed record Recipient(string Email, string State, string? Fingerprint = null);
+    /// <summary>State: confirmed, unconfirmed (Schlüssel kam nur per Mail) oder missing.
+    /// Several: Für die Adresse sind mehrere unbestätigte Schlüssel bekannt, verwendet wird der zuerst bekannte.</summary>
+    public sealed record Recipient(string Email, string State, string? Fingerprint = null, bool Several = false);
 
     public static bool On => Features.On(Features.Pgp) && Features.On(Features.PgpDecrypt) && Features.On(Features.PgpEncrypt);
 
@@ -33,22 +34,26 @@ public static class OpenPgpEncrypt
         return flags.Count == 0 || flags.Any(f => (f & (PgpKeyFlags.CanEncryptCommunications | PgpKeyFlags.CanEncryptStorage)) != 0);
     }
 
-    private static (PgpPublicKey Key, bool Confirmed, string Fingerprint)? Find(UserDb db, string email)
+    private static (PgpPublicKey Key, bool Confirmed, string Fingerprint, bool Several)? Find(UserDb db, string email)
     {
         var address = email.Trim().ToLowerInvariant();
-        (PgpPublicKey, bool, string)? second = null;
-        foreach (var info in OpenPgpKeys.ForEmail(db, address))
+        (PgpPublicKey Key, string Fingerprint)? first = null;
+        var unconfirmed = 0;
+        // Unbestätigt gilt der zuerst bekannte: Ein später per Mail eingesammelter Schlüssel (Autocrypt, Anhang) verdrängt ihn nie
+        foreach (var info in OpenPgpKeys.ForEmail(db, address).OrderBy(i => i.Added).ThenBy(i => i.Fingerprint, StringComparer.Ordinal))
         {
             if (OpenPgpKeys.ByFingerprint(db, info.Fingerprint) is not { } k || KeyOf(k.Ring) is not { } key) continue;
             // Ein bestätigter Schlüssel dieser Adresse geht immer vor
-            if (k.Confirmed && k.ConfirmedEmails.Contains(address)) return (key, true, info.Fingerprint);
-            second ??= (key, false, info.Fingerprint);
+            if (k.Confirmed && k.ConfirmedEmails.Contains(address)) return (key, true, info.Fingerprint, false);
+            first ??= (key, info.Fingerprint);
+            unconfirmed++;
         }
-        return second;
+        if (first is not { } f) return null;
+        return (f.Key, false, f.Fingerprint, unconfirmed > 1);
     }
 
     public static Recipient Check(UserDb db, string email) =>
-        Find(db, email) is { } k ? new Recipient(email, k.Confirmed ? "confirmed" : "unconfirmed", k.Fingerprint) : new Recipient(email, "missing");
+        Find(db, email) is { } k ? new Recipient(email, k.Confirmed ? "confirmed" : "unconfirmed", k.Fingerprint, k.Several) : new Recipient(email, "missing");
 
     /// <summary>Inhalt der Mail an alle Empfänger verschlüsseln. Fehlt ein Schlüssel oder gibt es Bcc-Empfänger: ArgumentException.</summary>
     internal static void Message(UserDb db, PgpSecretKeyRing own, MimeMessage m, PgpSecretKey? signer)

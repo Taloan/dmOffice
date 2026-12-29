@@ -600,6 +600,20 @@ public sealed partial class HouseholdStore(ServerDataStore data)
             r.LastDate = old.LastDate;
             r.LastAmount = old.LastAmount;
             var plan = old.Start != r.Start || old.Unit != r.Unit || old.Every != r.Every;
+            // [feature:hhseries]
+            if (apply is "all" or "from")
+            {
+                if (apply == "from" && (from == null || !ValidDate(from))) throw new ArgumentException("Ungültiges Datum.");
+                var cut = apply == "all" ? null : from;
+                // Unveränderte, von der Serie gebuchte Einträge ab dem Stichtag entfernen; BookDue bucht sie nach der neuen Vorlage nach
+                Db.Execute("""
+                    DELETE FROM hh_entry WHERE household = $h AND recurring = $r AND source = 'recurring' AND bank_tx IS NULL AND modified = created
+                        AND ($c IS NULL OR date >= $c)
+                    """, ("$h", h.Id), ("$r", r.Id), ("$c", cut));
+                r.Next = FirstOnOrAfter(r, cut ?? r.Start);
+            }
+            else
+            // [/feature:hhseries]
             // Neuer Zeitplan: erst nach der letzten schon gebuchten Buchung der Serie weiterzählen (sonst doppelt); sonst beim bisherigen Stichtag bleiben
             r.Next = !plan ? old.Next
                 : Db.Scalar("SELECT MAX(date) FROM hh_entry WHERE household = $h AND recurring = $r", ("$h", h.Id), ("$r", r.Id)) is string last

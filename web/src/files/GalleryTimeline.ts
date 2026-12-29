@@ -2,6 +2,7 @@
 // Wie bei Immich - beim Öffnen kommt kein Abruf über ein paar KB, egal wie viele Fotos es sind.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, q } from '../api'
+import { featureOn } from '../api' // [feature:rawfront]
 import { e2eFetch } from '../e2e'
 import { Item } from './common'
 import { Meta } from './PhotoFilter'
@@ -11,6 +12,10 @@ export interface TLQuery {
   sort: string; desc: boolean; stack: boolean; ext: string; filter: string | null; group?: string
   nav?: string // [feature:gallerynav]
 }
+// [feature:rawfront]
+/** Stapel mit dem RAW vorn: Handy-App und dmOffice Drive fragen ohne diese Angabe */
+const front = () => featureOn('rawfront') ? 'raw' : undefined
+// [/feature:rawfront]
 /** Ein Abschnitt: Monat („2026-10“) oder bei Sortierung nach Name/Größe eine Seite („p0“), Anzahl, Fingerabdruck */
 export interface TLBucket { k: string; n: number; h: string; l?: string }
 /** Neuer Stand eines Fotos aus dem Abgleich beim Ansehen */
@@ -54,6 +59,7 @@ async function getJson(url: string, etag?: string | null): Promise<{ status: num
 
 const queryOf = (x: TLQuery) => q({ sort: x.sort, desc: x.desc, stack: x.stack, ext: x.ext || undefined, filter: x.filter || undefined, group: x.group || undefined,
   nav: x.nav || undefined, // [feature:gallerynav]
+  front: x.stack ? front() : undefined, // [feature:rawfront]
 })
 
 /** Abschnitt der noch nicht ausgelesenen Fotos (Server: GalleryTimeline.UnreadKey), auch mit Quelle davor („s…|unread“) */
@@ -222,7 +228,9 @@ export function useFacets(enabled: boolean, cols: string[], ext: string, filter:
 
 /** Suche in der Galerie (eigene Fotos und Galerie-Ordner, auch Titel und Tags): Einträge samt Bildangaben. */
 export async function searchGallery(term: string, query: TLQuery): Promise<{ items: Item[]; meta: Record<string, Meta> }> {
-  const r = await getJson('/api/gallery/timeline/search?' + q({ q: term, stack: query.stack, ext: query.ext || undefined }))
+  const r = await getJson('/api/gallery/timeline/search?' + q({ q: term, stack: query.stack, ext: query.ext || undefined,
+    front: query.stack ? front() : undefined, // [feature:rawfront]
+  }))
   const meta = new Map<string, Meta>()
   const items = (r.data.items as Row[]).map(x => decode(x, meta))
   return { items, meta: Object.fromEntries(meta) }
@@ -232,11 +240,16 @@ export async function searchGallery(term: string, query: TLQuery): Promise<{ ite
 export async function loadGeo(query: TLQuery): Promise<{ items: Item[]; meta: Map<string, Meta> }> {
   const r = await getJson('/api/gallery/timeline/geo?' + q({ stack: query.stack, ext: query.ext || undefined, filter: query.filter || undefined,
     nav: query.nav || undefined, // [feature:gallerynav]
+    front: query.stack ? front() : undefined, // [feature:rawfront]
   }))
   const meta = new Map<string, Meta>()
-  const items = (r.data.items as [string, number, number, string, string | null][]).map(([path, lat, lon, etag, mime]) => {
-    meta.set(path, { key: path, lat, lon })
-    return { path, name: path.slice(path.lastIndexOf('/') + 1), isDir: false, size: 0, mime, modified: new Date(0).toISOString(), etag } as Item
+  const items = (r.data.items as [string, number, number, string, string | null, [string, string, string | null]?][]).map(([path, lat, lon, etag, mime, jpg]) => {
+    const item = (path: string, etag: string, mime: string | null) => {
+      meta.set(path, { key: path, lat, lon })
+      return { path, name: path.slice(path.lastIndexOf('/') + 1), isDir: false, size: 0, mime, modified: new Date(0).toISOString(), etag } as Item
+    }
+    if (jpg) return { ...item(path, etag, mime), stack: [item(...jpg)] } // [feature:rawfront]
+    return item(path, etag, mime)
   })
   return { items, meta }
 }

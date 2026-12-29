@@ -139,6 +139,73 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
         finally { config.Update(s => s.ExternalFolders = before); Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verschieben_laesst_an_der_Quelle_was_seit_dem_Uebertragen_geaendert_wurde(bool fromExternal)
+    {
+        var config = _fx.Factory.Services.GetRequiredService<ServerConfig>();
+        var me = _fx.Factory.Services.GetRequiredService<UserStore>().ByLogin(FilesServerFixture.Login)!.Id;
+        var root = Directory.CreateTempSubdirectory("dmext-mv").FullName;
+        var before = config.Current.ExternalFolders;
+        var name = "Akten-" + Guid.NewGuid().ToString("N")[..6];
+        const int count = 60;
+        static string FileName(int i) => $"d{i:0000}.txt";
+        // Quelle und Ziel: einmal die Ablage, einmal der Serverordner
+        void PutSource(string file, string text)
+        {
+            if (fromExternal) { Directory.CreateDirectory(Path.Combine(root, name)); File.WriteAllText(Path.Combine(root, name, file), text); }
+            else DmOffice.Dav.FileStore.Put(_fx.Db, name + "/" + file, Encoding.UTF8.GetBytes(text), "text/plain");
+        }
+        string? Source(string file) => fromExternal
+            ? (File.Exists(Path.Combine(root, name, file)) ? File.ReadAllText(Path.Combine(root, name, file)) : null)
+            : (DmOffice.Dav.FileStore.Data(_fx.Db, name + "/" + file) is { } b ? Encoding.UTF8.GetString(b) : null);
+        string? Target(string file) => fromExternal
+            ? (DmOffice.Dav.FileStore.Data(_fx.Db, "Ziel-" + name + "/" + name + "/" + file) is { } b ? Encoding.UTF8.GetString(b) : null)
+            : (File.Exists(Path.Combine(root, name, file)) ? File.ReadAllText(Path.Combine(root, name, file)) : null);
+        try
+        {
+            config.Update(s => s.ExternalFolders = [new ExternalFolderDef { Id = "nasmv", Name = "NAS", Path = root, Users = [me] }]);
+            if (!fromExternal) DmOffice.Dav.FileStore.EnsureDir(_fx.Db, name);
+            else DmOffice.Dav.FileStore.EnsureDir(_fx.Db, "Ziel-" + name);
+            for (var i = 0; i < count; i++) PutSource(FileName(i), "alt " + i);
+
+            var c = _fx.Client();
+            object body = fromExternal
+                ? new { fromMount = "nasmv", paths = new[] { name }, toMount = (string?)null, to = "Ziel-" + name, move = true }
+                : new { fromMount = (string?)null, paths = new[] { name }, toMount = "nasmv", to = "", move = true };
+            Assert.Equal(HttpStatusCode.Accepted, (await c.PostAsJsonAsync("/api/files/external/transfer", body)).StatusCode);
+
+            // Mitten in der Übertragung anhalten: Die erste Datei ist schon im Ziel, an der Quelle wird noch nichts gelöscht
+            for (var i = 0; i < 5000 && Target(FileName(0)) == null; i++) await Task.Delay(2);
+            JobControl.Pause(me, Activity.FilesTransfer);
+            await Task.Delay(300);
+            Assert.Equal("alt 0", Target(FileName(0)));
+            Assert.True(Target(FileName(count - 1)) == null, "Die Übertragung war schon fertig, bevor sie angehalten werden konnte.");
+            Assert.Equal("alt 0", Source(FileName(0)));
+
+            // Die schon übertragene Datei wird an der Quelle neu gespeichert, dann geht es weiter
+            PutSource(FileName(0), "neue Fassung, länger als die alte");
+            JobControl.Resume(me, Activity.FilesTransfer);
+            for (var i = 0; i < 300 && (Target(FileName(count - 1)) == null || Source(FileName(count - 1)) != null); i++) await Task.Delay(100);
+
+            // Alles andere ist verschoben; die geänderte Datei liegt mit ihrer neuen Fassung weiter an der Quelle
+            Assert.Null(Source(FileName(count - 1)));
+            Assert.Null(Source(FileName(1)));
+            Assert.Equal("alt 1", Target(FileName(1)));
+            Assert.Equal("neue Fassung, länger als die alte", Source(FileName(0)));
+            Assert.Equal("alt 0", Target(FileName(0)));
+        }
+        finally
+        {
+            JobControl.Resume(me, Activity.FilesTransfer);
+            // Die Übertragung läuft im Hintergrund: erst aufräumen, wenn sie zu Ende ist
+            for (var i = 0; i < 100 && JobControl.Running(me, Activity.FilesTransfer); i++) await Task.Delay(100);
+            config.Update(s => s.ExternalFolders = before);
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
     [Fact]
     public async Task Nicht_erreichbarer_Ordner_wird_gemeldet()
     {
@@ -365,6 +432,46 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
             if (id != null) await c.DeleteAsync("/api/files/external/mounts/" + id);
             config.Update(s => s.ExternalWebDavForUsers = false);
         }
+    }
+
+    [Fact]
+    public async Task Ersetzen_laesst_das_Ziel_stehen_solange_die_neue_Fassung_fehlt()
+    {
+        var config = _fx.Factory.Services.GetRequiredService<ServerConfig>();
+        var me = _fx.Factory.Services.GetRequiredService<UserStore>().ByLogin(FilesServerFixture.Login)!.Id;
+        var root = Directory.CreateTempSubdirectory("dmext-ersetzen").FullName;
+        var before = config.Current.ExternalFolders;
+        try
+        {
+            config.Update(s => s.ExternalFolders = [new ExternalFolderDef { Id = "ersetzen", Name = "Ersetzen", Path = root, Users = [me] }]);
+            Directory.CreateDirectory(Path.Combine(root, "Ziel", "Fotos"));
+            File.WriteAllText(Path.Combine(root, "Ziel", "Fotos", "alt.txt"), "alt");
+            var c = _fx.Client();
+            async Task<HttpStatusCode> Move(string from) =>
+                (await c.PostAsJsonAsync("/api/files/external/move", new { mount = "ersetzen", from, to = "Ziel/Fotos", conflict = "replace" })).StatusCode;
+            async Task<HttpStatusCode> Copy(string from) =>
+                (await c.PostAsJsonAsync("/api/files/external/copy", new { mount = "ersetzen", paths = new[] { from }, to = "Ziel", conflict = "replace" })).StatusCode;
+
+            // Quelle gibt es nicht mehr
+            Assert.Equal(HttpStatusCode.NotFound, await Move("Fotos"));
+            Assert.Equal(HttpStatusCode.NotFound, await Copy("Fotos"));
+            // Eine hochgeladene Datei ersetzt keinen Ordner
+            using (var form = new MultipartFormDataContent { { new ByteArrayContent([1]), "file", "Fotos" } })
+                Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsync("/api/files/external/upload?mount=ersetzen&path=Ziel", form)).StatusCode);
+            Assert.Equal("alt", File.ReadAllText(Path.Combine(root, "Ziel", "Fotos", "alt.txt")));
+
+            // Quelle da: ersetzt, daneben bleibt nichts liegen
+            Directory.CreateDirectory(Path.Combine(root, "Fotos"));
+            File.WriteAllText(Path.Combine(root, "Fotos", "neu.txt"), "neu");
+            Assert.Equal(HttpStatusCode.OK, await Copy("Fotos"));
+            Assert.Equal(["neu.txt"], Directory.GetFileSystemEntries(Path.Combine(root, "Ziel", "Fotos")).Select(p => Path.GetFileName(p)).ToArray());
+            File.WriteAllText(Path.Combine(root, "Fotos", "neu2.txt"), "neu");
+            Assert.Equal(HttpStatusCode.OK, await Move("Fotos"));
+            Assert.True(File.Exists(Path.Combine(root, "Ziel", "Fotos", "neu2.txt")));
+            Assert.Equal(["Fotos"], Directory.GetFileSystemEntries(Path.Combine(root, "Ziel")).Select(p => Path.GetFileName(p)).ToArray());
+            Assert.False(Directory.Exists(Path.Combine(root, "Fotos")));
+        }
+        finally { config.Update(s => s.ExternalFolders = before); Directory.Delete(root, true); }
     }
 
     [Fact]

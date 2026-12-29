@@ -172,6 +172,147 @@ public class BlobStorageTests
         Assert.Equal("bleibt", Encoding.UTF8.GetString(FileStore.Data(db, "bleibt.txt")!));
     }
 
+    [Fact]
+    public void Was_nur_das_DMS_haelt_bleibt_beim_Aufraeumen_und_zaehlt_als_gebraucht()
+    {
+        var db = NewDb();
+        DmOffice.Dms.Dms.Ensure(db);
+        var original = db.Blobs.Write(B("Original neben der Archivfassung")).Id!;
+        var waiting = db.Blobs.Write(B("wartet auf die Verarbeitung")).Id!;
+        var archive = db.Blobs.Write(B("Archivfassung zum wartenden Dokument")).Id!;
+        var stray = db.Blobs.Write(B("ohne Eintrag")).Id!;
+        db.Exec("INSERT INTO dms_docs(state, imported, original_name, sha256, original_blob) VALUES('done', 0, 'scan.jpg', 'a', $b)", ("$b", original));
+        db.Exec("INSERT INTO dms_docs(state, imported, original_name, sha256, original_blob, presets) VALUES('queued', 0, 'brief.pdf', 'b', $b, $p)",
+            ("$b", waiting), ("$p", System.Text.Json.JsonSerializer.Serialize(new { Subject = "Brief", ArchiveBlob = archive })));
+        foreach (var id in BlobFiles(db)) File.SetLastWriteTimeUtc(db.Blobs.PathOf(id), DateTime.UtcNow.AddDays(-2));
+
+        Assert.Equal(1, FileStore.SweepBlobs(db, TimeSpan.FromHours(1)));
+        Assert.Equal(new[] { original, waiting, archive }.Order(), BlobFiles(db).Order());
+        Assert.Equal("wartet auf die Verarbeitung", Encoding.UTF8.GetString(db.Blobs.ReadAll(waiting)));
+        // Auch wenn eine Datei denselben Inhalt freigibt: Solange das DMS ihn hält, bleibt er
+        db.Exec("INSERT INTO blob_gone(id) VALUES($a), ($b)", ("$a", original), ("$b", archive));
+        Assert.Equal(0, FileStore.CollectBlobs(db));
+        Assert.Equal(3, BlobFiles(db).Count);
+        // Spiegeln, Sichern und Zurückholen richten sich nach derselben Liste
+        Assert.Superset(new HashSet<string> { original, waiting, archive }, S3Mirror.Referenced(db));
+        Assert.DoesNotContain(stray, S3Mirror.Referenced(db));
+    }
+
+    [Fact]
+    public void Ungewoehnlich_viel_ohne_Eintrag_bleibt_erst_eine_Frist_liegen()
+    {
+        var db = NewDb();
+        for (var i = 0; i < 5; i++) FileStore.Put(db, $"bleibt-{i}.txt", B("bleibt " + i), null);
+        var strays = Enumerable.Range(0, FileStore.MassOrphans + 5).Select(i => db.Blobs.Write(B("Eintrag fehlt " + i)).Id!).ToList();
+        foreach (var id in BlobFiles(db)) File.SetLastWriteTimeUtc(db.Blobs.PathOf(id), DateTime.UtcNow.AddDays(-2));
+
+        Assert.Equal(0, FileStore.SweepBlobs(db, TimeSpan.FromHours(1)));
+        Assert.True(FileStore.BlobsHeld(db));
+        Assert.Equal(strays.Count + 5, BlobFiles(db).Count);
+        // In der Frist räumt auch der schnelle Weg nichts weg
+        db.Exec("INSERT INTO blob_gone(id) VALUES($a)", ("$a", strays[0]));
+        Assert.Equal(0, FileStore.CollectBlobs(db));
+        Assert.Equal(0, FileStore.SweepBlobs(db, TimeSpan.FromHours(1)));
+        Assert.Equal(strays.Count + 5, BlobFiles(db).Count);
+
+        // Frist vorbei: wie üblich aufräumen, die Dateien bleiben
+        db.Set("blobs_hold", DateTime.UtcNow.AddMinutes(-1).ToString("o"));
+        Assert.False(FileStore.BlobsHeld(db));
+        Assert.Equal(strays.Count, FileStore.SweepBlobs(db, TimeSpan.FromHours(1)));
+        FileStore.CollectBlobs(db);
+        Assert.Equal(5, BlobFiles(db).Count);
+        Assert.Null(FileStore.BlobsHeldUntil(db));
+        Assert.Equal("bleibt 3", Encoding.UTF8.GetString(FileStore.Data(db, "bleibt-3.txt")!));
+    }
+
+    [Fact]
+    public void Teile_eines_abgebrochenen_Uploads_loesen_keine_Frist_aus()
+    {
+        var db = NewDb();
+        for (var i = 0; i < 5; i++) FileStore.Put(db, $"bleibt-{i}.txt", B("bleibt " + i), null);
+        var parts = Enumerable.Range(0, FileStore.MassOrphans + 5).Select(i => db.Blobs.Write(B("Teil " + i)).Id!).ToList();
+        var id = Guid.NewGuid().ToString("N");
+        void Session(DateTime touched) => db.Set("upload.session." + id, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Id = id, Name = "film.mp4", Size = 1L << 30, Created = touched, Touched = touched,
+            Chunks = parts.Select(p => new { Blob = p, Length = 6L }),
+        }));
+        Session(DateTime.UtcNow);
+        Assert.Superset(parts.ToHashSet(), FilesApi.UploadParts(db));
+        foreach (var b in BlobFiles(db)) File.SetLastWriteTimeUtc(db.Blobs.PathOf(b), DateTime.UtcNow.AddDays(-2));
+
+        FileStore.SweepBlobs(db, TimeSpan.FromHours(1));
+        Assert.False(FileStore.BlobsHeld(db));
+        Assert.Equal("bleibt 3", Encoding.UTF8.GetString(FileStore.Data(db, "bleibt-3.txt")!));
+        // Die Sitzung gibt es noch: Der Upload lässt sich fortsetzen. Mit ihr gehen auch die Teile
+        Assert.Superset(parts.ToHashSet(), BlobFiles(db).ToHashSet());
+        Session(DateTime.UtcNow.AddHours(-7));
+        FilesApi.SweepSessions(db);
+        Assert.Empty(BlobFiles(db).Intersect(parts));
+    }
+
+    [Fact]
+    public void WebDAV_Upload_verfaellt_einen_Tag_nach_dem_letzten_Teil()
+    {
+        var db = NewDb();
+        string Session(string name, DateTime created, DateTime? touched)
+        {
+            var part = db.Blobs.Write(B(name)).Id!;
+            db.Set("upload.dav." + name, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                created, touched, chunks = new Dictionary<string, object> { ["1"] = new { blob = part, length = 4L } },
+            }));
+            return part;
+        }
+        var now = DateTime.UtcNow;
+        var running = Session("laeuft", now.AddDays(-3), now.AddHours(-2));
+        var stale = Session("alt", now.AddDays(-3), now.AddDays(-2));
+        var older = Session("ohne-zeit", now.AddDays(-3), null);
+
+        DavServer.SweepUploads(db);
+        Assert.NotNull(db.Get("upload.dav.laeuft"));
+        Assert.Null(db.Get("upload.dav.alt"));
+        Assert.Null(db.Get("upload.dav.ohne-zeit"));
+        Assert.Contains(running, BlobFiles(db));
+        Assert.DoesNotContain(stale, BlobFiles(db));
+        Assert.DoesNotContain(older, BlobFiles(db));
+    }
+
+    [Fact]
+    public void Ein_nirgends_mehr_vorhandenes_Original_haelt_nichts_auf()
+    {
+        var db = NewDb();
+        DmOffice.Dms.Dms.Ensure(db);
+        var kept = db.Blobs.Write(B("Original ist da")).Id!;
+        var lost = db.Blobs.Write(B("Original ist weg")).Id!;
+        var shared = FileStore.Put(db, "auch-datei.txt", B("Datei und Original zugleich"), null);
+        var both = db.Scalar("SELECT blob FROM files WHERE path = 'auch-datei.txt'") as string;
+        foreach (var b in new[] { kept, lost, both! })
+            db.Exec("INSERT INTO dms_docs(state, imported, original_name, sha256, original_blob) VALUES('done', 0, 'scan.jpg', $b, $b)", ("$b", b));
+        db.Blobs.Delete(lost);
+
+        // Nur worauf sonst nichts zeigt, kann als Original allein verloren gehen
+        Assert.Equal(new[] { kept, lost }.Order(), DmOffice.Dms.DmsImport.OnlyOriginals(db).Order());
+        DmOffice.Dms.DmsImport.MarkLost(db, [lost]);
+        Assert.Equal(new[] { lost }, DmOffice.Dms.DmsImport.LostOriginals(db));
+        // Der Verweis bleibt stehen: Taucht der Inhalt wieder auf (Sicherung), gehört er weiter zum Dokument
+        Assert.Contains(lost, S3Mirror.Referenced(db));
+        DmOffice.Dms.DmsImport.MarkLost(db, []);
+        Assert.Empty(DmOffice.Dms.DmsImport.LostOriginals(db));
+    }
+
+    [Fact]
+    public void Eine_Frist_haelt_einzelne_Inhalte_ohne_Eintrag()
+    {
+        var db = NewDb();
+        FileStore.Put(db, "bleibt.txt", B("bleibt"), null);
+        var stray = db.Blobs.Write(B("Eintrag fehlt nach der Reparatur")).Id!;
+        foreach (var id in BlobFiles(db)) File.SetLastWriteTimeUtc(db.Blobs.PathOf(id), DateTime.UtcNow.AddDays(-2));
+        FileStore.HoldBlobs(db, DbRescue.RepairHold);
+        Assert.Equal(0, FileStore.SweepBlobs(db, TimeSpan.FromHours(1)));
+        Assert.Contains(stray, BlobFiles(db));
+    }
+
     /// <summary>Liefert Bytes, ohne sie vorher zu kennen - kein Seek, keine Laenge (wie ein Upload).</summary>
     private sealed class Generated(long length) : Stream
     {

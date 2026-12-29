@@ -9,8 +9,10 @@ import { LockClosed20Regular, LockOpen20Regular } from '@fluentui/react-icons'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, featureOn } from '../api'
-import { t } from '../i18n'
+import { t, tError } from '../i18n'
+import { deviceName } from './device'
 import { activeTheme, storedTheme } from '../theme'
+
 
 export interface TresorDevice { id: string; name: string; at: string; used: string; app: boolean; mine: boolean }
 export interface TresorState {
@@ -24,6 +26,9 @@ export interface TresorState {
   remembered?: { id: string; kind: 'remember' | 'biometric'; name: string | null; created: string }[]
   confirm?: string // [feature:tresorreset]
   passkeys?: { id: string; name: string | null; created: string; credentialId: string; salt: string }[]
+  /** Eingerichtet, aber leer: wird entfernt statt umgestellt */
+  /** Hat Inhalt (gesperrt: soweit bekannt) */
+  /** Bis zur Umstellung nur lesen; false: Die Umstellung ist für dieses Konto nicht möglich */
 }
 
 /** Nach Öffnen, Schließen oder Einrichten: Seitenleiste, Dateien und Einstellungen laden neu. */
@@ -32,13 +37,8 @@ export const tresorChanged = () => window.dispatchEvent(new Event(TRESOR_EVENT))
 
 export const tresorState = () => api.get<TresorState>('/api/tresor')
 
-/** Name dieses Browsers für die Liste der Geräte („Firefox unter Windows“). */
-export function deviceName() {
-  const ua = navigator.userAgent
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : t('Browser')
-  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
-  return os ? t('{browser} unter {os}', { browser, os }) : browser
-}
+export { deviceName }
+
 
 // ---------------- Gemerktes Gerät ----------------
 
@@ -103,7 +103,7 @@ async function remember(user: string, d: Remembered | null) {
 async function openRaw(body: object): Promise<{ codesLeft: number; usedCode: boolean; device: Remembered | null }> {
   const r = await fetch('/api/tresor/open', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: deviceName(), ...body }) })
   const data = await r.json().catch(() => ({}))
-  if (!r.ok) throw Object.assign(new Error(data.error ?? t('Der Tresor ließ sich nicht entsperren.')), { forgotten: !!data.forgotten })
+  if (!r.ok) throw Object.assign(new Error(data.error ? tError(data.error) : t('Der Tresor ließ sich nicht entsperren.')), { forgotten: !!data.forgotten })
   return data
 }
 
@@ -215,6 +215,13 @@ const usePageStyles = makeStyles({
 
 /** Tresor entsperren als Seite der Dateiansicht: Reiter Tresor-Passwort und Wiederherstellungscode. */
 export function TresorUnlock({ st }: { st: TresorState }) {
+  return <PasswordUnlock st={st} />
+}
+
+/** „Merken“ anbieten: nicht mehr für den bisherigen Tresor, der Schlüssel dafür käme in ihn hinein */
+let mayKeep = canRemember
+
+function PasswordUnlock({ st }: { st: TresorState }) {
   const s = usePageStyles()
   const [tab, setTab] = useState<'password' | 'code'>('password')
   const [value, setValue] = useState('')
@@ -228,7 +235,9 @@ export function TresorUnlock({ st }: { st: TresorState }) {
   const hasPasskey = passkeysPossible() && (st.passkeys ?? []).length > 0
   const passkey = async () => {
     setBusy(true); setError(null)
-    try { await openWithPasskey(st) }
+    try {
+      if (!await openWithPasskey(st)) return
+    }
     catch (e) { setError(e instanceof Error && e.name !== 'NotAllowedError' ? e.message : t('Abgebrochen.')) }
     finally { setBusy(false) }
   }
@@ -272,7 +281,8 @@ export function TresorUnlock({ st }: { st: TresorState }) {
 
   return <div className={s.page}>
     <form className={s.box} onSubmit={e => { e.preventDefault(); if (value && !busy) void run() }}>
-      <div className={s.head}><LockClosed20Regular />{t('Tresor entsperren')}</div>
+      <div className={s.head}><LockClosed20Regular />{
+        t('Tresor entsperren')}</div>
       <TabList selectedValue={tab} onTabSelect={(_, d) => { setTab(d.value as 'password' | 'code'); setValue(''); setError(null) }}>
         <Tab value="password">{t('Tresor-Passwort')}</Tab>
         <Tab value="code">{t('Wiederherstellungscode')}</Tab>
@@ -283,7 +293,7 @@ export function TresorUnlock({ st }: { st: TresorState }) {
       <Field label={tab === 'code' ? t('Wiederherstellungscode oder Wiederherstellungsschlüssel') : t('Tresor-Passwort')}>
         <Input key={tab} type={tab === 'code' ? 'text' : 'password'} value={value} onChange={(_, d) => setValue(d.value)} autoFocus autoComplete="off" />
       </Field>
-      {tab === 'password' && never && canRemember() && <Checkbox checked={keep} onChange={(_, d) => setKeep(!!d.checked)}
+      {tab === 'password' && never && mayKeep() && <Checkbox checked={keep} onChange={(_, d) => setKeep(!!d.checked)}
         label={t('Auf diesem Gerät merken, damit sich der Tresor nach einem Neustart des Servers automatisch entsperrt')} />}
       <div className={s.row}>
         <Button appearance="primary" type="submit" disabled={!value || busy} icon={busy ? <Spinner size="tiny" /> : undefined}>{t('Entsperren')}</Button>
@@ -297,16 +307,16 @@ export function TresorUnlock({ st }: { st: TresorState }) {
 
 let pending: Promise<boolean> | null = null
 
-/** Öffnen-Dialog (einer zugleich). Versucht zuerst ein gemerktes Gerät. true: offen. */
-export function requestTresorOpen(): Promise<boolean> {
+
+/** Öffnen-Dialog (einer zugleich). Versucht zuerst ein gemerktes Gerät. true: offen. enter: ausdrücklich in den Tresor wechseln. */
+export function requestTresorOpen({ enter = false }: { enter?: boolean } = {}): Promise<boolean> {
   if (pending) return pending
   pending = (async () => {
     // Tresor ausgeschaltet (z. B. dmOffice Desktop): nichts abfragen
     const st = featureOn('vault') ? await tresorState().catch(() => null) : null
     if (!st?.exists) return false
     if (st.open) return true
-    if (await openRemembered(st)) return true
-    return new Promise<boolean>(resolve => {
+    const opened = await openRemembered(st) || await new Promise<boolean>(resolve => {
       const host = document.createElement('div')
       document.body.appendChild(host)
       const root = createRoot(host)
@@ -314,11 +324,16 @@ export function requestTresorOpen(): Promise<boolean> {
       const dark = storedTheme() === 'dark' || (storedTheme() === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
       root.render(<FluentProvider theme={activeTheme(dark)}><OpenDialog st={st} done={done} /></FluentProvider>)
     })
+    return opened
   })().finally(() => { pending = null })
   return pending
 }
 
 function OpenDialog({ st, done }: { st: TresorState; done: (ok: boolean) => void }) {
+  return <PasswordDialog st={st} done={done} />
+}
+
+function PasswordDialog({ st, done }: { st: TresorState; done: (ok: boolean) => void }) {
   const [password, setPassword] = useState('')
   const [useCode, setUseCode] = useState(false)
   const [keep, setKeep] = useState(false)
@@ -351,7 +366,8 @@ function OpenDialog({ st, done }: { st: TresorState; done: (ok: boolean) => void
       <DialogSurface style={{ maxWidth: 420 }}>
         <form onSubmit={e => { e.preventDefault(); if (password) go() }}>
           <DialogBody>
-            <DialogTitle action={null}><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><LockClosed20Regular />{t('Tresor entsperren')}</span></DialogTitle>
+            <DialogTitle action={null}><span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><LockClosed20Regular />{
+              t('Tresor entsperren')}</span></DialogTitle>
             <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {hasPasskey && <Button appearance="primary" onClick={passkey} disabled={busy}>{t('Mit Passkey oder Windows Hello entsperren')}</Button>}
               {/* Fehler an festem Platz unter dem Feld: die Zeile ist immer da, das Formular verschiebt sich nicht */}
@@ -359,7 +375,7 @@ function OpenDialog({ st, done }: { st: TresorState; done: (ok: boolean) => void
                 validationState={error ? 'error' : 'none'} validationMessage={error || ' '}>
                 <Input type={useCode ? 'text' : 'password'} value={password} onChange={(_, d) => setPassword(d.value)} autoFocus={!hasPasskey} autoComplete="off" />
               </Field>
-              {!useCode && never && canRemember() && <Checkbox checked={keep} onChange={(_, d) => setKeep(!!d.checked)}
+              {!useCode && never && mayKeep() && <Checkbox checked={keep} onChange={(_, d) => setKeep(!!d.checked)}
                 label={t('Auf diesem Gerät merken, damit sich der Tresor nach einem Neustart des Servers automatisch entsperrt')} />}
               <Link onClick={() => { setUseCode(!useCode); setPassword('') }}>{useCode ? t('Tresor-Passwort eingeben') : t('Passwort vergessen? Wiederherstellungscode verwenden')}</Link>
             </DialogContent>
@@ -423,7 +439,7 @@ export async function refreshTresor(): Promise<TresorState | null> {
   // Tresor ausgeschaltet (z. B. dmOffice Desktop): keine Abfrage, die nur „nicht gefunden“ liefert
   if (!featureOn('vault')) return shared
   const n = ++seq
-  const st = await tresorState().catch(() => undefined)
+  let st = await tresorState().catch(() => undefined)
   if (st === undefined) return shared
   if (n === seq) { shared = st; subs.forEach(f => f(st)) }
   return st
@@ -444,14 +460,8 @@ export function useTresor() {
 /** Farbe für „offen“ - überall gleich (Seitenleiste von Dateien und Notizen, Web und App). */
 export const OPEN_COLOR = tokens.colorPaletteGreenForeground1
 
-/** Der Tresor in der Dateiansicht: Pfad „tresor:“, darunter „tresor:/Ordner/Datei“ (docs/tresor-cryptomator-konzept.md, Stufe 3a). */
-export const TRESOR = 'tresor:'
-export const isTresor = (p?: string | null) => !!p && p.startsWith(TRESOR)
-/** Eigener Cryptomator-Tresor, entsperrt: „cmv:/Ordner/Tresor/…“ (Stufe 3b). */
-export const CMV = 'cmv:'
-export const isCmv = (p?: string | null) => !!p && p.startsWith(CMV)
-/** Verschlüsselt abgelegt (System-Tresor oder eigener Cryptomator-Tresor): kein Teilen, keine Favoriten, keine Suche, kein Papierkorb. */
-export const isEncrypted = (p?: string | null) => isTresor(p) || isCmv(p)
+// Die Pfadregeln stehen ohne Oberfläche in paths.ts
+export { CMV, isCmv, isEncrypted, isTresor, TRESOR } from './paths.ts'
 /** Entsperrte eigene Tresore dieser Sitzung (Wurzelpfade) - um bei „gesperrt“ (423) zum Ordner zurückzufinden. */
 export const cmvRoots = {
   get: (): string[] => { try { return JSON.parse(sessionStorage.getItem('dm.cmvRoots') ?? '[]') } catch { return [] } },

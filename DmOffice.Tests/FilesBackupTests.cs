@@ -238,6 +238,32 @@ public class FilesBackupTests : IClassFixture<ChatFixture>
                 Assert.Contains("Inhalt fehlt am Ziel", err.ToString());
                 Directory.Delete(empty, recursive: true);
 
+                // Ohne Pfad: alles des Benutzers. Nichts gefunden, Ordner gibt es nicht: gemeldet und kein Erfolg
+                foreach (var all in new[] { "anna:/", "anna:" })
+                {
+                    var outAll = Directory.CreateTempSubdirectory("dmfba").FullName;
+                    o = new StringWriter();
+                    await RestoreTool.RunAsync(["copy", "--stand", stand, "--files", root, "--prefix", "fb", all, outAll], o, new StringWriter(), CancellationToken.None);
+                    Assert.Equal(text, File.ReadAllText(Path.Combine(outAll, "werkzeug", "probe.txt")));
+                    Assert.Contains("werkzeug/probe.txt", o.ToString());
+                    Directory.Delete(outAll, recursive: true);
+                }
+                foreach (var (args, message) in new (string[], string)[]
+                {
+                    (["copy", "--stand", stand, "anna:/gibt-es-nicht", outDir], "gibt-es-nicht gibt es in diesem Stand nicht."),
+                    (["copy", "--trash", "--stand", stand, "anna:/", outDir], "Dateien von anna gibt es in diesem Stand nicht."),
+                    (["ls", "--stand", stand, "anna:/gibt-es-nicht"], "Den Ordner gibt-es-nicht gibt es in diesem Stand nicht."),
+                    (["ls", "--stand", stand, "anna:/werkzeug/probe.txt"], "Den Ordner werkzeug/probe.txt gibt es in diesem Stand nicht."),
+                })
+                {
+                    err = new StringWriter();
+                    Assert.Equal(1, await RestoreTool.RunAsync(args, new StringWriter(), err, CancellationToken.None));
+                    Assert.Contains(message, err.ToString());
+                }
+                o = new StringWriter();
+                Assert.Equal(0, await RestoreTool.RunAsync(["ls", "--stand", stand, "anna:/"], o, e, CancellationToken.None));
+                Assert.Contains("werkzeug", o.ToString());
+
                 // Neue Schreibweise wie rclone, Stand über die Zugangsdaten für den Notfall (wenn der Server weg ist)
                 // Präfix des Core-Backups: der Ordner über „backups/“
                 var standPrefix = Path.GetRelativePath(coreRoot, Path.GetDirectoryName(Path.GetDirectoryName(stand)!)!).Replace(Path.DirectorySeparatorChar, '/');
@@ -448,6 +474,119 @@ public class FilesBackupTests : IClassFixture<ChatFixture>
         public Task<long> SizeAsync(string key, CancellationToken ct) => throw Down();
         public Task<byte[]> ReadRangeAsync(string key, long offset, int count, CancellationToken ct) => throw Down();
         public void Dispose() { }
+    }
+
+    /// <summary>Holen nach einer Wiederherstellung: Der Merker bleibt, bis alles hier ist oder sicher nicht am Ziel liegt. Bis dahin versucht
+    /// dmOffice es von selbst wieder, „Erneut holen“ startet es sofort.</summary>
+    [Fact]
+    public async Task Holen_nach_der_Wiederherstellung_wird_wiederholt_bis_alles_da_ist()
+    {
+        var space = _fx.Space("ben");
+        var db = space.Db;
+        var name = $"fb-holen-{Guid.NewGuid():N}.txt";
+        DmOffice.Dav.FileStore.Put(db, name, System.Text.Encoding.UTF8.GetBytes("holen " + name), "text/plain");
+        var blob = db.Query("SELECT blob FROM files WHERE path=$p", r => r.GetString(0), ("$p", name)).Single();
+        var root = Directory.CreateTempSubdirectory("dmfbh").FullName;
+        var target = Directory.CreateTempSubdirectory("dmfbz").FullName;
+        await WithFiles(root, async (files, _, config, paths) =>
+        {
+            var ct = CancellationToken.None;
+            var flag = Path.Combine(paths.Root, FilesBackup.RestoreFlag);
+            async Task Until(Func<bool> done)
+            {
+                for (var i = 0; !done(); i++) { Assert.True(i < 600, "Zeit abgelaufen: " + files.Restore); await Task.Delay(50); }
+            }
+            var filled = new S3MirrorTests.FolderRemote(target);
+            await filled.UploadAsync(db.Blobs.PathOf(blob), $"fb/{space.User.Id}/{blob[..2]}/{blob}", ct);
+            db.Blobs.Delete(blob);
+            try
+            {
+                // Nichts am Ziel (nicht eingehängt) oder kein Platz: noch nicht fertig
+                Assert.False(await files.RestoreAsync(new S3MirrorTests.FolderRemote(root), ct));
+                Assert.Contains("liegen keine Dateien", files.Restore!.Error);
+                S3Mirror.VolumeOverride = _ => (1000L << 30, 1);
+                Assert.False(await files.RestoreAsync(filled, ct));
+                S3Mirror.VolumeOverride = null;
+                Assert.False(db.Blobs.Exists(blob));
+
+                File.WriteAllText(flag, "");
+                files.RemoteOverride = new DownRemote();
+                files.FirstWait = TimeSpan.Zero;
+                files.RetryWait = TimeSpan.FromMilliseconds(100);
+                await files.StartAsync(ct);
+                await Until(() => files.Restore is { Running: false, Again: true, Error: not null } r && !r.Error.Contains("angehalten"));
+                Assert.True(File.Exists(flag));
+
+                // Ziel wieder da: ohne Zutun geholt, dann ist Ruhe
+                files.RemoteOverride = filled;
+                await Until(() => !File.Exists(flag));
+                Assert.True(db.Blobs.Exists(blob));
+                Assert.Null(files.Restore!.Error);
+                Assert.False(files.Restore.Again);
+
+                // Später fehlt noch etwas: „Erneut holen“
+                db.Blobs.Delete(blob);
+                files.RequestRestore();
+                await Until(() => files.Restore is { Running: false });
+                Assert.True(db.Blobs.Exists(blob));
+                Assert.False(File.Exists(flag));
+            }
+            finally
+            {
+                S3Mirror.VolumeOverride = null;
+                await files.StopAsync(ct);
+                File.Delete(flag);
+            }
+        });
+        Directory.Delete(target, recursive: true);
+    }
+
+    /// <summary>Lässt sich die Datenbank eines Kontos nicht öffnen, weiß niemand, was ihm fehlt: weder gilt das Holen als fertig noch die Kopie als vollständig.</summary>
+    [Fact]
+    public async Task Konto_mit_nicht_oeffenbarer_Datenbank_zaehlt_als_fehlend()
+    {
+        var services = _fx.Factory.Services;
+        var users = services.GetRequiredService<UserStore>();
+        var shared = services.GetRequiredService<DataPaths>();
+        var space = _fx.Space("dora");
+        var db = space.Db;
+        var name = $"fb-zu-{Guid.NewGuid():N}.txt";
+        DmOffice.Dav.FileStore.Put(db, name, System.Text.Encoding.UTF8.GetBytes("zu " + name), "text/plain");
+        var blob = db.Query("SELECT blob FROM files WHERE path=$p", r => r.GetString(0), ("$p", name)).Single();
+        var target = Directory.CreateTempSubdirectory("dmfbzu").FullName;
+        await WithSameTarget(target, async (_, remote, config, paths) =>
+        {
+            var ct = CancellationToken.None;
+            var file = paths.UserDb(space.User.Id);
+            // Eigene Benutzerbereiche: Sie öffnen die Datenbanken selbst
+            (FilesBackup, S3Mirror) Fresh()
+            {
+                var spaces = new Spaces(users, shared);
+                var mirror = new S3Mirror(spaces, config, paths, NullLogger<S3Mirror>.Instance);
+                return (new FilesBackup(spaces, config, paths, mirror, NullLogger<FilesBackup>.Instance), mirror);
+            }
+            await remote.UploadAsync(db.Blobs.PathOf(blob), $"px/files-backup/{space.User.Id}/{blob[..2]}/{blob}", ct);
+            db.Blobs.Delete(blob);
+            using (DbDoor.Of(file).Close(TimeSpan.FromSeconds(30), longer: true) ?? throw new TimeoutException())
+            {
+                var (files, mirror) = Fresh();
+                Assert.False(await files.RestoreAsync(remote, ct));
+                Assert.Equal("Nicht enthalten, weil sich die Datenbank nicht öffnen lässt: dora", files.Restore!.Error);
+                await files.PassAsync(remote, ct);
+                Assert.Contains("nicht öffnen lässt: dora", files.Status.LastError);
+                Assert.Null(files.Status.CompleteSince);
+                Assert.False(config.Current.FilesBackupCopied);
+                await mirror.RestoreAsync(remote, ct);
+                Assert.Contains("nicht öffnen lässt: dora", mirror.Status.Restore!.Error);
+                await mirror.PassAsync(remote, ct);
+                Assert.Contains("nicht öffnen lässt: dora", mirror.Status.LastError);
+            }
+            // Wieder zu öffnen: jetzt kommt die Datei
+            var (again, _) = Fresh();
+            Assert.True(await again.RestoreAsync(remote, ct));
+            Assert.Null(again.Restore!.Error);
+            Assert.True(db.Blobs.Exists(blob));
+        });
     }
 
     [Fact]

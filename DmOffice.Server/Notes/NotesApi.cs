@@ -19,10 +19,16 @@ public static class NotesApi
     public record NewNote(string? Folder);
     public record TaskSet(long Note, int Block, int N, string Text, bool Done);
     public record FolderBody(string Name, string? Parent);
-    public record FolderMove(string? Parent);
+    // [feature:notefolderorder]
+    /// <summary>SortOrder: neue Position unter den Geschwistern (beim Ziehen an den Rand eines Ordners); ohne bleibt sie.</summary>
+    public record FolderMove(string? Parent, double? SortOrder = null);
+    // [feature:notefolderorder:else]
+    // public record FolderMove(string? Parent);
+    // [/feature:notefolderorder]
     public record DatabaseBody(string Folder);
     public record ShareBody(List<string> Members, List<string>? ReadOnly, List<string>? ShowOnly = null);
     public record RecipeIds(List<string> Ids);
+    public record IngredientLines(List<string>? Items);
     /// <summary>Lang: Sprache der Oberfläche („en“: Überschriften der Rezept-Notiz auf Englisch).</summary>
     public record RecipeLink(string Url, string? Folder, string? Lang = null);
     public record RecipeScanSettings(bool Ai);
@@ -35,6 +41,36 @@ public static class NotesApi
         // Eine notizi-Datenbank im Tresor (Tresor auf diesem Gerät offen): dieselben Wege für Notizen und Ordner, ohne
         // Freigaben, Rezepte und Aufgaben - Suche, Pukki und Widgets lesen sie nie
         MapNotes(app.MapGroup("/api/notes/vault/{vault}").RequireAuthorization());
+    }
+
+    /// <summary>
+    /// Datenbank wechseln: erst die bisherige abgleichen (nichts geht verloren), dann die neue laden. Hier liegt nur ein Zwischenspeicher -
+    /// die Notizen selbst stehen verschlüsselt im Abgleichordner.
+    /// </summary>
+    public static async Task<IResult> SwitchDatabaseAsync(UserSpace space, string? requested, NotesSync sync, CancellationToken ct)
+    {
+        var folder = Notizi.Sync.SyncCatalog.FolderName(requested);
+        if (string.IsNullOrEmpty(space.Settings.Notizi.E2eePassword))
+            return Results.BadRequest(new { error = "Erst das E2EE-Passwort unter Einstellungen → Notizen eintragen." });
+        if (folder == space.Settings.Notizi.DbFolder) return Results.Ok(NotesSync.Status(space));
+
+        var db = NotesDb.Of(space);
+        if (space.Settings.Notizi.Enabled && !string.IsNullOrEmpty(space.Settings.Notizi.DbFolder))
+        {
+            await sync.RunAsync(space, ct);
+            if (db.PendingCount() > 0)
+                return Results.BadRequest(new { error = "Nicht alles ist abgeglichen - erst den Fehler beim Abgleich beheben, sonst ginge etwas verloren." });
+            db.Clear();
+        }
+        // Ohne bisherigen Abgleich bleiben die Notizen hier und gehen beim ersten Durchgang in die gewaehlte Datenbank
+        space.UpdateSettings(s =>
+        {
+            s.Notizi.Enabled = true;
+            s.Notizi.DbFolder = folder;
+            s.Notizi.SwitchDb();
+        });
+        await sync.RunAsync(space, ct);
+        return Results.Ok(NotesSync.Status(space));
     }
 
     /// <summary>Nur im offenen Bereich: Datenbanken wählen und in den Tresor verschieben, Freigaben, Aufgaben, Rezepte.</summary>
@@ -102,31 +138,8 @@ public static class NotesApi
         // Wechseln: erst die bisherige abgleichen (nichts geht verloren), dann die neue laden. Hier liegt nur
         // ein Zwischenspeicher - die Notizen selbst stehen verschluesselt im Abgleichordner.
         api.MapPost("/database", async (DatabaseBody body, HttpContext http, NotesSync sync, CancellationToken ct) =>
-        {
-            var space = http.Space();
-            var folder = Notizi.Sync.SyncCatalog.FolderName(body.Folder);
-            if (string.IsNullOrEmpty(space.Settings.Notizi.E2eePassword))
-                return Results.BadRequest(new { error = "Erst das E2EE-Passwort unter Einstellungen → Notizen eintragen." });
-            if (folder == space.Settings.Notizi.DbFolder) return Results.Ok(NotesSync.Status(space));
+            await SwitchDatabaseAsync(http.Space(), body.Folder, sync, ct));
 
-            var db = NotesDb.Of(space);
-            if (space.Settings.Notizi.Enabled && !string.IsNullOrEmpty(space.Settings.Notizi.DbFolder))
-            {
-                await sync.RunAsync(space, ct);
-                if (db.PendingCount() > 0)
-                    return Results.BadRequest(new { error = "Nicht alles ist abgeglichen - erst den Fehler beim Abgleich beheben, sonst ginge etwas verloren." });
-                db.Clear();
-            }
-            // Ohne bisherigen Abgleich bleiben die Notizen hier und gehen beim ersten Durchgang in die gewaehlte Datenbank
-            space.UpdateSettings(s =>
-            {
-                s.Notizi.Enabled = true;
-                s.Notizi.DbFolder = folder;
-                s.Notizi.SwitchDb();
-            });
-            await sync.RunAsync(space, ct);
-            return Results.Ok(NotesSync.Status(space));
-        });
 
         // Mit mir geteilte Ordner: je Freigabe der oberste Ordner und alle darunter (der oberste ohne Eltern)
         api.MapGet("/shared", (HttpContext http, ShareStore shares, UserStore users) =>
@@ -221,7 +234,13 @@ public static class NotesApi
         api.MapPost("/folders/{id}/move", (string id, FolderMove body, HttpContext http, NotesSync sync) =>
         {
             var scope = SharedNotes.Own(http);
-            scope.Db.MoveFolder(id, string.IsNullOrEmpty(body.Parent) ? null : body.Parent);
+            // Notfallsitzung: kein Ordner in einen geteilten - er wäre samt allem, was später hineinkommt, mit freigegeben
+            if (scope.Vault == null) DmOffice.Emergency.EmergencyApi.NoMoveIntoSharedNotes(http, scope.Space, scope.Db, id, body.Parent);
+            // [feature:notefolderorder]
+            scope.Db.MoveFolder(id, string.IsNullOrEmpty(body.Parent) ? null : body.Parent, Features.On(Features.NoteFolderOrder) ? body.SortOrder : null);
+            // [feature:notefolderorder:else]
+            // scope.Db.MoveFolder(id, string.IsNullOrEmpty(body.Parent) ? null : body.Parent);
+            // [/feature:notefolderorder]
             sync.Kick(scope.Space.User.Id, TimeSpan.FromSeconds(5));
             return Results.Ok();
         });
@@ -240,14 +259,14 @@ public static class NotesApi
             .SelectMany(t => t).GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
             .Select(g => new { tag = g.First(), count = g.Count() }).OrderBy(x => x.tag, StringComparer.CurrentCultureIgnoreCase).ToList());
 
-        api.MapGet("/", (string? folder, string? view, string? q, string? tag, HttpContext http) =>
+        api.MapGet("/", (string? folder, string? view, string? q, string? tag, string? cards, HttpContext http) =>
         {
             // Ein mit mir geteilter Ordner: Notizen aus der Datenbank des Besitzers
             if (string.IsNullOrWhiteSpace(q) && view == null && !string.IsNullOrEmpty(folder) && SharedNotes.TryForFolder(http, folder) is { IsShared: true } sc)
                 return new
                 {
                     archived = 0, trashed = 0,
-                    items = sc.Db.ListNotes(folder).Select(n => Item(n, sc)).ToList()
+                    items = sc.Db.ListNotes(folder).Select(n => Item(n, sc, cards == "1")).ToList()
                 };
             var own = SharedNotes.Own(http);
             var db = own.Db;
@@ -262,11 +281,11 @@ public static class NotesApi
                     _ => db.ListNotes(string.IsNullOrEmpty(folder) ? null : folder)
                 };
             var counts = db.CountArchiveAndTrash();
-            var items = notes.Select(n => Item(n, own)).ToList();
+            var items = notes.Select(n => Item(n, own, cards == "1")).ToList();
             // Die Suche geht auch durch die mit mir geteilten Ordner
             if (!string.IsNullOrWhiteSpace(q))
                 foreach (var shared in SharedNotes.WithMe(http))
-                    items.AddRange(shared.Db.Search(q).Where(n => n.Archived == null && shared.Covers(n)).Select(n => Item(n, shared)));
+                    items.AddRange(shared.Db.Search(q).Where(n => n.Archived == null && shared.Covers(n)).Select(n => Item(n, shared, cards == "1")));
             return new { archived = counts.Archived, trashed = counts.Trashed, items = items.OrderByDescending(i => i.modified).ToList() };
         });
 
@@ -380,14 +399,18 @@ public static class NotesApi
                 limit.MaxRequestBodySize = RecipeScan.MaxPages * RecipeScan.MaxPageBytes;
             var form = await request.ReadFormAsync(ct);
             var images = new List<byte[]>();
-            foreach (var f in form.Files.GetFiles("page").Take(RecipeScan.MaxPages))
+            try
             {
-                if (f.Length is 0 or > RecipeScan.MaxPageBytes) continue;
-                using var ms = new MemoryStream();
-                await f.CopyToAsync(ms, ct);
-                // PDF-Seiten gehen nur als Text an die KI
-                if (RecipeScan.Jpeg(ms.ToArray(), 1600, 80) is { } jpg) images.Add(jpg);
+                foreach (var f in form.Files.GetFiles("page").Take(RecipeScan.MaxPages))
+                {
+                    if (f.Length is 0 or > RecipeScan.MaxPageBytes) continue;
+                    using var ms = new MemoryStream();
+                    await f.CopyToAsync(ms, ct);
+                    // PDF-Seiten gehen nur als Text an die KI
+                    if (RecipeScan.Jpeg(ms.ToArray(), 1600, 80, ct) is { } jpg) images.Add(jpg);
+                }
             }
+            catch (TimeoutException e) { return Results.BadRequest(new { error = e.Message }); }
             var drafts = await RecipeScan.AiAsync(config, form["text"].ToString(), images, logs.CreateLogger("RecipeScan"), ct);
             return drafts == null ? Results.BadRequest(new { error = "Die KI hat kein Rezept geliefert." }) : Results.Ok(new { drafts });
         }).DisableAntiforgery().RequireRateLimiting("ai");
@@ -421,7 +444,9 @@ public static class NotesApi
             }
             byte[]? image = form.Files.GetFile("image") is { Length: > 0 and <= RecipeScan.MaxPageBytes } img ? await Read(img) : null;
             if (image != null) VirusScan.CheckBytes(image, scope.Space.User.Id, "Notizen/Rezept-Scan");
-            var id = await RecipeScan.SaveAsync(scope.Space, scope.Db, scope.Vault, draft, folder, image, ct, form["lang"].ToString() == "en");
+            long id;
+            try { id = await RecipeScan.SaveAsync(scope.Space, scope.Db, scope.Vault, draft, folder, image, ct, form["lang"].ToString() == "en"); }
+            catch (TimeoutException e) { return Results.BadRequest(new { error = e.Message }); }
             sync.Kick(scope.Space.User.Id, TimeSpan.FromSeconds(10));
             return Results.Ok(new { id = scope.Wire(id) });
         }).DisableAntiforgery();
@@ -438,6 +463,14 @@ public static class NotesApi
             if (missing.Count == 0) return found;
             found.AddRange((await RemoteRecipes.IngredientsAsync(space, missing, ct)).Select(r => new { syncId = r.SyncId, title = r.Title, items = r.Items }));
             return found;
+        });
+
+        // Ausgewählte Zutaten für die Einkaufsliste zusammenfassen („1 Zwiebel“ + „2 Zwiebeln“); Unklares bleibt, wie es ist
+        api.MapPost("/ingredients/merge", (IngredientLines body) =>
+        {
+            var plurals = new Dictionary<string, string>();
+            HashSet<string>? totals = null;
+            return new { items = ShoppingMerge.Merge((body.Items ?? []).Take(1000).Where(i => i != null).Select(i => i.Length > 500 ? i[..500] : i), plurals, totals) };
         });
     }
 
@@ -522,11 +555,16 @@ public static class NotesApi
             var plain = plainEl.GetString() ?? "";
 
             var result = html.ToString();
-            if (!ProtectedBlocks.Kept(note.Html, result))
+            if (!KeptInWeb(note.Html, result))
                 return Results.BadRequest(new { error = "Gesperrte Blöcke wurden verändert - nicht gespeichert." });
             if (result != note.Html)
             {
-                db.SaveNote(id, result, plain.Replace("\r", "").Replace("\n", "\r\n"), WebSource(http));
+                // Tabelle geändert: Der PC soll die Fassung annehmen, statt sie an seinen Tabellen zu messen (NotesDb.WebTables)
+                var tables = false;
+                // [feature:notetables]
+                tables = Features.On(Features.NoteTables) && !ProtectedBlocks.Kept(note.Html, result);
+                // [/feature:notetables]
+                db.SaveNote(id, result, plain.Replace("\r", "").Replace("\n", "\r\n"), WebSource(http), tables);
                 sync.Kick(space.User.Id, TimeSpan.FromSeconds(10));
             }
             // Neue Version und ihre Bloecke, damit der Editor seine Nummern nachfuehren kann
@@ -574,6 +612,8 @@ public static class NotesApi
             if (!scope.IsShared && !string.IsNullOrEmpty(body.Folder) && scope.Db.GetFolder(body.Folder) == null
                 && SharedNotes.TryForFolder(http, body.Folder) is { IsShared: true } target)
             {
+                // Notfallsitzung: nichts aus den Notizen des Besitzers in einen Ordner, den andere mit ihm teilen
+                if (DmOffice.Emergency.EmergencyApi.InSession(http)) throw new UnauthorizedAccessException(DmOffice.Emergency.EmergencyApi.NoIntoSharedFolder);
                 var moved = await SharedNotes.MoveIntoShared(scope, id, target, body.Folder, ct);
                 sync.Kick(target.Space.User.Id, TimeSpan.FromSeconds(10));
                 sync.Kick(scope.Space.User.Id, TimeSpan.FromSeconds(5));
@@ -592,6 +632,9 @@ public static class NotesApi
                     if (scope.IsShared) throw new UnauthorizedAccessException("Aus dem geteilten Ordner herausnehmen darf nur der Besitzer.");
                     throw new KeyNotFoundException("Ordner nicht gefunden.");
                 }
+                // Notfallsitzung: keine Notiz in einen Ordner, den der Besitzer mit anderen teilt
+                if (!scope.IsShared && scope.Vault == null)
+                    DmOffice.Emergency.EmergencyApi.NoMoveIntoSharedNotes(http, space, db, db.GetNote(id)?.Folder, body.Folder);
             }
             if (body.ClearCustomTitle) db.SetCustomTitle(id, null);
             else if (body.CustomTitle != null) db.SetCustomTitle(id, body.CustomTitle);
@@ -739,12 +782,22 @@ public static class NotesApi
             .Where(m => m.name != null).ToList();
 
     /// <summary>Eine Notiz in der Liste. Geteilte tragen die Kennung der Freigabe und den Namen des Besitzers.</summary>
-    private static NoteItemDto Item(NoteRow n, NoteScope scope) => new(
+    private static NoteItemDto Item(NoteRow n, NoteScope scope, bool cards = false) => new(
         scope.Wire(n.Id), n.SyncId, n.Folder, n.DisplayTitle, n.Snippet, n.Color, n.Modified, n.Created, n.Important,
-        n.Attachments.Count, n.Archived, n.Deleted, n.Match, FirstImage(n), scope.IsShared ? scope.OwnerName : null, n.Tags);
+        // [feature:notecards]
+        n.Attachments.Count, n.Archived, n.Deleted, n.Match, FirstImage(n), scope.IsShared ? scope.OwnerName : null, n.Tags,
+        cards ? CardPreview(n) : null);
+        // [feature:notecards:else]
+        // n.Attachments.Count, n.Archived, n.Deleted, n.Match, FirstImage(n), scope.IsShared ? scope.OwnerName : null, n.Tags);
+        // [/feature:notecards]
 
     public record NoteItemDto(long id, string syncId, string? folder, string title, string snippet, string color, DateTime modified, DateTime created,
-        bool important, int attachments, DateTime? archived, DateTime? deleted, DmOffice.Search.AttachmentMatch? match, string? image, string? owner, List<string>? tags = null);
+        // [feature:notecards]
+        bool important, int attachments, DateTime? archived, DateTime? deleted, DmOffice.Search.AttachmentMatch? match, string? image, string? owner, List<string>? tags = null,
+        string? preview = null);
+        // [feature:notecards:else]
+        // bool important, int attachments, DateTime? archived, DateTime? deleted, DmOffice.Search.AttachmentMatch? match, string? image, string? owner, List<string>? tags = null);
+        // [/feature:notecards]
 
     /// <summary>
     /// Ein Block als Nummer, mit dem, was der Editor an ihm geaendert hat (wie notizi am Handy):
@@ -815,7 +868,44 @@ public static class NotesApi
         // [feature:noteimg]
         && !(Features.On(Features.NoteImages) && IsImageBlock(block))
         // [/feature:noteimg]
+        // [feature:notetables]
+        && !(Features.On(Features.NoteTables) && IsEditableTable(block))
+        // [/feature:notetables]
         ;
+
+    /// <summary>Wie <see cref="ProtectedBlocks.Kept"/>, nur dass der Web-Editor Tabellen frei ändern, anlegen und löschen darf.
+    /// Alles andere Geschützte bleibt wie dort geprüft: Die bearbeitbaren Tabellen werden vorher aus beiden Ständen genommen.</summary>
+    internal static bool KeptInWeb(string before, string after)
+    {
+        // [feature:notetables]
+        if (Features.On(Features.NoteTables)) { before = WithoutTables(before); after = WithoutTables(after); }
+        // [/feature:notetables]
+        return ProtectedBlocks.Kept(before, after);
+    }
+
+    // [feature:notetables]
+    private static string WithoutTables(string html)
+    {
+        if (NoteMerge.Split(html) is not { } split) return html;
+        return split.Head + string.Concat(split.Blocks.Where(b => !IsEditableTable(b))) + split.Tail;
+    }
+
+    /// <summary>Tabelle der obersten Ebene ohne Bild, Codeblock-Pre und verschachtelte Tabelle darin - sie lässt sich im Web-Editor bearbeiten
+    /// (Zeilen, Spalten, Zellentext). Alles andere bleibt gesperrt.</summary>
+    internal static bool IsEditableTable(string block)
+    {
+        if (!block.TrimStart().StartsWith("<table", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            var settings = new System.Xml.XmlReaderSettings { CheckCharacters = false, DtdProcessing = System.Xml.DtdProcessing.Ignore };
+            using var reader = System.Xml.XmlReader.Create(new StringReader(block.Replace("&nbsp;", "&#160;")), settings);
+            var e = DmOffice.Core.XmlDepth.Checked(System.Xml.Linq.XElement.Load(reader));
+            return e.Name.LocalName.Equals("table", StringComparison.OrdinalIgnoreCase)
+                && !e.Descendants().Any(d => d.Name.LocalName is "img" or "table" or "pre");
+        }
+        catch (System.Xml.XmlException) { return false; }
+    }
+    // [/feature:notetables]
 
     // [feature:noteimg]
     /// <summary>Bildblock wie in ProtectedBlocks: Absatz mit Bild (kein Codeblock) oder die Huelle &lt;div data-block="image"&gt;, ohne Tabelle und Code.</summary>
@@ -825,7 +915,7 @@ public static class NotesApi
         {
             var settings = new System.Xml.XmlReaderSettings { CheckCharacters = false, DtdProcessing = System.Xml.DtdProcessing.Ignore };
             using var reader = System.Xml.XmlReader.Create(new StringReader(block.Replace("&nbsp;", "&#160;")), settings);
-            var e = System.Xml.Linq.XElement.Load(reader);
+            var e = DmOffice.Core.XmlDepth.Checked(System.Xml.Linq.XElement.Load(reader));
             var name = e.Name.LocalName.ToLowerInvariant();
             var style = (string?)e.Attribute("style") ?? "";
             var code = name == "p" && (style.Contains("font-family:Consolas", StringComparison.OrdinalIgnoreCase) || style.Contains("font-family:Courier", StringComparison.OrdinalIgnoreCase));
@@ -836,6 +926,48 @@ public static class NotesApi
         catch (System.Xml.XmlException) { return false; }
     }
     // [/feature:noteimg]
+
+    // [feature:notecards]
+    /// <summary>Vorschau für die Kartenansicht: die Zeilen nach dem Titel, aus dem HTML gelesen, damit jeder Absatz und jeder
+    /// Listenpunkt eine eigene Zeile bekommt (der gespeicherte Klartext hängt Listenpunkte aneinander). Aufgaben behalten ☐/☑,
+    /// andere Listenpunkte bekommen „•“ bzw. ihre Nummer. Höchstens 10 Zeilen.</summary>
+    internal static string CardPreview(NoteRow n)
+    {
+        if (string.IsNullOrWhiteSpace(n.Html)) return string.Join("\n", n.Preview.Split('\n').Take(10));
+        var parser = new AngleSharp.Html.Parser.HtmlParser();
+        var doc = parser.ParseDocument("<body>" + n.Html + "</body>");
+        var lines = new List<string>();
+        // depth: tief verschachteltes HTML (auch aus dem Abgleich) darf den Stapel nicht sprengen
+        void Walk(AngleSharp.Dom.IElement e, int depth = 0)
+        {
+            if (depth > 64) return;
+            foreach (var c in e.Children)
+            {
+                var name = c.LocalName;
+                var hasBlocks = c.Children.Any(x => x.LocalName is "p" or "div" or "ul" or "ol" or "li" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "blockquote" or "table" or "pre");
+                if (name == "li")
+                {
+                    var own = string.Concat(c.ChildNodes.Where(x => !(x is AngleSharp.Dom.IElement el && el.LocalName is "ul" or "ol")).Select(x => x.TextContent)).Trim();
+                    if (own.Length > 0)
+                    {
+                        if (own[0] != NoteTasks.Open && own[0] != NoteTasks.Done)
+                            own = (c.ParentElement?.LocalName == "ol" ? (c.ParentElement.Children.Where(x => x.LocalName == "li").ToList().IndexOf(c) + 1) + ". " : "• ") + own;
+                        lines.Add(own);
+                    }
+                    foreach (var sub in c.Children.Where(x => x.LocalName is "ul" or "ol")) Walk(sub, depth + 1);
+                }
+                else if (hasBlocks || name is "ul" or "ol" or "table" or "tbody" or "thead" or "tr") Walk(c, depth + 1);
+                else if (name is "td" or "th" || name is "img" or "br" or "hr" or "script" or "style") { if (name is "td" or "th" && c.TextContent.Trim() is { Length: > 0 } t) lines.Add(t); }
+                else if (c.TextContent.Trim() is { Length: > 0 } text) lines.Add(System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " "));
+                if (lines.Count > 12) return;
+            }
+        }
+        Walk(doc.Body!);
+        var body = lines.Skip(string.IsNullOrWhiteSpace(n.CustomTitle) ? 1 : 0).Take(10);
+        var result = string.Join("\n", body);
+        return result.Length > 400 ? result[..400] + "…" : result;
+    }
+    // [/feature:notecards]
 
     private static readonly HashSet<string> BlockTags = new(StringComparer.OrdinalIgnoreCase)
         { "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "blockquote", "pre", "table", "hr" };
@@ -907,6 +1039,10 @@ public static class NotesApi
         // Bildhuelle <div data-block="image"> aus dem Editor der App - ohne das Merkmal
         // haelt ProtectedBlocks.Kept ein neues Bild fuer eine fremde Aenderung
         sanitizer.AllowedAttributes.Add("data-block");
+        // [feature:notetables]
+        // Tabellen aus der Haftnotiz: Spaltenbreite, Zellabstand, Spaltenfarbe
+        foreach (var a in new[] { "data-width", "data-cellspacing", "data-background", "colspan", "rowspan" }) sanitizer.AllowedAttributes.Add(a);
+        // [/feature:notetables]
         foreach (var tag in FormTags) sanitizer.AllowedTags.Remove(tag);
         foreach (var css in LayoutCss) sanitizer.AllowedCssProperties.Remove(css);
         sanitizer.AllowedAttributes.Remove("srcset");
@@ -931,6 +1067,9 @@ public static class NotesApi
         var clean = sanitizer.Sanitize(html);
         // XHTML: leere Elemente schliessen, &nbsp; als Zeichen
         clean = System.Text.RegularExpressions.Regex.Replace(clean, "<(br|img|hr)([^>]*?)(?<!/)>", "<$1$2 />");
+        // [feature:notetables]
+        clean = System.Text.RegularExpressions.Regex.Replace(clean, @"<col(\s[^>]*?)?(?<!/)>", "<col$1 />");
+        // [/feature:notetables]
         return clean.Replace("&nbsp;", "&#160;");
     }
 

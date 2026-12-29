@@ -1,11 +1,11 @@
 namespace DmOffice.Core;
 
 /// <summary>
-/// Beim Start und danach alle zehn Minuten (oder auf "Jetzt starten"/"Erneut pruefen"): jede Benutzerdatenbank oeffnen,
+/// Beim Start und danach alle zehn Minuten (oder auf "Jetzt starten"/"Erneut pruefen"): jede Datenbank eines Benutzers oder Teams oeffnen,
 /// die noch auf ihre Datenaenderung wartet - die Vorabpruefung in <see cref="Spaces.Get"/> entscheidet, ob sie jetzt
 /// laufen darf (Platz, Sicherung, Freigabe). Taeglich werden alte Sicherungen weggeraeumt.
 /// </summary>
-public sealed class UpdateRunner(Spaces spaces, UserStore users, UpdateCenter update, ILogger<UpdateRunner> log) : BackgroundService
+public sealed class UpdateRunner(Spaces spaces, UpdateCenter update, ILogger<UpdateRunner> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -23,7 +23,7 @@ public sealed class UpdateRunner(Spaces spaces, UserStore users, UpdateCenter up
     {
         try
         {
-            foreach (var u in users.All())
+            foreach (var u in update.Owners())
             {
                 var plan = update.Plan(u);
                 if (!plan.Pending || plan.State == "running") continue;
@@ -36,7 +36,7 @@ public sealed class UpdateRunner(Spaces spaces, UserStore users, UpdateCenter up
                 catch (Exception ex) { log.LogWarning("Datenänderung {User}: {Error}", u.Login, ex.Message); }
             }
             // Freigaben gelten nur fuer die eine Aenderung: ist nichts mehr offen, fangen sie von vorn an
-            if (!users.All().Any(u => update.Plan(u).Pending)) update.ResetApprovals(migrationDone: true, blobsDone: false);
+            if (!update.Owners().Any(u => update.Plan(u).Pending)) update.ResetApprovals(migrationDone: true, blobsDone: false);
 
             if (DateTime.UtcNow - _lastCleanup > TimeSpan.FromHours(23))
             {

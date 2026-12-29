@@ -176,7 +176,7 @@ public static class PhotoExport
         byte[]? developed = null;
         // [feature:lenscorr]
         // Objektivkorrektur wie gemerkt (Brennweite und Blende aus dem Original); rechnen kann sie nur die Engine
-        var lens = e?.Lens is { Off: false } && PhotoEngine.Configured ? LensProfiles.Block(e.Lens, LensProfiles.MetaOf(src), lensUser) : null;
+        var lens = e?.Lens != null && PhotoEngine.Configured ? LensProfiles.Block(e.Lens, LensProfiles.MetaOf(src), lensUser) : null;
         if (Thumbs.IsRaw(name))
         {
             developed = await PhotoEngine.DevelopAsync(src, adjust ?? Neutral, null, 95, log, ct, lens)
@@ -766,6 +766,10 @@ public static class PhotoExport
             var missing = new List<string>();
             var sources = Resolve(http, config, ids, entries, missing);
             if (sources.Count == 0) return Results.NotFound(new { error = "Diese Fotos gibt es nicht mehr." });
+            // Notfallsitzung: keine Kopien aus der übrigen Ablage in einen Ordner, den andere sehen
+            foreach (var from in sources.Select(s => s.Own is { Mount: null } own ? FileStore.Parent(own.Path) + "/*" : null).Distinct())
+                DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, space, from, dir + "/*");
+            FileStore.GuardPlacing(space.Db, () => [FileStore.NewAt((dir.Length == 0 ? "" : dir + "/") + "export" + Extension(o), null)]);
             // Grobe Platzprüfung: ohne Grenze immer, sonst nur, wenn es nach der Schätzung passt
             var free = FileStore.FreeRoom(space.Db);
             if (free != long.MaxValue)

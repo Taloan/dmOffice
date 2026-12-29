@@ -18,11 +18,15 @@ public interface IVaultFiles
     Stream OpenRead(string rel);
     /// <summary>Datei neu schreiben oder ersetzen - erst ganz, dann an ihren Platz.</summary>
     Task WriteAsync(string rel, Stream data, CancellationToken ct = default);
+    /// <summary>Wie <see cref="WriteAsync"/> für eine neue Datei: Entsteht dort inzwischen eine, ist es ein Fehler, wenn der Speicher das prüfen kann.</summary>
+    Task WriteNewAsync(string rel, Stream data, CancellationToken ct = default) => WriteAsync(rel, data, ct);
     void CreateDir(string rel);
     /// <summary>Einträge eines Ordners: Name, Ordner?, Größe, Änderungszeit.</summary>
     List<(string Name, bool IsDir, long Size, DateTime Modified)> List(string rel);
     /// <summary>Datei oder Ordner samt Inhalt endgültig entfernen.</summary>
     void Delete(string rel);
+    /// <summary>Angefangenes nach einem Abbruch entfernen: auch nicht in den Papierkorb, wenn der Speicher einen hat.</summary>
+    void Discard(string rel) => Delete(rel);
     void Move(string from, string to);
 }
 
@@ -159,7 +163,7 @@ public sealed class EncryptingStream : Stream
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) System.Security.Cryptography.CryptographicOperations.ZeroMemory(_header.ContentKey);
+        if (disposing) _header.Wipe();
         base.Dispose(disposing);
     }
 }

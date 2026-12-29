@@ -358,7 +358,7 @@ public sealed class WebDavDriver : IStorageDriver
         }
         m.Position = 0;
         using var reader = System.Xml.XmlReader.Create(m, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });
-        return XDocument.Load(reader);
+        return DmOffice.Core.XmlDepth.Checked(XDocument.Load(reader));
     }
 
     private readonly HttpClient _http;

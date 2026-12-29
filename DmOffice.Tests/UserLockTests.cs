@@ -22,6 +22,32 @@ public class UserLockTests : IClassFixture<ChatFixture>
 
     private static List<string> On(List<string> off) => off.Where(x => x != Features.UserLock).ToList();
 
+    /// <summary>Ein gesperrter Admin kann nichts mehr verwalten: Der letzte, der sich anmelden kann, bleibt der letzte.</summary>
+    [Fact]
+    public void Gesperrte_Admins_zaehlen_beim_letzten_Admin_nicht()
+    {
+        var before = Features.InReleaseOff.ToList();
+        var users = _fx.Factory.Services.GetRequiredService<UserStore>();
+        var (anna, ben) = (_fx.Id("anna"), _fx.Id("ben"));
+        bool Last(string id) => Auth.LastAdmin(users, users.ById(id)!);
+        try
+        {
+            Features.Set(On(before));
+            Assert.True(Last(anna));
+            Assert.False(Last(ben)); // kein Admin
+            users.Update(ben, u => u.IsAdmin = true);
+            Assert.False(Last(anna));
+            users.Update(ben, u => u.Locked = true);
+            Assert.True(Last(anna));
+            Assert.False(Last(ben));
+        }
+        finally
+        {
+            users.Update(ben, u => { u.IsAdmin = false; u.Locked = false; });
+            Features.Set(before);
+        }
+    }
+
     [Fact]
     public async Task Sperren_beendet_Zugang_Daten_bleiben_Entsperren()
     {

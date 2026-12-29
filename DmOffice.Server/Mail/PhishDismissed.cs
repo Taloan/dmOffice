@@ -19,6 +19,13 @@ public static class PhishDismissed
         db.Exec("INSERT OR REPLACE INTO mail_phish_ok(message_id, at) VALUES($k, $t)", ("$k", key), ("$t", DateTime.UtcNow.ToString("o")));
     }
 
+    /// <summary>Rückgängig: Die Warnung gilt wieder.</summary>
+    public static void Unmark(UserDb db, string key)
+    {
+        Ensure(db);
+        db.Exec("DELETE FROM mail_phish_ok WHERE message_id = $k", ("$k", key));
+    }
+
     public static bool Of(UserDb db, string key)
     {
         Ensure(db);

@@ -3,7 +3,8 @@ import { CalendarLtr20Regular, Folder20Regular, Note20Regular, TaskListLtr20Regu
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { t } from '../i18n'
-import { ChatRoom } from './store'
+import { ChatMember, ChatRoom, freeGroup } from './store'
+import { leaveEffect } from './leaveEffect'
 import { askConfirm } from '../shell/context'
 
 /** Gruppenraum (Stufe 4), wie der Server ihn fuer mich zeigt. target: Sprungziel (Sammlung, Pfad oder Notizordner). */
@@ -37,6 +38,33 @@ export function useSpaces(room: ChatRoom) {
   return { spaces, setSpaces, reload: load }
 }
 
+/** Räume der Gruppe für eine Rückfrage frisch vom Server; null, wenn sie sich gerade nicht laden lassen. */
+const spacesNow = (room: ChatRoom) => api.get<ChatSpace[]>(`/api/chat/rooms/${room.id}/spaces`).catch(() => null)
+
+const kindList = (kinds: SpaceKind[]) => kinds.map(spaceLabel).join(', ')
+
+/**
+ * Rückfrage vor dem Verlassen einer Gruppe. Sie nennt, was der Server danach tut: Räume, die bei mir liegen, sind für
+ * die anderen weg (samt dem, was sie hineingelegt haben), und geht das letzte Mitglied, wird der Verlauf gelöscht.
+ */
+export async function askLeaveGroup(room: ChatRoom, me: string): Promise<boolean> {
+  const e = leaveEffect(room.members, await spacesNow(room), null, me)
+  const text = [t('Gruppe „{name}“ verlassen?', { name: room.title })]
+  if (e.last) text.push(t('Du bist das letzte Mitglied: Der Verlauf wird endgültig gelöscht.'))
+  if (e.kinds.length) text.push(t('Von dir für die Gruppe eingerichtet: {rooms}. Die anderen verlieren den Zugriff darauf, auch auf das, was sie selbst hineingelegt haben. Bei dir bleibt alles; trittst du wieder bei, kommt die Freigabe nicht von selbst zurück.', { rooms: kindList(e.kinds) }))
+  if (e.unknown) text.push(t('Hast du für die Gruppe einen Kalender, eine Liste, einen Ordner oder einen Notizordner eingerichtet, verlieren die anderen den Zugriff darauf; bei dir bleibt er.'))
+  return askConfirm('', text.join(' '), t('Verlassen'))
+}
+
+/** Rückfrage vor dem Entfernen eines Mitglieds: Räume, die bei ihm liegen, verliert die ganze Gruppe. */
+export async function askRemoveMember(room: ChatRoom, m: ChatMember, me: string): Promise<boolean> {
+  const e = leaveEffect(room.members, await spacesNow(room), m.id, me)
+  const text = [t('{name} aus der Gruppe entfernen?', { name: m.name })]
+  if (e.kinds.length) text.push(t('Von {name} für die Gruppe eingerichtet: {rooms}. Alle anderen verlieren den Zugriff darauf, auch auf das, was sie selbst hineingelegt haben; bei {name} bleibt alles.', { name: m.name, rooms: kindList(e.kinds) }))
+  if (e.unknown) text.push(t('Hat {name} für die Gruppe einen Kalender, eine Liste, einen Ordner oder einen Notizordner eingerichtet, verlieren alle anderen den Zugriff darauf.', { name: m.name }))
+  return askConfirm('', text.join(' '), t('Entfernen'))
+}
+
 const useStyles = makeStyles({
   bar: {
     display: 'flex', gap: '4px', flexWrap: 'wrap', padding: '4px 12px',
@@ -62,7 +90,7 @@ export function SpacesBar({ spaces }: { spaces: ChatSpace[] }) {
 
 /** Menüeinträge: Gruppenraum einrichten (wer die Gruppe verwaltet) und eigene Räume herausnehmen. */
 export function SpacesMenu({ room, spaces, onChanged, fail }: { room: ChatRoom; spaces: ChatSpace[]; onChanged: (s: ChatSpace[]) => void; fail: (e: unknown) => void }) {
-  if (room.kind !== 'group') return null
+  if (!freeGroup(room)) return null
   const free = spaceKinds.filter(k => !spaces.some(x => x.kind === k))
   const mine = spaces.filter(x => x.mine)
   const create = async (kind: SpaceKind) => {

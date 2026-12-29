@@ -78,10 +78,23 @@ function bodyHtml(body: string): string {
   return body ? body.split('\n').map(l => `<p>${l ? esc(l) : '<br>'}</p>`).join('') : ''
 }
 
+type Notify = (title: string, body?: string, intent?: 'success' | 'error' | 'info' | 'warning') => void
+
 /** Nach der Anmeldung: gemerkten Link verarbeiten. */
-export async function processHandle(notify: (title: string, body?: string, intent?: 'success' | 'error' | 'info' | 'warning') => void) {
+export async function processHandle(notify: Notify) {
   const link = takeHandle()?.trim()
   if (!link || !featureOn('linkhandler')) return
+  await openLink(link, notify)
+}
+
+/**
+ * Link öffnen. Mit guard (Link von außen bei laufender Oberfläche, etwa aus dmOffice Desktop) geht nichts verloren: Es wird nicht neu
+ * geladen, ein geöffneter Entwurf im Mailbereich wird als Entwurf gespeichert (MailView), und in anderen Bereichen darf jeder Editor
+ * den Wechsel ablehnen - dann wartet der Entwurf, bis der Mailbereich das nächste Mal geöffnet wird.
+ */
+export async function openLink(link: string, notify: Notify,
+) {
+  if (!featureOn('linkhandler')) return
   if (/^mailto:/i.test(link)) {
     const m = parseMailto(link)
     let accounts: { id: string; isDefault?: boolean }[] = []
@@ -92,7 +105,8 @@ export async function processHandle(notify: (title: string, body?: string, inten
       location.hash = '#/settings/accounts'
       return
     }
-    handOverCompose({ account: account.id, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: bodyHtml(m.body) })
+    const init = { account: account.id, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: bodyHtml(m.body) }
+    handOverCompose(init)
   } else if (/^webcals?:/i.test(link)) {
     handOverSubscribe(webcalToHttp(link))
   } else {

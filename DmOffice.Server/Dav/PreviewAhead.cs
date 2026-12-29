@@ -19,7 +19,7 @@ public sealed class PreviewAhead(Spaces spaces, ILogger<PreviewAhead> log) : Bac
         while (!ct.IsCancellationRequested)
         {
             int made = 0;
-            foreach (var space in spaces.All())
+            foreach (var space in spaces.Owners())
             {
                 try
                 {

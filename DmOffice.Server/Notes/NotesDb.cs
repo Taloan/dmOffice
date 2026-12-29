@@ -257,7 +257,11 @@ public sealed class NotesDb : ISyncLocal
     /// Ordner in einen anderen Ordner haengen (null: oberste Ebene). Nicht in sich selbst oder einen
     /// eigenen Unterordner. notizi gleicht den neuen Elternordner ab (sync_rev).
     /// </summary>
-    public void MoveFolder(string id, string? parent)
+    // [feature:notefolderorder]
+    public void MoveFolder(string id, string? parent, double? sortOrder = null)
+    // [feature:notefolderorder:else]
+    // public void MoveFolder(string id, string? parent)
+    // [/feature:notefolderorder]
     {
         if (GetFolder(id) == null) throw new KeyNotFoundException();
         for (var p = parent; p != null; p = GetFolder(p)?.Parent)
@@ -266,6 +270,10 @@ public sealed class NotesDb : ISyncLocal
             if (GetFolder(p) == null) throw new KeyNotFoundException();
         }
         Exec("UPDATE note_folders SET parent=$p, modified=$m, sync_rev=sync_rev+1 WHERE sync_id=$s;", ("$p", parent), ("$m", Now()), ("$s", id));
+        // [feature:notefolderorder]
+        if (sortOrder is double order && double.IsFinite(order))
+            Exec("UPDATE note_folders SET sort_order=$o WHERE sync_id=$s;", ("$o", order), ("$s", id));
+        // [/feature:notefolderorder]
     }
 
     /// <summary>Der Ordner und alle Unterordner darunter (sync_id) - der Bereich einer Freigabe.</summary>
@@ -368,24 +376,39 @@ public sealed class NotesDb : ISyncLocal
     /// gesperrten Bloecke noch da sind (ProtectedBlocks).
     /// </summary>
     /// <param name="by">Wer schreibt (Versionen, Kennung notesversions); ohne Angabe dmOffice selbst (Pukki, Rezepte, Aufgaben).</param>
-    public void SaveNote(long id, string html, string plain, NoteVersions.Source? by = null)
+    /// <param name="tables">Der Web-Editor hat dabei eine Tabelle geändert, angelegt oder gelöscht (geprüft in NotesApi.KeptInWeb):
+    /// Die Notiz geht dann als vollständige Fassung hinaus, siehe <see cref="WebTables"/>.</param>
+    public void SaveNote(long id, string html, string plain, NoteVersions.Source? by = null, bool tables = false)
     {
         if (Features.On(Features.NotesVersions) && GetNote(id) is { } before && before.Html != html)
             NoteVersions.BeforeChange(_db, before.SyncId, new(before.Html, before.Plain, before.Title, before.Modified), html, plain,
                 by ?? NoteVersions.Source.DmOffice, DateTime.UtcNow);
-        WriteContent(id, html, plain);
+        WriteContent(id, html, plain, tables);
     }
 
-    private void WriteContent(long id, string html, string plain)
+    /// <summary>
+    /// Vermerk in notes.editor, nur hier in der Datenbank: Seit der letzten Fassung eines Geräts hat der Web-Editor eine Tabelle geändert.
+    /// Der PC misst eine Fassung „basic“ an dem Stand, den er zuletzt abgeglichen hat, und verlangt darin jede Tabelle unverändert;
+    /// die Änderung aus dem Web legte er sonst als Kopie daneben und lüde seine ältere Fassung wieder hoch. Der Vermerk bleibt deshalb
+    /// auch bei späteren Änderungen ohne Tabelle stehen, bis ein Gerät die Notiz neu liefert (<see cref="ApplyNote"/>), und geht als
+    /// Fassung ohne Angabe hinaus (<see cref="ExportNote"/>). Was sonst geschützt ist, prüft der Server vor dem Speichern selbst: der
+    /// Web-Editor und das Wiederherstellen einer früheren Version in NotesApi.KeptInWeb, das Abhaken einer Aufgabe in NoteTasks.Set. Alle anderen Schreiber füllen nur eine eben
+    /// angelegte Notiz. Der Vermerk gehört zu dieser Notiz und ihrem Abgleich; eine Kopie in eine andere Datenbank
+    /// (<see cref="ImportFrom"/>) beginnt ohne ihn.
+    /// </summary>
+    internal const string WebTables = "web";
+
+    private void WriteContent(long id, string html, string plain, bool tables = false)
     {
         // Welche Bilder die Notiz braucht, steht im Text - auch frisch
         // gemalte. Was nicht mehr darin vorkommt, faellt heraus.
         var images = System.Text.RegularExpressions.Regex.Matches(html, "blob:([0-9a-f]{64})")
             .Select(m => m.Groups[1].Value).Distinct().ToList();
-        Exec(@"UPDATE notes SET html=$h, plain=$p, title=$t, modified=$m, editor='basic', sync_rev=sync_rev+1, images=$im
+        Exec(@"UPDATE notes SET html=$h, plain=$p, title=$t, modified=$m,
+                   editor=CASE WHEN $w = 1 OR editor = $web THEN $web ELSE 'basic' END, sync_rev=sync_rev+1, images=$im
                WHERE id=$id AND (html <> $h)",
              ("$h", html), ("$p", plain), ("$t", TitleOf(plain)), ("$m", Now()), ("$id", id),
-             ("$im", JsonSerializer.Serialize(images)));
+             ("$im", JsonSerializer.Serialize(images)), ("$w", tables ? 1 : 0), ("$web", WebTables));
     }
 
     /// <summary>Frühere Versionen des Inhalts (Kennung notesversions), neueste zuerst.</summary>
@@ -398,6 +421,8 @@ public sealed class NotesDb : ISyncLocal
     /// <summary>
     /// Eine frühere Version wiederherstellen: der jetzige Stand bleibt vorher als Version, dann gilt der Inhalt der Version
     /// (neue Revision, geht beim nächsten Abgleich hinaus). Anhänge, Titel, Farbe und Ordner bleiben, wie sie sind.
+    /// Für geschützte Blöcke gilt dasselbe wie beim Speichern im Web-Editor (<see cref="NotesApi.KeptInWeb"/>): Weicht die Version darin
+    /// vom jetzigen Stand ab, bleibt die Notiz unverändert (ArgumentException) - der PC nähme eine solche Fassung nicht an.
     /// </summary>
     public bool RestoreVersion(long id, long version, NoteVersions.Source by, DateTime? since = null)
     {
@@ -405,8 +430,14 @@ public sealed class NotesDb : ISyncLocal
         var v = NoteVersions.Get(_db, note.SyncId, version, since);
         if (v == null) return false;
         if (v.Html == note.Html) return true;
+        if (!NotesApi.KeptInWeb(note.Html, v.Html)) throw new ArgumentException("Diese Version hat andere gesperrte Blöcke als die Notiz - nicht wiederhergestellt.");
+        var tables = false;
+        // [feature:notetables]
+        // Andere Tabellen als jetzt: wie eine Tabellenänderung im Web-Editor (WebTables)
+        tables = Features.On(Features.NoteTables) && !Notizi.Sync.ProtectedBlocks.Kept(note.Html, v.Html);
+        // [/feature:notetables]
         NoteVersions.KeepNow(_db, note.SyncId, new(note.Html, note.Plain, note.Title, note.Modified), DateTime.UtcNow);
-        WriteContent(id, v.Html, v.Plain);
+        WriteContent(id, v.Html, v.Plain, tables);
         NoteVersions.SetHead(_db, note.SyncId, by);
         return true;
     }
@@ -463,6 +494,9 @@ public sealed class NotesDb : ISyncLocal
     {
         var n = src.GetNote(srcId) ?? throw new KeyNotFoundException();
         var editor = src._db.Scalar("SELECT editor FROM notes WHERE id=$i", ("$i", srcId)) as string;
+        // Die Kopie ist eine neue Notiz: An ihr hat der Web-Editor noch keine Tabelle geändert, spätere Fassungen aus dem Web misst
+        // der PC wieder an seinem Stand
+        if (editor == WebTables) editor = "basic";
         var (html, images, atts) = Renamed(n.Html, n.Images, n.Attachments, renamed);
         var syncId = Guid.NewGuid().ToString("N");
         Exec(@"INSERT INTO notes (sync_id, sync_rev, folder, title, custom_title, color, important, created, modified, html, plain, editor, images, attachments, tags)
@@ -632,7 +666,11 @@ SELECT (SELECT COUNT(*) FROM notes n LEFT JOIN note_sync_state s ON s.sync_id = 
         };
     }
 
-    public NoteItem ExportNote(string id, IBlobStore blobs)
+
+    public NoteItem ExportNote(string id, IBlobStore blobs) => Export(id, blobs, keepNames: true);
+
+    /// <param name="keepNames">Berichtigte Namen auch hier eintragen.</param>
+    private NoteItem Export(string id, IBlobStore blobs, bool keepNames)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
@@ -662,7 +700,7 @@ SELECT (SELECT COUNT(*) FROM notes n LEFT JOIN note_sync_state s ON s.sync_id = 
         if (renamed.Count > 0)
         {
             (html, images, attachments) = Renamed(html, images, attachments, renamed);
-            KeepRenamed(id, html, images, attachments, renamed);
+            if (keepNames) KeepRenamed(id, html, images, attachments, renamed);
         }
 
         return new NoteItem
@@ -675,7 +713,7 @@ SELECT (SELECT COUNT(*) FROM notes n LEFT JOIN note_sync_state s ON s.sync_id = 
             Alarm = r.IsDBNull(7) ? null : Time(r.GetString(7)), AlarmActive = r.GetInt64(8) != 0,
             Archived = r.IsDBNull(9) ? null : Time(r.GetString(9)), Deleted = r.IsDBNull(10) ? null : Time(r.GetString(10)),
             Created = Time(r.GetString(11)), Modified = Time(r.GetString(12)),
-            Html = html, Plain = r.GetString(14), Editor = r.IsDBNull(15) ? null : r.GetString(15),
+            Html = html, Plain = r.GetString(14), Editor = r.IsDBNull(15) || r.GetString(15) == WebTables ? null : r.GetString(15),
             Images = images,
             Attachments = attachments,
             Sources = JsonSerializer.Deserialize<List<SourceRef>>(r.GetString(18)) ?? new(),

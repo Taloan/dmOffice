@@ -211,7 +211,7 @@ export default function HouseholdView() {
 
   const picker = <Menu>
     <MenuTrigger disableButtonEnhancement>
-      <RibbonButton icon={<HomeMoney20Regular />} label={h ? h.name : t('Haushalt wählen')} title={t('Aktiver Haushalt')} />
+      <RibbonButton key="Haushalt wählen" icon={<HomeMoney20Regular />} label={h ? h.name : t('Haushalt wählen')} title={t('Aktiver Haushalt')} />
     </MenuTrigger>
     <MenuPopover>
       <MenuList checkedValues={{ hh: cur ? [String(cur)] : [] }} onCheckedValueChange={async (_, d) => { if (!await leaveRecord()) return; setCur(Number(d.checkedItems[0])); setPage(p => p.startsWith('invite:') ? 'entries' : p) }}>
@@ -330,9 +330,11 @@ export default function HouseholdView() {
   </EmptyState>
   else if (!settings) body = <Spinner style={{ margin: 'auto' }} />
   else body = <>
-    {page === 'entries' && <EntriesPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload} />}
+    {page === 'entries' && <EntriesPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload}
+    />}
     {page === 'pending' && <PendingPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload} onCount={setPendingCount} />}
-    {page === 'recurring' && <RecurringPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload} />}
+    {page === 'recurring' && <RecurringPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload}
+    />}
     {/* [feature:hhitems] */}
     {page === 'inventory' && featureOn('hhitems') && <InventoryPage key={h.id + ':' + stamp} h={h} view={invView} onCategories={() => go('categories')} tree={invTree} onChanged={() => setInvVersion(x => x + 1)} sync={invSync}
       openItem={invOpen} onOpened={() => setInvOpen(null)} guard={invGuard}
@@ -375,7 +377,9 @@ export default function HouseholdView() {
   )
 }
 
-interface PageProps { h: Household; settings: Settings; names: string[]; onChanged: () => void }
+interface PageProps { h: Household; settings: Settings; names: string[]; onChanged: () => void
+  /** Sprung aus einer Tabelle: diese Buchung öffnen */
+}
 
 /** Buchung aus einem gelesenen Bon: Positionen mit Kategorie-Vorschlag, Händler als Empfänger, Haushalt gesamt als Zahler. */
 function entryFromScan(scan: ScanAnswer, settings: Settings): Entry {
@@ -417,7 +421,7 @@ function recurringFrom(e: Entry): Recurring {
 }
 
 
-function EntriesPage({ h, settings, names, onChanged }: PageProps) {
+function EntriesPage({ h, settings, names, onChanged, ...jump }: PageProps) {
   const s = useStyles()
   const { fail, notify, me } = useApp()
   const preview = useFilePreview(fail)
@@ -725,7 +729,7 @@ function PendingPage({ h, settings, names, onChanged, onCount }: PageProps & { o
   </>
 }
 
-function RecurringPage({ h, settings, names, onChanged }: PageProps) {
+function RecurringPage({ h, settings, names, onChanged, ...jump }: PageProps) {
   const s = useStyles()
   const { fail } = useApp()
   const [rows, setRows] = useState<Recurring[] | null>(null)
@@ -776,8 +780,17 @@ function RecurringPage({ h, settings, names, onChanged }: PageProps) {
           onRowOpen={r => { setSel(r.id); setEdit(r) }} // [feature:rowdblopen]
         />}
     {edit && <RecurringDialog hid={h.id} initial={edit} members={h.members} settings={settings} names={names} onClose={() => setEdit(null)}
-      onSave={async r => {
-      const saved = r.id ? await api.put<Recurring>(`/api/household/${h.id}/recurring/${r.id}`, r) : await api.post<Recurring>(`/api/household/${h.id}/recurring`, r)
+      // [feature:hhseries]
+      onSave={async (r, scope) => {
+      // [feature:hhseries:else]
+      // onSave={async r => {
+      // [/feature:hhseries]
+      // [feature:hhseries]
+      const qs = scope && scope.apply !== 'future' ? '?' + new URLSearchParams({ apply: scope.apply, ...(scope.from ? { from: scope.from } : {}) }) : ''
+      const saved = r.id ? await api.put<Recurring>(`/api/household/${h.id}/recurring/${r.id}${qs}`, r) : await api.post<Recurring>(`/api/household/${h.id}/recurring`, r)
+      // [feature:hhseries:else]
+      // const saved = r.id ? await api.put<Recurring>(`/api/household/${h.id}/recurring/${r.id}`, r) : await api.post<Recurring>(`/api/household/${h.id}/recurring`, r)
+      // [/feature:hhseries]
       setEdit(null); setSel(saved.id); load(); onChanged()
     }} />}
   </div>

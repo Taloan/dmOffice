@@ -9,6 +9,7 @@ import { t } from '../i18n'
 import { entryFieldLook } from '../shell/EntryList'
 import { askConfirm } from '../shell/context'
 import { Item, Source, ownSource } from './common'
+import { stackShown } from './common' // [feature:rawstack]
 import { albumFile, albumThumb, isAlb } from './Albums'
 import { setSourceNames } from './PhotoFilter'
 import { RelinkDialog, RelinkInfo, relinkLine } from './FolderRelink'
@@ -44,6 +45,26 @@ export function extPlace(path: string): { label: string; href: string } | null {
     href: '#/files/:ext/' + encodeURIComponent(p.mount) + (dir ? '/' + dir.split('/').map(encodeURIComponent).join('/') : ''),
   }
 }
+// [feature:galexclctx]
+/**
+ * Ordner über einem Eintrag aus einem Galerie-Ordner, die sich ausschließen lassen: vom obersten Unterordner des Galerie-Ordners
+ * bis zum Ordner des Eintrags, als „ext:Quelle/Pfad“ (so stehen sie in den Foto-Ausnahmen). Der Galerie-Ordner selbst gehört nicht dazu.
+ */
+export function extFolders(path: string): string[] {
+  if (!path.startsWith(EXT)) return []
+  const id = path.slice(EXT.length), cut = id.indexOf('/')
+  if (cut < 0) return []
+  const src = id.slice(0, cut)
+  const dirs = id.slice(cut + 1).split('/').slice(0, -1)
+  const base = places.get(src)?.path
+  const from = base ? base.split('/').length + 1 : 1
+  const out: string[] = []
+  for (let i = from; i <= dirs.length; i++) out.push(EXT + src + '/' + dirs.slice(0, i).join('/'))
+  return out
+}
+/** Lesbarer Ort eines ausgeschlossenen Ordners: eigene Ablage „/Pfad“, Galerie-Ordner „pCloud › Fotos › 2013“. */
+export const excludeLabel = (folder: string) => folder.startsWith(EXT) ? extPlace(folder + '/x')?.label ?? folder : '/' + folder
+// [/feature:galexclctx]
 export const extOffline = (i: { path: string }) => i.path.startsWith(EXT) && offline.has(idOf(i as Item).split('/')[0])
 
 /** Foto aus einem anderen Bereich (z. B. der Übersicht) im Betrachter öffnen; Schließen führt dorthin zurück. */
@@ -61,7 +82,14 @@ export const takePhotoFromElsewhere = () => { const r = photoFromElsewhere; phot
 /** Adressen der Galerie: Album-Fotos über das Album, externe Einträge über /api/gallery, alles andere wie in der Dateiablage. */
 export const gallerySource: Source = {
   download: (i, inline) => isAlb(i) ? albumFile(i, inline) : isExt(i) ? '/api/gallery/external/file?' + q({ id: idOf(i), inline: inline || undefined }) : ownSource.download(i, inline),
-  thumb: (i, size = 256) => isAlb(i) ? albumThumb(i, size) : isExt(i) ? '/api/gallery/external/thumb?' + q({ id: idOf(i), size, v: i.etag }) : ownSource.thumb(i, size),
+  // [feature:rawstack]
+  thumb: (i, size = 256) => {
+    i = stackShown(i)
+    return isAlb(i) ? albumThumb(i, size) : isExt(i) ? '/api/gallery/external/thumb?' + q({ id: idOf(i), size, v: i.etag }) : ownSource.thumb(i, size)
+  },
+  // [feature:rawstack:else]
+  // thumb: (i, size = 256) => isAlb(i) ? albumThumb(i, size) : isExt(i) ? '/api/gallery/external/thumb?' + q({ id: idOf(i), size, v: i.etag }) : ownSource.thumb(i, size),
+  // [/feature:rawstack]
   storeThumb: async (i, blob) => {
     if (isAlb(i)) return
     if (!isExt(i)) return ownSource.storeThumb!(i, blob)
@@ -72,7 +100,14 @@ export const gallerySource: Source = {
 /** Kacheln: große Vorschau nur, wenn schon vorhanden - sonst das kleine Bild (Blättern holt keine Originale über die Freigabe). */
 export const galleryTileSource: Source = {
   ...gallerySource,
-  thumb: (i, size = 256) => isExt(i) && size > 256 ? '/api/gallery/external/thumb?' + q({ id: idOf(i), size, ready: 1, v: i.etag }) : gallerySource.thumb(i, size),
+  // [feature:rawstack]
+  thumb: (i, size = 256) => {
+    const x = stackShown(i)
+    return isExt(x) && size > 256 ? '/api/gallery/external/thumb?' + q({ id: idOf(x), size, ready: 1, v: x.etag }) : gallerySource.thumb(i, size)
+  },
+  // [feature:rawstack:else]
+  // thumb: (i, size = 256) => isExt(i) && size > 256 ? '/api/gallery/external/thumb?' + q({ id: idOf(i), size, ready: 1, v: i.etag }) : gallerySource.thumb(i, size),
+  // [/feature:rawstack]
 }
 
 interface Mount { id: string; name: string; kind: 'folder' | 'webdav' | 'onedrive' | 'pcloud'; readOnly: boolean }

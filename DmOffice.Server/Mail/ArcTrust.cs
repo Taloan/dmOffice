@@ -56,7 +56,7 @@ internal static class ArcTrust
         catch { return null; }
     }
 
-    private static Dictionary<string, string> Tags(string value)
+    internal static Dictionary<string, string> Tags(string value)
     {
         var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var part in value.Split(';'))

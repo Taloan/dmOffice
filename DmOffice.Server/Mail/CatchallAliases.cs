@@ -67,9 +67,7 @@ public static partial class CatchallAliases
         db.Exec(@"CREATE TABLE IF NOT EXISTS mail_alias (address TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
                     blocked TEXT, auto INTEGER NOT NULL DEFAULT 0, folder TEXT, expire_kind TEXT, expire_days INTEGER) WITHOUT ROWID");
         // Spalten, die nach der ersten Fassung dazukamen
-        var cols = db.Query("SELECT name FROM pragma_table_info('mail_alias')", r => r.GetString(0)).ToHashSet();
-        foreach (var (col, type) in new[] { ("folder", "TEXT"), ("expire_kind", "TEXT"), ("expire_days", "INTEGER") })
-            if (!cols.Contains(col)) db.Exec($"ALTER TABLE mail_alias ADD COLUMN {col} {type}");
+        db.AddColumns("mail_alias", ("folder", "TEXT"), ("expire_kind", "TEXT"), ("expire_days", "INTEGER"));
         db.Exec(@"CREATE TABLE IF NOT EXISTS mail_alias_hit (message_id TEXT PRIMARY KEY, alias TEXT NOT NULL, from_addr TEXT, from_name TEXT,
                     at INTEGER NOT NULL) WITHOUT ROWID");
         db.Exec("CREATE INDEX IF NOT EXISTS mail_alias_hit_alias ON mail_alias_hit(alias, at)");

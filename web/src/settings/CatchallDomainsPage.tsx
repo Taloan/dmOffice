@@ -238,20 +238,20 @@ export function CatchallDomainsPage() {
                 <Switch checked={site.inbox} label={t('Auch im Posteingang anzeigen')} onChange={(_, d) => change({ inbox: d.checked })} />
               </Section>
               <Section title={t('Antworten von')} hint={t('„Von“ lässt sich beim Schreiben jederzeit von Hand ändern. Lehnt der Mailserver den Alias als Absender ab, bietet dmOffice an, mit dem Postfach zu senden.')}>
-                <Dropdown value={site.replyFrom ? accountText(site.replyFrom) : t('dem Alias, an den die Mail ging')}
-                  selectedOptions={[site.replyFrom ?? '']} onOptionSelect={(_, d) => change({ replyFrom: d.optionValue || null })}>
-                  <Option value="" text={t('dem Alias, an den die Mail ging')}>{t('dem Alias, an den die Mail ging')}</Option>
-                  {accounts.map(a => <Option key={a.id} value={a.id} text={a.email || a.name}>{a.email || a.name}</Option>)}
-                </Dropdown>
-                {!site.replyFrom && <MessageBar intent="warning" layout="multiline">
-                  <MessageBarBody>{t('Der SMTP-Server des Postfachs muss diesen Absender erlauben, und SPF und DKIM der Domain müssen für diesen Server eingerichtet sein.')}</MessageBarBody>
-                </MessageBar>}
+              <Dropdown value={site.replyFrom ? accountText(site.replyFrom) : t('dem Alias, an den die Mail ging')}
+              selectedOptions={[site.replyFrom ?? '']} onOptionSelect={(_, d) => change({ replyFrom: d.optionValue || null })}>
+              <Option value="" text={t('dem Alias, an den die Mail ging')}>{t('dem Alias, an den die Mail ging')}</Option>
+              {accounts.map(a => <Option key={a.id} value={a.id} text={a.email || a.name}>{a.email || a.name}</Option>)}
+              </Dropdown>
+              {!site.replyFrom && <MessageBar intent="warning" layout="multiline">
+              <MessageBarBody>{t('Der SMTP-Server des Postfachs muss diesen Absender erlauben, und SPF und DKIM der Domain müssen für diesen Server eingerichtet sein.')}</MessageBarBody>
+              </MessageBar>}
               </Section>
               <Section title={t('Sperren')} last hint={t('Gilt für alle Domains. Neue Mails an einen gesperrten Alias werden beim Eingang sofort an den gewählten Ort verschoben, egal welche Anzeige eingestellt ist. Mails, die schon da sind, bleiben, wo sie sind.')}>
-                <RadioGroup value={st.config.blockAs} onChange={(_, d) => saveConfig({ blockAs: d.value as AliasConfig['blockAs'] })}>
-                  <Radio value="junk" label={t('In Junk verschieben')} />
-                  <Radio value="delete" label={t('Löschen (in den Papierkorb)')} />
-                </RadioGroup>
+              <RadioGroup value={st.config.blockAs} onChange={(_, d) => saveConfig({ blockAs: d.value as AliasConfig['blockAs'] })}>
+              <Radio value="junk" label={t('In Junk verschieben')} />
+              <Radio value="delete" label={t('Löschen (in den Papierkorb)')} />
+              </RadioGroup>
               </Section>
             </>}
 

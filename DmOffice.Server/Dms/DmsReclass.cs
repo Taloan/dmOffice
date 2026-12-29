@@ -155,9 +155,8 @@ public static partial class DmsAiCheck
         var docs = DmsReclass.Docs(db, field, entry, ids, MaxDocs);
         if (docs.Count == 0) throw new ArgumentException("Keine Dokumente zum Einordnen.");
         var allowNew = mode == AllowNew;
-        db.Exec("INSERT INTO dms_ai_runs(kind, field, entry, mode, state, total, created) VALUES('reclass', $f, $e, $m, 'running', $t, $c)",
-            ("$f", field), ("$e", entry), ("$m", allowNew ? AllowNew : Existing), ("$t", docs.Count), ("$c", Now));
-        var id = Convert.ToInt64(db.Scalar("SELECT last_insert_rowid()"));
+        var id = Convert.ToInt64(db.Scalar("INSERT INTO dms_ai_runs(kind, field, entry, mode, state, total, created) VALUES('reclass', $f, $e, $m, 'running', $t, $c) RETURNING id",
+            ("$f", field), ("$e", entry), ("$m", allowNew ? AllowNew : Existing), ("$t", docs.Count), ("$c", Now)));
         var cts = new CancellationTokenSource();
         var key = (space.User.Id, id);
         Running[key] = cts;

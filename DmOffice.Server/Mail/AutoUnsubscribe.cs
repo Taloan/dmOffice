@@ -74,7 +74,12 @@ public static class AutoUnsubscribe
         if (!info.OneClick) return false;
         if (!PhishCheck.SenderVerified(m, account)) return false;
         if (!KnownSince(space.Db, account.Id, m, folder, moving, now)) return false;
-        return PhishCheck.Clean(space, account, m);
+        // [feature:fraudpairs]
+        // Ein Hinweis, den nur die gemeinsame Liste unterdrückt, zählt hier weiter
+        return PhishCheck.Clean(space, account, m, pairs: false);
+        // [feature:fraudpairs:else]
+        // return PhishCheck.Clean(space, account, m);
+        // [/feature:fraudpairs]
     }
 
     private static bool KnownSince(UserDb db, string account, MimeMessage m, string folder, IReadOnlyCollection<uint> moving, DateTime now)

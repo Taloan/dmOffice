@@ -39,6 +39,17 @@ public static class RecipeScan
     // Texterkennung ist teuer: nie mehr als zwei Scans gleichzeitig
     private static readonly SemaphoreSlim Gate = new(2);
 
+    /// <summary>
+    /// So viele Bildpunkte darf eine Seite oder ein Titelbild entpackt haben. Die Größe der Datei sagt darüber nichts: Eine
+    /// einfarbige Fläche ist als Datei winzig und belegt entpackt vier Byte je Bildpunkt.
+    /// </summary>
+    internal const long MaxPixels = DmOffice.Dav.Thumbs.MaxPixels;
+    // Entpackte Bilder sind groß (bis 240 MB, gedreht doppelt): immer nur eines zugleich, gleich über welchen Weg sie kommen
+    internal static readonly SemaphoreSlim Decoding = new(1);
+    /// <summary>So lange wartet ein Bild höchstens auf den Platz (auch eines an der Grenze belegt ihn nur wenige Sekunden, mehrere davor passen also hinein); danach bekommt der Aufrufer <see cref="Busy"/> statt weiter einen Thread zu belegen.</summary>
+    internal static TimeSpan DecodeWait = TimeSpan.FromSeconds(30);
+    public const string Busy = "Gerade werden andere Bilder verarbeitet. Bitte gleich noch einmal versuchen.";
+
     // ---------------- Seiten lesen ----------------
 
     /// <summary>Seiten erkennen und den Entwurf bauen. Bilder werden aufgerichtet und verkleinert, PDFs als Bilder gerendert.</summary>
@@ -60,9 +71,15 @@ public static class RecipeScan
                     foreach (var img in images)
                     {
                         if (++page > MaxPages) { hints.Add($"Mehr als {MaxPages} Seiten – die übrigen wurden nicht gelesen."); return; }
-                        var jpeg = Jpeg(img, 3500, 90);
-                        if (jpeg == null) { hints.Add($"Seite {page} ({name}) ist kein lesbares Bild."); continue; }
-                        if (Jpeg(img, 1600, 80) is { } s) small.Add(s);
+                        var jpeg = Jpeg(img, 3500, 90, out var tooLarge, ct);
+                        if (jpeg == null)
+                        {
+                            hints.Add(tooLarge
+                                ? $"Seite {page} ({name}) ist zu groß (höchstens {MaxPixels / 1_000_000} Megapixel)."
+                                : $"Seite {page} ({name}) ist kein lesbares Bild.");
+                            continue;
+                        }
+                        if (Jpeg(img, 1600, 80, ct) is { } s) small.Add(s);
                         try { lines.AddRange(FromTsv(Ocr.ImageTsv(jpeg, ".jpg", PageTimeout, ct), page)); }
                         catch (TimeoutException) { hints.Add($"Seite {page}: Texterkennung dauerte zu lange, die Seite fehlt."); }
                     }
@@ -85,12 +102,39 @@ public static class RecipeScan
 
     private static bool IsPdf(byte[] d) => d.Length > 4 && d[0] == '%' && d[1] == 'P' && d[2] == 'D' && d[3] == 'F';
 
-    /// <summary>Bild aufrecht (EXIF), höchstens maxSide Pixel an der langen Seite, als JPEG; null, wenn es kein Bild ist.</summary>
-    internal static byte[]? Jpeg(byte[] data, int maxSide, int quality)
+    /// <summary>Bild aufrecht (EXIF), höchstens maxSide Pixel an der langen Seite, als JPEG; null, wenn es kein Bild oder zu groß ist.</summary>
+    internal static byte[]? Jpeg(byte[] data, int maxSide, int quality, CancellationToken ct = default) => Jpeg(data, maxSide, quality, out _, ct);
+
+    /// <summary>
+    /// Wie oben; <paramref name="tooLarge"/> sagt, ob das Bild mehr Bildpunkte hat als <see cref="MaxPixels"/>. Geprüft wird
+    /// an den Maßen im Dateikopf, bevor etwas entpackt wird. Ein JPEG darüber wird gleich verkleinert entpackt, soweit das
+    /// Format das hergibt. Ist nach <see cref="DecodeWait"/> kein Platz zum Entpacken frei, kommt eine <see cref="TimeoutException"/>
+    /// mit <see cref="Busy"/>; bricht der Aufrufer ab (<paramref name="ct"/>), endet auch das Warten.
+    /// </summary>
+    internal static byte[]? Jpeg(byte[] data, int maxSide, int quality, out bool tooLarge, CancellationToken ct = default)
     {
+        tooLarge = false;
         using var codec = SKCodec.Create(new MemoryStream(data));
         if (codec == null) return null;
-        using var raw = SKBitmap.Decode(codec);
+        var info = codec.Info;
+        if ((long)info.Width * info.Height > MaxPixels)
+        {
+            // JPEG kennt Achtelstufen: die größte, die passt. Andere Formate nennen immer ihre volle Größe.
+            var size = new SKSizeI(info.Width, info.Height);
+            for (var eighths = 7; eighths >= 1 && (long)size.Width * size.Height > MaxPixels; eighths--)
+                size = codec.GetScaledDimensions(eighths / 8f);
+            if ((long)size.Width * size.Height > MaxPixels) { tooLarge = true; return null; }
+            info = info.WithSize(size.Width, size.Height);
+            if (info.AlphaType == SKAlphaType.Unpremul) info = info.WithAlphaType(SKAlphaType.Premul);
+        }
+        if (!Decoding.Wait(DecodeWait, ct)) throw new TimeoutException(Busy);
+        try { return Jpeg(codec, info, maxSide, quality); }
+        finally { Decoding.Release(); }
+    }
+
+    private static byte[]? Jpeg(SKCodec codec, SKImageInfo info, int maxSide, int quality)
+    {
+        using var raw = info.Width == codec.Info.Width ? SKBitmap.Decode(codec) : SKBitmap.Decode(codec, info);
         if (raw == null) return null;
         var up = DmOffice.Dav.PhotoEdit.Upright(raw, codec.EncodedOrigin);
         SKBitmap? scaled = null;
@@ -126,20 +170,7 @@ public static class RecipeScan
     /// </summary>
     public static List<Line> FromTsv(string tsv, int page)
     {
-        var words = new List<(int Block, int Line, double L, double T, double W, double H, string Text)>();
-        foreach (var row in tsv.Split('\n'))
-        {
-            var c = row.TrimEnd('\r').Split('\t');
-            if (c.Length < 12 || c[0] != "5") continue;
-            var text = c[11].Trim();
-            if (text.Length == 0) continue;
-            if (!int.TryParse(c[2], out var block) || !int.TryParse(c[3], out var par) || !int.TryParse(c[4], out var ln)) continue;
-            double.TryParse(c[6], NumberStyles.Float, CultureInfo.InvariantCulture, out var l);
-            double.TryParse(c[7], NumberStyles.Float, CultureInfo.InvariantCulture, out var t);
-            double.TryParse(c[8], NumberStyles.Float, CultureInfo.InvariantCulture, out var w);
-            double.TryParse(c[9], NumberStyles.Float, CultureInfo.InvariantCulture, out var h);
-            words.Add((block * 1000 + par, ln, l, t, w, h, text));
-        }
+        var words = OcrWords.Parse(tsv).Words.Select(w => (Block: w.Block * 1000 + w.Par, w.Line, L: w.Left, T: w.Top, W: w.Width, H: w.Height, w.Text));
         var result = new List<Line>();
         foreach (var g in words.GroupBy(w => (w.Block, w.Line)))
         {
@@ -740,7 +771,7 @@ public static class RecipeScan
     public static async Task<long> SaveAsync(UserSpace space, NotesDb db, string? vault, Draft draft, string? folder, byte[]? image, CancellationToken ct, bool en = false)
     {
         string? blob = null;
-        if (image != null && Jpeg(image, 1600, 85) is { } img)
+        if (image != null && Jpeg(image, 1600, 85, ct) is { } img)
         {
             blob = await NotesSync.BlobNameAsync(space, img, ct, vault);
             db.PutBlob(blob, img);

@@ -26,6 +26,31 @@ public static class PhotoMarks
         ? $"CASE WHEN pm.{col} IS NULL THEN {t}.{col} WHEN pm.{col} = 0 THEN NULL ELSE pm.{col} END"
         : $"CASE WHEN pm.{col} IS NULL THEN {t}.{col} WHEN pm.{col} = '' THEN NULL ELSE pm.{col} END";
 
+    internal sealed record Mark(int? Rating, string? Title, string? Description, string? Keywords, int? Pick, string? Label);
+
+    /// <summary>Alle vermerkten Angaben, so wie sie gespeichert sind (auch „entfernt“).</summary>
+    internal static Dictionary<string, Mark> All(UserDb db)
+    {
+        Ensure(db);
+        return db.Query("SELECT key, rating, title, description, keywords, pick, label FROM photo_marks", r => (Key: r.GetString(0),
+            Mark: new Mark(r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3),
+                r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(6) ? null : r.GetString(6))))
+            .ToDictionary(x => x.Key, x => x.Mark, StringComparer.Ordinal);
+    }
+
+    /// <summary>Wie <see cref="Col"/>: die vermerkten Angaben über denen aus der Datei. Ohne gelesene Aufnahmedaten zeigt die Galerie auch sie nicht.</summary>
+    internal static FileMeta.Row? Over(FileMeta.Row? row, Mark? m)
+    {
+        if (row == null || m == null) return row;
+        static int? Number(int? mark, int? file) => mark == null ? file : mark == 0 ? null : mark;
+        static string? Text(string? mark, string? file) => mark == null ? file : mark.Length == 0 ? null : mark;
+        return row with
+        {
+            Rating = Number(m.Rating, row.Rating), Title = Text(m.Title, row.Title), Description = Text(m.Description, row.Description),
+            Keywords = Text(m.Keywords, row.Keywords), Pick = Number(m.Pick, row.Pick), Label = Text(m.Label, row.Label),
+        };
+    }
+
     /// <summary>Angaben eintragen; was in den Feldern null ist, bleibt, wie es ist.</summary>
     public static void Set(UserDb db, string key, PhotoMeta.Fields f, string? currentKeywords)
     {

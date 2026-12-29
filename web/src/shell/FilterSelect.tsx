@@ -44,6 +44,8 @@ export function FilterSelect({ items, value, onChange, none, unknown, placeholde
     onInput={e => setQuery((e.target as HTMLInputElement).value)}
     // Beim Hineinklicken den Text markieren: Tippen ersetzt ihn und filtert sofort
     onFocus={e => (e.target as HTMLInputElement).select?.()}
+    // … auch wenn das Feld den Fokus schon hat; erst nach dem Aufklappen, das die Markierung sonst wieder aufhebt
+    onClick={e => { const el = e.target as HTMLInputElement; if (query === null) requestAnimationFrame(() => el.select?.()) }}
     // Fluent hebt beim Tippen die Auswahl auf (optionValue leer), sobald kein Eintrag mit dem Text beginnt; das darf das Filtern nicht beenden
     onOptionSelect={(_, d) => {
       if (d.optionValue === undefined) return

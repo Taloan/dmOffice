@@ -19,7 +19,7 @@ Ablauf:
 2. Auf der Anmeldeseite **Aus dem Core-Backup wiederherstellen** wählen.
 3. Wiederherstellungsschlüssel einlesen oder das Ziel von Hand eintragen, **Core-Backups suchen**, Stand wählen.
 4. dmOffice nennt vorab, wie viele Dateien des Stands am Ziel fehlen. Danach startet der Server neu.
-5. Die Dateien holt dmOffice selbst, vom eingerichteten Speicher und aus dem Files-Backup.
+5. Die Dateien holt dmOffice selbst, vom eingerichteten Speicher und aus dem Files-Backup. Ist das Files-Backup nicht erreichbar oder der Speicherplatz knapp, versucht dmOffice es wieder. Unter **Backup-Status** startet **Erneut holen** es sofort.
 
 Dateien, die nach dem gewählten Stand an den eingerichteten Speicher kamen, legt dmOffice ohne Namen im Ordner „Nach Wiederherstellung gefunden“ ab.
 
@@ -41,7 +41,7 @@ Jede Person hat eine eigene Datenbank, dazu kommen Chat, Alben und Push. Die nä
 - **Reparieren versuchen:** dmOffice übernimmt alles Lesbare in eine neue Datenbank und prüft sie. Oft fehlen danach nur einzelne Einträge.
 - **Aus Sicherung ersetzen:** nur diese Datenbank aus einem gewählten Core-Stand. Änderungen darin seit dem Stand gehen verloren. Bei einer Person bleiben Dateien, die danach hochgeladen wurden, erhalten: Sie liegen ohne Namen im Ordner „Nach Wiederherstellung gefunden“.
 
-Beide Wege betreffen nur die beschädigte Datenbank, alle anderen bleiben unverändert. Die bisherige Datei bleibt als Kopie neben der neuen liegen (`<name>.beschaedigt-<Zeit>`).
+Beide Wege betreffen nur die beschädigte Datenbank, alle anderen bleiben unverändert. Während der Reparatur ist sie gesperrt; was in dieser Zeit gespeichert werden soll, weist dmOffice mit einer Meldung ab. Die bisherige Datei bleibt als Kopie neben der neuen liegen (`<name>.beschaedigt-<Zeit>`).
 
 ## Einzelne Dateien zurückholen
 

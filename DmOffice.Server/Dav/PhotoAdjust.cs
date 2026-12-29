@@ -26,6 +26,36 @@ public static class PhotoAdjust
         public double Hsl(char part, string band) =>
             Extra != null && Extra.TryGetValue($"hsl_{part}_{band}", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.Number ? e.GetDouble() : 0;
 
+        // [feature:retouch]
+        /// <summary>Porträt-Retusche (nur mit Photo-Engine): „rt_undereye“, „rt_blemish“, „rt_smooth“, je 0 … 100.</summary>
+        public static readonly string[] RetouchKeys = ["undereye", "blemish", "smooth"];
+
+        public double Retouch(string key) =>
+            Extra != null && Extra.TryGetValue("rt_" + key, out var e) && e.ValueKind == System.Text.Json.JsonValueKind.Number ? e.GetDouble() : 0;
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasRetouch => RetouchKeys.Any(k => Retouch(k) >= 0.5);
+        // [/feature:retouch]
+
+        // [feature:photoprocess]
+        /// <summary>
+        /// Fassung der Entwicklung in der Photo-Engine, für die diese Werte gelten: „proc“ 2 = Tiefen, Lichter und Dunst als
+        /// örtliche Anpassung; fehlt die Angabe, gilt Fassung 1. Schon bearbeitete Fotos behalten so ihr Aussehen.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public int Process => Extra != null && Extra.TryGetValue("proc", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.Number && e.GetDouble() >= 2 ? 2 : 1;
+
+        /// <summary>Dieselben Werte für die genannte Fassung.</summary>
+        public Values WithProcess(int process)
+        {
+            var extra = Extra == null ? new Dictionary<string, System.Text.Json.JsonElement>() : new Dictionary<string, System.Text.Json.JsonElement>(Extra);
+            if (process >= 2) extra["proc"] = System.Text.Json.JsonSerializer.SerializeToElement(2); else extra.Remove("proc");
+            return this with { Extra = extra.Count > 0 ? extra : null };
+        }
+
+        /// <summary>Die Werte, wie sie gerade gerechnet werden: Gilt die Kennung photoprocess nicht, rechnet alles Fassung 1 und die Angabe entfällt.</summary>
+        public Values Effective() => Process >= 2 && PhotoEngine.ProcessFor(2) < 2 ? WithProcess(1) : this;
+        // [/feature:photoprocess]
 
         [System.Text.Json.Serialization.JsonIgnore]
         public bool HasMixer => Bands.Any(b => Math.Abs(Hsl('h', b.Name)) >= 0.5 || Math.Abs(Hsl('s', b.Name)) >= 0.5 || Math.Abs(Hsl('l', b.Name)) >= 0.5);
@@ -34,6 +64,9 @@ public static class PhotoAdjust
         [System.Text.Json.Serialization.JsonIgnore]
         public bool IsNeutral => Math.Abs(Exposure) < 0.005 && new[] { Contrast, Highlights, Shadows, Whites, Blacks, Temperature, Tint, Vibrance, Saturation, Dehaze, Clarity }.All(v => Math.Abs(v) < 0.5)
             && !HasMixer
+            // [feature:retouch]
+            && !HasRetouch
+            // [/feature:retouch]
             ;
 
         /// <summary>In die erlaubten Bereiche (auch für Werte der KI); vom Farbmischer nur dessen Werte.</summary>
@@ -47,7 +80,9 @@ public static class PhotoAdjust
         private Dictionary<string, System.Text.Json.JsonElement>? ClampedExtra()
         {
             var list = Bands.SelectMany(b => "hsl".Select(p => (Key: $"hsl_{p}_{b.Name}", V: Math.Round(Math.Clamp(Hsl(p, b.Name), -100, 100)))));
+            list = list.Concat(RetouchKeys.Select(k => (Key: "rt_" + k, V: Math.Round(Math.Clamp(Retouch(k), 0, 100))))); // [feature:retouch]
             var extra = list.Where(x => x.V != 0).ToDictionary(x => x.Key, x => System.Text.Json.JsonSerializer.SerializeToElement(x.V));
+            if (Process >= 2) extra["proc"] = System.Text.Json.JsonSerializer.SerializeToElement(2); // [feature:photoprocess]
             return extra.Count > 0 ? extra : null;
         }
     }

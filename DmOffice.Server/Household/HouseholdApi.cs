@@ -362,7 +362,13 @@ public static class HouseholdApi
             var me = http.Space().User.Id;
             var h = store.Require(id, me);
             body.Id = rid;
-            store.SaveRecurring(h, body, me);
+            // [feature:hhseries]
+            // Geltung für schon gebuchte Buchungen: nur künftige (Vorgabe), ab einem Datum oder alle
+            if (!Features.On(Features.HhSeries) || apply is not ("from" or "all")) apply = "future";
+            store.SaveRecurring(h, body, me, apply, from);
+            // [feature:hhseries:else]
+            // store.SaveRecurring(h, body, me);
+            // [/feature:hhseries]
             store.BookDue(h, Today);
             return Results.Ok(store.Recurring(h.Id, rid));
         });
@@ -557,7 +563,7 @@ public static class HouseholdApi
     {
         try
         {
-            using var doc = UglyToad.PdfPig.PdfDocument.Open(data, new UglyToad.PdfPig.ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+            using var doc = UglyToad.PdfPig.PdfDocument.Open(data, DmOffice.Search.PdfGuard.Options());
             return doc.NumberOfPages;
         }
         catch { return 0; }

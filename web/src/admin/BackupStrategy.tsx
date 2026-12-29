@@ -31,8 +31,8 @@ const docUrl = () => `https://github.com/Taloan/dmOffice/blob/master/docs/restor
 interface CoreStatus { running: boolean; lastRun: string | null; lastError: string | null; lastName: string | null; lastBytes: number; otherServer?: string | null }
 interface FilesStatus { running: boolean; lastRun: string | null; lastError: string | null; uploaded: number; count: number; bytes: number; pending: number; completeSince: string | null; done: number; total: number }
 interface TargetState { target: Target; endpoint: string | null; region: string | null; bucket: string | null; prefix: string | null; accessKey: string | null; hasSecret: boolean; webDavUrl: string | null; webDavUser: string | null; hasWebDavPassword: boolean; folder: string | null; own: boolean; configured: boolean }
-interface CoreState extends TargetState { enabled: boolean; at: string; keepCount: number; everyHours: number; scheduleKind?: 'every' | 'cron' | null; everyCount?: number; everyUnit?: Unit; weekday?: number; cron?: string | null; blocked: string | null; status: CoreStatus; overdue: boolean; holdDeletes: boolean; nextRun: string | null }
-interface FilesState extends TargetState { enabled: boolean; wanted: boolean; minDays: number; days: number; effectiveDays: number | null; forever: boolean; status: FilesStatus; restore: { running: boolean; missing: number; restored: number; notThere: number; failed: number; error: string | null } | null }
+interface CoreState extends TargetState { enabled: boolean; at: string; keepCount: number; everyHours: number; scheduleKind?: 'every' | 'cron' | null; everyCount?: number; everyUnit?: Unit; weekday?: number; cron?: string | null; blocked: string | null; status: CoreStatus; incomplete?: boolean; overdue: boolean; holdDeletes: boolean; nextRun: string | null }
+interface FilesState extends TargetState { enabled: boolean; wanted: boolean; minDays: number; days: number; effectiveDays: number | null; forever: boolean; status: FilesStatus; restore: { running: boolean; missing: number; restored: number; notThere: number; failed: number; error: string | null; again?: boolean } | null }
 interface StorageState {
   target: Target; endpoint: string | null; bucket: string | null; prefix: string | null; webDavUrl: string | null; folder: string | null; mirror: boolean; configured: boolean
   backup: CoreState; files: FilesState; profile?: { at: string | null; current: boolean }
@@ -193,7 +193,7 @@ export function BackupStrategy() {
     '', profile ?? '', ''].join('\n')
 
   // Übersicht
-  const coreState = !core.enabled ? t('Aus') : core.status.running ? t('Läuft') : core.status.lastError ? t('Gescheitert') : !core.status.lastRun ? t('Noch kein Lauf') : core.overdue ? t('Überfällig') : t('Aktuell')
+  const coreState = !core.enabled ? t('Aus') : core.status.running ? t('Läuft') : core.incomplete ? t('Unvollständig') : core.status.lastError ? t('Gescheitert') : !core.status.lastRun ? t('Noch kein Lauf') : core.overdue ? t('Überfällig') : t('Aktuell')
   const coreBad = core.enabled && !core.status.running && (!!core.status.lastError || core.overdue)
   const filesState = !files.enabled ? t('Aus') : files.status.running ? t('Läuft') : files.status.lastError ? t('Gescheitert') : !files.status.completeSince ? (files.status.lastRun ? t('Unvollständig') : t('Noch kein Lauf')) : t('Aktuell')
   const filesBad = files.enabled && !files.status.running && !!files.status.lastError
@@ -226,7 +226,7 @@ export function BackupStrategy() {
       {shows('overview') && <FormerTargets purposes={['backup', 'files']} />}
       {shows('overview') && <>
       <AdminHeading first>{t('Backup-Status')}</AdminHeading>
-      {core.enabled && core.status.lastError && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Core-Backup gescheitert: {error}', { error: core.status.lastError })}</MessageBarBody></MessageBar>}
+      {core.enabled && core.status.lastError && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{core.incomplete ? t('Core-Backup unvollständig: {error}', { error: tError(core.status.lastError) }) : t('Core-Backup gescheitert: {error}', { error: tError(core.status.lastError) })}</MessageBarBody></MessageBar>}
       {files.enabled && files.status.lastError && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Files-Backup gescheitert: {error}', { error: tError(files.status.lastError) })}</MessageBarBody></MessageBar>}
       {core.status.otherServer && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{t('Am Ziel des Core-Backups speichert noch ein anderer dmOffice-Server (zuletzt {when}). Solange löscht dieser Server dort keine alten Stände, die eingestellte Zahl gilt also nicht.', { when: fmtStamp(core.status.otherServer) })}{!tabbed && <div style={{ marginTop: 6 }}><Button size="small" onClick={forgetOther}>{t('Das war dieser Server vor einem Umzug')}</Button></div>}</MessageBarBody></MessageBar>}
       {core.holdDeletes && core.status.lastRun && <Text>{t('Das Löschen am Ziel ist pausiert, bis das Core-Backup wieder durchläuft.')}</Text>}
@@ -245,7 +245,9 @@ export function BackupStrategy() {
       </>}
       {files.restore?.running && <Text>{t('Holt Dateien aus dem Files-Backup: {restored} von {missing}', { restored: files.restore.restored, missing: files.restore.missing })}</Text>}
       {files.restore && !files.restore.running && files.restore.notThere + files.restore.failed > 0 && <MessageBar intent="warning"><MessageBarBody>{t('Nach der Wiederherstellung fehlen {n} Dateien auch im Files-Backup.', { n: files.restore.notThere + files.restore.failed })}</MessageBarBody></MessageBar>}
-      {files.restore?.error && <MessageBar intent="warning"><MessageBarBody>{files.restore.error}</MessageBarBody></MessageBar>}
+      {files.restore?.error && <MessageBar intent="warning" layout="multiline"><MessageBarBody>{tError(files.restore.error)}{files.restore.again ? ' ' + t('dmOffice versucht es von selbst wieder.') : ''}</MessageBarBody></MessageBar>}
+      {files.enabled && files.restore && !files.restore.running && (files.restore.error || files.restore.notThere + files.restore.failed > 0) &&
+        <Button size="small" style={{ alignSelf: 'flex-start' }} onClick={() => api.post<StorageState>('/api/admin/storage/files-backup/restore').then(setSt).catch(fail)}>{t('Erneut holen')}</Button>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {row(t('Datenbanken, Benutzer, Einstellungen'), core.enabled && coreWhere ? t('Core-Backup') + ' · ' + coreWhere : stands?.length ? t('Nur von Hand gesichert: {n} Versionen', { n: stands.length }) : t('Kein Backup'), !core.enabled)}
         {row(t('Dateien'), files.enabled && filesWhere ? t('Files-Backup') + ' · ' + filesWhere : t('Kein Backup'), !files.enabled)}

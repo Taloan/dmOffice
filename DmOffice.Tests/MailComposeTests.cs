@@ -20,6 +20,7 @@ public class MailComposeTests
         Assert.Equal("\"rechnung\"* AND \"mai\"*", MailStore.FtsQuery("rechnung - mai"));
     }
 
+
     [Fact]
     public void Weiterleitung_behaelt_eingebettete_Bilder()
     {
