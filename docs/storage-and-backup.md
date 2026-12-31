@@ -17,7 +17,7 @@ dmOffice 2.0 keeps a second copy of the data in two parts:
 **The Storage Extender alone is not a backup.** Without the databases and the master key nothing can be restored. Together
 with the core backup it is a complete backup outside the server.
 
-Both are set up in **Admin → Server** (Storage Extender and Backup strategy). No restart is needed.
+Both are set up in **Admin → Storage** (Storage Extender and Backup). No restart is needed.
 
 ## Prerequisite: master key
 
@@ -113,7 +113,7 @@ Restoring and fetching individual files: [Restoring](restore.md).
 
 ## Core backup
 
-**Admin → Server → Backup strategy** contains the overview, the core backup and the files backup. The core backup covers
+**Admin → Storage → Backup** contains the overview, the core backup and the files backup. The core backup covers
 everything except the file contents; every backup is complete.
 
 1. **Target** – **Use the target from Storage Extender** or **Other target** (folder, WebDAV or S3 as above, **Save and
@@ -190,7 +190,7 @@ computer, sync the target there.
 - **`.trash`:** deleted items – and, if chosen, older versions of changed files – go to the hidden folder `.trash` at the
   target with the same folder structure and are removed after the retention period (7, 30, 90 days or never).
 - A `LIESMICH.txt` at the target explains the structure and which programs to use.
-- **Admin → Allow for users → User data export:** allow or block it and see the status per person – without targets or
+- **Admin → Storage → Backup → User data export:** allow or block it and see the status per person – without targets or
   credentials.
 ## See also
 

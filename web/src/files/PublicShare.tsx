@@ -90,7 +90,7 @@ export default function PublicShare({ token }: { token: string }) {
     e.preventDefault()
     setPwError('')
     const r = await fetch(`${base}/auth`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) })
-    if (r.ok) { setPw(''); load(path) } else setPwError((await r.json().catch(() => ({}))).error || t('Falsches Passwort.'))
+    if (r.ok) { setPw(''); load(path) } else setPwError(tError((await r.json().catch(() => ({}))).error || 'Falsches Passwort.'))
   }
 
   const download = (i: Item) => {

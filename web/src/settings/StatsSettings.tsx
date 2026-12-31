@@ -17,8 +17,10 @@ const useStyles = makeStyles({
   label: { color: tokens.colorNeutralForeground3, fontSize: '12px' },
   num: { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
   // Kopf der Zahlenspalten: Fluent legt den Text in ein Flex-Element, textAlign allein greift dort nicht
+  // Beide Tage bleiben ganz, bei wenig Platz stehen sie untereinander
+  range: { textAlign: 'right', fontVariantNumeric: 'tabular-nums', '& > span': { whiteSpace: 'nowrap', display: 'inline-block' } },
   numHead: { '& .fui-TableHeaderCell__button': { justifyContent: 'flex-end', textAlign: 'right' } },
-  barCell: { width: '120px' },
+  barCell: { width: '100px' },
   bar: { height: '8px', borderRadius: '4px', backgroundColor: tokens.colorNeutralBackground5, overflow: 'hidden' },
   fill: { height: '100%', backgroundColor: tokens.colorBrandBackground, borderRadius: '4px' },
   muted: { color: tokens.colorNeutralForeground3 },
@@ -82,7 +84,7 @@ export function StatsSettings() {
         <Link href="#/settings/activity">{t('Aktivität')}</Link>.
       </Text>
       <div className={s.tiles}>
-        {tile(fmtSize(stats.database), t('Datenbank (verschlüsselt)'), t('Die ganze Datei auf dem Server, mit allem'))}
+        {tile(fmtSize(stats.database), t('Datenbank (verschlüsselt)'), t('Belegter Platz in der Datenbank'))}
         {tile(n(stats.mails), t('Mails hier'), t('davon vollständig gespeichert: {size} (komprimiert)', { size: fmtSize(stats.mailBytes) }))}
         {slim.length > 0 && tile(fmtSize(saved), t('Gespart durch Slim Mode'),
           t('So viel Mail (Größe beim Anbieter) liegt nur dort und wird beim Öffnen geholt.'))}
@@ -112,10 +114,10 @@ export function StatsSettings() {
             </Text>
             <TableFrame>
             {/* Spalten nach Inhalt (Fluent legt sie sonst gleich breit fest - der Zeitraum wurde abgeschnitten) */}
-            <Table size="small" style={{ minWidth: 960, tableLayout: 'auto' }}>
+            <Table size="small" style={{ minWidth: 780, tableLayout: 'auto' }}>
               <TableHeader>
                 <TableRow>
-                  <TableHeaderCell style={{ width: 230 }}>{t('Ordner')}</TableHeaderCell>
+                  <TableHeaderCell style={{ width: 180 }}>{t('Ordner')}</TableHeaderCell>
                   <TableHeaderCell className={s.barCell} />
                   <TableHeaderCell className={s.numHead}>{t('Größe')}</TableHeaderCell>
                   <TableHeaderCell className={s.numHead}>{t('Hier')}</TableHeaderCell>
@@ -129,7 +131,7 @@ export function StatsSettings() {
               <TableBody>
                 {a.folders.map(f => (
                   <TableRow key={f.path}>
-                    <TableCell title={f.path} style={{ maxWidth: 230, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{folderLabel({ ...f, delimiter: '/', selectable: true, total: f.serverTotal, synced: null })}</TableCell>
+                    <TableCell title={f.path} style={{ maxWidth: 180, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{folderLabel({ ...f, delimiter: '/', selectable: true, total: f.serverTotal, synced: null })}</TableCell>
                     <TableCell className={s.barCell}><div className={s.bar}><div className={s.fill} style={{ width: `${(f.size / max) * 100}%` }} /></div></TableCell>
                     <TableCell className={s.num}>{fmtSize(f.size)}</TableCell>
                     <TableCell className={s.num}>{n(f.local)}</TableCell>
@@ -141,7 +143,7 @@ export function StatsSettings() {
                         <span>{f.local ? `${Math.round((f.cached / f.local) * 100)} %` : ''}</span>
                       </Tooltip>
                     </TableCell>
-                    <TableCell className={s.num}>{f.local ? `${day(f.oldest)} – ${day(f.newest)}` : ''}</TableCell>
+                    <TableCell className={s.range}>{!f.local ? '' : day(f.oldest) === day(f.newest) ? <span>{day(f.oldest)}</span> : <><span>{day(f.oldest)} –</span> <span>{day(f.newest)}</span></>}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

@@ -166,7 +166,7 @@ export function DevicesSettings() {
           {t('Die dmOffice-App für Android zeigt Kalender und Aufgaben mit Widgets auf dem Startbildschirm. Zum Koppeln legt dmOffice ein eigenes App-Passwort an und zeigt es als QR-Code – in der App „Mit QR-Code einrichten“ wählen und den Code abfotografieren.')}
         </Text>
         <Text size={200} className={s.muted}>
-          {t('Der Code erscheint nur ein einziges Mal. Das App-Passwort steht danach als „Handy-App“ in der Liste unten und kann dort jederzeit widerrufen werden.')}
+          {t('Der Code erscheint nur ein einziges Mal. Das App-Passwort steht danach als „Handy-App“ im Reiter „App-Passwörter“ und kann dort jederzeit widerrufen werden.')}
         </Text>
         {pairing && <Spinner size="tiny" />}
         {dav?.serverKeyFingerprint && (

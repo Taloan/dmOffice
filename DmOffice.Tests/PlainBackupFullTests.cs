@@ -158,6 +158,19 @@ public class PlainBackupFullTests : IClassFixture<ChatFixture>
     });
 
     [Fact]
+    public Task Chat_mit_Pukki_heisst_Pukki() => With(async () =>
+    {
+        var chat = Services.GetRequiredService<DmOffice.Chat.ChatStore>();
+        var room = chat.OpenDirect(DmOffice.Chat.Pukki.Id, _fx.Id("dora"));
+        chat.Post(DmOffice.Chat.Pukki.Id, room, "Der Timer ist abgelaufen.");
+
+        var text = (await Export("dora", PlainBackup.Chat))["Chat/Pukki.md"];
+        Assert.Contains("title: \"Pukki\"", text);
+        Assert.Contains("**Pukki** (", text);
+        Assert.DoesNotContain("\"?\"", text);
+    });
+
+    [Fact]
     public Task Signaturen_und_Textbausteine() => With(async () =>
     {
         var db = _fx.Space("dora").Db;

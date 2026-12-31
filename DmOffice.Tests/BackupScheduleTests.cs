@@ -19,6 +19,16 @@ public class BackupScheduleTests
     }
 
     [Fact]
+    public void Lauf_von_Hand_laesst_den_geplanten_am_selben_Tag_nicht_ausfallen()
+    {
+        // Um 01:42 von Hand gesichert: Der nächste Lauf ist um 03:00, genau wie die Vorschau des Zeitplans ihn nennt
+        Assert.False(S3Backup.Due(Every(24), Local(6, 1, 50), Ran(6, 1, 42)));
+        Assert.True(S3Backup.Due(Every(24), Local(6, 3, 0), Ran(6, 1, 42)));
+        Assert.Equal(Local(6, 3), S3Backup.NextRun(Every(24), Local(6, 1, 50), Ran(6, 1, 42)));
+        Assert.Equal(BackupSchedule.Next(BackupSchedule.Plan("every", "03:00", 1, "d", null, null), Local(6, 1, 50), 1)[0], S3Backup.NextRun(Every(24), Local(6, 1, 50), Ran(6, 1, 42)));
+    }
+
+    [Fact]
     public void Alle_sechs_Stunden_ab_drei_Uhr()
     {
         Assert.True(S3Backup.Due(Every(6), Local(6, 9, 1), Ran(6, 3, 2)));

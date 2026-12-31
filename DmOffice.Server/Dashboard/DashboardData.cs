@@ -235,7 +235,7 @@ public static class DashboardData
     public static object Chat(HttpContext http, ChatStore chat, UserStore users, Opts o)
     {
         var me = http.Space().User.Id;
-        Pukki.Ensure(chat, me);
+        Pukki.Ensure(chat, me, Pukki.WantsEnglish(http.Space()));
         var count = o.Int("count", 6, 1, 20);
         string NameOf(string id) => id == Pukki.Id ? Pukki.Name : users.ById(id)?.DisplayName ?? "Gelöschter Benutzer";
         var rooms = chat.Rooms(me);

@@ -2,6 +2,7 @@ import {
   Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Switch, Tab, TabList,
   Text, Textarea, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components'
+import { inviteNotice, type Sent } from './inviteNotice'
 import { Mail20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -231,9 +232,9 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
         // Teilnehmer nur bei eigenen Terminen; null laesst sie unveraendert
         attendees: foreign || readOnly ? null : people.map(parseAddress).filter(a => a.email.includes('@')),
         account: account ?? defaultAccount(accounts)?.id, notify: notifyPeople,
-      }) as { invited?: number; cancelled?: number; error?: string }
+      }) as Sent | undefined
       if (r?.error) notify(r.error, undefined, 'warning')
-      else if (r?.invited || r?.cancelled) notify(r.invited ? t('Einladung an {n} Teilnehmer im Postausgang', { n: r.invited }) : t('Absage an {n} Teilnehmer im Postausgang', { n: r.cancelled ?? 0 }))
+      else { const [what, more] = inviteNotice(r); if (what) notify(what, more) }
       onClose(true)
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
@@ -249,8 +250,8 @@ export function EventDialog({ draft, calendars, taskLists = [], onClose }: {
     } else if (hadPeople && !foreign && !await askConfirm('', t('Termin löschen? Die Teilnehmer bekommen eine Absage.'), t('Löschen'))) return
     try {
       const uri = d.uri, calendar = draft.calendar
-      const r = await api.del(deletePath(calendar, uri, deleteTarget({ recurring: d.recurring, recurrenceId: d.instance }, scope))) as { cancelled?: number; undo?: string } | undefined
-      if (r?.cancelled) notify(t('Absage an {n} Teilnehmer im Postausgang', { n: r.cancelled }))
+      const r = await api.del(deletePath(calendar, uri, deleteTarget({ recurring: d.recurring, recurrenceId: d.instance }, scope))) as Sent & { undo?: string } | undefined
+      if (r?.cancelled) { const [what, more] = inviteNotice(r); if (what) notify(what, more) }
       else if (r?.undo) undoable(t('Termin gelöscht'), () => restoreEvent(calendar, uri, r.undo!))
       onClose(true)
     } catch (e) { fail(e) }

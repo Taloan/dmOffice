@@ -3,10 +3,11 @@ import {
   makeStyles, tokens,
 } from '@fluentui/react-components'
 import { People20Regular, Search20Regular } from '@fluentui/react-icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
+import { sendIds, sendUrl } from './outbox'
 import { ChatMode, ChatRoom, chatSettings, chatStatusChanged, Person } from './store'
 import { ModeSwitch } from './Dialogs'
 
@@ -85,13 +86,16 @@ function SendToChatDialog({ refs, initialText, onClose }: { refs: ChatRefInput[]
     }).catch(e => { fail(e); setTargets([]) })
   }, [refs, fail])
 
+  // Scheitert es bei einer von mehreren Unterhaltungen, sendet der nächste Versuch an die übrigen nicht doppelt
+  const attempts = useRef(sendIds()).current
   const send = async () => {
     setBusy(true)
     try {
       for (const key of chosen) {
         const tg = targets!.find(x => x.key === key)!
         const room = tg.room ?? (await api.post<ChatRoom>('/api/chat/rooms', { members: [tg.person] })).id
-        await api.post(`/api/chat/rooms/${room}/messages`, { text: text.trim() || null, refs: refs.map(r => ({ ...r, mode })) })
+        const body = { text: text.trim() || null, refs: refs.map(r => ({ ...r, mode })) }
+        await api.post(sendUrl(room, attempts.of(JSON.stringify([room, body]))), body)
       }
       chatStatusChanged()
       notify(chosen.length > 1 ? t('In {n} Unterhaltungen verschickt', { n: chosen.length }) : t('Im Chat verschickt'))

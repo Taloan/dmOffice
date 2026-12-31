@@ -68,6 +68,7 @@ public static partial class Pukki
     /// <summary>Text einer Erinnerung: „Erinnerung: Zähneputzen – heute 10:00“.</summary>
     internal static string ReminderText(UserSpace space, string title, DateTime startUtc, string? suffix = null, string? allDay = null)
     {
+        if (string.IsNullOrWhiteSpace(title)) title = L("(Ohne Titel)", "(No title)");
         var local = TimeZoneInfo.ConvertTimeFromUtc(startUtc, space.Zone);
         // Ganztägig (allDay = Datum yyyy-MM-dd): „morgen (ganztägig)“ statt „00:00“
         var when = allDay != null

@@ -168,6 +168,8 @@ public class WopiTests : IClassFixture<WopiFixture>
         Assert.Contains("csv", edit);
         Assert.DoesNotContain("pdf", edit);
         Assert.Equal(["docx", "xlsx", "pptx"], c.GetProperty("create").EnumerateArray().Select(e => e.GetString()));
+        // Nachfrage beim Verlassen des Editors
+        Assert.True((await Json(await _fx.Client().GetAsync("/api/office/alive"))).GetProperty("ok").GetBoolean());
     }
 
     [Fact]
@@ -388,6 +390,21 @@ public class WopiTests : IClassFixture<WopiFixture>
                 System.Xml.Linq.XDocument.Load(e.Open());
         }
         Assert.Equal(HttpStatusCode.Conflict, (await _fx.Client().PostAsJsonAsync("/api/office/new", new { dir = "", kind = "docx", name = "Neu.docx" })).StatusCode);
+        // Sprache der Oberfläche steht im Dokument, sonst prüft der Office-Server deutsche Texte als englische
+        foreach (var (kind, lang) in new[] { ("docx", "de"), ("docx", "en"), ("pptx", "de") })
+        {
+            var r = await Json(await _fx.Client().PostAsJsonAsync("/api/office/new?lang=" + lang, new { dir = "", kind, name = $"Sprache-{lang}" }));
+            using var zip = new ZipArchive(new MemoryStream(FileStore.Data(_fx.Berta.Db, r.GetProperty("path").GetString()!)!));
+            var text = "";
+            foreach (var e in zip.Entries)
+            {
+                using var read = new StreamReader(e.Open());
+                var xml = read.ReadToEnd();
+                System.Xml.Linq.XDocument.Parse(xml);
+                text += xml;
+            }
+            Assert.Contains(lang == "de" ? "\"de-DE\"" : "\"en-", text);
+        }
         // Text aus dem neuen Word-Dokument: leer, aber lesbar
         Assert.NotEqual("error", DmOffice.Search.TextExtract.Extract(OfficeTemplates.Create("docx"), "a.docx", null, ocr: false).Status);
     }

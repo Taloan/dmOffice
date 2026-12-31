@@ -54,14 +54,20 @@ public static partial class CatchallAliases
     {
         var ids = accounts.Select(a => a.Id).ToHashSet();
         var list = new List<Site>();
+        var old = Load(db);
+        // Gespeicherter Stand je Domain: Ein Postfach, das es nicht mehr gibt, bleibt darin stehen, bis ein anderes gewählt ist. Sonst ließe
+        // sich wegen einer Domain keine mehr ändern
+        var stored = old.Sites ?? Migrate(old);
         foreach (var raw in sites)
         {
             var d = (raw.Domain ?? "").Trim().TrimStart('@').TrimEnd('.').ToLowerInvariant();
             if (d.Length == 0) continue;
             if (PhishCheck.Ascii(d) is not { } ascii || !DomainRx().IsMatch(ascii)) throw new ArgumentException($"„{raw.Domain?.Trim()}“ ist keine Domain.");
             if (list.Any(s => s.Domain == ascii)) throw new ArgumentException($"Die Domain „{ascii}“ steht schon in der Liste.");
-            if (string.IsNullOrEmpty(raw.Account) || !ids.Contains(raw.Account)) throw new ArgumentException($"Für „{ascii}“ ein Postfach wählen.");
-            if (!string.IsNullOrEmpty(raw.ReplyFrom) && !ids.Contains(raw.ReplyFrom)) throw new ArgumentException("Dieses Mailkonto gibt es nicht.");
+            var before = stored.FirstOrDefault(s => s.Domain == ascii);
+            bool Same(string? now, string? was) => before != null && (now ?? "") == (was ?? "");
+            if ((string.IsNullOrEmpty(raw.Account) || !ids.Contains(raw.Account)) && !Same(raw.Account, before?.Account)) throw new ArgumentException($"Für „{ascii}“ ein Postfach wählen.");
+            if (!string.IsNullOrEmpty(raw.ReplyFrom) && !ids.Contains(raw.ReplyFrom) && !Same(raw.ReplyFrom, before?.ReplyFrom)) throw new ArgumentException("Dieses Mailkonto gibt es nicht.");
             list.Add(new Site
             {
                 Domain = ascii,
@@ -71,7 +77,6 @@ public static partial class CatchallAliases
                 ReplyFrom = string.IsNullOrEmpty(raw.ReplyFrom) ? null : raw.ReplyFrom,
             });
         }
-        var old = Load(db);
         var c = new Config
         {
             Domains = list.Select(s => s.Domain).ToList(),

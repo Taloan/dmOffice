@@ -1,5 +1,5 @@
 // Kennung journalnav (2.3): linke Spalte des Tagebuchs wie in Dokumente und Notizen – Tagebücher (eigene, geteilte, Tresor),
-// gespeicherte Suchen und Filterlisten (Schlagwörter, Stimmung, Orte) mit Anzahl. Der Zustand (gewähltes Tagebuch, Filter)
+// gespeicherte Suchen und Filterlisten (Tags, Stimmung, Orte) mit Anzahl. Der Zustand (gewähltes Tagebuch, Filter)
 // liegt in JournalView; gespeicherte Suchen je Benutzer in den Oberflächen-Einstellungen (prefs.journalSearches).
 import { Button, MenuItem, mergeClasses, tokens } from '@fluentui/react-components'
 import {
@@ -101,7 +101,7 @@ export function JournalNav({ open, onClose, className, journals, tresor, filter,
       {row('all', filter.journal == null, <Book20Regular />, t('Alle Tagebücher'), total || null, () => onJournal(null))}
       {open_.map(j => row('j' + j.id, filter.journal === j.id, j.owner ? <People20Regular /> : <Book20Regular style={j.color ? { color: j.color } : undefined} />,
         j.owner ? `${j.name} (${j.owner})` : j.name, j.count || null, () => onJournal(j.id), e => jMenu.open(e, j)))}
-      {tresor?.exists && <>
+      {tresor?.exists && (!tresor.open || inVault.length > 0) && <>
         <div className={nv.section}>{t('Tresor')}</div>
         {tresor.open
           ? inVault.map(j => row('j' + j.id, filter.journal === j.id, <LockOpen20Regular style={{ color: OPEN_COLOR }} />, j.name, j.count || null,
@@ -119,7 +119,7 @@ export function JournalNav({ open, onClose, className, journals, tresor, filter,
       </>}
 
       {tags.length > 0 && <>
-        <div className={nv.section}>{t('Schlagwörter')}</div>
+        <div className={nv.section}>{t('Tags')}</div>
         {(allTags ? tags : tags.slice(0, LIMIT)).map(x => row('t' + x.tag, filter.tag?.toLowerCase() === x.tag.toLowerCase(), <Tag20Regular />, x.tag, x.count, () => onTag(x.tag)))}
         {more(allTags, setAllTags, tags.length)}
       </>}

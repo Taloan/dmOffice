@@ -47,12 +47,13 @@ public static partial class Pukki
         "Morgens schicke ich dir den Tagesüberblick und ich erinnere dich an Termine – einstellen unter Einstellungen → Chat.";
 
     /// <summary>Die Unterhaltung mit Pukki anlegen, wenn es sie noch nie gab - mit Begrüßung. Ausgeblendet bleibt ausgeblendet.</summary>
-    public static void Ensure(ChatStore chat, string user, bool english = false)
+    /// <param name="english">Sprache der Begrüßung; ohne Angabe die, in der Pukki gerade spricht.</param>
+    public static void Ensure(ChatStore chat, string user, bool? english = null)
     {
         if (!Ensured.TryAdd(user, 0)) return;
         if (chat.DirectRoom(user, Id) != null) return;
         var room = chat.OpenDirect(user, Id);
-        chat.Post(Id, room, english ? "Hello! " + HelpEn : "Hallo! " + Help);
+        chat.Post(Id, room, english ?? SpeaksEnglish ? "Hello! " + HelpEn : "Hallo! " + Help);
     }
 
     /// <summary>Unterhaltung mit Pukki, die der Benutzer sieht - sonst null (ausgeblendet: dann schreibt Pukki von sich aus nicht).</summary>

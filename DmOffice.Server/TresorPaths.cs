@@ -217,8 +217,8 @@ public static class TresorPaths
         var files = Files(http);
         var rel = Rel(http, path);
         Changeable(http, rel);
-        var parent = IdOf(files, ParentOf(rel) ?? throw new ArgumentException("Die Wurzel gibt es schon.")) ?? throw new KeyNotFoundException("Ordner nicht gefunden.");
-        if (files.Children(parent).Any(c => string.Equals(c.Name, NameOf(rel), StringComparison.OrdinalIgnoreCase)))
+        var parent = files.ExistingFolder(ParentOf(rel) ?? throw new ArgumentException("Die Wurzel gibt es schon.")) ?? throw new KeyNotFoundException("Ordner nicht gefunden.");
+        if (files.SyncedChild(parent, NameOf(rel)) != null)
             return Results.Conflict(new { error = "Diesen Namen gibt es dort schon." });
         var (_, name) = files.CreateFolder(parent, NameOf(rel));
         return Results.Ok(new { path = Show(http, Join(ParentOf(rel)!, name)) });
@@ -237,8 +237,8 @@ public static class TresorPaths
         UserStorage.Refresh(http.Space().Db);
     }
 
-    /// <summary>Textdatei im Tresor speichern (Texteditor, neue Textdatei); etag = Änderungszeit, wie die Liste sie zeigt.</summary>
-    public static async Task<IResult> SaveText(HttpContext http, string path, byte[] data, string? etag, bool create, CancellationToken ct)
+    /// <summary>Datei im Tresor speichern (Texteditor, neue Text- oder Office-Datei); etag = Änderungszeit, wie die Liste sie zeigt.</summary>
+    public static async Task<IResult> SaveText(HttpContext http, string path, byte[] data, string? etag, bool create, CancellationToken ct, string mime = "text/plain")
     {
         var files = Files(http);
         var rel = Rel(http, path);
@@ -249,7 +249,7 @@ public static class TresorPaths
         if (create)
         {
             if (id != null) return Results.Conflict(new { error = "Gibt es schon.", conflict = true });
-            var (made, error) = await Store(http, Show(http, parent), NameOf(rel), new MemoryStream(data), "text/plain", "fail", ct);
+            var (made, error) = await Store(http, Show(http, parent), NameOf(rel), new MemoryStream(data), mime, "fail", ct);
             if (error != null) return error;
             rel = files.PathOf(made!.Id)!;
             tag = made.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -259,7 +259,9 @@ public static class TresorPaths
             var e = id is { } i && files.Find(i) is { IsDir: false } f ? f : throw new KeyNotFoundException("Diese Datei gibt es im Tresor nicht.");
             if (etag != null && etag != e.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 return Results.Conflict(new { error = "Die Datei wurde inzwischen geändert.", conflict = true });
-            tag = (await files.ReplaceAsync(e.Id, new MemoryStream(data), null, null, ct)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // Noch einmal in der Schreibsperre: Bis dahin kann ein anderer gespeichert haben, auch von außen im Cryptomator-Tresor
+            try { tag = (await files.ReplaceAsync(e.Id, new MemoryStream(data), null, null, ct, etag != null ? e.Modified : null)).ToString(System.Globalization.CultureInfo.InvariantCulture); }
+            catch (Pim.PreconditionFailedException) { return Results.Conflict(new { error = "Die Datei wurde inzwischen geändert.", conflict = true }); }
         }
         UserStorage.Refresh(http.Space().Db);
         return Results.Ok(new { path = Show(http, rel), etag = tag });
@@ -356,6 +358,7 @@ public static class TresorPaths
 
         // Ziel schon belegt?
         long? replacedId = null;      // „Ersetzen“ im Tresor: das Vorhandene, das zuletzt geht
+        HashSet<(long, long, string, long)>? replacedState = null;
         string? replacedPath = null;  // „Ersetzen“ in der Ablage: der Name, unter dem das Neue am Ende liegt
         var finalName = toName;
         long? source = fromTresor ? SyncedIdOf(files, Rel(http, from)) : null;
@@ -385,6 +388,8 @@ public static class TresorPaths
                     {
                         files.CheckReplace(existing!.Value);
                         replacedId = existing;
+                        // Kopieren kann dauern: Was in dieser Zeit am Vorhandenen geändert wird, darf nicht verloren gehen
+                        if (copy || !fromTresor) replacedState = await files.StateAsync(existing.Value, ct);
                         toName = files.FreeName(IdOf(files, toDir) ?? 0, toName);
                     }
                     break;
@@ -422,7 +427,9 @@ public static class TresorPaths
             {
                 if (outside == null)
                 {
-                    var id = await CopyWithin(files, e, files.EnsureFolder(toDir), toName, ct, replacedId != null, x => made = x);
+                    var at = files.EnsureFolder(toDir);
+                    if (e.IsDir && files.Inside(at, e.Id)) throw new ArgumentException("Ein Ordner lässt sich nicht in sich selbst verschieben oder kopieren.");
+                    var id = await CopyWithin(files, e, at, toName, ct, replacedId != null, x => made = x);
                     result = Show(http, Placed(id));
                 }
                 else
@@ -463,7 +470,7 @@ public static class TresorPaths
         string Placed(long id)
         {
             var e = files.Find(id)!;
-            return Join(toDir, replacedId is long previous ? files.Swap(id, e.Parent, previous, finalName) : e.Name);
+            return Join(toDir, replacedId is long previous ? files.Swap(id, e.Parent, previous, finalName, replacedState) : e.Name);
         }
     }
 
@@ -510,7 +517,7 @@ public static class TresorPaths
         {
             var (at, _) = files.CreateFolder(parent, toName);
             made?.Invoke(at);
-            foreach (var c in files.Children(e.Id)) await CopyWithin(files, c, at, c.Name, ct, check);
+            foreach (var c in await files.SyncedChildrenAsync(e.Id, null, ct)) await CopyWithin(files, c, at, c.Name, ct, check);
             return at;
         }
         await using var s = files.OpenRead(e.Id);
@@ -581,7 +588,7 @@ public static class TresorPaths
                 if (e.IsDir)
                 {
                     zip.CreateEntry(name + "/");
-                    foreach (var c in files.Children(e.Id)) Add(c, name + "/" + c.Name);
+                    foreach (var c in files.SyncedChildren(e.Id)) Add(c, name + "/" + c.Name);
                     return;
                 }
                 var level = DmOffice.Dav.Zip.Packed.Contains(Path.GetExtension(e.Name).ToLowerInvariant()) ? CompressionLevel.NoCompression : CompressionLevel.Fastest;

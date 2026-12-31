@@ -69,7 +69,7 @@ export function useAdminApps(active: boolean) {
   if (featureOn('modgroups')) {
     const fixed: { id: string; label: string; on: boolean }[] = [
       { id: 'gallery', label: t('Galerie'), on: true },
-      { id: 'files', label: t('Ablage'), on: featureOn('filearea') },
+      { id: 'files', label: t('area|Ablage'), on: featureOn('filearea') },
       { id: 'office', label: t('Office'), on: featureOn('office') },
     ]
     const all: AdminApp[] = [

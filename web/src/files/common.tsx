@@ -173,7 +173,17 @@ export const kindLabel = (k: Kind | string): string => ({
  * erscheint; Name in <bdi>, damit Schrift von rechts nach links den Text daneben nicht mitdreht. Der echte Name bleibt unverändert.
  */
 export const plainName = (n: string) => n.replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
-export const ShownName = ({ name }: { name: string }) => <bdi>{plainName(name)}</bdi>
+/**
+ * Name eines Eintrags in der eingestellten Sprache: „Mit mir geteilt“ und das „(von Anna)“ dahinter vergibt der Server auf Deutsch.
+ * Pfade bleiben, wie sie sind; nur die Anzeige wechselt.
+ */
+export const shownNameOf = (path: string, name = nameOf(path)) => {
+  if (path === WITH_ME) return isSharedRoot(path) ? t(WITH_ME) : name
+  if (parentOf(path) !== WITH_ME || !isSharedRoot(WITH_ME)) return name
+  const m = /^(.*) \(von (.+?)\)((?: \(\d+\))?(?:\.[^.\s]+)?)$/.exec(name)
+  return m ? t('{name} (von {owner})', { name: m[1], owner: m[2] }) + m[3] : name
+}
+export const ShownName = ({ name, path }: { name: string; path?: string }) => <bdi>{plainName(path === undefined ? name : shownNameOf(path, name))}</bdi>
 
 
 /** Filter in Liste und Suche. */

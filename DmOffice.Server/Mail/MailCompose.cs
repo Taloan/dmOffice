@@ -113,6 +113,19 @@ public static partial class MailCompose
     }
 
 
+    /// <summary>Vor dem Senden: Jeder Empfänger braucht eine vollständige Adresse. Der Parser nimmt auch „anna“ an, der Mailserver
+    /// lehnt das ab oder stellt es irgendwem zu. In Entwürfen bleibt Unfertiges stehen.</summary>
+    public static void CheckRecipients(Draft d)
+    {
+        foreach (var (value, field) in new[] { (d.To, "An"), (d.Cc, "Cc"), (d.Bcc, "Bcc") })
+        {
+            var list = new InternetAddressList();
+            AddAddresses(list, value, field);
+            var bad = list.Mailboxes.FirstOrDefault(x => x.Address.IndexOf('@') <= 0 || x.Address.EndsWith('@'));
+            if (bad != null) throw new ArgumentException($"Adresse in {field} ungültig: {(bad.Address.Length > 0 ? bad.Address : bad.ToString())}");
+        }
+    }
+
     private static void AddAddresses(InternetAddressList target, string? value, string field)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
@@ -130,6 +143,22 @@ public static partial class MailCompose
         return m.BodyParts.OfType<MimePart>()
             .Where(p => !(p is TextPart tp && !p.IsAttachment && (tp.IsHtml ? tp.Text == html : tp.Text == text)))
             .ToList();
+    }
+
+    /// <summary>Ab dieser Nummer zählen angehängte Mails (.eml): sie sind keine <see cref="MimePart"/> und fehlen in <see cref="Parts"/>.</summary>
+    public const int MailPartBase = 1000;
+
+    /// <summary>Angehängte Mails (message/rfc822); Nummer eines Anhangs: <see cref="MailPartBase"/> + Stelle.</summary>
+    public static List<MessagePart> MailParts(MimeMessage m) => m.Attachments.OfType<MessagePart>().Where(p => p.Message != null).ToList();
+
+    public static string MailPartName(MessagePart p) =>
+        p.ContentDisposition?.FileName ?? p.ContentType.Name ?? (string.IsNullOrWhiteSpace(p.Message.Subject) ? "Nachricht" : p.Message.Subject) + ".eml";
+
+    public static byte[] Decode(MessagePart part)
+    {
+        using var ms = new MemoryStream();
+        part.Message.WriteTo(ms);
+        return ms.ToArray();
     }
 
     public const string SequencePart = "dm-part-";

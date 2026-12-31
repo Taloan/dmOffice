@@ -51,7 +51,7 @@ import {
   // ShownName, plainName,
   // [/feature:dmsinternal]
 } from './common'
-import { pickTitle, touchOnly, isSharedRoot, setSharedRoots } from './common'
+import { pickTitle, shownNameOf, touchOnly, isSharedRoot, setSharedRoots } from './common'
 import { stackShown } from './common' // [feature:rawstack]
 import { stackJpg, stackOut } from './common'
 import { SourceCloud, showSource } from './SourceCloud'
@@ -130,6 +130,8 @@ function differs(mine: Item[], other: Item[]): string[] {
   }).map(i => i.path)
 }
 /** Fotos, die sich verbessern lassen: JPG und RAW */
+/** Auswahlkästchen einer Zeile oder im Kopf: kein Textfeld, die Tasten der Liste gelten auch dort. Kästchen in Dialogen und Menüs bleiben für sich. */
+const onTickBox = (el: EventTarget | null) => el instanceof HTMLInputElement && el.type === 'checkbox' && el.getAttribute('role') !== 'switch' && !el.closest('[role=dialog],[role=menu],[role=listbox]')
 const isPhoto = (i: Item) => !i.isDir && (/\.jpe?g$/i.test(i.name) || RAW.test(i.name))
 
 const useStyles = makeStyles({
@@ -510,7 +512,7 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
   const render = (p: string, depth: number): JSX.Element[] => (kids[p] ?? []).filter(f => (showHidden || !isHidden(f, false)) && !exclude?.some(x => inside(x, f.path))).flatMap(f => [
     <div key={f.path} className={mergeClasses(s.nav, current === f.path && s.active, over === f.path && s.target)}
       style={{ paddingLeft: 8 + depth * 14, ...(onPath.has(f.path) ? { fontWeight: 600, color: tokens.colorBrandForeground1 } : {}) }} onClick={() => onOpen(f.path)} {...dropProps(f.path)} {...dragProps(f)}
-      title={[f.name, hint?.(f.path)].filter(Boolean).join(' · ')} role="button" tabIndex={0} aria-expanded={open[f.path] ? true : false}
+      title={[shownNameOf(f.path, f.name), hint?.(f.path)].filter(Boolean).join(' · ')} role="button" tabIndex={0} aria-expanded={open[f.path] ? true : false}
       onKeyDown={e => { if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(f.path) }
         else if (onPaste && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); onPaste(f.path) }
@@ -519,7 +521,7 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
       <span className={s.twisty} onClick={e => { e.stopPropagation(); toggle(f.path) }}>
         {kids[f.path] && kids[f.path].filter(k => showHidden || !isHidden(k, false)).length === 0 ? null : open[f.path] ? <ChevronDown16Regular /> : <ChevronRight16Regular />}
       </span>
-      {current === f.path ? <FolderOpen20Regular /> : <Folder20Regular />}<span className={s.navName}>{f.name}</span>
+      {current === f.path ? <FolderOpen20Regular /> : <Folder20Regular />}<span className={s.navName}>{shownNameOf(f.path, f.name)}</span>
     </div>,
     ...(open[f.path] ? render(f.path, depth + 1) : []),
   ])
@@ -992,7 +994,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const [galExcl, setGalExcl] = useState<string[] | null>(null)
   const [galFolder, setGalFolder] = useState<{ folder: string; include: boolean } | null>(null)
   // [/feature:galexclctx]
-  const [naming, setNaming] = useState<{ title: string; initial: string; label?: string; ok?: string; done: (name: string) => void } | null>(null)
+  const [naming, setNaming] = useState<{ title: string; initial: string; label?: string; ok?: string; done: (name: string) => void | Promise<string | void> } | null>(null)
   const [favs, setFavs] = useState<Item[]>([])
   // Favorisierte Ordner links unter „Favoriten“ - auf- und zuklappbar wie die anderen Ordner (gemerkt je Browser, anfangs zu)
   const [favOpen, setFavOpen] = useState(() => { try { return localStorage.getItem('dm.files.favOpen') === '1' } catch { return false } })
@@ -1246,7 +1248,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       if (e.key !== 'F10' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
       if (!/^#\/?files/.test(location.hash) || document.querySelector('[role=dialog]')) return
       const el = e.target as HTMLElement | null
-      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
+      if (el && !onTickBox(el) && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
       e.preventDefault(); e.stopPropagation()
       update({ filesDual: !prefs.filesDual })
     }
@@ -1410,7 +1412,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || !isActivePane) return
       const el = e.target as HTMLElement | null
-      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
+      if (el && !onTickBox(el) && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
       if (e.key === 'ArrowLeft') { e.preventDefault(); histGo(-1) }
       else if (e.key === 'ArrowRight') { e.preventDefault(); histGo(1) }
       else if (e.key === 'ArrowUp') { e.preventDefault(); goUp() }
@@ -2464,33 +2466,37 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       } catch (e) { fail(e) }
     },
   })
+  /** Vorschlag für eine neue Datei: ein Name, den es im geöffneten Ordner noch nicht gibt */
+  const freshName = (base: string, ext: string) => freeName(base, items.map(i => i.name), ext)
+  /** Neue Datei ließ sich nicht anlegen: Bei einem vergebenen Namen bleibt der Dialog mit der Meldung offen */
+  const newFailed = (e: unknown, name: string): string | undefined => {
+    if (e instanceof ApiError && (e.status === 409 || e.data?.conflict)) return t('„{name}“ gibt es hier schon.', { name })
+    setNaming(null); fail(e)
+  }
   const newText = (ext: '.txt' | '.md') => setNaming({
-    title: ext === '.md' ? t('Neues Markdown-Dokument') : t('Neue Textdatei'), initial: t('Neues Dokument') + ext, done: async name => {
-      setNaming(null)
+    title: ext === '.md' ? t('Neues Markdown-Dokument') : t('Neue Textdatei'), initial: freshName(t('Neues Dokument'), ext), done: async name => {
       const dir = path ?? ''
       try {
         await api.post('/api/files/save', { path: join(dir, name), text: '', create: true })
-        changed()
+        setNaming(null); changed()
         const r = await api.get<{ item: Item }>('/api/files/info?' + q({ path: join(dir, name) }))
         setViewer({ list: [r.item], index: 0 }); setStartEdit(true)
-      } catch (e) { fail(e) }
+      } catch (e) { return newFailed(e, name) }
     },
   })
   const [startEdit, setStartEdit] = useState(false)
   const OFFICE_NEW: Record<string, string> = { docx: t('Word-Dokument'), xlsx: t('Excel-Arbeitsmappe'), pptx: t('PowerPoint-Präsentation') }
   const OFFICE_TITLE: Record<string, string> = { docx: t('Neues Word-Dokument'), xlsx: t('Neue Excel-Arbeitsmappe'), pptx: t('Neue PowerPoint-Präsentation') }
   const newOffice = (kind: string) => setNaming({
-    title: OFFICE_TITLE[kind] ?? kind, initial: t('Neues Dokument') + '.' + kind, done: async name => {
-      setNaming(null)
+    title: OFFICE_TITLE[kind] ?? kind, initial: freshName(t('Neues Dokument'), '.' + kind), done: async name => {
       try {
-        const r = await api.post<{ path: string }>('/api/office/new', { dir: path ?? '', kind, name })
-        pushUndo({ label: t('„{name}“ angelegt', { name: nameOf(r.path) }), run: async () => { await api.post('/api/files/delete', { paths: [r.path] }) } })
-        changed(); setSelected([r.path])
+        const r = await api.post<{ path: string }>('/api/office/new?lang=' + lang, { dir: path ?? '', kind, name })
+        setNaming(null); changed(); setSelected([r.path])
         setEditing({ path: r.path, name: nameOf(r.path) })
-      } catch (e) { fail(e instanceof ApiError && e.status === 409 ? new Error(t('„{name}“ gibt es hier schon.', { name })) : e) }
+      } catch (e) { return newFailed(e, name) }
     },
   })
-  const officeNew = (office?.create ?? []).map(k => (
+  const officeNew = (path && isCmv(path) ? [] : office?.create ?? []).map(k => (
     <MenuItem key={k} icon={<DocumentAdd20Regular />} onClick={() => newOffice(k)}>{OFFICE_NEW[k] ?? k}</MenuItem>
   ))
   const closeEditor = () => {
@@ -2973,8 +2979,8 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     return false
   }
   const keys = (e: React.KeyboardEvent) => {
-    const tag = (e.target as HTMLElement).tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    if (onTickBox(e.target)) { if (e.key === ' ' || e.key === 'Enter') return } // die schaltet das Kästchen selbst
+    else if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return
     // Die offene Vorschau wertet ihre Tasten selbst aus; hier träfe derselbe Druck noch einmal (das nächste Foto, die Farbe gleich wieder weg)
     if (viewer) return
     const ctrl = e.ctrlKey || e.metaKey
@@ -3617,9 +3623,6 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     }
   }, [gallery, viewerPath]) // eslint-disable-line react-hooks/exhaustive-deps
   // Dokument und Tabelle schließen selbst, nachdem sie gespeichert haben (Zurück auf dem Handy)
-  const ownEditor = [
-  ].some(Boolean)
-  useBackClose(!!editing && !ownEditor, closeEditor)
 
   // ---------------- Menueband ----------------
   // [feature:ribbonfolder]
@@ -4139,7 +4142,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                   </div>
                 })}
               </div>}
-              {!photosView && <span className={s.tileName}><ShownName name={i.name} /></span>}
+              {!photosView && <span className={s.tileName}><ShownName name={i.name} path={i.path} /></span>}
               {i.snippet && <span className={s.tileSnippet} title={t('Im Inhalt gefunden')}><Snippet text={i.snippet} /></span>}
             </div>
           )
@@ -4225,11 +4228,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                   <Checkbox checked={isSel} aria-label={t('Auswählen')} />
                 </TableCell>
                 <TableCell style={{ minWidth: 0, overflow: 'hidden' }}>
-                  <TableCellLayout truncate title={plainName(i.name)} media={<span style={{ position: 'relative', display: 'inline-flex' }}><span className={s.rowIcon}>{hasThumb(i) && kindOf(i) === 'image' ? <Thumb item={i} source={gallerySource} className={s.rowThumb} /> : <KindIcon item={i} />}</span>
+                  <TableCellLayout truncate title={plainName(shownNameOf(i.path, i.name))} media={<span style={{ position: 'relative', display: 'inline-flex' }}><span className={s.rowIcon}>{hasThumb(i) && kindOf(i) === 'image' ? <Thumb item={i} source={gallerySource} className={s.rowThumb} /> : <KindIcon item={i} />}</span>
                     {i.dms && <Tooltip content={t('Dokument im DMS')} relationship="label"><DocumentBulletList16Filled className={s.dmsMark} /></Tooltip>}</span>}
                     description={i.snippet ? <span title={t('Im Inhalt gefunden')}><Snippet text={i.snippet} /></span>
                       : cols < 2 ? [flat ? '/' + parentOf(i.path) : null, fmtWhen(when, locale), i.isDir ? null : fmtSize(i.size)].filter(Boolean).join(' · ') : undefined}>
-                    <ShownName name={i.name} />{badges(i)}
+                    <ShownName name={i.name} path={i.path} />{badges(i)}
                   </TableCellLayout>
                 </TableCell>
                 {shownCols.map(c => (
@@ -4273,6 +4276,12 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const tresorWasOpen = useRef(false)
   useEffect(() => {
     if (tresor?.open) { tresorWasOpen.current = true; return }
+    // Noch kein Tresor, aber seine Adresse (Lesezeichen): zur Einrichtung, wie beim Klick auf „Tresor“ in der Seitenleiste
+    if (inTresor && tresor && !tresor.exists) {
+      leaveTresor()
+      if (!pane && /^#\/?files/.test(location.hash)) location.hash = '#/settings/tresor'
+      return
+    }
     if (!tresor || !tresorWasOpen.current) return
     tresorWasOpen.current = false
     leaveTresor()
@@ -4424,7 +4433,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const tabLabel = (e: TabEntry) => {
     if (e.ext) { const m = extMounts.find(x => x.id === e.ext!.mount); return e.ext.path ? nameOf(e.ext.path) : m?.name ?? t('Externer Ordner') }
     const v = e.view
-    return v.kind === 'folder' ? (v.path === TRESOR ? t('Tresor') : v.path ? nameOf(v.path) : t('Meine Dateien')) : v.kind === 'tag' ? '#' + v.tag : v.kind === 'cat' ? t('Kategorie') : viewTitle(v.kind)
+    return v.kind === 'folder' ? (v.path === TRESOR ? t('Tresor') : v.path ? shownNameOf(v.path) : t('Meine Dateien')) : v.kind === 'tag' ? '#' + v.tag : v.kind === 'cat' ? t('Kategorie') : viewTitle(v.kind)
   }
   let tabIcons: (JSX.Element | undefined)[] | undefined
   const tabStrip = tabsOn && <FolderTabs labels={tabs.list.map(tabLabel)} external={tabs.list.map(e => !!e.ext)} icons={tabIcons} active={tabs.i} onPick={pickTab} onClose={closeTab} onNew={() => newTab(view, ext)} />
@@ -4520,7 +4529,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                         <BreadcrumbDivider key={'d' + i} />,
                         <BreadcrumbItem key={i}><BreadcrumbButton onClick={() => openFolder(target)} current={i === parts.length - 1}
                           onDragOver={(e: React.DragEvent) => { if (ownDrag(e)) e.preventDefault() }} onDrop={(e: React.DragEvent) => dropOn(e, target)}
-                          title={cut ? p : undefined}>{cut ? '…' : p}</BreadcrumbButton></BreadcrumbItem>,
+                          title={cut ? shownNameOf(target, p) : undefined}>{cut ? '…' : shownNameOf(target, p)}</BreadcrumbButton></BreadcrumbItem>,
                       ]
                     })}
                   </Breadcrumb>
@@ -4565,7 +4574,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
               {photosView && !mobile && <Tooltip content={full ? t('Vollbild beenden') : t('Vollbild')} relationship="label">
                 <Button size="small" appearance="subtle" icon={full ? <FullScreenMinimize20Regular /> : <FullScreenMaximize20Regular />} onClick={() => setFull(f => !f)} />
               </Tooltip>}
-              <Input className={s.search} size="small" value={search} onChange={(_, d) => setSearch(d.value)} placeholder={isEncrypted(path) ? t('Nach Namen filtern') : path ? t('In „{name}“ oder überall suchen', { name: nameOf(path) }) : photosView ? t('Fotos suchen') : t('Dateien suchen')}
+              <Input className={s.search} size="small" value={search} onChange={(_, d) => setSearch(d.value)} placeholder={isEncrypted(path) ? t('Nach Namen filtern') : path ? t('In „{name}“ oder überall suchen', { name: shownNameOf(path) }) : photosView ? t('Fotos suchen') : t('Dateien suchen')}
                 contentBefore={<Search20Regular />} aria-label={photosView ? t('Fotos suchen') : t('Dateien suchen')}
                 onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); mainRef.current?.focus() } }}
                 contentAfter={search ? <Button size="small" appearance="transparent" icon={<Dismiss20Regular />} onClick={() => setSearch('')} aria-label={t('Suche löschen')} /> : undefined} />
@@ -4574,7 +4583,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
                   <MenuTrigger disableButtonEnhancement><Button size="small" appearance="subtle">{scope === 'here' ? t('Nur hier') : t('Überall')}</Button></MenuTrigger>
                   <MenuPopover>
                     <MenuList checkedValues={{ scope: [scope] }} onCheckedValueChange={(_, d) => setScope(d.checkedItems[0] as any)}>
-                      <MenuItemRadio name="scope" value="here">{t('In „{name}“ und darunter', { name: nameOf(path) || t('Meine Dateien') })}</MenuItemRadio>
+                      <MenuItemRadio name="scope" value="here">{t('In „{name}“ und darunter', { name: shownNameOf(path) || t('Meine Dateien') })}</MenuItemRadio>
                       <MenuItemRadio name="scope" value="all">{t('Überall')}</MenuItemRadio>
                     </MenuList>
                   </MenuPopover>
@@ -4945,7 +4954,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           {areas && <>
             {favBlock}
             <div className={s.navSep} />
-            {areaHead('files', t('Ablage'), tokens.colorBrandForeground1)}
+            {areaHead('files', t('area|Ablage'), tokens.colorBrandForeground1)}
             {!areaShut('files') && <>
               {treeEl}
               {navEntry('recent', <Clock20Regular />)}

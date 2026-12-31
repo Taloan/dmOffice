@@ -128,7 +128,7 @@ export const tresor: Record<string, string> = {
   '„{name}“ aus dem Tresor holen? Die Notizen liegen danach wieder im offenen Bereich.': 'Take “{name}” out of the vault? Its notes will then be in the open area again.',
   'Holen': 'Take out',
   'Aus dem Tresor geholt': 'Taken out of vault',
-  'Im Tresor liegt noch keine notizi-Datenbank. Verschieben geht über „Datenbank“ → „In den Tresor verschieben“.': 'There is no notizi database in the vault yet. Use “Database” → “Move to vault”.',
+  'Im Tresor liegt noch keine notizi-Datenbank. Zum Verschieben im Menüband auf den Namen der Datenbank klicken und „In den Tresor verschieben“ wählen.': 'There is no notizi database in the vault yet. To move one, click the database name in the ribbon and choose “Move to vault”.',
   'Keine Datenbank im offenen Bereich': 'No database in the open area',
   'Im Tresor: {name}': 'In vault: {name}',
   'Zurück zu den Notizen': 'Back to notes',

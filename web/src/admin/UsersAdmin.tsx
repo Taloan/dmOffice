@@ -295,7 +295,9 @@ function Apps({ user: u, aiConfigured, onToggleAi }: UsersAdminProps & { user: A
   useEffect(() => { rightsCache = null; loadRights().then(setRights).catch(fail) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const r = rights?.[u.id]
   const any = !!rights && Object.values(rights).some(x => x.crm !== undefined || x.verein !== undefined || x.website !== undefined)
+  const none = !!rights && !aiConfigured && r?.crm === undefined && r?.verein === undefined && r?.website === undefined
   return <DetailSection title={t('Verfügbare Module')} description={t('Freigaben für KI und installierte Apps.')}>
+    {none && <Text size={200} className={s.muted}>{t('Sobald KI oder eine App mit Freigaben je Benutzer eingerichtet ist, erscheint sie hier.')}</Text>}
     <div className={s.facts}>
       {aiConfigured && <><span className={s.label}>{t('KI')}</span>
       <span>

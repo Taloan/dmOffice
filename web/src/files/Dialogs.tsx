@@ -11,6 +11,7 @@ import { PeopleList, Right, rightOf, usePeople } from '../calendar/ShareDialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, publicOrigin, q } from '../api'
 import { t } from '../i18n'
+import { localDay } from '../shell/localDay'
 import { Item } from './common'
 import { type Choice, type Sticky, losesFolder, replaceNote, stickyFor } from './conflictSticky'
 import { loadFileSettings } from '../settings/FilesSettings'
@@ -57,7 +58,7 @@ function ConflictDialog({ name, folder, more, noBin, resolve }: { name: string; 
   const { forGood, wholeFolder, keepBoth } = replaceNote(folder, noBin)
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && resolve(null, false)}>
-      <DialogSurface style={{ maxWidth: 460 }}>
+      <DialogSurface style={{ maxWidth: 600 }}>
         <DialogBody>
           <DialogTitle>{folder ? t('Ordner gibt es schon') : t('Datei gibt es schon')}</DialogTitle>
           <DialogContent>
@@ -82,9 +83,9 @@ function ConflictDialog({ name, folder, more, noBin, resolve }: { name: string; 
 
 /** Statt prompt(): Feld mit markiertem Namen ohne Endung (wie im Explorer). */
 export function NameDialog({ title, initial, label, ok, onDone, onClose }: {
-  title: string; initial: string; label?: string; /** Beschriftung des Hauptknopfs, sonst „OK“ */ ok?: string; onDone: (name: string) => void; onClose: () => void
+  title: string; initial: string; label?: string; /** Beschriftung des Hauptknopfs, sonst „OK“ */ ok?: string; /** Liefert eine Meldung, wenn der Name nicht geht: Der Dialog bleibt dann offen */ onDone: (name: string) => void | Promise<string | void>; onClose: () => void
 }) {
-  const [name, setName] = useState(initial)
+  const [name, setName] = useState(initial), [refused, setRefused] = useState<string | null>(null), [busy, setBusy] = useState(false)
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const el = ref.current
@@ -94,7 +95,9 @@ export function NameDialog({ title, initial, label, ok, onDone, onClose }: {
     el.setSelectionRange(0, dot > 0 ? dot : initial.length)
   }, [initial])
   const bad = /[\\/]/.test(name) || name.trim() === '.' || name.trim() === '..'
-  const submit = (e?: React.FormEvent) => { e?.preventDefault(); const n = name.trim(); if (n && !bad) onDone(n) }
+  const submit = (e?: React.FormEvent) => { e?.preventDefault(); const n = name.trim(); if (!n || bad || busy) return
+    const r = onDone(n); if (!r) return
+    setBusy(true); void r.then(m => { if (m) { setRefused(m); ref.current?.focus() } }).finally(() => setBusy(false)) }
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
       <DialogSurface style={{ maxWidth: 420 }}>
@@ -102,13 +105,13 @@ export function NameDialog({ title, initial, label, ok, onDone, onClose }: {
           <DialogBody>
             <DialogTitle>{title}</DialogTitle>
             <DialogContent>
-              <Field label={label ?? t('Name')} validationMessage={bad ? t('Ohne / und \\') : undefined}>
-                <Input ref={ref} value={name} onChange={(_, d) => setName(d.value)} />
+              <Field label={label ?? t('Name')} validationMessage={bad ? t('Ohne / und \\') : refused ?? undefined}>
+                <Input ref={ref} value={name} onChange={(_, d) => { setName(d.value); setRefused(null) }} />
               </Field>
             </DialogContent>
             <DialogActions>
               <Button onClick={onClose}>{t('Abbrechen')}</Button>
-              <Button appearance="primary" type="submit" disabled={!name.trim() || bad}>{ok ?? t('OK')}</Button>
+              <Button appearance="primary" type="submit" disabled={!name.trim() || bad || busy}>{ok ?? t('OK')}</Button>
             </DialogActions>
           </DialogBody>
         </form>
@@ -137,7 +140,7 @@ export const modeLabel = (m: string) => m === 'upload' ? t('Ansehen und hochlade
 // Kopieren auch ohne HTTPS - eine Hilfsfunktion für alle (hier weitergereicht für bestehende Importe)
 export { copyText }
 
-const dateOnly = (iso: string | null) => (iso ? new Date(iso).toISOString().slice(0, 10) : '')
+const dateOnly = (iso: string | null) => (iso ? localDay(new Date(iso)) : '')
 
 /**
  * Mehrere Dateien oder Ordner auf einmal mit Personen teilen: die Gewählten kommen bei jedem dazu (wer schon Zugriff hat, behält ihn;
@@ -230,7 +233,7 @@ export function ShareDialog({ item, onClose, notify, fail }: {
   useEffect(() => {
     loadFileSettings().then(st => {
       setMaxDl(String(st.linkMaxDownloads))
-      if (st.linkDays > 0) setExpires(new Date(Date.now() + st.linkDays * 86400000).toISOString().slice(0, 10))
+      if (st.linkDays > 0) setExpires(localDay(new Date(Date.now() + st.linkDays * 86400000)))
     }).catch(() => { /* Vorgabe bleibt */ })
   }, [])
 
@@ -270,8 +273,8 @@ export function ShareDialog({ item, onClose, notify, fail }: {
               <Text block weight="semibold">{t('Mit Benutzern teilen')}</Text>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
                 <PeopleList state={people} intro={item.isDir
-                  ? t('Wer hier Zugriff hat, sieht den Ordner samt Unterordnern bei sich unter „Mit mir geteilt“ – mit „Ansehen und Kopie behalten“ und „Gemeinsam bearbeiten“ auch auf ihren Geräten und in verbundenen Programmen, mit „Nur ansehen“ nur in dmOffice. Mit „Gemeinsam bearbeiten“ lassen sich Dateien hochladen, ändern, umbenennen und löschen; Gelöschtes landet in deinem Papierkorb und der Speicherplatz zählt bei dir.')
-                  : t('Wer hier Zugriff hat, sieht die Datei bei sich unter „Mit mir geteilt“ – mit „Ansehen und Kopie behalten“ und „Gemeinsam bearbeiten“ auch auf ihren Geräten und in verbundenen Programmen, mit „Nur ansehen“ nur in dmOffice. Mit „Gemeinsam bearbeiten“ darf er sie auch ändern; die Datei bleibt bei dir.')} />
+                  ? t('Wer hier Zugriff hat, sieht den Ordner samt Unterordnern bei sich unter „Mit mir geteilt“ – mit „Ansehen und Kopie behalten“ und „Gemeinsam bearbeiten“ auch auf eigenen Geräten und in verbundenen Programmen, mit „Nur ansehen“ nur in dmOffice. Mit „Gemeinsam bearbeiten“ lassen sich Dateien hochladen, ändern, umbenennen und löschen; Gelöschtes landet in deinem Papierkorb und der Speicherplatz zählt bei dir.')
+                  : t('Wer hier Zugriff hat, sieht die Datei bei sich unter „Mit mir geteilt“ – mit „Ansehen und Kopie behalten“ und „Gemeinsam bearbeiten“ auch auf eigenen Geräten und in verbundenen Programmen, mit „Nur ansehen“ nur in dmOffice. Mit „Gemeinsam bearbeiten“ lässt sie sich auch ändern; die Datei bleibt bei dir.')} />
                 {!people.nobody && (
                   <div><Button appearance="primary" disabled={!people.people || !peopleReady} onClick={savePeople}>{t('Benutzer speichern')}</Button></div>
                 )}
@@ -289,7 +292,7 @@ export function ShareDialog({ item, onClose, notify, fail }: {
             )}
             <div className={s.form}>
               <Field label={t('Läuft ab am')} hint={t('leer = läuft nicht ab')}>
-                <Input type="date" value={expires} min={new Date().toISOString().slice(0, 10)} onChange={(_, d) => setExpires(d.value)} />
+                <Input type="date" value={expires} min={localDay(new Date())} onChange={(_, d) => setExpires(d.value)} />
               </Field>
               <Field label={t('Höchstens Abrufe')} hint={t('0 = unbegrenzt')}>
                 <Input type="number" min={0} value={maxDl} onChange={(_, d) => setMaxDl(d.value)} />

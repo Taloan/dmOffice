@@ -98,7 +98,7 @@ export const plainbackup: Record<string, string> = {
   'angehalten': 'stopped',
   // [feature:exportmore]
   // [feature:household]
-  'Je Haushalt, in dem du Mitglied bist: Buchungen und Inventar als Tabellen, dazu Belege, Fotos und Dokumente': 'For each household you are a member of: entries and inventory as tables, plus receipts, photos and documents',
+  'Je Haushalt, in dem du Mitglied bist: Buchungen und Inventar als Tabellen, dazu Belege, Fotos und Dokumente': 'For each household you are a member of: bookings and inventory as tables, plus receipts, photos and documents',
   // [/feature:household]
   'eine .m3u8-Datei je Wiedergabeliste, ohne die Musikdateien': 'one .m3u8 file per playlist, without the music files',
   // [feature:headlines]

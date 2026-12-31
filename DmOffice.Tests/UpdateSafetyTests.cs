@@ -573,6 +573,25 @@ public class UpdateSafetyTests
         Assert.True(PreUpdateBackup.Has(env.Paths, user.Id, 9));
     }
 
+    // ---------------- Belegter Platz ----------------
+
+    [Fact]
+    public void Belegter_Platz_haengt_nicht_am_Journal()
+    {
+        var env = Env.Make("legacy-v1.1.0.dmdb");
+        var db = env.Spaces.Get(env.User.Id).Db;
+        db.Set("probe", new string('x', 400_000));
+        var used = db.UsedBytes();
+        Assert.True(used >= 400_000);
+        // Dasselbe immer wieder schreiben lässt nur das Journal wachsen
+        for (var i = 0; i < 5; i++) db.Set("probe", new string((char)('a' + i), 400_000));
+        Assert.True(db.SpaceInfo().Wal > 0);
+        Assert.InRange(db.UsedBytes(), used - 100_000, used + 100_000);
+        // Gelöschtes macht sofort Platz
+        db.Set("probe", "");
+        Assert.True(db.UsedBytes() < used - 300_000);
+    }
+
     // ---------------- Verdichten ----------------
 
     [Fact]

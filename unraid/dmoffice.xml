@@ -26,6 +26,9 @@ Set DMOFFICE_MASTER_KEY to a long random value (e.g. openssl rand -hex 32) and k
   <Changes>[b]Updating[/b]
 Before a data change dmOffice checks the free space, makes its own encrypted backup of the databases (appdata/pre-update, removed after 14 days) and asks before big conversions (Administration, Updates). If there is not enough space nothing is changed and the page says how much is missing. A copy of the appdata folder before the update is still the best insurance. To go back: pin the previous image version (e.g. taloan/dmoffice:2.1.1; versions before 2.1.0 only as ghcr.io/taloan/dmoffice:2.0.2) and copy the databases from pre-update back into users. Details: https://github.com/Taloan/dmOffice/blob/master/docs/updating.md
 
+[b]2.4.1[/b]
+Bug fixes: saved mail drafts keep their attachments and embedded pictures when they are opened again, office documents hand over the last input before they are closed, new Word, Excel and PowerPoint documents in the vault, plus many smaller corrections. Release notes: https://github.com/Taloan/dmOffice/releases/tag/v2.4.1
+
 [b]2.4.0[/b]
 New: ribbon with groups, dmOffice Fraud &amp; Junk Prevention (voluntary, disabled at first), buttons for each mail in a conversation, reply with attachments, tags and tree view in contacts, card view and tables in notes, JPG and RAW as a stack, portrait tools. This update does not create an automatic backup: make a copy of the appdata folder first. Update the server first, then the Android app. Release notes: https://github.com/Taloan/dmOffice/releases/tag/v2.4.0
 

@@ -11,6 +11,8 @@ export interface AdminCol<R> {
   label: () => string
   /** Vorgabebreite in Pixeln; 0 = nimmt den Rest */
   width: number
+  /** Bei width 0: so schmal darf die Spalte werden, bevor die Tabelle waagerecht scrollt (Vorgabe 220) */
+  least?: number
   /** Wert zum Sortieren (Zahl oder Text); ohne: nicht sortierbar */
   sort?: (r: R) => number | string
   render: (r: R) => React.ReactNode
@@ -160,13 +162,13 @@ export function AdminTable<R>({ id, cols, rows, rowKey, initialSort, max = 1000,
     <>
       {/* Breiter als der Platz: waagerecht scrollen statt die freie Spalte auf null zu drücken */}
       <TableFrame empty={rows.length === 0 ? empty : undefined}>
-      <Table size="small" style={{ tableLayout: 'fixed', minWidth: visible.reduce((n, l) => n + (l.width || 220), 0) }}>
+      <Table size="small" style={{ tableLayout: 'fixed', minWidth: visible.reduce((n, l) => n + (l.width || (byKey(l.key).least ?? 220)), 0) }}>
         <TableHeader onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }) }}>
           <TableRow>
             {visible.map(l => {
               const c = byKey(l.key)
               return (
-                <ColHead<string> key={l.key} label={c.head ? c.head() : c.label()} width={l.width || undefined} minWidth={l.width ? undefined : 160}
+                <ColHead<string> key={l.key} label={c.head ? c.head() : c.label()} width={l.width || undefined} minWidth={l.width ? undefined : Math.min(160, byKey(l.key).least ?? 160)}
                   sortable={!!c.sort} sorted={sort.col === l.key} desc={sort.desc}
                   onSort={() => setSort(x => ({ col: l.key, desc: x.col === l.key ? !x.desc : false }))}
                   onWidth={w => setLayout(ls => ls.map(x => x.key === l.key ? { ...x, width: w } : x))}

@@ -5,6 +5,7 @@ import { useDebounced } from '../shell/hooks'
 import { t } from '../i18n'
 import { MenuItem } from '@fluentui/react-components'
 import { Dismiss20Regular } from '@fluentui/react-icons'
+import { badAddress } from './badAddress'
 import { parseEntry, pimMenus, useSenderMenu } from '../mail/SenderMenu'
 
 const useStyles = makeStyles({
@@ -97,14 +98,14 @@ export function AddressInput({ value, onChange, autoFocus, people, fieldName }: 
         <TagGroup onDismiss={(_, d) => onChange(value.filter(v => v !== d.value))} size="small" style={{ flexWrap: 'wrap', minWidth: 0, maxWidth: '100%', rowGap: 4 }}>
           {value.map(v => (
             <Tag key={v} value={v} dismissible title={v} onContextMenu={pimMenus() && /@/.test(v) ? e => who.open(e, menuFor(v)) : undefined} media={<Avatar name={label(v)} size={20} color="colorful" />}
-              appearance={/@/.test(v) ? 'filled' : 'outline'} style={{ maxWidth: 280 }}
+              appearance={/@/.test(v) ? 'filled' : 'outline'} style={{ maxWidth: 280, ...(!people && badAddress(v) ? { color: tokens.colorPaletteRedForeground1, borderColor: tokens.colorPaletteRedBorder2 } : {}) }}
               primaryText={{ style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }}>{label(v)}</Tag>
           ))}
         </TagGroup>
       )}
       <input ref={input} className={s.input} value={text} autoFocus={autoFocus} aria-label={fieldName}
         onChange={e => setText(e.target.value)} onKeyDown={onKey}
-        onBlur={() => setTimeout(() => { if (text.includes('@')) add(text); setItems([]) }, 150)} />
+        onBlur={() => setTimeout(() => { if (text.includes('@') || (!people && text.trim())) add(text); setItems([]) }, 150)} />
       {who.node}
       {open && place && (
         <Portal>

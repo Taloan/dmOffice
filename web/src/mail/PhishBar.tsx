@@ -92,7 +92,7 @@ export function PhishBar({ found, onJunk, onSafe,
   if (found.length === 0) return null
   const warn = phishWarns(found)
   return (
-    <PaneNotice intent={warn ? 'warning' : 'info'} actions={(onJunk || onSafe
+    <PaneNotice below intent={warn ? 'warning' : 'info'} actions={(onJunk || onSafe
       || fraudOn && onPhishing // [feature:fraudshare]
     ) && <>
       {onSafe && <Button size="small" onClick={onSafe}>{t('Kein Betrug')}</Button>}

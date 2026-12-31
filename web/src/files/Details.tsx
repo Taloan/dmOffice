@@ -11,7 +11,7 @@ import { api, featureOn, fmtSize, q } from '../api'
 import { DmsFileInfo } from '../dms/DmsFileInfo'
 import { t } from '../i18n'
 import { failedText } from './failedText'
-import { Item, KindIcon, ShownName, Thumb, hasThumb, plainName, kindLabel, kindOf, ownSource, parentOf, unstack } from './common'
+import { Item, KindIcon, ShownName, shownNameOf, Thumb, hasThumb, plainName, kindLabel, kindOf, ownSource, parentOf, unstack } from './common'
 import { stackJpg } from './common' // [feature:rawfront]
 import { Link, copyText, linkStatus } from './Dialogs'
 import { extPlace, gallerySource, isExt } from './GalleryFolders'
@@ -195,7 +195,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
       <div className={s.head}>
         <KindIcon item={i} />
         {/* Wurzel des Tresors heißt intern „tresor:“ */}
-        <span className={s.title} title={plainName(i.name)}>{/^tresor:\/?$/.test(i.name) ? t('Tresor') : i.name ? <ShownName name={i.name} /> : t('Meine Dateien')}</span>
+        <span className={s.title} title={plainName(shownNameOf(i.path, i.name))}>{/^tresor:\/?$/.test(i.name) ? t('Tresor') : i.name ? <ShownName name={i.name} path={i.path} /> : t('Meine Dateien')}</span>
         <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label={t('Schließen')} />
       </div>
       <div className={s.body}>

@@ -477,6 +477,147 @@ public class TresorTests : IClassFixture<ChatFixture>, IDisposable
         Assert.Equal("\u00fc (2).txt", files.FreeName(folder.Id, "u\u0308.txt").Normalize());
     }
 
+    private Task<HttpResponseMessage> Send(HttpClient c, string dir, string name, string s) =>
+        c.PostAsync("/api/files/upload?path=" + Uri.EscapeDataString("tresor:/" + dir), new MultipartFormDataContent { { new StringContent(s), "file", name } });
+
+    /// <summary>Früher zerlegt eingetragene Umlaute: Beim Abgleich behält der Eintrag seine Kennung. Anlegen erkennt den Namen.</summary>
+    [Fact]
+    public async Task Zerlegt_eingetragene_Umlaute_behalten_beim_Abgleich_ihre_Kennung()
+    {
+        var (c, _, _) = await Fresh();
+        var db = Tresor.DbOf(_fx.Id("dora"))!;
+        await Json(await Send(c, "H\u00fclle", "\u00fc.txt", "da"));
+        var folder = db.Files.Child(0, "H\u00fclle")!.Id;
+        var file = db.Files.Children(folder).Single().Id;
+        db.Exec("UPDATE files SET name = $n WHERE id = $i", ("$n", "Hu\u0308lle"), ("$i", folder));
+        db.Exec("UPDATE files SET name = $n WHERE id = $i", ("$n", "u\u0308.txt"), ("$i", file));
+        await Json(await c.GetAsync("/api/files/?path=" + Uri.EscapeDataString("tresor:/")));
+        await Json(await c.GetAsync("/api/files/?path=" + Uri.EscapeDataString("tresor:/H\u00fclle")));
+        Assert.Equal("H\u00fclle", db.Files.Find(folder)?.Name);
+        Assert.Equal("\u00fc.txt", db.Files.Find(file)?.Name);
+        Assert.Single(db.Files.Children(folder));
+
+        Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsJsonAsync("/api/files/mkdir", new { path = "tresor:/Hu\u0308lle" })).StatusCode);
+    }
+
+    /// <summary>Texteditor: Hat inzwischen ein anderer gespeichert, auch von außen im Cryptomator-Tresor, wird nichts überschrieben.</summary>
+    [Fact]
+    public async Task Text_speichern_im_Tresor_ueberschreibt_keinen_neueren_Stand()
+    {
+        var (c, _, _) = await Fresh();
+        var files = Tresor.DbOf(_fx.Id("dora"))!.Files;
+        var vault = ((CryptomatorTresorStorage)files.Storage).Vault;
+        await Json(await Send(c, "", "st.txt", "alt"));
+        string Etag() => files.Child(0, "st.txt")!.Modified.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Task<HttpResponseMessage> Save(string text, string etag) => c.PostAsJsonAsync("/api/files/save", new { path = "tresor:/st.txt", text, etag });
+
+        var before = Etag();
+        await vault.WriteAsync("/st.txt", new MemoryStream(Encoding.UTF8.GetBytes("von außen, länger")));
+        Assert.Equal(HttpStatusCode.Conflict, (await Save("neu", before)).StatusCode);
+        Assert.Equal("von außen, länger", Encoding.UTF8.GetString(files.ReadAll(files.Child(0, "st.txt")!.Id)));
+
+        // Zwei Speichervorgänge mit demselben Stand warten auf dieselbe Schreibsperre: Nur einer gelingt
+        var same = Etag();
+        var slow = new System.IO.Pipelines.Pipe();
+        var writing = files.CreateAsync(0, "st-langsam.txt", slow.Reader.AsStream(), null, default);
+        Task<HttpResponseMessage>[] both = [Save("eins", same), Save("zwei", same)];
+        await Task.Delay(1000);
+        await slow.Writer.CompleteAsync();
+        await writing;
+        Assert.Equal([200, 409], (await Task.WhenAll(both)).Select(r => (int)r.StatusCode).Order());
+    }
+
+    /// <summary>„Ersetzen“: Wird das Vorhandene geändert, während das Neue geschrieben wird, bleibt es, und das Neue geht wieder weg.</summary>
+    [Fact]
+    public async Task Ersetzen_im_Tresor_laesst_inzwischen_Geaendertes_stehen()
+    {
+        var (c, _, _) = await Fresh();
+        var db = _fx.Space("dora").Db;
+        var files = Tresor.DbOf(_fx.Id("dora"))!.Files;
+        var vault = ((CryptomatorTresorStorage)files.Storage).Vault;
+        string Cipher(string p) => FileStoreVaultFiles.DefaultRoot + "/" + vault.CipherFileOf(p);
+        await Json(await Send(c, "", "rz.txt", "alt")); await Json(await Send(c, "rz-ordner", "a.txt", "alt"));
+        await Json(await Send(c, "", "rz-anders.txt", "von außen, länger"));
+        FileStore.Put(db, "rz.txt", "neu"u8.ToArray(), "text/plain");
+        FileStore.EnsureDir(db, "rz-ordner"); FileStore.Put(db, "rz-ordner/b.txt", "neu"u8.ToArray(), "text/plain");
+        foreach (var (name, old) in new[] { ("rz.txt", "rz.txt"), ("rz-ordner", "rz-ordner/a.txt") })
+        {
+            // Sobald das Neue geschrieben wird, bekommt das Vorhandene einen anderen Inhalt
+            db.Exec($"CREATE TRIGGER rz AFTER INSERT ON files WHEN NEW.is_dir = 0 AND NEW.path LIKE '%.c9r' BEGIN UPDATE files SET (blob, data, size) = (SELECT blob, data, size FROM files WHERE path = '{Cipher("/rz-anders.txt")}') WHERE path = '{Cipher("/" + old)}'; END");
+            try { Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsJsonAsync("/api/files/move", new { from = name, to = "tresor:/" + name, copy = false, conflict = "replace" })).StatusCode); }
+            finally { db.Exec("DROP TRIGGER rz"); }
+            Assert.Equal("von außen, länger", await c.GetStringAsync("/api/files/download?path=" + Uri.EscapeDataString("tresor:/" + old)));
+            Assert.NotNull(FileStore.Get(db, name));
+        }
+        Assert.Equal(["rz-anders.txt", "rz-ordner", "rz.txt"], vault.List("/").Select(e => e.Name).Where(n => n.StartsWith("rz")).Order(StringComparer.Ordinal));
+
+        // Ohne Änderung wird ersetzt
+        await Json(await c.PostAsJsonAsync("/api/files/move", new { from = "rz-ordner", to = "tresor:/rz-ordner", copy = false, conflict = "replace" }));
+        Assert.Equal(["b.txt"], vault.List("/rz-ordner").Select(e => e.Name));
+    }
+
+    /// <summary>Kopieren, ZIP und „Kopie aus dem Tresor“ nehmen mit, was von außen in den Ordner kam und noch nicht in der Tabelle steht.</summary>
+    [Fact]
+    public async Task Kopieren_im_Tresor_nimmt_mit_was_von_aussen_kam()
+    {
+        var (c, _, _) = await Fresh();
+        var db = _fx.Space("dora").Db;
+        var files = Tresor.DbOf(_fx.Id("dora"))!.Files;
+        var vault = ((CryptomatorTresorStorage)files.Storage).Vault;
+        async Task<string> Prepare(string name)
+        {
+            await Json(await Send(c, name, "a.txt", "innen"));
+            await vault.WriteAsync($"/{name}/b.txt", new MemoryStream("außen"u8.ToArray()));
+            vault.CreateDirectory($"/{name}/unter");
+            await vault.WriteAsync($"/{name}/unter/c.txt", new MemoryStream("außen"u8.ToArray()));
+            return "tresor:/" + name;
+        }
+
+        await Json(await c.PostAsJsonAsync("/api/files/move", new { from = await Prepare("ka"), to = "tresor:/ka-kopie", copy = true }));
+        Assert.Equal(["a.txt", "b.txt", "unter"], vault.List("/ka-kopie").Select(e => e.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["c.txt"], vault.List("/ka-kopie/unter").Select(e => e.Name));
+
+        var r = await c.GetAsync("/api/files/zip?paths=" + Uri.EscapeDataString(await Prepare("kb")));
+        Assert.True(r.IsSuccessStatusCode, r.StatusCode.ToString());
+        using (var zip = new System.IO.Compression.ZipArchive(new MemoryStream(await r.Content.ReadAsByteArrayAsync())))
+            Assert.Equal(["kb/", "kb/a.txt", "kb/b.txt", "kb/unter/", "kb/unter/c.txt"], zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal));
+
+        await Prepare("kc");
+        await Json(await c.PostAsJsonAsync("/api/tresor/files/copy-out", new { ids = new[] { files.Child(0, "kc")!.Id }, folder = "kc-ziel" }));
+        Assert.Equal("außen"u8.ToArray(), FileStore.Data(db, "kc-ziel/kc/unter/c.txt"));
+    }
+
+    /// <summary>„Kopie aus dem Tresor“ bricht ab: Es bleibt nichts Entschlüsseltes zurück, Fremdes am Ziel bleibt.</summary>
+    [Fact]
+    public async Task Abgebrochene_Kopie_aus_dem_Tresor_laesst_nichts_zurueck()
+    {
+        var (c, _, _) = await Fresh();
+        var db = _fx.Space("dora").Db;
+        var files = Tresor.DbOf(_fx.Id("dora"))!.Files;
+        var vault = ((CryptomatorTresorStorage)files.Storage).Vault;
+        await Json(await Send(c, "", "ab.txt", "da")); await Json(await Send(c, "ab", "a.txt", "da")); await Json(await Send(c, "ab", "b.txt", "da"));
+        var broken = FileStoreVaultFiles.DefaultRoot + "/" + vault.CipherFileOf("/ab/b.txt");
+        var bytes = FileStore.Data(db, broken)!;
+        bytes[^1] ^= 1;
+        FileStore.Put(db, broken, bytes, null);
+        FileStore.EnsureDir(db, "ab-ziel"); FileStore.Put(db, "ab-ziel/fremd.txt", "fremd"u8.ToArray(), null);
+        var failed = false;
+        try { failed = !(await c.PostAsJsonAsync("/api/tresor/files/copy-out", new { ids = new[] { files.Child(0, "ab.txt")!.Id, files.Child(0, "ab")!.Id }, folder = "ab-ziel" })).IsSuccessStatusCode; }
+        catch (Exception) { failed = true; }
+        Assert.True(failed);
+        Assert.Equal(["ab-ziel/fremd.txt"], FileStore.Children(db, "ab-ziel").Select(f => f.Path));
+        Assert.DoesNotContain(FileStore.Trash(db), t => t.Path.StartsWith("ab-ziel"));
+    }
+
+    [Fact]
+    public async Task Ordner_im_Tresor_laesst_sich_nicht_in_sich_selbst_kopieren()
+    {
+        var (c, _, _) = await Fresh();
+        await Json(await Send(c, "ss/unter", "a.txt", "da"));
+        foreach (var to in new[] { "tresor:/ss/kopie", "tresor:/ss/unter/kopie" })
+            Assert.Contains("nicht in sich selbst", await Error(await c.PostAsJsonAsync("/api/files/move", new { from = "tresor:/ss", to, copy = true })));
+    }
+
     /// <summary>Hochladen und Verschieben in den Tresor: Was von außen kam und noch nicht in der Tabelle steht, zählt als vorhanden.</summary>
     [Fact]
     public async Task Hineinlegen_ueberschreibt_nichts_was_von_aussen_kam()

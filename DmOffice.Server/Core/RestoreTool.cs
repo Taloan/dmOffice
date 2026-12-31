@@ -24,8 +24,7 @@ public sealed class StandReader : IDisposable
     {
         var name = Path.GetFileNameWithoutExtension(file);
         if (S3Backup.ParseName(name) == null) throw new ArgumentException("Der Dateiname gehört zu keinem Core-Stand (<Zeit>_<Kennung>.dmb). Der Name darf nicht geändert sein.");
-        var work = Path.Combine(Path.GetTempPath(), "dmoffice-stand-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
+        var work = PrivateDir("dmoffice-stand-");
         try
         {
             var paths = new DataPaths(work);
@@ -44,6 +43,15 @@ public sealed class StandReader : IDisposable
             return new StandReader(work, paths, vault, manifest);
         }
         catch { TryDelete(work); throw; }
+    }
+
+    /// <summary>Neuer Arbeitsordner im Temp-Ordner, von Anfang an nur für den eigenen Benutzer, auch wenn die umask mehr zulässt.</summary>
+    internal static string PrivateDir(string prefix)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
+        else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return dir;
     }
 
     /// <summary>Stände vor 2.0 tragen keine Version - das Werkzeug liest sie nicht.</summary>
@@ -204,14 +212,16 @@ public static class RestoreTool
     }
 
     /// <summary>Wann: „2026-11-04“ (der Tag bis Mitternacht) oder mit Uhrzeit, ohne Sekunden bis zum Ende der Minute („stands“ zeigt nur
-    /// Minuten). Null: der neueste.</summary>
+    /// Minuten). Mit Zeitzone („Z“, „+01:00“) gilt sie auch für den Tag. Null: der neueste.</summary>
     internal static S3Backup.Stand? Pick(List<S3Backup.Stand> stands, string? at)
     {
         if (string.IsNullOrWhiteSpace(at)) return stands.MaxBy(s => s.Created);
-        if (!DateTime.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var when))
+        if (!DateTime.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal | System.Globalization.DateTimeStyles.NoCurrentDateDefault, out var when)
+            || when.Year < 1000) // nur eine Uhrzeit, ohne Tag
             throw new ArgumentException($"--at {at}: bitte als Datum angeben, etwa 2026-11-04 oder 2026-11-04T03:00.");
-        if (at.Trim().Length <= 10) when = when.Date.AddDays(1).AddTicks(-1);
-        else if (System.Text.RegularExpressions.Regex.Match(at, @"\d{1,2}:\d{2}(:\d{2})?") is { Success: true } time && !time.Groups[1].Success) when = when.AddMinutes(1).AddTicks(-1);
+        var local = System.Text.RegularExpressions.Regex.Replace(at.Trim(), @"\s*(Z|[+-]\d{2}:?\d{2})$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (local.Length <= 10) when = when.AddDays(1).AddTicks(-1);
+        else if (System.Text.RegularExpressions.Regex.Match(local, @"\d{1,2}:\d{2}(:\d{2})?") is { Success: true } time && !time.Groups[1].Success) when = when.AddMinutes(1).AddTicks(-1);
         return stands.Where(s => s.Created.ToLocalTime() <= when).MaxBy(s => s.Created);
     }
 
@@ -235,8 +245,7 @@ public static class RestoreTool
         {
             if (string.IsNullOrWhiteSpace(key) && KeyFileForTests == null) { await e.WriteLineAsync("DMOFFICE_MASTER_KEY ist nicht gesetzt - er gehört zum Wiederherstellungsschlüssel."); return (null, null, null, null); }
             if (!File.Exists(profileFile)) { await e.WriteLineAsync($"Die Datei {profileFile} gibt es nicht."); return (null, null, null, null); }
-            var scratch = Path.Combine(Path.GetTempPath(), "dmoffice-key-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(scratch);
+            var scratch = StandReader.PrivateDir("dmoffice-key-");
             try
             {
                 if (KeyFileForTests != null && string.IsNullOrWhiteSpace(key)) File.Copy(KeyFileForTests, Path.Combine(scratch, "master.key"));
@@ -274,8 +283,7 @@ public static class RestoreTool
             if (Pick(stands, opts.GetValueOrDefault("at")) is not { } stand)
             { await e.WriteLineAsync(stands.Count == 0 ? "Am Ziel liegt kein Core-Stand." : $"Bis {opts["at"]} gibt es keinen Stand."); return (null, null, null, null); }
             await e.WriteLineAsync($"Stand vom {stand.Created.ToLocalTime():yyyy-MM-dd HH:mm}");
-            var temp = Path.Combine(Path.GetTempPath(), "dmoffice-restore-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(temp);
+            var temp = StandReader.PrivateDir("dmoffice-restore-");
             var path = Path.Combine(temp, stand.Name + ".dmb");
             await remote.DownloadAsync(stand.Key, path, ct);
             return (path, key, keyFile, temp);

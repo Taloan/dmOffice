@@ -17,7 +17,7 @@ dmOffice 2.0 legt eine zweite Kopie der Daten in zwei Teilen ab:
 **Der Storage Extender allein ist keine Sicherung.** Ohne Datenbanken und Hauptschlüssel lässt sich nichts zurückholen.
 Zusammen mit dem Core-Backup ergibt er eine vollständige Sicherung außerhalb des Servers.
 
-Beides wird unter **Verwaltung → Server** eingerichtet (Storage Extender und Backup-Strategie). Ein Neustart ist nicht nötig.
+Beides wird unter **Verwaltung → Speicher** eingerichtet (Storage Extender und Backup). Ein Neustart ist nicht nötig.
 
 ## Voraussetzung: Hauptschlüssel
 
@@ -115,7 +115,7 @@ Wiederherstellen und einzelne Dateien zurückholen: [Wiederherstellen](restore.d
 
 ## Core-Backup
 
-**Verwaltung → Server → Backup-Strategie** enthält die Übersicht, das Core-Backup und das Files-Backup. Das Core-Backup
+**Verwaltung → Speicher → Backup** enthält die Übersicht, das Core-Backup und das Files-Backup. Das Core-Backup
 sichert alles außer den Dateiinhalten, jeder Stand ist vollständig.
 
 1. **Ziel** – **Ziel aus Storage Extender übernehmen** oder **Anderes Ziel** (Ordner, WebDAV oder S3 wie oben,
@@ -193,7 +193,7 @@ Rechner haben will, synchronisiert das Ziel dorthin.
 - **`.trash`:** Gelöschtes – und auf Wunsch ältere Versionen geänderter Dateien – kommt in den versteckten Ordner `.trash`
   im Ziel, mit gleicher Ordnerstruktur, und wird nach der Frist (7, 30, 90 Tage oder nie) entfernt.
 - Im Ziel erklärt eine `LIESMICH.txt` Aufbau und Programme.
-- **Verwaltung → Für Benutzer freigeben → Benutzer-Datenexport:** freischalten oder sperren und den Stand je Person sehen – ohne Ziel und
+- **Verwaltung → Speicher → Backup → Benutzer-Datenexport:** freischalten oder sperren und den Stand je Person sehen – ohne Ziel und
   Zugangsdaten.
 ## Siehe auch
 

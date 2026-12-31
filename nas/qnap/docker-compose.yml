@@ -1,0 +1,28 @@
+# dmOffice on QNAP (QTS or QuTS hero, Container Station 3)
+# Guide: https://github.com/Taloan/dmOffice/blob/master/docs/nas.md (Deutsch: docs/nas.de.md)
+#
+# Before the first start:
+# 1. Create the folder "dmoffice" with the folder "data" in it and compare the path below with your NAS.
+# 2. Enter your own master key, e.g. 64 characters from "openssl rand -hex 32". dmOffice does not start without it.
+#    Keep a copy outside the NAS: without the key the data cannot be opened.
+# Needs an Intel or AMD processor (64-bit). Not tested on a device yet.
+services:
+  dmoffice:
+    image: ghcr.io/taloan/dmoffice:latest
+    container_name: dmoffice
+    ports:
+      - "8480:8080"
+    environment:
+      DMOFFICE_MASTER_KEY: ""
+      TZ: Europe/Berlin
+    volumes:
+      - /share/Container/dmoffice/data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    restart: unless-stopped

@@ -209,8 +209,8 @@ export function useRecognize({ hid, meta, item, unit, setItem, setUnit, onMeta }
             </div>
           </DialogContent>
           <DialogActions>
-            <Button appearance="primary" disabled={!chosen.size} onClick={take}>{t('Übernehmen')}</Button>
             <Button onClick={close}>{t('Abbrechen')}</Button>
+            <Button appearance="primary" disabled={!chosen.size} onClick={take}>{t('Übernehmen')}</Button>
           </DialogActions>
         </> : <>
           <DialogContent>{t('Die KI hat auf den Fotos keine weiteren Angaben erkannt. Fotos vom Typenschild oder vom Kaufbeleg können weitere Angaben enthalten.')}</DialogContent>

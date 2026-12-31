@@ -77,13 +77,16 @@ public static class Snooze
         await source.OpenAsync(FolderAccess.ReadWrite, ct);
         var ids = uids.Select(u => new UniqueId(u)).ToList();
         var info = await source.FetchAsync(ids, MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope, ct);
-        var map = await source.MoveToAsync(ids, target, ct);
+        // Liegt die Mail schon in der Wiedervorlage (etwa aus der Suche heraus), bleibt sie dort und nur die Zeit ändert sich.
+        // Ein Verschieben in denselben Ordner lehnt der Mailserver ab.
+        var stays = source.FullName == target.FullName;
+        var map = stays ? null : await source.MoveToAsync(ids, target, ct);
 
         var inbox = MailStore.Folders(space.Db, account.Id).FirstOrDefault(f => f.Special == "inbox")?.Path ?? "INBOX";
         var added = new List<Entry>();
         foreach (var s in info)
         {
-            uint newUid = 0;
+            uint newUid = stays ? s.UniqueId.Id : 0;
             if (map != null && map.TryGetValue(s.UniqueId, out var moved)) newUid = moved.Id;
             added.Add(new Entry
             {
@@ -97,11 +100,11 @@ public static class Snooze
         {
             foreach (var e in added)
             {
-                list.RemoveAll(x => x.Account == account.Id && x.MessageId != null && x.MessageId == e.MessageId);
+                list.RemoveAll(x => x.Account == account.Id && (x.MessageId != null && x.MessageId == e.MessageId || stays && x.Uid == e.Uid));
                 list.Add(e);
             }
         });
-        MailStore.Delete(space.Db, account.Id, folder, uids);
+        if (!stays) MailStore.Delete(space.Db, account.Id, folder, uids);
     }
 
     /// <summary>Eine vernichtete Mail vergessen (MailExpiry) - sonst holte die Wiedervorlage sie ins Leere.</summary>

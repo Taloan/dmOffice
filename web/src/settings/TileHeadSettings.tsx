@@ -2,7 +2,7 @@ import { Button, Input, Text, makeStyles, tokens } from '@fluentui/react-compone
 import { useEffect, useRef, useState } from 'react'
 import { featureOn } from '../api'
 import { usePrefs } from '../prefs'
-import { t } from '../i18n'
+import { lang, t } from '../i18n'
 import { ArrowReset20Regular } from '@fluentui/react-icons'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import type { Item } from '../files/common'
@@ -10,7 +10,7 @@ import { gallerySource } from '../files/GalleryFolders'
 import { galleryMonth, galleryMonths } from '../files/GalleryTimeline'
 import type { Meta } from '../files/PhotoFilter'
 import { TileHead } from '../files/TileBar'
-import { DEFAULT_TILE_HEAD, TILE_FIELDS, insertAt, tileHeadOf, unknownTileFields, type TileField } from '../files/tileTemplate'
+import { DEFAULT_TILE_HEAD, TILE_FIELDS, TILE_FIELDS_EN, insertAt, tileFromEnglish, tileHeadOf, tileToEnglish, unknownTileFields, type TileField } from '../files/tileTemplate'
 import { Hint, Section } from './parts'
 
 const useStyles = makeStyles({
@@ -23,7 +23,12 @@ const useStyles = makeStyles({
   err: { color: tokens.colorPaletteRedForeground1 },
 })
 
-/** Namen der Felder in der „Wolke“ (der Platzhalter selbst bleibt deutsch und steht im Tooltip). */
+/** Eingabefelder und Tooltips zeigen die Platzhalter in der eingestellten Sprache; gespeichert werden sie immer deutsch. */
+const shown = (template: string) => lang === 'en' ? tileToEnglish(template) : template
+const stored = (template: string) => lang === 'en' ? tileFromEnglish(template) : template
+const fieldName = (f: TileField) => lang === 'en' ? TILE_FIELDS_EN[f] : f
+
+/** Namen der Felder in der „Wolke“ (der Platzhalter steht im Tooltip). */
 const LABELS: Record<TileField, () => string> = {
   titel: () => t('Titel'), beschreibung: () => t('Beschreibung'), tags: () => t('Tags'),
   'aufn-datum': () => t('Aufnahmedatum'), 'aufn-zeit': () => t('Aufnahmezeit'), 'datum-zeit': () => t('Datum und Zeit'),
@@ -49,7 +54,7 @@ async function previewPhoto(): Promise<{ item: Item; meta?: Meta } | null> {
 export function TileHeadSettings() {
   const s = useStyles()
   const { prefs, update } = usePrefs()
-  const [rows, setRows] = useState<string[]>(() => tileHeadOf(prefs.photoTileHead))
+  const [rows, setRows] = useState<string[]>(() => tileHeadOf(prefs.photoTileHead).map(shown))
   const [photo, setPhoto] = useState<{ item: Item; meta?: Meta } | null | undefined>(undefined)
   const inputs = useRef<(HTMLInputElement | null)[]>([])
   const active = useRef(0)
@@ -60,16 +65,16 @@ export function TileHeadSettings() {
   const change = (next: string[]) => {
     setRows(next)
     window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => update({ photoTileHead: next }), 400)
+    saveTimer.current = window.setTimeout(() => update({ photoTileHead: next.map(stored) }), 400)
   }
   const insert = (field: TileField) => {
     const i = active.current, el = inputs.current[i]
-    const r = insertAt(rows[i], el?.selectionStart ?? rows[i].length, el?.selectionEnd ?? rows[i].length, `{${field}}`)
+    const r = insertAt(rows[i], el?.selectionStart ?? rows[i].length, el?.selectionEnd ?? rows[i].length, `{${fieldName(field)}}`)
     change(rows.map((x, k) => k === i ? r.text : x))
     requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(r.cursor, r.cursor) })
   }
-  const unknown = unknownTileFields(rows)
-  const reset = () => { window.clearTimeout(saveTimer.current); setRows([...DEFAULT_TILE_HEAD]); update({ photoTileHead: undefined }) }
+  const unknown = unknownTileFields(rows.map(stored))
+  const reset = () => { window.clearTimeout(saveTimer.current); setRows(DEFAULT_TILE_HEAD.map(shown)); update({ photoTileHead: undefined }) }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -92,7 +97,7 @@ export function TileHeadSettings() {
         <Hint>{t('Feld anklicken: es kommt an die Stelle des Cursors im zuletzt gewählten Eingabefeld. Text und Felder lassen sich mischen.')}</Hint>
         <div className={s.cloud}>
           {TILE_FIELDS.map(f => (
-            <Button key={f} size="small" title={`{${f}}`} onMouseDown={e => e.preventDefault()} onClick={() => insert(f)}>{LABELS[f]()}</Button>
+            <Button key={f} size="small" title={`{${fieldName(f)}}`} onMouseDown={e => e.preventDefault()} onClick={() => insert(f)}>{LABELS[f]()}</Button>
           ))}
         </div>
         <Hint>{t('Text vor und nach einem Feld erscheint nur, wenn das Feld einen Wert hat: {"f"blende} ergibt „f2,8“, ohne Blende nichts.')}</Hint>
@@ -102,7 +107,7 @@ export function TileHeadSettings() {
         {photo === undefined ? <Text size={200} className={s.muted}>{t('Lädt …')}</Text>
           : photo === null ? <Text size={200} className={s.muted}>{t('Noch keine Fotos in der Galerie.')}</Text>
           : <div className={s.tile}>
-              <TileHead item={photo.item} meta={photo.meta} templates={rows} />
+              <TileHead item={photo.item} meta={photo.meta} templates={rows.map(stored)} />
               <img className={s.img} src={gallerySource.thumb(photo.item, 256)} alt="" />
             </div>}
       </Section>

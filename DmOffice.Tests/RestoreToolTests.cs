@@ -62,6 +62,32 @@ public class RestoreToolTests
         Assert.Throws<ArgumentException>(() => RestoreTool.Pick(all, "gestern"));
     }
 
+    /// <summary>Ein Tag mit Zeitzone reicht bis zu seinem Ende; eine Uhrzeit ohne Tag ist keine Angabe.</summary>
+    [Fact]
+    public void Stand_nach_Tag_mit_Zeitzone_und_Uhrzeit_ohne_Tag()
+    {
+        var a = new S3Backup.Stand("k1", "a", new DateTime(2026, 11, 3, 14, 0, 0, DateTimeKind.Utc), 1);
+        var b = new S3Backup.Stand("k2", "b", new DateTime(2026, 11, 4, 14, 0, 0, DateTimeKind.Utc), 1);
+        var c = new S3Backup.Stand("k3", "c", new DateTime(2026, 11, 5, 14, 0, 0, DateTimeKind.Utc), 1);
+        List<S3Backup.Stand> all = [a, b, c];
+        foreach (var at in new[] { "2026-11-04Z", "2026-11-04 Z", "2026-11-04+01:00", "2026-11-04T14:00Z", "2026-11-04T15:00+01:00", "2026-11-04T14:00:00Z" }) Assert.Equal("b", RestoreTool.Pick(all, at)?.Name);
+        Assert.Equal("a", RestoreTool.Pick(all, "2026-11-04T13:59Z")!.Name);
+        foreach (var at in new[] { "03:00", "3:00", "03:00Z", "14:00:00" }) Assert.Throws<ArgumentException>(() => RestoreTool.Pick(all, at));
+    }
+
+    /// <summary>Arbeitsordner mit ausgepacktem Stand und Schlüssel: nur für den eigenen Benutzer.</summary>
+    [Fact]
+    public void Arbeitsordner_nur_fuer_den_eigenen_Benutzer()
+    {
+        var dir = StandReader.PrivateDir("dmoffice-test-");
+        try
+        {
+            Assert.True(Directory.Exists(dir));
+            if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(dir));
+        }
+        finally { Directory.Delete(dir); }
+    }
+
     /// <summary>„stands“ zeigt nur Minuten: Mit dieser Angabe kommt genau der angezeigte Stand, mit Sekunden gilt die Sekunde.</summary>
     [Fact]
     public void Stand_nach_Uhrzeit_ohne_Sekunden_gilt_bis_zum_Ende_der_Minute()

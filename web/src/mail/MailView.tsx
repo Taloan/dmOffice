@@ -52,6 +52,8 @@ import { OutboxView } from './Outbox'
 import { NewAliasDialog } from './AliasDialog'
 import { AdoptAliasDialog, CATCHALL_CHANGED, catchallTitle, setAliasBlocked, useCatchall } from './CatchallFolders'
 import { openComposeWindow, openMailWindow } from './MailWindow'
+import { draftContent } from './draftOpen'
+import { attUrlOf } from './AttActions'
 // [feature:attpreview]
 import { AttPreview } from './AttPreview'
 import { ComposeSlot } from './ComposeSlot'
@@ -445,6 +447,15 @@ export default function MailView({ status }: { status: any }) {
     const inbox = folders[start]?.find(f => f.special === 'inbox')
     if (inbox) { autoSelect.current = true; setSel({ account: start, folder: inbox.path }) }
   }, [accounts, folders, sel])
+
+  // Postausgang und „Nachfassen“ haben keinen Lesebereich: Fürs Schreiben kommt der Posteingang des Kontos dahinter
+  useEffect(() => {
+    if (!compose || (sel?.folder !== '__outbox' && sel?.folder !== '__nudge')) return
+    const account = folders[compose.init.account] ? compose.init.account : sel.account
+    const inbox = folders[account]?.find(f => f.special === 'inbox')
+    autoSelect.current = false
+    setSel({ account, folder: inbox?.path ?? 'INBOX' })
+  }, [compose?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // [feature:mailaccountoff]
   // Konto deaktiviert (oder entfernt), während seine Ordner offen sind: zurück zum Posteingang des Standard-Mailkontos
@@ -1471,7 +1482,8 @@ export default function MailView({ status }: { status: any }) {
   const snoozedFolder = currentFolder?.special === 'snoozed'
 
   const snooze = async (until: Date) => {
-    const jobs = groups(), gone = selectedItems
+    // Liegt eine Mail schon in der Wiedervorlage, ändert sich nur die Zeit; sie bleibt in der Liste
+    const jobs = groups(), gone = selectedItems.filter(i => folderOf(i.account, i.folder)?.special !== 'snoozed')
     const op = hideGone(gone)
     await enqueue(async () => { op.sent(); try {
       for (const g of jobs) await api.post(`/api/mail/${g.account}/snooze`, { folder: g.folder, uids: g.uids, until: until.toISOString() })
@@ -1519,7 +1531,8 @@ export default function MailView({ status }: { status: any }) {
     const senderEl = pim && one && person?.address && (
       <Menu>
         <MenuTrigger disableButtonEnhancement><MenuItem icon={<PersonCircle20Regular />}>{outgoing ? t('mail|Empfänger') : t('Absender')}</MenuItem></MenuTrigger>
-        <MenuPopover><MenuList>{who.items({ ...person, recipient: outgoing, junk: lock }, close)}</MenuList></MenuPopover>
+        <MenuPopover><MenuList>{who.items({ ...person, recipient: outgoing, junk: lock,
+        }, close)}</MenuList></MenuPopover>
       </Menu>
     )
     const noteEl = one && !lock && <MenuItem icon={<Note20Regular />} onClick={() => { toNote(item); close() }}>{t('Als Notiz speichern')}</MenuItem>
@@ -1974,7 +1987,7 @@ export default function MailView({ status }: { status: any }) {
           <Button appearance={sel?.folder === '__outbox' ? 'secondary' : 'subtle'} icon={<Clock20Regular />}
             size={(prefs.folderDensity ?? prefs.density) === 'compact' ? 'small' : 'medium'}
             style={{ justifyContent: 'flex-start', margin: (prefs.folderDensity ?? prefs.density) === 'compact' ? '0 6px 2px' : (prefs.folderDensity ?? prefs.density) === 'roomy' ? '0 8px 6px' : '0 8px 2px', flexShrink: 0, fontWeight: sel?.folder === '__outbox' ? tokens.fontWeightSemibold : tokens.fontWeightRegular }}
-            onClick={() => { if (compose) leaveCompose(); setSel({ account: accounts[0].id, folder: '__outbox' }); setSelected([]); setMessage(null); setSearch(''); setSimilarTo(null); setFoldersOpen(false) }}>
+            onClick={async () => { if (compose && !await leaveCompose()) return; setSel({ account: accounts[0].id, folder: '__outbox' }); setSelected([]); setMessage(null); setSearch(''); setSimilarTo(null); setFoldersOpen(false) }}>
             {t('Postausgang')}{(status?.outbox ?? 0) > 0 ? ` (${status!.outbox})` : ''}
           </Button>
         )}
@@ -2289,11 +2302,18 @@ function DraftOpener({ item, onOpen }: { item: MailItem; onOpen: (c: ComposeInit
   const { fail } = useApp()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
-    api.get<Message>(`/api/mail/${item.account}/message?` + q({ folder: item.folder, uid: item.uid, images: true })).then(m => onOpen({
-      account: item.account, to: m.to.map(a => a.name ? `"${a.name}" <${a.address}>` : a.address),
-      cc: m.cc.map(a => a.address), bcc: m.bcc.map(a => a.address), subject: m.subject, html: m.html,
-      encrypt: m.encrypted === 'ok', draftUid: item.uid, draftId: item.messageId, inReplyTo: m.inReplyTo, references: m.references,
-    })).catch(e => { setFailed(true); fail(e) })
+    let live = true
+    api.get<Message>(`/api/mail/${item.account}/message?` + q({ folder: item.folder, uid: item.uid, images: true })).then(async m => {
+      // Nicht entschlüsselt: ein leer geöffneter Entwurf ersetzte beim Speichern den vollständigen
+      if (m.encrypted && m.encrypted !== 'ok') { setFailed(true); return }
+      const content = await draftContent(m, index => attUrlOf(item, index))
+      if (live) onOpen({
+        account: item.account, to: m.to.map(a => a.name ? `"${a.name}" <${a.address}>` : a.address),
+        cc: m.cc.map(a => a.address), bcc: m.bcc.map(a => a.address), subject: m.subject, ...content,
+        encrypt: m.encrypted === 'ok', draftUid: item.uid, draftId: item.messageId, inReplyTo: m.inReplyTo, references: m.references,
+      })
+    }).catch(e => { if (live) { setFailed(true); fail(e) } })
+    return () => { live = false }
   }, [item.id]) // eslint-disable-line react-hooks/exhaustive-deps
   if (failed) return <Text style={{ margin: 'auto', color: tokens.colorNeutralForeground3 }}>{t('Der Entwurf konnte nicht geöffnet werden.')}</Text>
   return <Spinner style={{ margin: 'auto' }} />

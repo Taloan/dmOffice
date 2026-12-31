@@ -7,7 +7,7 @@ import {
   Add20Regular, Copy20Regular, Delete20Regular, Edit20Regular, Globe20Regular, HourglassHalf20Regular, LockClosed20Regular,
   LockOpen20Regular, PersonAdd20Regular,
 } from '@fluentui/react-icons'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { RibbonActions, RibbonButton } from '../shell/Ribbon'
 import { api } from '../api'
 import { useApp } from '../App'
@@ -19,6 +19,7 @@ import { ExplorerTable, selectCol } from '../sdk'
 import { type AliasConfig, type AliasSite, type AliasState, NewAliasDialog, siteList } from '../mail/AliasDialog'
 import { CATCHALL_CHANGED, adoptAlias, catchallChanged } from '../mail/CatchallFolders'
 import { Hint, Section } from './parts'
+import { siteSaver } from './siteSaver'
 
 const useStyles = makeStyles({
   md: { display: 'flex', gap: '16px', alignItems: 'flex-start', flexWrap: 'wrap' },
@@ -71,10 +72,16 @@ export function CatchallDomainsPage() {
   const [timing, setTiming] = useState<{ addresses: string[]; kind: '' | 'trash' | 'destroy'; days: string } | null>(null)
   const menu = useContextMenu<Row>()
 
-  const load = () => api.get<AliasState>('/api/mail/aliases').then(setSt).catch(fail)
+  const failing = useRef(fail)
+  failing.current = fail
+  const [saver] = useState(() => siteSaver({
+    get: () => api.get<AliasState>('/api/mail/aliases'),
+    put: list => api.put<AliasState>('/api/mail/aliases/sites', list.map(d => ({ domain: d.domain, account: d.account, accept: d.accept, inbox: d.inbox, replyFrom: d.replyFrom }))),
+    list: siteList, show: setSt, fail: e => failing.current(e), saved: catchallChanged,
+  }))
   useEffect(() => {
-    load()
-    const reload = () => { load() }
+    saver.load()
+    const reload = () => { saver.load() }
     window.addEventListener(CATCHALL_CHANGED, reload)
     return () => window.removeEventListener(CATCHALL_CHANGED, reload)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -109,17 +116,9 @@ export function CatchallDomainsPage() {
 
   if (!st) return null
   const accounts = st.accounts
-  const accountText = (id: string | null) => { const a = accounts.find(x => x.id === id); return a ? a.email || a.name : '' }
+  const accountText = (id: string | null) => { const a = accounts.find(x => x.id === id); return a ? (a.email || a.name) + (a.off ? ' · ' + t('deaktiviert') : '') : '' }
 
-  const saveSites = async (next: AliasSite[]) => {
-    setSt({ ...st, sites: next })
-    try {
-      setSt(await api.put<AliasState>('/api/mail/aliases/sites', next.map(d => ({ domain: d.domain, account: d.account, accept: d.accept, inbox: d.inbox, replyFrom: d.replyFrom }))))
-      catchallChanged()
-      return true
-    } catch (e) { fail(e); load(); return false }
-  }
-  const change = (c: Partial<AliasSite>) => site && saveSites(sites.map(d => d.domain === site.domain ? { ...d, ...c } : d))
+  const change = (c: Partial<AliasSite>) => site && saver.save(list => list.map(d => d.domain === site.domain ? { ...d, ...c } : d))
   const saveConfig = async (c: Partial<AliasConfig>) => {
     try { setSt(await api.put<AliasState>('/api/mail/aliases/config', { ...st.config, ...c })); catchallChanged() } catch (e) { fail(e) }
   }
@@ -127,7 +126,7 @@ export function CatchallDomainsPage() {
   const addDomain = async () => {
     if (!newDomain) return
     const d = newDomain.domain.trim().replace(/^@/, '').toLowerCase()
-    if (await saveSites([...sites, { domain: d, account: newDomain.account, accept: 'all', inbox: false, replyFrom: null, folder: null }])) {
+    if (await saver.save(list => [...list, { domain: d, account: newDomain.account, accept: 'all', inbox: false, replyFrom: null, folder: null }])) {
       setDomain(d); setTab('settings'); setNewDomain(null)
     }
   }
@@ -136,7 +135,7 @@ export function CatchallDomainsPage() {
     if (!await askConfirm(t('{d} entfernen?', { d: site.domain }),
       t('Mails an {d} werden nicht mehr als Catchall-Aliase eingeordnet. Ordner und Mails bleiben im Postfach, die angelegten Aliase in der Liste.', { d: site.domain }),
       t('Entfernen'))) return
-    if (await saveSites(sites.filter(d => d.domain !== site.domain))) setDomain(null)
+    if (await saver.save(list => list.filter(d => d.domain !== site.domain))) setDomain(null)
   }
 
   // Aktionen auf die gewählten Aliase (Mehrfachauswahl) oder einen (Kontextmenü)

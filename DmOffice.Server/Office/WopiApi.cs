@@ -147,6 +147,11 @@ public static class WopiApi
         return accept.TrimStart().StartsWith("de", StringComparison.OrdinalIgnoreCase) ? "de" : "en";
     }
 
+    /// <summary>Sprache neuer Dokumente (Rechtschreibprüfung): wie der Editor; null, wenn der Aufruf keine nennt.</summary>
+    internal static string? DocumentLang(HttpContext http) =>
+        http.Request.Query["lang"].ToString().Length == 0 && http.Request.Headers.AcceptLanguage.ToString().Length == 0 ? null
+        : LangOf(http) == "de" ? "de-DE" : "en-US";
+
     /// <summary>Gaeste ueber einen oeffentlichen Link: kuerzer gueltige Tokens (sonst die vollen zehn Stunden).</summary>
     internal static TimeSpan? GuestLifetime(WopiGrant grant) => grant.L != null ? TimeSpan.FromHours(2) : null;
 
@@ -355,6 +360,15 @@ public static class WopiApi
             return Results.Ok(new { enabled = true, product = d.Product, edit, view, create = OfficeTemplates.Kinds.Where(edit.Contains).ToArray() });
         });
 
+        // Antwortet der Office-Server gerade? Beim Verlassen des Editors, wenn der von sich aus nichts zum Stand der Aenderungen meldet
+        api.MapGet("/alive", async (OfficeDiscovery discovery, ServerConfig config, CancellationToken ct) =>
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(4));
+            try { return Results.Ok(new { ok = (await discovery.Fetch(config.Current.OfficeUrl ?? "", limit.Token)).Value != null }); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Results.Ok(new { ok = false }); }
+        });
+
         // Datei im Editor oeffnen: Adresse und Token fuer das iframe
         api.MapPost("/open", async (OpenBody body, HttpContext http, OfficeDiscovery discovery) =>
         {
@@ -392,7 +406,7 @@ public static class WopiApi
         });
 
         // Neues leeres Dokument (docx, xlsx, pptx)
-        api.MapPost("/new", (NewBody body, HttpContext http) =>
+        api.MapPost("/new", async (NewBody body, HttpContext http) =>
         {
             var space = http.Space();
             var kind = body.Kind.TrimStart('.').ToLowerInvariant();
@@ -400,13 +414,16 @@ public static class WopiApi
             var name = (body.Name ?? "").Trim();
             if (name.Length == 0 || name.Contains('/') || name.Contains('\\')) return Status(400, "Ungültiger Name.");
             if (!name.EndsWith("." + kind, StringComparison.OrdinalIgnoreCase)) name += "." + kind;
+            var data = OfficeTemplates.Create(kind, DocumentLang(http));
+            if (TresorPaths.Is(body.Dir))
+                return await TresorPaths.SaveText(http, body.Dir!.TrimEnd('/') + "/" + name, data, null, true, http.RequestAborted, DavServer.Mime(name));
             var dir = FileStore.Normalize(body.Dir ?? "");
             var loc = SharedFiles.Resolve(http, FileStore.Normalize(dir.Length == 0 ? name : dir + "/" + name));
             if (loc.Protected(loc.Path)) return Status(404, "Ordner nicht gefunden.");
             try { loc = loc.Creatable(); }
             catch (UnauthorizedAccessException ex) { return Status(403, ex.Message); }
             var p = loc.Show(loc.Path);
-            try { FileStore.Put(loc.Db, loc.Path, OfficeTemplates.Create(kind), DavServer.Mime(p), ifNoneMatch: "*"); }
+            try { FileStore.Put(loc.Db, loc.Path, data, DavServer.Mime(p), ifNoneMatch: "*"); }
             catch (Pim.PreconditionFailedException) { return Results.Json(new { error = "Gibt es schon.", conflict = true }, statusCode: 409); }
             catch (DavConflictException ex) { return Status(409, ex.Message); }
             catch (QuotaExceededException ex) { return Status(507, ex.Message); }

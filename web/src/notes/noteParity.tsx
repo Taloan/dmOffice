@@ -373,7 +373,7 @@ function AttachmentDialog({ attachments, onPick, onAdd, onClose }: { attachments
           </DialogContent>
           <DialogActions>
             <Button onClick={() => input.current?.click()}>{t('Datei hinzufügen …')}</Button>
-            <Button appearance="primary" disabled={!pick} onClick={() => pick && onPick(pick)}>{t('Einfügen')}</Button>
+            <Button appearance="primary" disabled={!pick} onClick={() => pick && onPick(pick)}>{t('notes|Einfügen')}</Button>
             <Button onClick={onClose}>{t('Abbrechen')}</Button>
           </DialogActions>
         </DialogBody>
@@ -437,7 +437,26 @@ const setHighlights = (all: Range[], cur: number) => {
 
 interface FindOpen { replace: boolean; seed: string; from: Range | null; nonce: number }
 
-function FindBar({ root, readOnly, open, onClose }: { root: HTMLElement; readOnly: boolean; open: FindOpen; onClose: () => void }) {
+interface BulkEdit { before: string; after: string; steps: number }
+
+/** Rückgängig und Wiederholen fassen die Schritte eines BulkEdit zusammen, solange der Text genau davor bzw. danach steht. */
+function groupUndo(root: HTMLElement, bulk: { current: BulkEdit | null }) {
+  let running = false
+  const on = (ev: Event) => {
+    const e = ev as InputEvent, b = bulk.current
+    if (running || !b || (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo')) return
+    const undo = e.inputType === 'historyUndo', goal = undo ? b.before : b.after
+    if (root.innerHTML !== (undo ? b.after : b.before)) return
+    e.preventDefault()
+    running = true
+    try { for (let i = 0; i < b.steps && root.innerHTML !== goal; i++) if (!document.execCommand(undo ? 'undo' : 'redo')) break }
+    finally { running = false }
+  }
+  root.addEventListener('beforeinput', on)
+  return () => root.removeEventListener('beforeinput', on)
+}
+
+function FindBar({ root, readOnly, bulk, open, onClose }: { root: HTMLElement; readOnly: boolean; bulk: { current: BulkEdit | null }; open: FindOpen; onClose: () => void }) {
   const [query, setQuery] = useState(open.seed)
   const [repl, setRepl] = useState('')
   const [showRepl, setShowRepl] = useState(open.replace && !readOnly)
@@ -524,7 +543,9 @@ function FindBar({ root, readOnly, open, onClose }: { root: HTMLElement; readOnl
     const list = matches.current.slice()
     if (readOnly || !list.length) return
     // Von hinten nach vorn, damit die Stellen davor stehen bleiben
+    const before = root.innerHTML
     for (let i = list.length - 1; i >= 0; i--) replaceRange(list[i])
+    bulk.current = { before, after: root.innerHTML, steps: list.length }
     refresh(true)
     setMsg(list.length === 1 ? t('1 ersetzt') : t('{n} ersetzt', { n: list.length }))
     replBox.current?.focus()
@@ -541,7 +562,7 @@ function FindBar({ root, readOnly, open, onClose }: { root: HTMLElement; readOnl
         <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <Button {...small} icon={showRepl ? <ChevronDown20Regular /> : <ChevronRight20Regular />} disabled={readOnly}
             title={showRepl ? t('Ersetzen ausblenden') : t('Ersetzen (Strg+H)')} aria-label={t('Ersetzen')} onClick={() => setShowRepl(v => !v)} />
-          <Input ref={findBox} size="small" style={{ width: 190 }} value={query} placeholder={t('Suchen')} aria-label={t('Suchen')}
+          <Input ref={findBox} size="small" style={{ width: 190 }} value={query} placeholder={t('notes|Suchen')} aria-label={t('notes|Suchen')}
             onChange={(_, d) => setQuery(d.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1) } else if (e.key === 'Escape') { e.preventDefault(); close() } }} />
           <Text size={200} aria-live="polite" style={{ minWidth: 70, marginLeft: 4, color: tokens.colorNeutralForeground3 }}>{count}</Text>
@@ -593,6 +614,9 @@ export function useNoteParity(o: ParityOptions) {
   const [rootEl, setRootEl] = useState<HTMLElement | null>(null)
 
   useEffect(() => { setRootEl(featureOn('noteparity') ? o.root.current : null) }, [o.noteId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // „Alle ersetzen“ ist für den Browser je Fundstelle ein eigener Schritt; Strg+Z und Strg+Y nehmen sie zusammen, auch bei geschlossener Suchleiste
+  const bulk = useRef<BulkEdit | null>(null)
+  useEffect(() => rootEl ? groupUndo(rootEl, bulk) : undefined, [rootEl])
 
   const openPicker = (caret: Range | null, preset: Date, replace: HTMLElement | null) => {
     const root = ctx.current.root.current
@@ -710,7 +734,7 @@ export function useNoteParity(o: ParityOptions) {
         onAdd={files => o.upload(files)} onPick={a => { const at = attDlg || null; setAttDlg(false); insertAttachment(a, at) }} />}
     </>,
     /** Suchleiste: gehört zwischen Menüleiste und Text */
-    findBar: find && rootEl ? <FindBar key={o.noteId} root={rootEl} readOnly={o.readOnly} open={find} onClose={() => setFind(null)} /> : null,
+    findBar: find && rootEl ? <FindBar key={o.noteId} bulk={bulk} root={rootEl} readOnly={o.readOnly} open={find} onClose={() => setFind(null)} /> : null,
   }
 }
 // [/feature:noteparity]

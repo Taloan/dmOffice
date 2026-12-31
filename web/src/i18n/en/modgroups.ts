@@ -30,8 +30,8 @@ export const modgroups: Record<string, string> = {
   'Dateien ablegen, teilen und auf Geräten synchronisieren.': 'Store, share and sync files across devices.',
   'Texte, Tabellen und Präsentationen im Browser bearbeiten.': 'Edit documents, spreadsheets and presentations in the browser.',
   'Voraussetzungen: {list}': 'Requirements: {list}',
-  'Aktiviert': 'Activated',
-  'Deaktiviert': 'Deactivated',
+  'Aktiviert': 'Enabled',
+  'Deaktiviert': 'Disabled',
   'Immer aktiv': 'Always active',
   'Deaktivieren?': 'Deactivate?',
   'Deaktiviert wird: {list}. Ein deaktiviertes Modul fehlt in Web und App für alle Benutzer, und seine Hintergrundarbeit ruht. Gespeicherte Inhalte bleiben erhalten.':

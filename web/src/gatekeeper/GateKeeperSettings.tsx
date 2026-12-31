@@ -28,6 +28,8 @@ const useStyles = makeStyles({
   head: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
   num: { textAlign: 'right' },
   bar: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' },
+  // Fluent gibt der Beschriftung sonst ein Drittel der Breite; im schmalen Feld liegt sie dann unter der Auswahl
+  range: { gridTemplateColumns: 'auto auto', columnGap: '8px' },
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
   muted: { color: tokens.colorNeutralForeground3 },
 })
@@ -260,7 +262,7 @@ export function GateKeeperStats() {
       </Section>
       <Section title={t('Verlauf')} last>
         <div className={s.bar}>
-          <Field label={t('Zeitraum')} orientation="horizontal">
+          <Field label={t('Zeitraum')} orientation="horizontal" className={s.range}>
             <Select value={String(days)} onChange={(_, d) => setDays(Number(d.value))}>
               <option value="7">{t('7 Tage')}</option>
               <option value="30">{t('30 Tage')}</option>

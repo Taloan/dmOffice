@@ -18,6 +18,7 @@ import { DayEvent, dayOf, Entry, EntryInput, fileUrl, Found, inTresor, isAudio, 
 import type { PlaceMatch } from './api' // [feature:placesearch]
 import { JournalThumb } from './JournalThumb'
 import { undoAllOn } from '../shell/undo'
+import { fmtDate } from '../shell/hooks'
 import { SuggestDialog, SuggestPick } from './SuggestDialog'
 import { MediaLightbox } from './MediaLightbox'
 import { AiState, AiWriteDialog } from './AiWriteDialog'
@@ -203,7 +204,11 @@ export function EntryEditor({ journal, entry, forDay, lookup, own, onClose, canc
     const geo = found.find(f => f.lat != null && f.lon != null)
     const taken = found.map(f => f.media.taken).filter(Boolean).sort()[0]
     let when = date
-    if (taken && !dateTouched.current) { when = toLocalInput(taken); setDate(when); dateTouched.current = true }
+    if (taken && !dateTouched.current) {
+      when = toLocalInput(taken); setDate(when); dateTouched.current = true
+      // Das Datumsfeld kann gerade außerhalb des sichtbaren Bereichs liegen: sagen, dass der Eintrag jetzt an einem anderen Tag steht
+      if (when.slice(0, 10) !== date.slice(0, 10)) notify(t('Datum des Eintrags geändert'), t('Aufnahmedatum des Fotos übernommen: {date}', { date: fmtDate(when, false) }), 'info')
+    }
     if (geo && place.lat == null) {
       const p = { ...place, lat: geo.lat, lon: geo.lon }
       setPlace(p)

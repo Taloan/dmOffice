@@ -8,8 +8,8 @@
 > unseren [Supportbereich](https://hilfe.dmoffice.de/support). Bitte nenne das Modell und die Version von DSM, QTS oder QuTS hero.
 > Hauptschlüssel und Einrichtungscode gehören nicht in die Rückmeldung.
 
-dmOffice läuft auf dem NAS als Container. Nötig sind ein Ordner für die Daten, ein Hauptschlüssel und die Compose-Datei von
-dieser Seite.
+dmOffice läuft auf dem NAS als Container. Nötig sind ein Ordner für die Daten, ein Hauptschlüssel und die Compose-Datei für
+[Synology](../nas/synology/docker-compose.yml) oder [QNAP](../nas/qnap/docker-compose.yml).
 
 ## Voraussetzungen
 
@@ -46,7 +46,8 @@ openssl rand -hex 32
 1. **Container Manager** → *Projekt* → *Erstellen* öffnen.
 2. **Projektname:** `dmoffice`
 3. **Pfad:** der Ordner `docker/dmoffice`
-4. **Quelle:** eine `docker-compose.yml` mit dem Editor erstellen und diesen Text einfügen:
+4. **Quelle:** eine `docker-compose.yml` mit dem Editor erstellen und diesen Text einfügen. Es gibt ihn auch als
+   [fertige Datei](../nas/synology/docker-compose.yml).
 
 ```yaml
 services:
@@ -95,7 +96,8 @@ anders lauten.
 
 1. **Container Station** → *Applications* → *Create* öffnen.
 2. **Application name:** `dmoffice`
-3. Diesen Text in das Feld für das Docker-Compose-YAML einfügen:
+3. Diesen Text in das Feld für das Docker-Compose-YAML einfügen. Es gibt ihn auch als
+   [fertige Datei](../nas/qnap/docker-compose.yml).
 
 ```yaml
 services:

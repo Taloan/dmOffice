@@ -157,7 +157,10 @@ export function useIsDark(): boolean {
       media?.removeEventListener('change', onMedia)
     }
   }, [])
-  return forcedDark || choice === 'dark' || (choice === 'system' && systemDark)
+  const dark = forcedDark || choice === 'dark' || (choice === 'system' && systemDark)
+  // Bildlaufleisten und Eingabefelder des Browsers folgen der Darstellung von dmOffice, nicht der von Windows
+  useEffect(() => { document.documentElement.style.colorScheme = dark ? 'dark' : 'light' }, [dark])
+  return dark
 }
 
 // Seiten mit fester dunkler Darstellung (Notizen in dmOffice Drive) - unabhängig von der Einstellung im Browser

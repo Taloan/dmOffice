@@ -286,6 +286,8 @@ export interface Message {
   /** Antworten von (Kennung catchalldomains): aus diesem Mailkonto statt aus dem der Mail */
   replyAccount?: string | null // [feature:catchalldomains]
   /** Helpdesk hat sie in den Kein-Ticket-Ordner gelegt (Kennung hdnoticket): Grund als Code */
+  /** Entwurf: Dateien der Ablage und Namen der Anhänge, die als Freigabelink gehen sollen */
+  draftLinks?: { paths: { path: string; name: string; size: number }[]; uploads: string[] } | null
   /** Karten über dem Text (Lieferung, Einladung); fehlt bei Junk und bei älteren Servern - dann fragt die Karte selbst nach */
   cards?: { smart: SmartEntry[]; invite?: MailInvite | null } | null
 }

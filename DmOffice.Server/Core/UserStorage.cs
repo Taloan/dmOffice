@@ -14,13 +14,12 @@ public static class UserStorage
     private static readonly ConcurrentDictionary<string, (DateTime At, long Bytes)> Cache = new();
     private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(15);
 
-    /// <summary>Belegter Platz der Datenbank (Datei und Journal ohne die freien Seiten); kurz zwischengespeichert.</summary>
+    /// <summary>Belegter Platz der Datenbank (ohne freie Seiten und ohne Journal); kurz zwischengespeichert.</summary>
     public static long Database(UserDb db)
     {
         var key = db.UserId;
         if (Cache.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < Fresh) return hit.Bytes;
-        var (file, wal, free) = db.SpaceInfo();
-        var bytes = Math.Max(0, file + wal - free);
+        var bytes = db.UsedBytes();
         Cache[key] = (DateTime.UtcNow, bytes);
         return bytes;
     }

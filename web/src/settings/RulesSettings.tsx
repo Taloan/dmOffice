@@ -63,6 +63,9 @@ const actionProblem = (a: Action): string | null => {
     const d = Number(a.value.trim())
     return /^\d+$/.test(a.value.trim()) && d >= 1 && d <= 3650 ? null : t('Bitte eine Zahl von 1 bis 3650 eingeben.')
   }
+  // Ohne Ziel täte die Regel nichts
+  if ((a.type === 'move' || a.type === 'copy') && !a.value) return t('Bitte einen Ordner auswählen.')
+  if (a.type === 'category' && !a.value) return t('Bitte eine Kategorie auswählen.')
   return null
 }
 
@@ -151,7 +154,8 @@ export function RulesSettings() {
   // Ohne Wahl: „Alle Konten“, wenn dort Regeln stehen, sonst das erste Konto mit Regeln
   const current = tab ?? (counts('') > 0 || !accounts.length ? '' : accounts.find(a => counts(a.id) > 0)?.id ?? '')
   const shown = rules.map((r, i) => ({ r, i })).filter(x => !tabbed || tabOf(x.r) === current)
-  const isOpen = (r: Rule) => !tabbed || open.has(r.id)
+  // Mit fehlender Angabe bleibt die Regel offen: Der Hinweis am Feld sagt, was vor dem Speichern noch fehlt
+  const isOpen = (r: Rule) => !tabbed || open.has(r.id) || r.actions.some(a => actionProblem(a) != null)
   const update = (i: number, p: Partial<Rule>) => { setRules(rules.map((r, j) => (j === i ? { ...r, ...p } : r))); setDirty(true) }
   const put = async (sent: Rule[], auth?: { password: string; code?: string }) => { await api.put('/api/settings/rules', auth ? { rules: sent, ...auth } : sent); saved.current = sent; return true }
   // Nach dem Speichern: neue Ziele warten, die Bestätigungsmail geht im Hintergrund raus - Stand gleich und kurz danach holen
@@ -281,7 +285,7 @@ export function RulesSettings() {
 
   return (
     <>
-      <Box title={t('Regeln')} hint={t('Regeln laufen auf dem Server für jede neue Mail im Posteingang, auch wenn kein Browser geöffnet ist. Sie werden von oben nach unten angewendet; „Keine weiteren Regeln“ beendet die Abarbeitung. Mit „Jetzt ausführen“ lassen sich Regeln auch auf vorhandene Mails anwenden. Aus einer geöffneten Mail lässt sich über Mehr → Regel erstellen eine Regel anlegen.')}>{null}</Box>
+      <Box title={t('Regeln')} hint={t('Regeln laufen auf dem Server für jede neue Mail im Posteingang, auch wenn kein Browser geöffnet ist. Sie werden von oben nach unten angewendet; „Keine weiteren Regeln“ beendet die Abarbeitung. Mit „Jetzt ausführen“ lassen sich Regeln auch auf vorhandene Mails anwenden. Aus einer geöffneten Mail lässt sich über „Regel erstellen …“ im Menüband eine Regel anlegen.')}>{null}</Box>
       {tabbed && (
         <div className={s.tabs}>
           <TabList selectedValue={current} onTabSelect={(_, d) => setTab(d.value as string)}>

@@ -131,6 +131,8 @@ export function BackupStrategy() {
   // [feature:savemode]
   const coreShown = drafting ? { ...core, ...corePatch } : core
   const filesShown = drafting ? { ...files, ...(filesPatch.enabled !== undefined ? { wanted: filesPatch.enabled } : {}), ...(filesPatch.forever !== undefined ? { forever: filesPatch.forever } : {}) } : files
+  // Der Zeitplan steht noch in der früheren Form (nur Stunden): Beim Speichern gilt, was die Seite als Zeitplan zeigt
+  const shownPlan = (): CorePatch => { if (!featureOn('backupcron') || core.scheduleKind) return {}; const x = scheduleOf(coreShown); return { scheduleKind: x.kind, everyCount: x.count, everyUnit: x.unit, weekday: x.weekday, cron: x.cron } }
   const keepN = Math.max(1, Math.round(Number(count)) || core.keepCount)
   const daysN = Math.max(files.minDays, Math.round(Number(days)) || 0)
   const coreAll: CorePatch = { ...corePatch, ...(at && at !== core.at ? { at } : {}), ...(keepN !== core.keepCount ? { keepCount: keepN } : {}) }
@@ -141,7 +143,7 @@ export function BackupStrategy() {
       if (coreAll.enabled === false && core.enabled && !(await askConfirm(t('Core-Backup ausschalten?'), t('Es werden keine neuen Versionen mehr angelegt. Das Files-Backup setzt das Core-Backup voraus und ruht ebenfalls.'), t('Ausschalten')))) return false
       if (filesAll.enabled === false && files.wanted && coreShown.enabled && !(await askConfirm(t('Files-Backup ausschalten?'), t('Es werden keine Dateien mehr in die Kopie übertragen.'), t('Ausschalten')))) return false
       try {
-        if (Object.keys(coreAll).length) take(await api.put<StorageState>('/api/admin/storage/backup', { enabled: core.enabled, at: core.at, keepCount: core.keepCount, everyHours: core.everyHours, ...coreAll }))
+        if (Object.keys(coreAll).length) take(await api.put<StorageState>('/api/admin/storage/backup', { enabled: core.enabled, at: core.at, keepCount: core.keepCount, everyHours: core.everyHours, ...shownPlan(), ...coreAll }))
         if (Object.keys(filesAll).length) take(await api.put<StorageState>('/api/admin/storage/files-backup', { enabled: files.wanted, own: files.own, days: files.effectiveDays ?? files.minDays, forever: files.forever, target: filesTarget, ...filesValues, secretKey: filesValues.secretKey || null, webDavPassword: filesValues.webDavPassword || null, ...filesAll }))
         setCorePatch({}); setFilesPatch({}); notify(t('Gespeichert')); return true
       } catch (e) { fail(e); api.get<StorageState>('/api/admin/storage').then(take).catch(() => {}); return false }
@@ -157,7 +159,7 @@ export function BackupStrategy() {
   const saveSchedule = (x: Schedule) => saveCore({ scheduleKind: x.kind, everyCount: x.count, everyUnit: x.unit, weekday: x.weekday, cron: x.cron })
   const saveCore = async (patch: Partial<{ enabled: boolean; at: string; keepCount: number; everyHours: number; scheduleKind: string; everyCount: number; everyUnit: Unit; weekday: number; cron: string }>) => {
     if (drafting) { setCorePatch(p => ({ ...p, ...patch } as CorePatch)); return } // [feature:savemode]
-    try { take(await api.put<StorageState>('/api/admin/storage/backup', { enabled: core.enabled, at, keepCount: Number(count) || core.keepCount, everyHours: core.everyHours, ...patch })); notify(t('Gespeichert')) } catch (e) { fail(e) }
+    try { take(await api.put<StorageState>('/api/admin/storage/backup', { enabled: core.enabled, at, keepCount: Number(count) || core.keepCount, everyHours: core.everyHours, ...shownPlan(), ...patch })); notify(t('Gespeichert')) } catch (e) { fail(e) }
   }
   const saveCoreTarget = async (own: boolean, check: boolean) => {
     setBusy(true)
@@ -312,7 +314,7 @@ export function BackupStrategy() {
               : <Text size={200} style={{ color: tokens.colorPaletteMarigoldForeground1 }}>{t('Die Zugangsdaten zum Backup-Ziel haben sich seit dem {when} geändert – Wiederherstellungsschlüssel neu erstellen.', { when: when(st.profile.at) })}</Text>}
             {!tabbed && <div><Button icon={<Key20Regular />} onClick={makeProfile}>{t('Wiederherstellungsschlüssel erstellen')}</Button></div>}
             {/* [feature:adminclean] */}
-            {tabbed && <RibbonActions><RibbonButton icon={<Key20Regular />} label={t('Wiederherstellungsschlüssel erstellen')} onClick={makeProfile} /></RibbonActions>}
+            {tabbed && <RibbonActions><RibbonButton icon={<Key20Regular />} label={t('Schlüssel erstellen')} title={t('Wiederherstellungsschlüssel erstellen')} onClick={makeProfile} /></RibbonActions>}
             {/* [/feature:adminclean] */}
           </>}
         </>

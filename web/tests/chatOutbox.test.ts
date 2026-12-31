@@ -1,7 +1,7 @@
 // Postausgang des Chats: was ohne Verbindung wartet, was endgültig abgelehnt ist
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
 
 class ApiError extends Error { status: number; constructor(status: number) { super('Fehler ' + status); this.status = status } }
@@ -211,4 +211,28 @@ test('Nimmt der Browser nichts an, bleibt die Nachricht in diesem Tab liegen und
   await box.flush('u')
   assert.deepEqual(posted, ['eins'])
   assert.deepEqual(shown(), [])
+})
+
+test('Von Hand wiederholt: derselbe Inhalt behält seine Kennung, bis er angekommen ist', () => {
+  const ids = setup([]).box.sendIds()
+  const first = ids.of('a')
+  assert.match(first, /^[\w-]{16,80}$/)
+  assert.equal(ids.of('a'), first)
+  assert.notEqual(ids.of('b'), first)
+  ids.done('a')
+  assert.notEqual(ids.of('a'), first)
+})
+
+test('Jede Stelle, die eine Chat-Nachricht sendet, gibt eine Kennung mit', () => {
+  const src = new URL('../src/', import.meta.url)
+  const without: string[] = []
+  for (const f of readdirSync(src, { recursive: true }) as string[]) {
+    if (!/\.tsx?$/.test(f)) continue
+    readFileSync(new URL(f.replaceAll('\\', '/'), src), 'utf8').split('\n').forEach((line, i) => {
+      if (/\.post\b.*\/api\/chat\/rooms\/\$\{[^}]+\}\/messages`/.test(line)) without.push(`${f}:${i + 1}`)
+    })
+  }
+  assert.deepEqual(without, [])
+  // Hochgeladenes: uploadToRoom verlangt die Kennung und gibt sie beim Abschließen mit
+  assert.match(readFileSync(new URL('chat/store.ts', src), 'utf8'), /uploadToRoom\(room: number, file: File, sendId: string[\s\S]*?= \{ sendId \}[\s\S]*?finishToChat\(id, room, params\)/)
 })

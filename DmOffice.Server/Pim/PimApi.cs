@@ -231,14 +231,15 @@ public static class PimApi
             if (obj == null && moving)
                 return Results.Ok(new { id, invited = 0, cancelled = 0,
                     error = (before.Count > 0 || body.Attendees is { Count: > 0 }) && (old == null || Mail.Invites.Mine(space, old)) ? "Termin gespeichert. Die Teilnehmer wurden nicht benachrichtigt, weil er jetzt im Kalender eines anderen Benutzers steht." : null });
-            int invited = 0, cancelled = 0;
+            // viaChat…: davon über Pukki im Chat (Benutzer dieses dmOffice), der Rest geht per Mail in den Postausgang
+            int invited = 0, cancelled = 0, viaChatInvited = 0, viaChatCancelled = 0;
             try
             {
                 // In einen anderen Kalender: Nur der gemeinte Termin geht seine Teilnehmer etwas an, nicht was sonst im alten oder neuen Objekt steht
                 if (single && obj != null)
                 {
                     // Bei den Teilnehmern ebenso: das Vorkommen aus der Serie heraus, dann die Einladung zum eigenen Termin
-                    cancelled = Cancel(http, space, old!, body.Instance);
+                    (cancelled, viaChatCancelled) = Cancel(http, space, old!, body.Instance);
                     (old, before) = (null, []);
                 }
                 else if (moving && old != null && obj != null)
@@ -257,13 +258,13 @@ public static class PimApi
                     invited = Mail.Invites.Send(space, obj.Data, "REQUEST", outNow);
                 var removed = outBefore.Except(outNow).ToList();
                 if (obj != null && removed.Count > 0) cancelled += Mail.Invites.Send(space, obj.Data, "CANCEL", removed);
-                if (obj != null) invited += InternalInvites.Saved(services, space, old, obj.Data, obj.Collection, obj.Uri);
+                if (obj != null) invited += viaChatInvited = InternalInvites.Saved(services, space, old, obj.Data, obj.Collection, obj.Uri);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return Results.Ok(new { id, invited, cancelled, error = "Termin gespeichert, Einladung nicht verschickt: " + ex.Message });
+                return Results.Ok(new { id, invited, cancelled, viaChatInvited, viaChatCancelled, error = "Termin gespeichert, Einladung nicht verschickt: " + ex.Message });
             }
-            return Results.Ok(new { id, invited, cancelled });
+            return Results.Ok(new { id, invited, cancelled, viaChatInvited, viaChatCancelled });
         });
 
         string SaveEventFor(EventInput body, HttpContext http)
@@ -450,20 +451,20 @@ public static class PimApi
             var r = SharedLists.Resolve(http, calendar).ForDelete();
             // Eigenen Termin mit Teilnehmern loeschen: Absage an alle (SEQUENCE hoeher als die letzte Einladung) - bei einem
             // Termin der Serie nur fuer diesen (RECURRENCE-ID), die Serie bleibt bei ihnen stehen
-            int cancelled = 0;
+            int cancelled = 0, viaChatCancelled = 0;
             if (notify != false && r.Space == http.Space() && PimStore.Object(r.Space.Db, r.Collection, uri) is { } obj
                 && Mail.Invites.Attendees(r.Space, obj.Data).Count > 0)
             {
                 try
                 {
-                    cancelled = Cancel(http, r.Space, obj.Data, instance);
+                    (cancelled, viaChatCancelled) = Cancel(http, r.Space, obj.Data, instance);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { /* Loeschen geht trotzdem */ }
             }
             // Für „Rückgängig“ direkt nach dem Löschen: der Stand von vorher, nicht wenn schon Absagen unterwegs sind
             var before = cancelled == 0 ? PimStore.Object(r.Space.Db, r.Collection, uri)?.Data : null;
             CalendarModel.DeleteEvent(r.Space, r.Collection, uri, instance);
-            return Results.Ok(new { cancelled, undo = before });
+            return Results.Ok(new { cancelled, viaChatCancelled, undo = before });
         });
 
         api.MapPost("/events/{calendar:long}/{uri}/restore", (long calendar, string uri, RestoreBody body, HttpContext http) =>
@@ -855,9 +856,9 @@ public static class PimApi
 
     /// <summary>
     /// Den Teilnehmern absagen: den ganzen Termin oder ein Vorkommen der Serie (instance), mit einer SEQUENCE über der der letzten
-    /// Einladung. data: der Termin von vorher. Ergebnis: wie viele eine Absage bekommen.
+    /// Einladung. data: der Termin von vorher. Ergebnis: wie viele eine Absage bekommen, und wie viele davon über Pukki im Chat.
     /// </summary>
-    private static int Cancel(HttpContext http, UserSpace space, string data, string? instance)
+    private static (int All, int ViaChat) Cancel(HttpContext http, UserSpace space, string data, string? instance)
     {
         var vcal = Ics.Parse(data).First(c => c.Name == "VCALENDAR");
         foreach (var e in vcal.Of("VEVENT"))
@@ -874,7 +875,8 @@ public static class PimApi
         // Benutzer dieses dmOffice: Pukki sagt es ihnen und nimmt den Termin heraus (Version 2); alle anderen per Mail
         var outside = InternalInvites.Split(http.RequestServices, space.User.Id, Mail.Invites.Attendees(space, instance == null ? vcal.ToString() : data)).Outside;
         var cancelled = outside.Count == 0 ? 0 : Mail.Invites.Send(space, vcal.ToString(), "CANCEL", outside);
-        return cancelled + InternalInvites.Deleted(http.RequestServices, space, instance == null ? vcal.ToString() : data, instance);
+        var chat = InternalInvites.Deleted(http.RequestServices, space, instance == null ? vcal.ToString() : data, instance);
+        return (cancelled + chat, chat);
     }
 
     private static IResult Saved(Func<string> save)

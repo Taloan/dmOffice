@@ -41,6 +41,8 @@ export const adminclean: Record<string, string> = {
   'Mailkonten verwalten': 'Manage mail accounts',
   'Zeigt die für diesen Benutzer verfügbaren E-Mail-Einstellungen.': 'Shows the email settings available for this user.',
   'Verfügbare Module': 'Available modules',
+  'Sobald KI oder eine App mit Freigaben je Benutzer eingerichtet ist, erscheint sie hier.': 'Once AI or an app with per-user permissions is set up, it appears here.',
+  'Schlüssel erstellen': 'Create key',
   'Benutzer suchen': 'Search users',
   'Admins': 'Admins',
   'ohne 2FA': 'without 2FA',

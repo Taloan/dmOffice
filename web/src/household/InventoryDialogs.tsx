@@ -26,7 +26,8 @@ import { pressable } from '../shell/nav'
 import { RibbonButton } from '../shell/Ribbon'
 import { RibbonSection } from '../shell/Ribbon' // [feature:ribbongroups]
 import { RichEditor, RichEditorHandle, plainToHtml } from '../shell/RichEditor'
-import { MoneyInput, PartyField } from './HouseholdDialogs'
+import { changed } from './changed'
+import { MoneyInput, PartyField, mayDiscard } from './HouseholdDialogs'
 import { Entry, Household, Item, Member, fmtAt, fmtDay, kindOf, today } from './model'
 import {
   CONDITIONS, HistoryEntry, InvRecord, LINK_KINDS, Link, Meta, Place, Property, REASONS, Row, STATUSES, Status, Unit, conditionLabel,
@@ -270,7 +271,10 @@ export function UnitDialog({ h, title, initial, withCount, meta, onMeta, onSave,
     try { await onSave(unit, count) } catch (e) { fail(e); setBusy(false) }
   }
   const dirty = withCount || !same(unit, initial)
-  return <Dialog open onOpenChange={(_, d) => { if (!d.open && !busy) onClose() }}>
+  const latest = useRef(unit)
+  latest.current = unit
+  const askClose = async () => { if (!busy && await mayDiscard(() => count !== 1 || changed(latest.current, initial))) onClose() }
+  return <Dialog open onOpenChange={(_, d) => { if (!d.open) void askClose() }}>
     <DialogSurface className={s.normal}>
       <DialogBody>
         <DialogTitle>{title}</DialogTitle>
@@ -286,8 +290,8 @@ export function UnitDialog({ h, title, initial, withCount, meta, onMeta, onSave,
           </div>
         </DialogContent>
         <DialogActions>
+          <Button disabled={busy} onClick={askClose}>{dirty ? t('Abbrechen') : t('Schließen')}</Button>
           <Button appearance="primary" disabled={busy} onClick={dirty ? save : onClose}>{busy ? <Spinner size="extra-tiny" /> : t('Speichern')}</Button>
-          <Button disabled={busy} onClick={onClose}>{dirty ? t('Abbrechen') : t('Schließen')}</Button>
         </DialogActions>
       </DialogBody>
     </DialogSurface>
@@ -313,7 +317,10 @@ export function RetireDialog({ title, units, unit, onSave, onClose }: {
     setBusy(true)
     try { await onSave({ ...u, status: 'gone', reason, statusDate: date || null, proceeds, eventText: text }) } catch (e) { fail(e); setBusy(false) }
   }
-  return <Dialog open onOpenChange={(_, d) => { if (!d.open && !busy) onClose() }}>
+  const latest = useRef({ proceeds, text })
+  latest.current = { proceeds, text }
+  const askClose = async () => { if (!busy && await mayDiscard(() => changed(latest.current, {}))) onClose() }
+  return <Dialog open onOpenChange={(_, d) => { if (!d.open) void askClose() }}>
     <DialogSurface>
       <DialogBody>
         <DialogTitle>{title}</DialogTitle>
@@ -337,8 +344,8 @@ export function RetireDialog({ title, units, unit, onSave, onClose }: {
           </div>
         </DialogContent>
         <DialogActions>
+          <Button disabled={busy} onClick={askClose}>{t('Abbrechen')}</Button>
           <Button appearance="primary" disabled={busy} onClick={save}>{busy ? <Spinner size="extra-tiny" /> : t('Speichern')}</Button>
-          <Button disabled={busy} onClick={onClose}>{t('Abbrechen')}</Button>
         </DialogActions>
       </DialogBody>
     </DialogSurface>
@@ -448,7 +455,8 @@ export function EventTextDialog({ hid, event, onSaved, onClose }: { hid: number;
     setBusy(true)
     try { await api.put(`${invUrl(hid)}/events/${event.id}`, { text }); await onSaved(); onClose() } catch (e) { fail(e); setBusy(false) }
   }
-  return <Dialog open onOpenChange={(_, d) => { if (!d.open && !busy) onClose() }}>
+  const askClose = async () => { if (!busy && await mayDiscard(() => text !== event.text)) onClose() }
+  return <Dialog open onOpenChange={(_, d) => { if (!d.open) void askClose() }}>
     <DialogSurface>
       <DialogBody>
         <DialogTitle>{t('Text zum Verlauf')}</DialogTitle>
@@ -458,8 +466,8 @@ export function EventTextDialog({ hid, event, onSaved, onClose }: { hid: number;
           </Field>
         </DialogContent>
         <DialogActions>
+          <Button disabled={busy} onClick={askClose}>{t('Abbrechen')}</Button>
           <Button appearance="primary" disabled={busy || text === event.text} onClick={save}>{busy ? <Spinner size="extra-tiny" /> : t('Speichern')}</Button>
-          <Button disabled={busy} onClick={onClose}>{t('Abbrechen')}</Button>
         </DialogActions>
       </DialogBody>
     </DialogSurface>
@@ -790,8 +798,8 @@ export function FindItemDialog({ h, title, name, onNew, onUnit, onAgain, onClose
           </div>
         </DialogContent>
         <DialogActions>
-          <Button appearance="primary" disabled={!text.trim()} onClick={() => onNew(text.trim())}>{t('Neuer Gegenstand')}</Button>
           <Button onClick={onClose}>{t('Abbrechen')}</Button>
+          <Button appearance="primary" disabled={!text.trim()} onClick={() => onNew(text.trim())}>{t('Neuer Gegenstand')}</Button>
         </DialogActions>
       </DialogBody>
     </DialogSurface>

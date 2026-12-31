@@ -514,7 +514,7 @@ export default function NotesView() {
   const tresorRow = async () => {
     if (!tresorSt?.open) { if (await requestTresorOpen()) loadDbs(); return }
     if (!dbs?.tresor?.length) notify(
-      t('Im Tresor liegt noch keine notizi-Datenbank. Verschieben geht über „Datenbank“ → „In den Tresor verschieben“.'))
+      t('Im Tresor liegt noch keine notizi-Datenbank. Zum Verschieben im Menüband auf den Namen der Datenbank klicken und „In den Tresor verschieben“ wählen.'))
   }
 
   // Rezept per Link: der Server liest das schema.org-Rezept der Seite und legt eine Notiz in der Rezeptvorlage an
@@ -634,7 +634,9 @@ export default function NotesView() {
     try { for (const id of ids) await api.del(`${base}/${id}`) } catch (e) { fail(e) }
     afterChange(ids, true)
   }
-  const removeMany = (ids: number[]) => { if (ids.length) (inTrash ? destroyMany(ids) : actionMany(ids, 'trash')) }
+  /** Mit mir geteilte Notizen: löschen darf nur, wer ihren Ordner bearbeiten darf; eine einzeln geteilte bleibt beim Besitzer */
+  const mayRemove = (ids: number[]) => ids.every(id => id >= 0) || ids.every(id => id < 0 && !!shareOf(items.find(n => n.id === id)?.folder ?? null)?.canWrite)
+  const removeMany = (ids: number[]) => { if (ids.length && mayRemove(ids)) (inTrash ? destroyMany(ids) : actionMany(ids, 'trash')) }
   // Menüband (wie bei Mail und Aufgaben): wirkt auf die markierten Notizen, sonst auf die offene
   const target = frozen ? [] : picked.length ? picked : items.filter(n => n.id === selected)
   const targetIds = target.map(n => n.id)
@@ -958,6 +960,9 @@ export default function NotesView() {
   }
 
   const noNotes = notes?.items.length === 0 && !search
+  // Noch keine Notiz: rechts neben der Liste, auf dem Handy in der Liste (dort hat nur eine Spalte Platz)
+  const firstNote = <EmptyState icon={<Note24Regular />} title={t('Noch keine Notizen')}
+    action={canCreate ? { label: t('Neue Notiz'), icon: <NoteAdd20Regular />, onClick: create } : undefined} />
   return (
     <div className={s.outer}>
       {/* Menueband ueber die ganze Breite wie in Office - auch ueber dem Navigationsbereich */}
@@ -994,7 +999,7 @@ export default function NotesView() {
           {inTrash || inArchive
             ? <RibbonButton icon={<ArrowUndo20Regular />} label={t('Wiederherstellen')} disabled={!target.length || targetTheirs} onClick={() => actionMany(targetIds, 'restore')} />
             : <RibbonButton icon={<Archive20Regular />} label={t('Archivieren')} disabled={!target.length || targetTheirs} onClick={() => actionMany(targetIds, 'archive')} />}
-          <RibbonButton icon={<Delete20Regular />} label={inTrash ? t('Endgültig löschen') : t('Löschen')} disabled={!target.length} onClick={() => removeMany(targetIds)} />
+          <RibbonButton icon={<Delete20Regular />} label={inTrash ? t('Endgültig löschen') : t('Löschen')} disabled={!target.length || !mayRemove(targetIds)} onClick={() => removeMany(targetIds)} />
           {picked.length > 1 && <RibbonButton icon={<SelectAllOff20Regular />} label={t('Auswahl aufheben')} onClick={() => mx.clear()} />}
           {!vault && <>
             <RibbonDivider />
@@ -1096,7 +1101,7 @@ export default function NotesView() {
         {nav({ kind: 'folder', id: null }, <Note20Regular />, t('Ohne Ordner'))}
         {nav({ kind: 'important' }, <Star20Regular />, t('Wichtig'))}
         <div className={nv.section}>
-          <span style={{ flex: 1 }}>{t('Ordner')}</span>
+          <span style={{ flex: 1 }}>{t('plural|Ordner')}</span>
         </div>
         {tree(null, 0)}
         {allTags.length > 0 && <>
@@ -1111,7 +1116,8 @@ export default function NotesView() {
         <div style={{ flex: 1, minHeight: 16 }} />
         {nav({ kind: 'archive' }, <Archive20Regular />, t('Archiv'), notes?.archived)}
         {nav({ kind: 'trash' }, <Delete20Regular />, t('Papierkorb'), notes?.trashed)}
-        {tresorSt && featureOn('vault')
+        {/* Im Tresor liegen nur notizi-Datenbanken: Ohne notizi-Abgleich täte die Zeile nichts */}
+        {tresorSt && featureOn('vault') && (!!dbs?.list || !!dbs?.tresor?.length)
           && <>
           <div className={nv.row} onClick={tresorRow} {...pressable(tresorRow)}
             title={
@@ -1165,7 +1171,7 @@ export default function NotesView() {
           onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); cardsRef.current?.focus(); mx.step(1, false) } }} /></div>
         <div className={mergeClasses(s.cards, s.cardsFocus)} ref={cardsRef} tabIndex={0} role="listbox" aria-multiselectable aria-label={t('Notizen')} onKeyDown={onCardsKey} onContextMenu={e => cm.open(e, { kind: 'list' })}
           onClick={e => { if (e.target === e.currentTarget) mx.clear() }}>
-          {!notes ? <Spinner /> : items.length === 0 ? (notes.items.length > 0 || search ? <Text style={{ padding: 8, color: tokens.colorNeutralForeground3 }}>{t('Keine Notizen.')}</Text> : null)
+          {!notes ? <Spinner /> : items.length === 0 ? (notes.items.length > 0 || search ? <Text style={{ padding: 8, color: tokens.colorNeutralForeground3 }}>{t('Keine Notizen.')}</Text> : mobile ? firstNote : null)
             : items.map(n => (
               <div key={n.id} data-note={n.id} role="option" aria-selected={mx.selected.includes(n.id) || selected === n.id} className={mergeClasses(s.card, !preview && s.cardShort, mx.selected.includes(n.id) && s.cardMulti, selected === n.id && s.cardSel)}
                 onClick={e => clickCard(e, n.id)} onContextMenu={e => cardMenu(e, n.id)} draggable={!mobile && !frozen}
@@ -1216,8 +1222,7 @@ export default function NotesView() {
         </div>
       ) : cardsOn && !noNotes ? null : (
         noNotes
-          ? <EmptyState icon={<Note24Regular />} title={t('Noch keine Notizen')}
-            action={canCreate ? { label: t('Neue Notiz'), icon: <NoteAdd20Regular />, onClick: create } : undefined} />
+          ? !mobile && firstNote
           : <div className={mergeClasses(s.empty, s.emptyPane)}><Text>{
             t('Wähle eine Notiz aus oder lege eine neue an.')}</Text></div>
       )}

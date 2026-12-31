@@ -375,7 +375,7 @@ public static class Oidc
             try
             {
                 var chat = services.GetRequiredService<ChatStore>();
-                Pukki.Ensure(chat, a.Id);
+                Pukki.Ensure(chat, a.Id, Pukki.WantsEnglish(services.GetRequiredService<Spaces>().Get(a.Id)));
                 var room = Pukki.RoomOf(chat, a.Id) ?? chat.OpenDirect(a.Id, Pukki.Id);
                 chat.Post(Pukki.Id, room, text);
             }

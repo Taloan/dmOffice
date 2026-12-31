@@ -4,7 +4,7 @@
 
 dmOffice has two ways: bring the whole server back onto an empty dmOffice, or fetch individual files with the `restore` command. Neither overwrites a running server.
 
-The backups are set up under **Admin → Server → Backup strategy**.
+The backups are set up under **Admin → Storage → Backup**.
 
 ## Restore a server
 
@@ -16,8 +16,8 @@ Have ready:
 Steps:
 
 1. Start dmOffice with an empty data folder and put the same `DMOFFICE_MASTER_KEY` into the container template.
-2. On the sign-in page choose **Restore from core backup**.
-3. Read in the recovery key or enter the target by hand, **Find core backups**, pick a backup.
+2. Instead of creating an account, choose **Restore from the core backup instead …**.
+3. Read in the recovery key or enter the target by hand, **Search core backups**, pick a backup.
 4. dmOffice states beforehand how many files of the backup are missing at the target. The server then restarts.
 5. dmOffice fetches the files itself, from the configured storage and from the files backup. If the files backup cannot be reached or storage space is low, dmOffice tries again. **Fetch again** under **Backup status** starts it right away.
 
@@ -36,7 +36,7 @@ The credentials for the files are in the settings of the backup.
 
 ## Damaged database
 
-Every person has their own database, plus chat, albums and push. The nightly check (**Administration → System → Databases**) tests each one separately. dmOffice rebuilds broken indexes itself. For any other finding, two buttons appear next to the affected database:
+Every person has their own database, plus chat, albums and push. The nightly check (**Admin → Server → Databases**) tests each one separately. dmOffice rebuilds broken indexes itself. For any other finding, two buttons appear next to the affected database:
 
 - **Try to repair:** dmOffice copies everything readable into a new database and checks it. Often only single entries are missing afterwards.
 - **Replace from backup:** only this database, from a chosen core backup. Changes in it since that backup are lost. For a person, files uploaded afterwards are kept: they are placed without names in the folder “Nach Wiederherstellung gefunden”.
@@ -54,7 +54,7 @@ docker exec dmoffice restore ls anna:/Contracts
 docker exec dmoffice restore copy anna:/Contracts/lease.pdf /external/restore
 ```
 
-**The server is gone:** with the recovery key (**Administration → Server → Backup strategy**) and the master key. The tool finds the backups at the target by itself.
+**The server is gone:** with the recovery key (**Admin → Storage → Backup**) and the master key. The tool finds the backups at the target by itself.
 
 ```bash
 export DMOFFICE_MASTER_KEY='…'

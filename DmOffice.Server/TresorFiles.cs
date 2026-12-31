@@ -172,23 +172,36 @@ public static class TresorFiles
             // Zielordner bei Bedarf anlegen (Vorgabe der Oberfläche: „Aus dem Tresor“)
             if (folder.Length > 0) FileStore.EnsureDir(space.Db, folder);
             var copied = new List<string>();
-            async Task Copy(Entry e, string into)
+            var written = new List<(string Root, Dictionary<string, string?> Items)>();   // je Eintrag: was hier angelegt wurde (Pfad → ETag, Ordner null)
+            async Task Copy(Entry e, string into, Dictionary<string, string?>? items)
             {
                 var target = FileStore.FreeName(space.Db, (into.Length > 0 ? into + "/" : "") + e.Name);
+                if (items == null) written.Add((target, items = []));
                 if (e.IsDir)
                 {
                     FileStore.Mkcol(space.Db, target);
-                    foreach (var c in files.Children(e.Id)) await Copy(c, target);
+                    items[target] = null;
+                    foreach (var c in await files.SyncedChildrenAsync(e.Id, null, ct)) await Copy(c, target, items);
                 }
                 else
                 {
                     await using var s = files.OpenRead(e.Id);
-                    await FileStore.PutAsync(space.Db, target, s, e.Mime, ct: ct);
+                    items[target] = await FileStore.PutFreshAsync(space.Db, target, s, e.Mime, ct);
                 }
                 copied.Add(target);
             }
-            foreach (var id in body.Ids)
-                if (files.Find(id) is { } e) await Copy(e, folder);
+            try
+            {
+                foreach (var id in body.Ids)
+                    if (files.Find(id) is { } e) await Copy(e, folder, null);
+            }
+            catch (Exception)
+            {
+                // Keine entschlüsselten Reste: Was dieser Aufruf angelegt hat, geht wieder weg
+                foreach (var (root, items) in written.Where(w => w.Items.Count > 0))
+                    try { FileStore.DeleteCopied(space.Db, root, items); } catch (Exception) { /* der ursprüngliche Fehler zählt */ }
+                throw;
+            }
             return Results.Ok(new { copied });
         });
     }

@@ -541,7 +541,12 @@ export default function ContactsView() {
           ...((treeOn ? mobile ? { flex: 'none' } : treeH.height != null ? { height: treeH.height, flex: 'none', overflowY: 'auto' } : { flex: '1 1 50%', minHeight: 80, overflowY: 'auto' } : {}) as React.CSSProperties),
           // [/feature:contacttree]
         }} onContextMenu={e => cm.open(e, { kind: 'side' })}>
-        <div className={mergeClasses(nv.row, book === 'all' && nv.active)} onClick={() => setBook('all')} {...lineMenu({ kind: 'all' })}><People20Regular /><span className={nv.name}>{t('Alle Kontakte')}</span></div>
+        <div className={mergeClasses(nv.row, book === 'all'
+          && !treePick // [feature:contacttree]
+          && nv.active)} onClick={() => {
+          setTreePick(null) // [feature:contacttree]
+          setBook('all')
+        }} {...lineMenu({ kind: 'all' })}><People20Regular /><span className={nv.name}>{t('Alle Kontakte')}</span></div>
         {/* Neues Adressbuch: im Menüband und im Kontextmenü der Leiste */}
         <div className={nv.section}>{t('Adressbücher')}</div>
         {/* Mit Microsoft verbundene Adressbuecher stehen je Konto darunter */}

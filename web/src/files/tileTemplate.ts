@@ -23,6 +23,21 @@ export const DEFAULT_TILE_HEAD: readonly string[] = [
 
 const PLACEHOLDER = /\{(?:"([^"]*)")?([a-z][a-z0-9-]*)(?:"([^"]*)")?\}/g
 
+/** Namen der Felder in der englischen Oberfläche. Gespeichert wird immer der deutsche Name. */
+export const TILE_FIELDS_EN: Record<TileField, string> = {
+  titel: 'title', beschreibung: 'description', tags: 'tags', 'aufn-datum': 'date-taken', 'aufn-zeit': 'time-taken', 'datum-zeit': 'date-time',
+  'aufn-yy': 'year-taken', 'aufn-mm': 'month-taken', 'aufn-dd': 'day-taken', kamera: 'camera', objektiv: 'lens', blende: 'aperture',
+  'bel-zeit': 'exposure', iso: 'iso', brennweite: 'focal-length', filename: 'filename', ext: 'ext', groesse: 'size', abmessung: 'dimensions',
+  dauer: 'duration', sterne: 'stars', farbe: 'colour', ordner: 'folder',
+}
+const FROM_EN = Object.fromEntries(Object.entries(TILE_FIELDS_EN).map(([de, en]) => [en, de]))
+const rename = (template: string, names: Record<string, string>) =>
+  template.replace(PLACEHOLDER, (_, pre: string | undefined, field: string, suf: string | undefined) =>
+    '{' + (pre === undefined ? '' : `"${pre}"`) + (Object.hasOwn(names, field) ? names[field] : field) + (suf === undefined ? '' : `"${suf}"`) + '}')
+/** Vorlage mit englischen Feldnamen zum Anzeigen und zurück. Unbekannte Felder bleiben, wie sie sind. */
+export const tileToEnglish = (template: string) => rename(template, TILE_FIELDS_EN)
+export const tileFromEnglish = (template: string) => rename(template, FROM_EN)
+
 /** Eine Vorlage mit den Werten eines Fotos füllen. Leerraum durch leere Felder fällt weg (doppelt und am Rand). */
 export function renderTile(template: string, values: TileValues): string {
   const out = template.replace(PLACEHOLDER, (whole, pre: string | undefined, field: string, suf: string | undefined) => {

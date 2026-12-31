@@ -6,6 +6,9 @@ import { useEffect, useRef, useState } from 'react'
 import { api, featureOn } from '../api'
 import { t, tError } from '../i18n'
 import { extOf } from './common'
+import { askConfirm } from '../shell/context'
+import { useHistoryClose, useIsMobile } from '../shell/mobile'
+import { leaveState, onEditorMessage, QUIET, QUIET_SILENT, settled } from './officeLeave'
 
 export interface OfficeConfig { enabled: boolean; product?: string; edit?: string[]; view?: string[]; create?: string[]; error?: string }
 /** WOPI (Collabora): url + token per POST ins iframe. ONLYOFFICE Docs-API: api + (signierte) config fuer DocsAPI.DocEditor. */
@@ -83,8 +86,59 @@ export function OfficeEditor({ name, open, onClose }: { name: string; open: () =
   const form = useRef<HTMLFormElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const frameName = useRef('office-' + Math.random().toString(36).slice(2))
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
+  const [stale, setStale] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  // Was der Office-Server noch nicht hat, und ob der Editor überhaupt etwas dazu meldet
+  const state = useRef(leaveState())
+  const reports = useRef(false)
+  const running = useRef(false)
+  /** true: sofort geschlossen; false: es wird noch gewartet oder gefragt */
+  const close = () => {
+    if (!session?.write || !loaded || error || stale) { onClose(); return true }
+    if (!running.current) void leave()
+    return false
+  }
+  const leave = async () => {
+    running.current = true
+    setLeaving(true)
+    const s = state.current
+    s.failed = false
+    // Collabora speichert auf Anforderung und antwortet; ONLYOFFICE meldet von selbst, wann alles übergeben ist
+    if (session?.url && /collabora/i.test(session.product ?? '')) {
+      s.asked = reports.current = true
+      frame.current?.contentWindow?.postMessage(JSON.stringify({ MessageId: 'Action_Save', SendTime: Date.now(),
+        Values: { DontTerminateEdit: true, DontSaveIfUnmodified: true, Notify: true } }), new URL(session.url).origin)
+    }
+    // Meldet der Editor nichts dazu (ONLYOFFICE über WOPI), bleibt nur die Frage, ob der Office-Server überhaupt antwortet
+    const silent = !reports.current && !session?.api
+    const alive = silent ? fetch('/api/office/alive').then(r => r.ok ? r.json() : null).then(r => r?.ok !== false, () => false) : true
+    const ok = await settled(s, silent ? QUIET_SILENT : QUIET) && await alive
+    s.asked = false
+    if (ok || await askConfirm(t('Änderungen nicht gespeichert'), t('Der Office-Server hat die letzten Änderungen noch nicht übernommen. Wird das Dokument jetzt geschlossen, können sie verloren gehen.'), t('Ohne Speichern schließen'))) { onClose(); return }
+    running.current = false
+    setLeaving(false)
+  }
+  const closeRef = useRef(close)
+  closeRef.current = close
+  const mobile = useIsMobile()
+  useHistoryClose(mobile, () => closeRef.current())
+  // Browserfenster schließen oder neu laden mit Änderungen, die der Office-Server noch nicht hat: Der Browser fragt nach
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (state.current.unsent) { e.preventDefault(); e.returnValue = '' } }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [])
+  // Die erlaubten Adressen stehen in der Seite fest, seit sie geladen wurde. Kam der Office-Server danach dazu, sperrt der Browser ihn
+  useEffect(() => {
+    const address = session?.url ?? session?.api
+    if (!address) return
+    const { origin, host } = new URL(address)
+    const on = (e: SecurityPolicyViolationEvent) => {
+      if (/^(script|frame|form|connect)-/.test(e.effectiveDirective) && (e.blockedURI.startsWith(origin) || e.blockedURI === host)) setStale(true)
+    }
+    document.addEventListener('securitypolicyviolation', on)
+    return () => document.removeEventListener('securitypolicyviolation', on)
+  }, [session])
 
   useEffect(() => {
     let live = true
@@ -114,6 +168,8 @@ export function OfficeEditor({ name, open, onClose }: { name: string; open: () =
         events: {
           onAppReady: () => setLoaded(true),
           onDocumentReady: () => setLoaded(true),
+          // true: gerade geändert; false: die Änderungen sind beim Office-Server
+          onDocumentStateChange: (e: any) => { state.current.unsent = !!e?.data },
           onRequestClose: () => closeRef.current(),
           onError: (e: any) => setError(e?.data?.errorDescription || t('Fehler im Office-Server')),
         },
@@ -131,6 +187,8 @@ export function OfficeEditor({ name, open, onClose }: { name: string; open: () =
       let msg: any = e.data
       if (typeof msg === 'string') { try { msg = JSON.parse(msg) } catch { return } }
       const id = msg?.MessageId
+      if (id === 'Doc_ModifiedStatus') reports.current = true
+      onEditorMessage(state.current, id, msg?.Values)
       if (id === 'App_LoadingStatus') {
         setLoaded(true)
         if (msg.Values?.Status === 'Frame_Ready' || msg.Values?.Status === 'Document_Loaded')
@@ -146,7 +204,7 @@ export function OfficeEditor({ name, open, onClose }: { name: string; open: () =
   return (
     <div className={s.root} role="dialog" aria-label={name}>
       <div className={s.bar}>
-        <Button appearance="subtle" icon={<ArrowLeft24Regular />} onClick={onClose} aria-label={t('Zurück')}>{t('Zurück')}</Button>
+        <Button appearance="subtle" icon={<ArrowLeft24Regular />} disabled={leaving} onClick={close} aria-label={t('Zurück')}>{t('Zurück')}</Button>
         <Text className={s.name}>{name}</Text>
         {session && !session.write && <Text size={200}>{t('Nur ansehen')}</Text>}
       </div>
@@ -160,7 +218,15 @@ export function OfficeEditor({ name, open, onClose }: { name: string; open: () =
           <iframe ref={frame} name={frameName.current} className={s.frame} title={name}
             allow="clipboard-read; clipboard-write; fullscreen" allowFullScreen />
         </>}
-        {error ? (
+        {stale ? (
+          <div className={s.center}>
+            <MessageBar intent="warning"><MessageBarBody>{t('Der Office-Server ist neu eingetragen. Nach dem Neuladen der Seite lässt sich das Dokument öffnen.')}</MessageBarBody></MessageBar>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button onClick={onClose}>{t('Zurück')}</Button>
+              <Button appearance="primary" onClick={() => location.reload()}>{t('Neu laden')}</Button>
+            </div>
+          </div>
+        ) : error ? (
           <div className={s.center}>
             <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>
             <Button onClick={onClose}>{t('Zurück')}</Button>
@@ -168,6 +234,12 @@ export function OfficeEditor({ name, open, onClose }: { name: string; open: () =
         ) : !loaded && (
           <div className={s.center} style={{ pointerEvents: 'none' }}>
             <Spinner label={t('Office wird geladen …')} />
+          </div>
+        )}
+        {/* Liegt über dem Editor: während des Wartens kommen keine Eingaben mehr dazu */}
+        {leaving && (
+          <div className={s.center} style={{ backgroundColor: tokens.colorBackgroundOverlay }}>
+            <Spinner label={t('Wird gespeichert …')} appearance="inverted" />
           </div>
         )}
       </div>

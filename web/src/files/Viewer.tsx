@@ -134,6 +134,8 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
     return () => clearTimeout(h)
   }, [items[index]?.path]) // eslint-disable-line react-hooks/exhaustive-deps
   const [cropping, setCropping] = useState(false)
+  /** Abbrechen im Foto-Editor: fragt bei Änderungen nach */
+  const editorCancel = useRef<((then?: () => void) => void) | null>(null)
   // [feature:rawstack]
   // Stapel mit RAW: Bearbeiten öffnet das RAW, wenn die Photo-Engine es entwickeln kann; der Umschalter im Editor wechselt zum JPG
   const [editJpg, setEditJpg] = useState(false)
@@ -372,7 +374,7 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
         return
       }
       // Im Foto-Editor: Esc schließt nur den Editor, Pfeiltasten blättern nicht (die Änderungen gingen sonst verloren)
-      if (cropping) { if (e.key === 'Escape') { e.preventDefault(); setCropping(false) } return }
+      if (cropping) { if (e.key === 'Escape' && editorCancel.current) { e.preventDefault(); editorCancel.current() } return }
       // In einem Eingabefeld (etwa Titel in den Details) gehören Entf und Pfeiltasten dem Feld; Esc verlässt nur das Feld
       const field = e.target as HTMLElement | null
       if (field && (field.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(field.tagName))) {
@@ -594,7 +596,7 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
         <div className={s.title}>
           {/* [feature:rawstack] */}
           {/* Beim Bearbeiten im Stapel: Name und Größe der bearbeiteten Datei (RAW oder JPG) */}
-          <span className={s.name} title={plainName(head.name)}><ShownName name={head.name} /></span>
+          <span className={s.name} title={plainName(head.name)}><ShownName name={head.name} path={head.path} /></span>
           {/* [feature:rawstack:else] */}
           {/* <span className={s.name} title={plainName(item.name)}><ShownName name={item.name} /></span> */}
           {/* [/feature:rawstack] */}
@@ -698,7 +700,7 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
             onClick={() => side ? setShowSide(v => !v) : onDetails!(item)} />
         </Tooltip>}
         <Tooltip content={t('Schließen (Esc)')} relationship="label">
-          <Button appearance="transparent" className={s.btn} icon={<Dismiss24Regular />} onClick={onClose} />
+          <Button appearance="transparent" className={s.btn} icon={<Dismiss24Regular />} onClick={() => cropping && editorCancel.current ? editorCancel.current(onClose) : onClose()} />
         </Tooltip>
       </div>
       {error && (edit !== null || text) && (
@@ -713,12 +715,12 @@ export function Viewer({ items, index, source, onIndex, onClose, onSeen, onDownl
       {/* Der Editor arbeitet auf dem Original (orig=1) und lädt gemerkte Einstellungen selbst */}
       {/* [feature:rawstack] */}
       {/* Im Stapel das gewählte Element (RAW oder JPG); key: beim Umschalten frisch mit dessen Einstellungen */}
-      {cropping && onPhotoEdit ? <PhotoEditor key={editTarget.path} src={source.thumb(editTarget, 1600) + '&orig=1'} path={editTarget.path} onCancel={() => setCropping(false)}
+      {cropping && onPhotoEdit ? <PhotoEditor key={editTarget.path} src={source.thumb(editTarget, 1600) + '&orig=1'} path={editTarget.path} onCancel={() => setCropping(false)} cancelRef={editorCancel}
         variant={stackedRaw ? { raw: !editJpg, onSwitch: r => setEditJpg(!r), onUnreadable: () => { setRawUnreadable(stackedRaw.path); setEditJpg(true) } } : undefined}
         preview={readyImage()} // [feature:editpreview]
         onApply={async st => { if (onPhotoSettings) await onPhotoSettings(editTarget, st); setCropping(false); setOriginal(false) }}
         // [feature:rawstack:else]
-        // {cropping && onPhotoEdit ? <PhotoEditor src={source.thumb(item, 1600) + '&orig=1'} path={item.path} onCancel={() => setCropping(false)}
+        // {cropping && onPhotoEdit ? <PhotoEditor src={source.thumb(item, 1600) + '&orig=1'} path={item.path} onCancel={() => setCropping(false)} cancelRef={editorCancel}
         //   onApply={async st => { if (onPhotoSettings) await onPhotoSettings(item, st); setCropping(false); setOriginal(false) }}
         // [/feature:rawstack]
         // [feature:lenscorr]

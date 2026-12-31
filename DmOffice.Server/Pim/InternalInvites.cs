@@ -89,12 +89,12 @@ public static class InternalInvites
             var target = new Target(space.User.Id, calendar, uri, uid);
             if (!isNew && UpdateCopy(services, user, newIcs, space.User.Id))
             {
-                Say(services, user, $"{org} hat „{title}“ geändert: {When(services, user, master)}. Dein Kalender ist schon angepasst.", target, buttons: false);
+                Say(services, user, $"{org} hat „{title}“ geändert: {When(services, user, master)}. Dein Kalender ist schon angepasst.", target, buttons: false, title: title);
                 continue;
             }
             Say(services, user, isNew
                 ? $"{org} lädt dich ein: „{title}“ – {When(services, user, master)}{Where(master)}."
-                : $"{org} hat die Einladung zu „{title}“ geändert: {When(services, user, master)}{Where(master)}.", target, buttons: true);
+                : $"{org} hat die Einladung zu „{title}“ geändert: {When(services, user, master)}{Where(master)}.", target, buttons: true, title: title);
             invited++;
         }
         return invited;
@@ -312,25 +312,25 @@ public static class InternalInvites
     }
 
     /// <summary>Pukki schreibt dem Benutzer - mit Knöpfen zum Antworten und dem Termin zum Antippen.</summary>
-    private static void Say(IServiceProvider services, string to, string text, Target? target = null, bool buttons = false)
+    private static void Say(IServiceProvider services, string to, string text, Target? target = null, bool buttons = false, string title = "Termin")
     {
         var chat = services.GetRequiredService<ChatStore>();
         var users = services.GetRequiredService<UserStore>();
         if (users.ById(to) == null) return;
+        using var voice = Pukki.ForAccount(services.GetRequiredService<Spaces>().Get(to));
         Pukki.Ensure(chat, to);
         var room = chat.DirectRoom(to, Pukki.Id) ?? chat.OpenDirect(to, Pukki.Id);
         List<ChatRef>? refs = null;
         List<ChatAction>? actions = null;
         if (target != null)
         {
-            refs = [new ChatRef(ChatRef.TypeEvent, target.Org, "Termin", Mode: ChatRef.Show, Collection: target.Cal, Item: target.Uri)];
+            refs = [new ChatRef(ChatRef.TypeEvent, target.Org, title, Mode: ChatRef.Show, Collection: target.Cal, Item: target.Uri)];
             if (buttons)
             {
                 var data = JsonSerializer.Serialize(target);
                 actions = [new ChatAction(Accept, "Zusagen", data), new ChatAction(Tentative, "Mit Vorbehalt", data), new ChatAction(Decline, "Absagen", data)];
             }
         }
-        using var voice = Pukki.ForAccount(services.GetRequiredService<Spaces>().Get(to));
         chat.Post(Pukki.Id, room, text, refs: refs, actions: actions);
     }
 }

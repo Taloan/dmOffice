@@ -40,9 +40,9 @@ export function useVersion(): { release: string; build: string; extra: string[] 
   return v
 }
 
-/** Version als Text zum Kopieren: „v2.4 + kennung (Build 2026.12.08-abc1234)“. */
-export const versionText = (v: { release: string; build: string; extra: string[] }, build: string) =>
-  `v${v.release}${v.extra.length ? ' + ' + v.extra.join(', ') : ''}${v.build ? ` (${build} ${v.build})` : ''}`
+/** Version als Text zum Kopieren: „v2.4 + kennung (Build 2026.12.08-abc1234)“; in dmOffice Desktop (home) ohne Kennungen. */
+export const versionText = (v: { release: string; build: string; extra: string[] }, build: string, home = false) =>
+  `v${v.release}${v.extra.length && !home ? ' + ' + v.extra.join(', ') : ''}${v.build ? ` (${build} ${v.build})` : ''}`
 
 /** Ist der Server erreichbar? Prueft regelmaessig /api/health; false bei Netzfehler, Zeitueberschreitung oder 5xx vom Proxy. */
 export const REACHABLE_RECHECK = 'dmoffice:reachable'

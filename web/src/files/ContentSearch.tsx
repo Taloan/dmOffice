@@ -68,7 +68,7 @@ export function ContentSearch({ under, onGo, onClose }: { under: string; onGo: (
             )}
             {!enabled && (
               <MessageBar intent="info" style={{ marginTop: 10 }}><MessageBarBody>
-                {t('Die Inhaltssuche ist aus.')} <a href="#/settings/search">{t('Unter Einstellungen → Suchen einschalten')}</a>
+                {t('Die Inhaltssuche ist aus.')} <a href="#/settings/search" onClick={onClose}>{t('Unter Einstellungen → Suchen einschalten')}</a>
               </MessageBarBody></MessageBar>
             )}
             {error && <MessageBar intent="error" style={{ marginTop: 10 }}><MessageBarBody>{error}</MessageBarBody></MessageBar>}

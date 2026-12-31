@@ -99,6 +99,15 @@ public class ApiHardeningTests : IClassFixture<FilesServerFixture>
     }
 
     [Fact]
+    public void Adressen_ohne_IPv6_Vorsatz()
+    {
+        Assert.Equal("172.24.0.1", Auth.IpText(System.Net.IPAddress.Parse("::ffff:172.24.0.1")));
+        Assert.Equal("2001:db8::1", Auth.IpText(System.Net.IPAddress.Parse("2001:db8::1")));
+        Assert.Equal("neuer Browser (Firefox unter Windows, Adresse 172.24.0.1)", Auth.IpText("neuer Browser (Firefox unter Windows, Adresse ::ffff:172.24.0.1)"));
+        Assert.Equal("Adresse 2001:db8::ffff:1", Auth.IpText("Adresse 2001:db8::ffff:1"));
+    }
+
+    [Fact]
     public async Task Sitzungsliste_zeigt_Browser_und_meldet_einzelne_ab()
     {
         var a = await SignedIn();

@@ -27,7 +27,7 @@ import { ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLi
 import { EmptyState } from '../shell/EmptyState'
 import { askLeaveGroup, SpacesBar, SpacesMenu, spaceKinds, useSpaces } from './Spaces'
 import { RibbonActions, RibbonButton, RibbonDivider, RibbonHeader, RibbonSlot, useSidePane } from '../shell/Ribbon'
-import { attach, cancel, newSendId, offline, queue, sendUrl, useOutbox } from './outbox'
+import { attach, cancel, newSendId, offline, queue, sendIds, sendUrl, useOutbox } from './outbox'
 import { ChatInfo, useWide } from './ChatInfo'
 import { pukkiPose, RoomAvatar, UserAvatar, usePukkiFigure, usePukkiImage } from './UserAvatar'
 import { AlbumRefDialog, CollectionPickDialog, FilePickerDialog, FolderRefDialog, ForwardDialog, ItemDialog,MembersDialog, NewChatDialog, NotePickerDialog, NotePreviewDialog, SaveRefDialog } from './Dialogs'
@@ -474,10 +474,15 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
   const [uploading, setUploading] = useState<SendProgress | null>(null)
   const uploadCtl = useRef<AbortController | null>(null)
   useLeaveWarning(!!uploading)
-  const uploadOne = (file: File, i: number, count: number, text?: string, replyTo?: number) => {
+  // Kam nur die Antwort nicht an, entsteht beim nächsten Versuch keine zweite Nachricht
+  const attempts = useRef(sendIds()).current
+  const uploadOne = async (file: File, i: number, count: number, text?: string, replyTo?: number) => {
     const c = uploadCtl.current!
     setUploading({ bytes: 0, total: file.size, done: i, count, name: file.name })
-    return uploadToRoom(room.id, file, text, loaded => { if (!c.signal.aborted) setUploading({ bytes: loaded, total: file.size, done: i, count, name: file.name }) }, undefined, c.signal, replyTo)
+    const key = JSON.stringify([room.id, file.name, file.size, file.lastModified, text, replyTo])
+    const sent = await uploadToRoom(room.id, file, attempts.of(key), text, loaded => { if (!c.signal.aborted) setUploading({ bytes: loaded, total: file.size, done: i, count, name: file.name }) }, undefined, c.signal, replyTo)
+    attempts.done(key)
+    return sent
   }
   // Angehängt, aber noch nicht gesendet (Einfügen, Ziehen, Auswählen): erst mit „Senden“ hochgeladen
   const [staged, setStaged] = useState<{ file: File; url: string | null }[]>([])
@@ -788,7 +793,8 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
 
   const sendRefs = async (refs:{ type: 'file' | 'note'; fileId?: number; noteId?: number; mode?: ChatMode }[]) => {
     setPicker(null)
-    try { atBottom.current = true; chat.put(await api.post<ChatMessage>(`/api/chat/rooms/${room.id}/messages`, { refs })) }
+    const key = JSON.stringify([room.id, refs])
+    try { atBottom.current = true; chat.put(await api.post<ChatMessage>(sendUrl(room.id, attempts.of(key)), { refs })); attempts.done(key) }
     catch (e) { fail(e) }
   }
 

@@ -181,6 +181,8 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
             var slot = anchor.AddHours(Math.Floor((now - anchor).TotalHours / every) * every);
             return last < slot;
         }
+        // Täglich wie der Zeitplan auf der Seite: Ein Lauf von Hand am selben Tag vor der Uhrzeit lässt den geplanten nicht ausfallen
+        if (every == 24 && Features.On(Features.BackupCron)) return last < anchor;
         return last < anchor && anchor - last >= TimeSpan.FromHours(every - 12);
     }
 
@@ -235,14 +237,14 @@ public sealed class S3Backup(DataPaths paths, Vault vault, UserStore users, Serv
             // Die heile Fassung der fehlenden Datenbank steckt nur in den älteren Ständen
             if (missing.Count == 0) await CleanupAsync(remote, ct);
             else log.LogWarning("Alte Sicherungsstaende bleiben: Im neuen Stand fehlt {Missing}", string.Join(", ", missing));
-            log.LogInformation("S3-Sicherung {Name} ({Bytes} Bytes)", name, _state.LastBytes);
+            log.LogInformation("Core-Backup {Name} ({Bytes} Bytes)", name, _state.LastBytes);
         }
         catch (OperationCanceledException) { _state = _state with { Running = false }; throw; }
         catch (Exception e)
         {
             _state = _state with { Running = false, LastRun = DateTime.UtcNow, LastError = S3Remote.Describe(e) };
             SaveState();
-            log.LogWarning("S3-Sicherung: {Error}", _state.LastError);
+            log.LogWarning("Core-Backup: {Error}", _state.LastError);
         }
         finally { try { if (Directory.Exists(work)) Directory.Delete(work, recursive: true); } catch (IOException) { } }
     }

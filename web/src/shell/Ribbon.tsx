@@ -206,7 +206,9 @@ export function RibbonHeader({ area, start, view, before, after, onMenu, viewBel
 }) {
   const [tabState, setTabState] = useState<'start' | 'view'>(() => shownTabs.get(area) ?? 'start')
   const tab = startHidden ? 'view' : tabState
-  const parked = startHidden ? <div style={{ display: 'none' }}>{start}</div> : null
+  // Auch im Reiter „Ansicht“ eingehängt lassen: Fiele das Ziel weg, hängten manche Seiten ihre RibbonActions aus. Die Zählung stünde dann
+  // auf 0, und „Start“ verschwände, obwohl die Seite Knöpfe hat
+  const parked = startHidden !== undefined && tab === 'view' ? <div style={{ display: 'none' }}>{start}</div> : null
   const setTab = (v: 'start' | 'view') => { shownTabs.set(area, v); setTabState(v) }
   const mobile = useIsMobile()
   const editorTabs: RibbonEditorTabs = [[t('ribbon|Start'), start], [t('Ansicht'), view]] // [feature:ribboncustom]

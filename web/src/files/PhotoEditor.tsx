@@ -4,8 +4,9 @@ import { Button, Slider, Spinner, Switch, Text, ToggleButton, Tooltip } from '@f
 // import { Button, Slider, Spinner, Text, ToggleButton, Tooltip } from '@fluentui/react-components'
 // [/feature:lenscorr]
 import { ArrowReset20Regular, ArrowRotateClockwise20Regular, ArrowRotateCounterclockwise20Regular, ArrowUndo16Regular, ChevronDown16Regular, ChevronRight16Regular, Copy20Regular, Save20Regular, Sparkle20Regular, Wand20Regular } from '@fluentui/react-icons'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { api, featureOn } from '../api'
+import { askConfirm } from '../shell/context'
 import { t, tError } from '../i18n'
 import { ColorMixer, bandWeights, hueOf, mixKey, type MixPart } from './ColorMixer'
 // [feature:lenscorr]
@@ -96,6 +97,10 @@ export const photoCaps = () => (capsOnce ??= api.get<Caps>('/api/files/photo-adj
 export const useEnhanceMissing = (): boolean => false
 
 const FULL: CropRect = { x: 0, y: 0, w: 1, h: 1 }
+const isFull = (c: CropRect) => c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999
+/** Einstellungen zum Vergleichen: Regler, die wieder auf 0 stehen, zählen nicht als Änderung. */
+const stateKey = (rotate: number, crop: CropRect, adjust: Adjust, lens: unknown) => JSON.stringify([rotate, isFull(crop) ? null : crop,
+  neutral(adjust) ? null : Object.entries(adjust).filter(([, v]) => v !== 0).sort(([a], [b]) => a < b ? -1 : 1), lens])
 // 0: wie das ganze Foto („Original“), -1: Hochkant 3:4
 const RATIOS: [string, number | null][] = [['Frei', null], ['Original', 0], ['1:1', 1], ['4:3', 4 / 3], ['3:2', 3 / 2], ['16:9', 16 / 9], ['Hochkant', -1]]
 // [feature:cropfocal]
@@ -114,7 +119,7 @@ const ACTION: React.CSSProperties = { justifyContent: 'flex-start', color: '#fff
  * fest Zurücksetzen, Abbrechen und Speichern. Ist „Zuschneiden“ aufgeklappt, sind die übrigen Bereiche zu und das Bild zeigt Ausschnitt mit Ecken und
  * Gitter, sonst nur den Ausschnitt. Speichern rechnet der Server aus dem Original (Metadaten bleiben) - als Kopie oder überschreibend.
  */
-export function PhotoEditor({ src, path, onApply, onExport, onCancel,
+export function PhotoEditor({ src, path, onApply, onExport, onCancel, cancelRef,
   variant, // [feature:rawstack]
   preview, // [feature:editpreview]
 }: {
@@ -124,6 +129,8 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   onApply: (s: PhotoSettings | null) => Promise<void>
   /** Als JPG exportieren: eine neue Datei mit der Bearbeitung („…_bearbeitet.jpg“) */
   onExport: (s: PhotoSettings) => Promise<void>; onCancel: () => void
+  /** Abbrechen von außen (Esc und Schließen im Bildbetrachter): fragt bei Änderungen nach wie der Knopf */
+  cancelRef?: MutableRefObject<((then?: () => void) => void) | null>
   // [feature:rawstack]
   /** Stapel aus RAW und JPG: welche der beiden Dateien bearbeitet wird, und der Wechsel */
   /** onUnreadable: die Photo-Engine kann das RAW nicht lesen - im Stapel weiter mit dem JPG */
@@ -268,11 +275,15 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   const [saving, setSaving] = useState<'apply' | 'export' | 'remove' | null>(null)
   // Schon bearbeitet: die gemerkten Einstellungen laden
   const [hadEdit, setHadEdit] = useState(false)
+  // Stand beim Öffnen - zum Vergleichen, ob etwas geändert wurde
+  const start = useRef(stateKey(0, FULL, fresh(), null))
   useEffect(() => {
     api.get<{ edit: PhotoSettings | null }>('/api/files/photo-edits?path=' + encodeURIComponent(path)).then(r => {
       if (!r.edit) return
       setHadEdit(true); setRotate(r.edit.rotate ?? 0); setCrop(r.edit.crop ?? FULL); setAdjust(r.edit.adjust ? { ...NONE, ...r.edit.adjust } : fresh())
-      if (r.edit.lens) setLens({ ...LENS_DEF, ...r.edit.lens }) // [feature:lenscorr]
+      let lensAt: unknown = null
+      if (r.edit.lens) setLens(lensAt = { ...LENS_DEF, ...r.edit.lens }) // [feature:lenscorr]
+      start.current = stateKey(r.edit.rotate ?? 0, r.edit.crop ?? FULL, r.edit.adjust ? { ...NONE, ...r.edit.adjust } : fresh(), lensAt)
     }).catch(() => { })
       .finally(() => setEditsLoaded(true)) // [feature:lenscorr]
   }, [path])
@@ -422,12 +433,30 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
   }
   const mixValues = Object.fromEntries(Object.entries(adjust).filter(([k]) => k.startsWith('hsl_'))) as Record<string, number>
   const mixChanged = Object.values(mixValues).some(v => Math.abs(v) >= 0.5)
-  const full = crop.x < 0.001 && crop.y < 0.001 && crop.w > 0.999 && crop.h > 0.999
+  const full = isFull(crop)
   // [feature:lenscorr]
   const settings = (): PhotoSettings => ({ rotate, crop: full ? null : crop, adjust: neutral(adjust) ? null : adjust, lens })
   // [feature:lenscorr:else]
   // const settings = (): PhotoSettings => ({ rotate, crop: full ? null : crop, adjust: neutral(adjust) ? null : adjust })
   // [/feature:lenscorr]
+  // Schließen ohne Speichern: bei Änderungen erst fragen. Eine Objektivkorrektur, die eine Regel von selbst einschaltet, ist keine Änderung
+  let lensNow: unknown = null
+  // [feature:lenscorr]
+  lensNow = lens && lensAuto && JSON.stringify(lens) === JSON.stringify(LENS_DEF) ? null : lens
+  // [/feature:lenscorr]
+  const leaving = useRef(false)
+  const leave = async (then: () => void) => {
+    if (busy || leaving.current) return
+    if (stateKey(rotate, crop, adjust, lensNow) !== start.current && stateKey(rotate, crop, adjust, lens) !== start.current) {
+      leaving.current = true
+      if (cancelRef) cancelRef.current = null // Solange die Rückfrage offen ist, gehört Esc ihr
+      try { if (!await askConfirm('', t('Änderungen verwerfen?'), t('Verwerfen'))) return }
+      finally { setTimeout(() => { leaving.current = false; if (cancelRef) cancelRef.current = cancel }) }
+    }
+    then()
+  }
+  const cancel = (then: () => void = onCancel) => { leave(then) }
+  if (cancelRef) cancelRef.current = leaving.current ? null : cancel
   const apply = async () => { setSaving('apply'); try { await onApply(unchanged ? null : settings()) } finally { setSaving(null) } }
   const exportJpg = async () => { setSaving('export'); try { await onExport(settings()) } finally { setSaving(null) } }
   const remove = async () => { setSaving('remove'); try { await onApply(null) } finally { setSaving(null) } }
@@ -500,7 +529,7 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
         {/* Stapel: RAW oder JPG bearbeiten */}
         {variant && <div role="group" aria-label={t('Bearbeitete Datei')} style={{ display: 'flex', gap: 6, padding: '10px 12px', borderBottom: '1px solid rgba(255,255,255,.12)' }}>
           {([[true, 'RAW'], [false, 'JPG']] as const).map(([r, l]) => <ToggleButton key={l} size="small" shape="circular" style={{ flex: 1 }} checked={variant.raw === r}
-            appearance={variant.raw === r ? 'primary' : undefined} disabled={!!saving} onClick={() => { if (variant.raw !== r) variant.onSwitch(r) }}>{l}</ToggleButton>)}
+            appearance={variant.raw === r ? 'primary' : undefined} disabled={!!saving} onClick={() => { if (variant.raw !== r) leave(() => variant.onSwitch(r)) }}>{l}</ToggleButton>)}
         </div>}
         {/* [/feature:rawstack] */}
         {/* [feature:rawstack] */}
@@ -645,7 +674,7 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel,
             {/* <Button size="small" appearance="subtle" style={{ color: 'inherit', flex: 1 }} icon={<ArrowReset20Regular />} disabled={busy || (!cropChanged && !colorChanged)} */}
             {/*   onMouseEnter={() => setPeek(true)} onMouseLeave={() => setPeek(false)} onClick={() => { resetCrop(); resetColor() }}>{t('Zurücksetzen')}</Button> */}
             {/* [/feature:lenscorr] */}
-            <Button size="small" appearance="subtle" style={{ color: 'inherit', flex: 1 }} onClick={onCancel} disabled={busy}>{t('Abbrechen')}</Button>
+            <Button size="small" appearance="subtle" style={{ color: 'inherit', flex: 1 }} onClick={() => cancel()} disabled={busy}>{t('Abbrechen')}</Button>
           </div>
           {/* Fertig merkt nur die Einstellungen - das Original bleibt; eine Datei gibt es mit „Als JPG exportieren“ */}
           <Button appearance="primary" icon={saving === 'apply' ? <Spinner size="tiny" /> : <Save20Regular />} disabled={busy || unchanged && !hadEdit

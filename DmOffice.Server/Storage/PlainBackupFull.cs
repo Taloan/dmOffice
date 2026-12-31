@@ -254,8 +254,8 @@ public static partial class PlainBackupAreas
         if (services?.GetService(typeof(DmOffice.Chat.ChatStore)) is not DmOffice.Chat.ChatStore chat) yield break;
         var users = services.GetService(typeof(UserStore)) as UserStore;
         var me = space.User.Id;
-        string Name(string id) => id == me ? (string.IsNullOrWhiteSpace(space.User.DisplayName) ? space.User.Login : space.User.DisplayName)
-            : users?.ById(id) is { } u ? (string.IsNullOrWhiteSpace(u.DisplayName) ? u.Login : u.DisplayName) : "?";
+        string Name(string id) => id == DmOffice.Chat.Pukki.Id ? DmOffice.Chat.Pukki.Name : id == me ? (string.IsNullOrWhiteSpace(space.User.DisplayName) ? space.User.Login : space.User.DisplayName)
+            : users?.ById(id) is { } u ? (string.IsNullOrWhiteSpace(u.DisplayName) ? u.Login : u.DisplayName) : ReferenceEquals(names.L, PlainLang.De) ? "Gelöschter Benutzer" : "Deleted user";
         foreach (var room in chat.Rooms(me).OrderBy(r => r.Id))
         {
             var r = room;

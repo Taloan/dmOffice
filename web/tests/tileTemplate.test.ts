@@ -1,7 +1,7 @@
 // node --experimental-strip-types --test tests/   (npm test)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_TILE_HEAD, insertAt, renderTile, tileHeadOf } from '../src/files/tileTemplate.ts'
+import { DEFAULT_TILE_HEAD, TILE_FIELDS, TILE_FIELDS_EN, insertAt, renderTile, tileFromEnglish, tileHeadOf, tileToEnglish } from '../src/files/tileTemplate.ts'
 
 test('Präfix und Suffix nur mit Wert', () => {
   assert.equal(renderTile('{"f"blende} {bel-zeit"s"} {brennweite"mm"}', { blende: '2,8', 'bel-zeit': '1/250', brennweite: '35' }), 'f2,8 1/250s 35mm')
@@ -34,4 +34,12 @@ test('Einfügen an der Cursorposition, Auswahl wird ersetzt', () => {
   assert.deepEqual(insertAt('ab', 1, 1, '{x}'), { text: 'a{x}b', cursor: 4 })
   assert.deepEqual(insertAt('abcd', 1, 3, '{x}'), { text: 'a{x}d', cursor: 4 })
   assert.deepEqual(insertAt('ab', 99, 99, '{x}'), { text: 'ab{x}', cursor: 5 })
+})
+
+test('Englische Feldnamen: hin und zurück, Präfix, Suffix und Unbekanntes bleiben', () => {
+  const de = '{"f"blende} {bel-zeit"s"} {titel} {""iso} {quatsch}'
+  assert.equal(tileToEnglish(de), '{"f"aperture} {exposure"s"} {title} {""iso} {quatsch}')
+  assert.equal(tileFromEnglish(tileToEnglish(de)), de)
+  for (const f of TILE_FIELDS) assert.equal(tileFromEnglish(tileToEnglish(`{${f}}`)), `{${f}}`)
+  assert.equal(new Set(Object.values(TILE_FIELDS_EN)).size, TILE_FIELDS.length)
 })

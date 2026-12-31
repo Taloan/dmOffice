@@ -14,7 +14,7 @@ Features, guides, downloads and news · German: <https://dmoffice.de> · **Sourc
 > - **Gallery:** JPG and RAW as a stack, portrait tools, exclude folders
 > - **Contacts** with tags and a tree view
 >
-> **Update the server first, then the app.** Make a copy of the appdata folder before updating. New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.4.0) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Update the server first, then the app.** Make a copy of the appdata folder before updating. New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.4.1) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 dmOffice (<https://dmoffice.de/en/>) is a self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files – plus a server of its own. Everything lives in one container, with one encrypted database per user.
 
@@ -122,7 +122,7 @@ With plain Docker, `compose.yaml` does the same: put `DMOFFICE_MASTER_KEY` in a 
 
 ### Synology and QNAP
 
-On a NAS from Synology or QNAP, dmOffice runs in Container Manager or Container Station: [step by step](docs/nas.md). We could not test this on a device yet, feedback is welcome in our [support area](https://help.dmoffice.de/support).
+On a NAS from Synology or QNAP, dmOffice runs in Container Manager or Container Station: [step by step](docs/nas.md), with ready-made templates for [Synology](nas/synology/docker-compose.yml) and [QNAP](nas/qnap/docker-compose.yml). We could not test this on a device yet, feedback is welcome in our [support area](https://help.dmoffice.de/support).
 
 ### Image from your own Gitea
 

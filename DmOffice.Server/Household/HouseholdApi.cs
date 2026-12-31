@@ -129,7 +129,11 @@ public static class HouseholdApi
                     .Where(c => !c.InventoryOnly)
                     // [/feature:hhitems]
                     , merchants = store.Merchants(h.Id), builtinMerchants = HouseholdStore.BuiltinMerchants,
-                defaults = HouseholdStore.DefaultCategories.Concat(HouseholdStore.DefaultIncome), ocr = Ocr.Available, ocrReason = Ocr.Current.Reason,
+                defaults = HouseholdStore.DefaultCategories.Concat(HouseholdStore.DefaultIncome)
+                    // [feature:hhitems]
+                    .Concat(HouseholdStore.InventoryOnlyDefaults)
+                    // [/feature:hhitems]
+                    , ocr = Ocr.Available, ocrReason = Ocr.Current.Reason,
                 // [feature:hhitems]
                 inventoryOnly = store.Categories(h.Id).Where(c => c.InventoryOnly),
                 // [/feature:hhitems]

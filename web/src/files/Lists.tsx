@@ -134,7 +134,7 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
                 onClick={e => e.ctrlKey || e.metaKey || mobile ? toggle(i.id) : setSelected([i.id])} onContextMenu={ctxOn ? e => openMenu(e, i.id) : undefined}>
                 <span className={s.trashCheck} onClick={e => { e.stopPropagation(); toggle(i.id) }}><Checkbox checked={isSel} aria-label={t('Auswählen')} /></span>
                 <div className={s.trashThumb}><TrashThumb item={i} /></div>
-                <Text size={200} truncate wrap={false} block><ShownName name={i.name} /></Text>
+                <Text size={200} truncate wrap={false} block><ShownName name={i.name} path={i.path} /></Text>
                 {i.matches && i.matches.length > 0 && <Text size={100} className={s.muted} truncate wrap={false} block title={i.matches.join(', ')}>{t('enthält {names}', { names: i.matches.map(m => m.split('/').pop()).join(', ') })}</Text>}
                 <Button size="small" appearance="subtle" onClick={e => { e.stopPropagation(); trash.restore([i.id]) }}>{t('Wiederherstellen')}</Button>
               </div>
@@ -190,7 +190,7 @@ export function TrashList({ trash, tiles = false, search, onSearch }: { trash: R
                     case 'place': return <span key={c.key} className={mergeClasses(s.cell, s.muted)} title={placeOf(i.path)}>{placeOf(i.path)}</span>
                     case 'deleted': return <span key={c.key} className={s.cell}>{fmtStamp(i.deleted)}</span>
                     case 'size': return <span key={c.key} className={s.cell}>{fmtSize(i.size)}</span>
-                    default: return <span key={c.key} className={s.nameCell} title={i.matches?.length ? t('enthält {names}', { names: i.matches.join(', ') }) : i.name}><KindIcon item={i} /><span className={s.cell}><ShownName name={i.name} /></span></span>
+                    default: return <span key={c.key} className={s.nameCell} title={i.matches?.length ? t('enthält {names}', { names: i.matches.join(', ') }) : i.name}><KindIcon item={i} /><span className={s.cell}><ShownName name={i.name} path={i.path} /></span></span>
                   }
                 })}
                 <span onClick={e => e.stopPropagation()}><Button size="small" appearance="subtle" onClick={() => trash.restore([i.id])}>{t('Wiederherstellen')}</Button></span>

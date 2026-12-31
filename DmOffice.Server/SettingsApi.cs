@@ -99,6 +99,7 @@ public static class SettingsApi
             }
             // Keine Server-Einzelheiten als Fehlertext (Port-Scan-Orakel) - nur Anmeldung vs. Verbindung
             catch (MailKit.Security.AuthenticationException) { return "Anmeldung fehlgeschlagen (Benutzer oder Passwort)."; }
+            catch (Exception ex) when (MailSync.UntrustedCertificate(ex)) { return MailSync.Readable(ex); }
             catch (Exception) when (!ct.IsCancellationRequested) { return "Keine Verbindung zum Server."; }
         }
         async Task<string> Smtp()
@@ -110,6 +111,7 @@ public static class SettingsApi
                 return "ok";
             }
             catch (MailKit.Security.AuthenticationException) { return "Anmeldung fehlgeschlagen (Benutzer oder Passwort)."; }
+            catch (Exception ex) when (MailSync.UntrustedCertificate(ex)) { return MailSync.Readable(ex); }
             catch (Exception) when (!ct.IsCancellationRequested) { return "Keine Verbindung zum Server."; }
         }
         var imapTask = Imap();
@@ -512,11 +514,9 @@ public static class SettingsApi
         api.MapGet("/storage", (HttpContext http, DataPaths paths, UpdateCenter update, ServerConfig config) =>
         {
             var space = http.Space();
-            var dbPath = paths.UserDb(space.User.Id);
-            long FileSize(string f) => File.Exists(f) ? new FileInfo(f).Length : 0;
             return new
             {
-                database = FileSize(dbPath) + FileSize(dbPath + "-wal"),
+                database = UserStorage.Database(space.Db),
                 files = Dav.FileStore.UsageTotal(space.Db),
                 used = UserStorage.Used(space.Db),
                 fileQuota = Dav.FileStore.Quota(space.Db),
@@ -531,8 +531,6 @@ public static class SettingsApi
         {
             var space = http.Space();
             var db = space.Db;
-            long FileSize(string f) => File.Exists(f) ? new FileInfo(f).Length : 0;
-            var dbPath = paths.UserDb(space.User.Id);
             long Count(string sql) => Convert.ToInt64(db.Scalar(sql) ?? 0L);
 
             var accounts = space.Settings.MailAccounts.Select(a => new
@@ -559,7 +557,7 @@ public static class SettingsApi
             var cs = CompactSpace(space, paths, http.RequestServices.GetRequiredService<UpdateCenter>());
             return new
             {
-                database = FileSize(dbPath) + FileSize(dbPath + "-wal"),
+                database = UserStorage.Database(db),
                 file, wal, free,
                 mails = Count("SELECT COUNT(*) FROM mail"),
                 mailBytes = Count("SELECT COALESCE(SUM(length(raw)),0) FROM mail_raw"),

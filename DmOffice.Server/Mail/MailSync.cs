@@ -182,10 +182,14 @@ public sealed class MailSync : BackgroundService
     internal static string Readable(Exception ex) => ex switch
     {
         MailKit.Security.AuthenticationException => "Anmeldung fehlgeschlagen (Benutzer oder Passwort).",
+        _ when UntrustedCertificate(ex) => "Das Zertifikat des Servers ist nicht vertrauenswürdig.",
         TimeoutException or System.Security.Authentication.AuthenticationException => "Keine Verbindung zum Server.",
         _ when ImapPool.IsConnectionProblem(ex) => "Keine Verbindung zum Server.",
         _ => ex.Message,
     };
+
+    /// <summary>Der Server hat ein Zertifikat geschickt, das die Prüfung nicht besteht (selbst ausgestellt, abgelaufen, anderer Name).</summary>
+    internal static bool UntrustedCertificate(Exception ex) => ex is MailKit.Security.SslHandshakeException { ServerCertificate: not null };
 
     private async Task RunAccount(UserSpace space, MailAccount account, State state, bool full, string[] kicked, CancellationToken stop)
     {

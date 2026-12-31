@@ -176,25 +176,26 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
                 : new { fromMount = (string?)null, paths = new[] { name }, toMount = "nasmv", to = "", move = true };
             Assert.Equal(HttpStatusCode.Accepted, (await c.PostAsJsonAsync("/api/files/external/transfer", body)).StatusCode);
 
-            // Mitten in der Übertragung anhalten: Die erste Datei ist schon im Ziel, an der Quelle wird noch nichts gelöscht
-            for (var i = 0; i < 5000 && Target(FileName(0)) == null; i++) await Task.Delay(2);
+            // Mitten in der Übertragung anhalten: Eine Datei ist schon im Ziel, an der Quelle wird noch nichts gelöscht.
+            // In welcher Reihenfolge der Ordner gelesen wird, entscheidet das Dateisystem - die erste muss also nicht d0000.txt sein
+            var all = Enumerable.Range(0, count).ToList();
+            for (var i = 0; i < 5000 && all.All(n => Target(FileName(n)) == null); i++) await Task.Delay(2);
             JobControl.Pause(me, Activity.FilesTransfer);
             await Task.Delay(300);
-            Assert.Equal("alt 0", Target(FileName(0)));
-            Assert.True(Target(FileName(count - 1)) == null, "Die Übertragung war schon fertig, bevor sie angehalten werden konnte.");
-            Assert.Equal("alt 0", Source(FileName(0)));
+            var moved = all.First(n => Target(FileName(n)) == "alt " + n);
+            Assert.True(all.Any(n => Target(FileName(n)) == null), "Die Übertragung war schon fertig, bevor sie angehalten werden konnte.");
+            Assert.Equal("alt " + moved, Source(FileName(moved)));
 
             // Die schon übertragene Datei wird an der Quelle neu gespeichert, dann geht es weiter
-            PutSource(FileName(0), "neue Fassung, länger als die alte");
+            PutSource(FileName(moved), "neue Fassung, länger als die alte");
             JobControl.Resume(me, Activity.FilesTransfer);
-            for (var i = 0; i < 300 && (Target(FileName(count - 1)) == null || Source(FileName(count - 1)) != null); i++) await Task.Delay(100);
+            var others = all.Where(n => n != moved).ToList();
+            for (var i = 0; i < 300 && others.Any(n => Target(FileName(n)) == null || Source(FileName(n)) != null); i++) await Task.Delay(100);
 
             // Alles andere ist verschoben; die geänderte Datei liegt mit ihrer neuen Fassung weiter an der Quelle
-            Assert.Null(Source(FileName(count - 1)));
-            Assert.Null(Source(FileName(1)));
-            Assert.Equal("alt 1", Target(FileName(1)));
-            Assert.Equal("neue Fassung, länger als die alte", Source(FileName(0)));
-            Assert.Equal("alt 0", Target(FileName(0)));
+            Assert.All(others, n => { Assert.Null(Source(FileName(n))); Assert.Equal("alt " + n, Target(FileName(n))); });
+            Assert.Equal("neue Fassung, länger als die alte", Source(FileName(moved)));
+            Assert.Equal("alt " + moved, Target(FileName(moved)));
         }
         finally
         {

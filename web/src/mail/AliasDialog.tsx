@@ -14,7 +14,7 @@ export interface AliasItem { address: string; note: string; created: string; blo
   /** Entfernen nach Zeit für neue Mails: trash oder destroy nach expireDays Tagen */
   expireKind?: 'trash' | 'destroy' | null; expireDays?: number | null }
 export interface AliasState {
-  config: AliasConfig; accounts: { id: string; name: string; email: string }[]; items: AliasItem[]
+  config: AliasConfig; accounts: { id: string; name: string; email: string; /** Deaktiviert: dmOffice ruft das Postfach nicht ab */ off?: boolean }[]; items: AliasItem[]
   /** Je Domain ihr IMAP-Ordner (Mails an unbekannte Adressen) */
   domains: { domain: string; folder: string | null }[]
   /** Adressen der Domain mit Post, die nicht in der Liste stehen - zum Übernehmen */

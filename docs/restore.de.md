@@ -4,7 +4,7 @@
 
 dmOffice kennt zwei Wege: den ganzen Server auf ein leeres dmOffice zurückholen oder einzelne Dateien mit dem Befehl `restore` herausholen. Der laufende Server wird in beiden Fällen nicht überschrieben.
 
-Eingerichtet werden die Backups unter **Verwaltung → Server → Backup-Strategie**.
+Eingerichtet werden die Backups unter **Verwaltung → Speicher → Backup**.
 
 ## Server wiederherstellen
 
@@ -16,7 +16,7 @@ Bereithalten:
 Ablauf:
 
 1. dmOffice mit leerem Datenordner starten und in der Container-Vorlage denselben `DMOFFICE_MASTER_KEY` eintragen.
-2. Auf der Anmeldeseite **Aus dem Core-Backup wiederherstellen** wählen.
+2. Statt ein Konto anzulegen, **Stattdessen aus dem Core-Backup wiederherstellen …** wählen.
 3. Wiederherstellungsschlüssel einlesen oder das Ziel von Hand eintragen, **Core-Backups suchen**, Stand wählen.
 4. dmOffice nennt vorab, wie viele Dateien des Stands am Ziel fehlen. Danach startet der Server neu.
 5. Die Dateien holt dmOffice selbst, vom eingerichteten Speicher und aus dem Files-Backup. Ist das Files-Backup nicht erreichbar oder der Speicherplatz knapp, versucht dmOffice es wieder. Unter **Backup-Status** startet **Erneut holen** es sofort.
@@ -36,7 +36,7 @@ Die Zugangsdaten zu den Dateien stehen in den Einstellungen des Stands.
 
 ## Beschädigte Datenbank
 
-Jede Person hat eine eigene Datenbank, dazu kommen Chat, Alben und Push. Die nächtliche Prüfung (**Verwaltung → System → Datenbanken**) testet jede einzeln. Kaputte Indizes baut dmOffice selbst neu auf. Bei einem anderen Befund stehen neben der betroffenen Datenbank zwei Knöpfe:
+Jede Person hat eine eigene Datenbank, dazu kommen Chat, Alben und Push. Die nächtliche Prüfung (**Verwaltung → Server → Datenbanken**) testet jede einzeln. Kaputte Indizes baut dmOffice selbst neu auf. Bei einem anderen Befund stehen neben der betroffenen Datenbank zwei Knöpfe:
 
 - **Reparieren versuchen:** dmOffice übernimmt alles Lesbare in eine neue Datenbank und prüft sie. Oft fehlen danach nur einzelne Einträge.
 - **Aus Sicherung ersetzen:** nur diese Datenbank aus einem gewählten Core-Stand. Änderungen darin seit dem Stand gehen verloren. Bei einer Person bleiben Dateien, die danach hochgeladen wurden, erhalten: Sie liegen ohne Namen im Ordner „Nach Wiederherstellung gefunden“.
@@ -54,7 +54,7 @@ docker exec dmoffice restore ls anna:/Verträge
 docker exec dmoffice restore copy anna:/Verträge/mietvertrag.pdf /external/restore
 ```
 
-**Der Server ist weg:** mit dem Wiederherstellungsschlüssel (**Verwaltung → Server → Backup-Strategie**) und dem Hauptschlüssel. Das Werkzeug sucht die Stände selbst am Ziel.
+**Der Server ist weg:** mit dem Wiederherstellungsschlüssel (**Verwaltung → Speicher → Backup**) und dem Hauptschlüssel. Das Werkzeug sucht die Stände selbst am Ziel.
 
 ```bash
 export DMOFFICE_MASTER_KEY='…'

@@ -46,6 +46,8 @@ public static class MailApi
         public FraudShareApi.Stand? Report { get; init; } // [feature:fraudshare]
         /** Kasten „andere dmOffice-Benutzer“; null ohne Teilnahme oder Befund */
         public FraudShare.Box? FraudBox { get; init; } // [feature:fraudbox]
+        /** Entwurf: Dateien, die als Freigabelink gehen sollen; sonst null */
+        public MailDraftParts.Links? DraftLinks { get; init; }
         /** Karten über dem Text; null bei Junk oder gescheiterter Auswertung (dann fragt die Oberfläche /smart und /invite) */
         public MailCards? Cards { get; init; }
     }
@@ -332,6 +334,11 @@ public static class MailApi
             // [/feature:catchalldomains]
             // Karten über dem Text (Lieferung, Einladung) gleich mitliefern: Kämen sie einzeln nach, rutschte die Mail nach unten
             if (!junk) detail = detail with { Cards = CardsOf(space, message) };
+            // Entwurf: angehängte Mails und gewählte Freigabelinks gehören dazu, sonst fehlten sie beim Weiterschreiben
+            if (special == "drafts")
+                detail = detail with { DraftLinks = MailDraftParts.LinksOf(space.Db, message.MessageId),
+                    Attachments = [.. detail.Attachments, .. MailCompose.MailParts(message).Select((p, i) =>
+                        new AttachmentDto(MailCompose.MailPartBase + i, MailCompose.MailPartName(p), "message/rfc822", MailCompose.Decode(p).LongLength, false))] };
             return Results.Ok(detail);
         });
 
@@ -342,9 +349,12 @@ public static class MailApi
             if (Junk(space, acc, folder, uid)) return JunkLocked(); // [feature:junklock]
             var message = await LoadOpen(space, space.Account(acc), folder, uid, pool, ct);
             var parts = MailCompose.Parts(message);
-            if (index < 0 || index >= parts.Count) return Results.NotFound();
+            var mails = MailCompose.MailParts(message);
+            var mail = index - MailCompose.MailPartBase;
+            if (index < 0 || (index >= parts.Count && (mail < 0 || mail >= mails.Count))) return Results.NotFound();
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, folder, uid)) is { } virus)
                 return Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – ihre Anhänge sind gesperrt." }, statusCode: 403);
+            if (index >= parts.Count) return Results.File(MailCompose.Decode(mails[mail]), "application/octet-stream", MailCompose.MailPartName(mails[mail]));
             var part = parts[index];
             var name = part.FileName ?? part.ContentType.Name ?? $"anhang-{index}";
             var mime = ViewableMime(part.ContentType.MimeType, name);
@@ -777,6 +787,7 @@ public static class MailApi
             return Results.Ok(new { moved = false });
         });
 
+
         // Junk: verschieben und lernen. Kein Junk: zurueck in den Posteingang und als gut lernen.
         // An den gemeinsamen Bestand meldet das nichts, nur /report; eine gegenteilige eigene Meldung nimmt es zurück
         api.MapPost("/{acc}/junk", async (string acc, UidsBody body, HttpContext http, ImapPool pool, MailSync sync, MailOutbox outbox, CancellationToken ct) =>
@@ -1153,7 +1164,13 @@ public static class MailApi
             // Als Catchall-Alias senden: nur, wenn das eingeschaltet und die Adresse bekannt ist
             if (!string.IsNullOrEmpty(draft.From) && !CatchallAliases.CanSendAs(space.Db, account, draft.From))
                 return Results.BadRequest(new { error = "Als diese Adresse kann aus diesem Postfach nicht gesendet werden." });
+            try { MailCompose.CheckRecipients(draft); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             var source = SourceOf(space, account, draft);
+            var linked = new List<MimePart>();
+            // Bilder aus dem Zitat gehen mit der Mail hinaus
+            draft.Html = await MailDraftParts.EmbedPartImages(draft.Html,
+                linked, PartImages(space, pool, ct));
             // Anhaenge als Freigabelink: Links anlegen und als Abschnitt unter den Text
             try { draft.Html += await MailLinks.CreateAsync(http, space, account, draft, files, ct); }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -1162,7 +1179,7 @@ public static class MailApi
             // Ungueltige Adresse: 400 mit Meldung, wie die anderen Eingabefehler
             try
             {
-                message = MailCompose.Build(account, draft, await Attachments(space, OriginalOf(space, source, draft), draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>())
+                message = MailCompose.Build(account, draft, await Attachments(space, OriginalOf(space, source, draft), draft, files, pool, ct, http.RequestServices.GetRequiredService<ServerConfig>()), linked
                     );
                 OpenPgpMail.Outgoing(space.Db, account, message, draft.Sign ?? OpenPgpKeys.SignsByDefault(space.Db, account.Id),
                     await Encrypts(space, OriginalOf(space, source, draft), draft, pool, ct));
@@ -1282,6 +1299,7 @@ public static class MailApi
                 if (await MailSync.Special(c, space, account, "drafts", ct) is not { } drafts) return 0;
                 var gone = await RemoveDraftsById(c, space, account, drafts, DraftMessageId(body.DraftId, null), null, ct, all: true);
                 if (body.DraftUid is uint du && !gone.Contains(du)) await RemoveDraft(c, space, account, du, ct);
+                MailDraftParts.ForgetLinks(space.Db, DraftMessageId(body.DraftId, null));
                 sync.Kick(space.User.Id, acc, drafts.FullName);
                 return 0;
             }, ct);
@@ -1295,6 +1313,8 @@ public static class MailApi
             var (draft, files) = await ReadDraft(request, ct);
             if (!string.IsNullOrEmpty(draft.From) && !CatchallAliases.CanSendAs(space.Db, account, draft.From)) draft.From = null;
             var source = SourceOf(space, account, draft);
+            // Der Entwurf behält die Bilder als data:, damit er sich weiterschreiben lässt, auch wenn es die Ursprungsmail nicht mehr gibt
+            draft.Html = await MailDraftParts.EmbedPartImages(draft.Html, null, PartImages(space, pool, ct));
             MimeMessage message;
             try
             {
@@ -1314,6 +1334,7 @@ public static class MailApi
                               : null);
                 if (mid != null) message.MessageId = mid;
                 var uid = await drafts.AppendAsync(new AppendRequest(message, MessageFlags.Draft | MessageFlags.Seen), ct);
+                MailDraftParts.KeepLinks(space.Db, message.MessageId, draft);
                 // Ältere Entwürfe mit derselben Kennung (anderer Tab, doppelt gespeichert) ersetzt dieser
                 var gone = await RemoveDraftsById(c, space, account, drafts, message.MessageId, uid?.Id, ct);
                 // Der alte Entwurf liegt im Quellkonto - im selben Konto gleich hier mit
@@ -1486,7 +1507,7 @@ public static class MailApi
             }
         }
 
-        if (account.SaveSentCopy)
+        if (SecurityMails.SavesCopy(space.Db, account, message))
             await After("Kopie in Gesendet", () => pool.UseAsync(account, ImapPool.Ui, async c =>
             {
                 if (await MailSync.Special(c, space, account, "sent", CancellationToken.None) is not { } sent) return;
@@ -1524,6 +1545,7 @@ public static class MailApi
                     ? await RemoveDraftsById(c, space, source, drafts, mid, null, CancellationToken.None, all: true)
                     : new List<uint>();
                 if (draft.DraftUid is uint du && !gone.Contains(du)) await RemoveDraft(c, space, source, du, CancellationToken.None);
+                MailDraftParts.ForgetLinks(space.Db, DraftMessageId(draft.DraftId, null));
             }, CancellationToken.None));
 
         await After("Empfänger merken", () => { Pim.ContactStore.RememberRecipients(space, message); return Task.CompletedTask; });
@@ -1725,6 +1747,21 @@ public static class MailApi
         return (draft, files);
     }
 
+    /// <summary>Lädt ein Bild aus einer Mail des Benutzers für <see cref="MailDraftParts.EmbedPartImages"/>; null: gibt es nicht, gesperrt oder kein Bild.</summary>
+    private static Func<string, string, uint, int, Task<MimePart?>> PartImages(UserSpace space, ImapPool pool, CancellationToken ct) => async (acc, folder, uid, index) =>
+    {
+        try
+        {
+            if (Junk(space, acc, folder, uid)) return null; // [feature:junklock]
+            var m = await LoadOpen(space, space.Account(acc), folder, uid, pool, ct);
+            if (MailVirus.Of(space.Db, MailVirus.KeyOf(m, acc, folder, uid)) != null) return null;
+            var parts = MailCompose.Parts(m);
+            return index >= 0 && index < parts.Count && parts[index].ContentType.MimeType.ToLowerInvariant() is "image/png" or "image/jpeg" or "image/jpg" or "image/gif" or "image/webp"
+                ? parts[index] : null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { return null; }
+    };
+
     private static async Task<List<(string, string, byte[])>> Attachments(UserSpace space, MailAccount account,
         MailCompose.Draft d, List<IFormFile> files, ImapPool pool, CancellationToken ct, ServerConfig? config = null)
     {
@@ -1753,6 +1790,10 @@ public static class MailApi
             var parts = MailCompose.Parts(original);
             foreach (var i in d.ForwardAttachments.Where(i => i >= 0 && i < parts.Count))
                 result.Add((parts[i].FileName ?? $"anhang-{i}", parts[i].ContentType.MimeType, MailCompose.Decode(parts[i])));
+            // Angehängte Mails eines Entwurfs, der weitergeleitet wird
+            var mails = MailCompose.MailParts(original);
+            foreach (var i in d.ForwardAttachments.Select(i => i - MailCompose.MailPartBase).Where(i => i >= 0 && i < mails.Count))
+                result.Add((MailCompose.MailPartName(mails[i]), "message/rfc822", MailCompose.Decode(mails[i])));
         }
         // Aus der Dateiablage: nur eigene Dateien, bei abgeschalteter Dateiablage nur der notizi-Ordner
         long fromFiles = 0;

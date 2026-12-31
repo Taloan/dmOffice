@@ -1,4 +1,5 @@
 import { PlaceMenu } from '../shell/PlaceMenu' // [feature:moduleplaces]
+import { inviteNotice, type Sent } from './inviteNotice'
 import { saveUrl } from '../shell/browser'
 import { canSendToChat, sendToChat } from '../chat/SendToChat'
 import FullCalendar from '@fullcalendar/react'
@@ -201,12 +202,24 @@ export default function CalendarView() {
       { value: 'send', label: t('Senden') }, { value: 'skip', label: t('Nicht senden') })
     return r == null ? null : r === 'send'
   }
-  const sentNotice = (r: { invited?: number; cancelled?: number; error?: string } | undefined) => {
+  const sentNotice = (r: Sent | undefined) => {
     if (r?.error) notify(r.error, undefined, 'warning')
-    else if (r?.invited || r?.cancelled) notify(r.invited ? t('Einladung an {n} Teilnehmer im Postausgang', { n: r.invited }) : t('Absage an {n} Teilnehmer im Postausgang', { n: r.cancelled ?? 0 }))
+    else { const [what, more] = inviteNotice(r); if (what) notify(what, more) }
   }
 
   const refetch = () => fc.current?.getApi().refetchEvents()
+  // Zurück aus einem anderen Bereich: Im Chat kann ein Termin zugesagt, woanders ein Kalender geteilt worden sein
+  useEffect(() => {
+    const here = () => /^#\/?calendar/.test(location.hash)
+    let was = here()
+    const on = () => {
+      const now = here()
+      if (now && !was) loadCalendars() // die Termine folgen den Kalendern
+      was = now
+    }
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [loadCalendars])
   useEffect(() => {
     const on = () => refetch()
     window.addEventListener(EVENT_RESTORED, on)
@@ -266,7 +279,7 @@ export default function CalendarView() {
       : []
     const events = list.map<FcEvent>(e => ({
       // Art (Version 2) als Symbol vor dem Titel
-      id: e.id, title: (artOf(e.categories) ? artOf(e.categories)!.icon + ' ' : '') + e.title, start: e.start, end: e.end, allDay: e.allDay,
+      id: e.id, title: (artOf(e.categories) ? artOf(e.categories)!.icon + ' ' : '') + (e.title.trim() || t('(Ohne Titel)')), start: e.start, end: e.end, allDay: e.allDay,
       backgroundColor: colorOf(e.calendar), borderColor: colorOf(e.calendar), textColor: '#fff',
       editable: !calendars.find(c => c.id === e.calendar)?.subscription && e.canWrite !== false,
       classNames: e.busy ? [] : ['dm-free'], extendedProps: { ev: e },
@@ -596,8 +609,8 @@ export default function CalendarView() {
     // Ohne Teilnehmer keine Rückfrage: danach gibt es „Rückgängig“
     } else if (invitees(e) > 0 && !await askConfirm('', t('Termin löschen? Die Teilnehmer bekommen eine Absage.'), t('Löschen'))) return
     try {
-      const r = await api.del(deletePath(e.calendar, e.uri, deleteTarget(e, scope))) as { cancelled?: number; undo?: string } | undefined
-      if (r?.cancelled) notify(t('Absage an {n} Teilnehmer im Postausgang', { n: r.cancelled }))
+      const r = await api.del(deletePath(e.calendar, e.uri, deleteTarget(e, scope))) as Sent & { undo?: string } | undefined
+      if (r?.cancelled) sentNotice(r)
       else if (r?.undo) undoable(t('Termin gelöscht'), () => restoreEvent(e.calendar, e.uri, r.undo!))
       refetch()
     } catch (err) { fail(err) }

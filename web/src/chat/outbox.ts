@@ -50,6 +50,18 @@ export function newSendId(): string {
   return `${Date.now()}-${part()}-${part()}`
 }
 
+/**
+ * Kennungen für Nachrichten, die der Benutzer nach einem Fehler selbst noch einmal sendet: Für denselben Inhalt (key) bleibt es dieselbe,
+ * bis done meldet, dass die Nachricht angekommen ist.
+ */
+export function sendIds() {
+  const ids = new Map<string, string>()
+  return {
+    of: (key: string) => { const id = ids.get(key) ?? newSendId(); ids.set(key, id); return id },
+    done: (key: string) => { ids.delete(key) },
+  }
+}
+
 /** Kennung eines wartenden Eintrags; bei zu kurzer aus einer älteren Version eine, die sich aus dem Eintrag ergibt */
 const sendIdOf = (o: OutMessage) => /^[\w-]{16,80}$/.test(o.id) ? o.id : `web-${o.created}-${o.id}`
 

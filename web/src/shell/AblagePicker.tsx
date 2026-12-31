@@ -9,7 +9,7 @@ import { ArrowUp20Regular, ArrowUpload20Regular, ChevronRight12Regular, Grid20Re
 import { useEffect, useRef, useState } from 'react'
 import { api, fmtSize, q } from '../api'
 import { locale, t } from '../i18n'
-import { fmtWhen, hasThumb, Item, KindIcon, ownSource, parentOf, Thumb } from '../files/common'
+import { fmtWhen, hasThumb, Item, KindIcon, ownSource, parentOf, shownNameOf, Thumb } from '../files/common'
 
 const useStyles = makeStyles({
   surface: { maxWidth: '880px', width: '100%' },
@@ -221,14 +221,14 @@ export function AblagePicker({ title, accept, multiple = true, rememberKey, star
                       title={term ? i.path : i.name} onClick={() => choose(i)} onDoubleClick={() => !i.isDir && !multiple && pick([i])} onKeyDown={e => keys(e, i)}>
                       <div className={s.tileImg}>{i.isDir ? <KindIcon item={i} large /> : thumb(i)}</div>
                       {check(i, s.tileCheck)}
-                      <span className={s.tileName}>{i.name}</span>
+                      <span className={s.tileName}>{shownNameOf(i.path, i.name)}</span>
                       {!i.isDir && <span className={s.sub}>{term ? parentOf(i.path) || t('Dateien') : when(i)}</span>}
                     </div>
                   : <div key={i.path} className={mergeClasses(s.row, isChosen(i) && s.chosen)} role="option" aria-selected={isChosen(i)} tabIndex={0}
                       title={term ? i.path : i.name} onClick={() => choose(i)} onDoubleClick={() => !i.isDir && !multiple && pick([i])} onKeyDown={e => keys(e, i)}>
                       {check(i)}
                       <span className={mergeClasses(s.rowThumb, !i.isDir && hasThumb(i) && s.rowThumbBg)}>{i.isDir ? <KindIcon item={i} /> : thumb(i)}</span>
-                      <span className={s.name}><span className={s.ellipsis}>{i.name}</span>{!i.isDir && <span className={s.sub}>{sub(i)}</span>}</span>
+                      <span className={s.name}><span className={s.ellipsis}>{shownNameOf(i.path, i.name)}</span>{!i.isDir && <span className={s.sub}>{sub(i)}</span>}</span>
                     </div>)}
               </div>
               {dragging && <div className={s.drop}>{t('Zum Hochladen loslassen')}</div>}

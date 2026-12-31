@@ -76,6 +76,8 @@ const useStyles = makeStyles({
   search: { width: '280px', maxWidth: '100%', '@media (max-width: 767px)': { width: 'auto', flex: '1 1 100%' } },
   filters: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '0 20px 8px', minHeight: '40px', boxSizing: 'border-box', '@media (max-width: 767px)': { padding: '0 12px 8px' } },
   date: { width: '150px' },
+  // Feld genau so breit wie sein Platz: Von sich aus ist ein Eingabefeld breiter und läge auf dem nächsten
+  batchPick: { width: '170px', '& > .fui-Input': { width: '100%', minWidth: 0 } },
   batch: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '4px 20px', minHeight: '40px', boxSizing: 'border-box', marginBottom: '0', backgroundColor: tokens.colorBrandBackground2, flexShrink: 0 },
   list: { flex: 1, minHeight: 0, overflowY: 'auto' },
   row: { display: 'grid', gridTemplateColumns: '32px 96px minmax(160px, 2fr) minmax(100px, 1fr) minmax(90px, 1fr) minmax(100px, 1.4fr)', gap: '10px',
@@ -939,7 +941,7 @@ export default function DmsView() {
     <SidePane as="aside" className={mergeClasses(s.side, nv.pane)} open={sidePane} onClose={closeSide} width={{ key: 'dms.side', def: 240 }}>
       {/* Zwei Bereiche: Ablage und Tresor. Gezeigt werden nur Dokumente und Bäume des gewählten; Dokumente auf den anderen ziehen = dorthin verschieben */}
       {state?.tresor && <AreaSwitch>
-        <AreaButton tone="brand" active={!inTresor} icon={<Folder20Regular />} label={t('Ablage')} onClick={() => switchArea(false)} {...areaDrop('area-files', false)}
+        <AreaButton tone="brand" active={!inTresor} icon={<Folder20Regular />} label={t('area|Ablage')} onClick={() => switchArea(false)} {...areaDrop('area-files', false)}
           style={dropOn === 'area-files' ? { outline: `2px solid ${tokens.colorBrandStroke1}` } : undefined} />
         <AreaButton tone="green" active={inTresor} label={t('Tresor')} onClick={() => switchArea(true)} {...areaDrop('area-tresor', true)}
           icon={state.tresorOpen ? <LockOpen20Regular style={{ color: OPEN_COLOR }} /> : <LockClosed20Regular />}
@@ -1624,7 +1626,7 @@ function BatchBar({ readOnly, ids, entries, onChange, onClear }: {
   const s = useStyles()
   // Auswahl mit Suche wie in der Dokumentansicht; nach der Wahl wieder leer für die nächste Aktion
   const pick = (kind: Kind, label: string, onPick: (id: string) => void) => (
-    <div style={{ width: 170 }}>
+    <div className={s.batchPick}>
       <EntrySelect entries={entries} kind={kind} value={null} none={kind !== 'tag' ? t('(keiner)') : undefined} placeholder={label} size="small" onPick={onPick} />
     </div>
   )

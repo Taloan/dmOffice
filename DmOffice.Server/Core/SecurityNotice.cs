@@ -18,7 +18,7 @@ public static class SecurityNotice
     private const string Key = "security.log";
     private const int Keep = 100;
 
-    public static List<Entry> Of(UserDb db) => db.GetJson<List<Entry>>(Key) ?? [];
+    public static List<Entry> Of(UserDb db) => (db.GetJson<List<Entry>>(Key) ?? []).ConvertAll(e => e with { What = Auth.IpText(e.What) });
 
     /// <summary>Eigene Änderung (Passwort, Zwei-Faktor): nur ins Protokoll.</summary>
     public static void Own(IServiceProvider services, string userId, string what) => Write(services, userId, what, null);
@@ -79,9 +79,7 @@ public static class SecurityNotice
             var en = account.Language == "en";
             what = SecurityNoticeText.In(what, en);
             var m = new MimeMessage();
-            var me = new MailboxAddress(string.IsNullOrEmpty(account.DisplayName) ? null : account.DisplayName, account.Email);
-            m.From.Add(me);
-            m.To.Add(me);
+            SecurityMails.Address(account, m);
             m.Subject = login
                 ? (en ? "dmOffice: new sign-in to your account" : "dmOffice: neue Anmeldung an deinem Konto")
                 : (en ? "dmOffice: security change to your account" : "dmOffice: Sicherheitsänderung an deinem Konto");
@@ -132,9 +130,7 @@ public static class SecurityNotice
         var en = account.Language == "en";
         what = SecurityNoticeText.In(what, en);
         var m = new MimeMessage();
-        var me = new MailboxAddress(string.IsNullOrEmpty(account.DisplayName) ? null : account.DisplayName, account.Email);
-        m.From.Add(me);
-        m.To.Add(me);
+        SecurityMails.Address(account, m);
         m.Subject = en ? "dmOffice: security change to your account" : "dmOffice: Sicherheitsänderung an deinem Konto";
         m.Body = new TextPart("plain")
         {

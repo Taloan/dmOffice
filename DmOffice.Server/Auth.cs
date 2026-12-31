@@ -154,6 +154,12 @@ public static class Auth
     /// Angreifer mit einem /64 unbegrenzt viele Schluessel (und je fuenf Versuche).</summary>
     private static string Cut(string? s) => s == null ? "" : s.Length > 60 ? s[..60] : s;
 
+    /// <summary>Adresse zum Anzeigen: IPv4 ohne den Vorsatz „::ffff:“, den der Server bei gemischten Anschlüssen davorsetzt.</summary>
+    public static string IpText(System.Net.IPAddress? ip) => ip == null ? "" : (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+    /// <summary>Dasselbe für schon gespeicherte Texte (Sitzungen, Protokolle).</summary>
+    public static string IpText(string text) => MappedIp.Replace(text, "$1");
+    private static readonly System.Text.RegularExpressions.Regex MappedIp = new(@"::ffff:(\d{1,3}(?:\.\d{1,3}){3})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     public static string IpKey(System.Net.IPAddress? ip) => ip == null ? "?" : AnonThrottle.KeyOf(ip) ?? ip.ToString();
 
     public static void Failed(string key, string? why = null)
@@ -446,7 +452,7 @@ public static class Auth
             {
                 if (stored != null)
                     SecurityNotice.Important(http.RequestServices, u.Id,
-                        $"neuer Browser ({BrowserName(http.Request.Headers.UserAgent.ToString())}, Adresse {http.Connection.RemoteIpAddress})", login: true);
+                        $"neuer Browser ({BrowserName(http.Request.Headers.UserAgent.ToString())}, Adresse {IpText(http.Connection.RemoteIpAddress)})", login: true);
                 list.Add(hash);
                 if (list.Count > 30) list.RemoveRange(0, list.Count - 30);
                 db.Set(KnownKey, System.Text.Json.JsonSerializer.Serialize(list));
@@ -685,7 +691,7 @@ public static class Auth
                 var stand = (await S3Backup.ListAsync(remote, body.Prefix, ct)).FirstOrDefault(s => s.Name == body.Name)
                     ?? throw new KeyNotFoundException("Diesen Stand gibt es dort nicht.");
                 var manifest = await S3Backup.RestoreAsync(paths, vault, remote, stand, ct);
-                logs.CreateLogger("DmOffice.Restore").LogWarning("Aus S3-Sicherung {Name} wiederhergestellt ({Users} Benutzer) - der Server startet neu", stand.Name, manifest.Users.Count);
+                logs.CreateLogger("DmOffice.Restore").LogWarning("Aus dem Core-Backup {Name} wiederhergestellt ({Users} Benutzer) - der Server startet neu", stand.Name, manifest.Users.Count);
                 // Datenbanken, die beim Sichern beschädigt waren, stecken nicht in diesem Stand, nur in einem älteren
                 if (manifest.Missing.Count > 0) logs.CreateLogger("DmOffice.Restore").LogWarning("Im Stand {Name} fehlen Datenbanken, die beim Sichern beschädigt waren: {Missing}", stand.Name, string.Join(", ", manifest.Missing));
                 SetupCodeUsed();

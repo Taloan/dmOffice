@@ -75,10 +75,21 @@ public class SecurityNoticeTests : IClassFixture<ChatFixture>
         var space = _fx.Space("ben");
         var account = new MailAccount { Name = "Ben", Email = "ben@beispiel.de", ImapHost = "", SmtpHost = "smtp.beispiel.invalid", Language = "de" };
         space.UpdateSettings(s => s.MailAccounts.Add(account));
-        string Mail()
+        MimeKit.MimeMessage Queued()
         {
             using var raw = new MemoryStream((byte[])space.Db.Scalar("SELECT raw FROM mail_queue ORDER BY id DESC LIMIT 1")!);
-            return MimeKit.MimeMessage.Load(raw).TextBody;
+            return MimeKit.MimeMessage.Load(raw);
+        }
+        string Mail()
+        {
+            // Absender „dmOffice“, und keine Kopie in „Gesendet“; eine eigene Mail an sich selbst behält sie
+            var m = Queued();
+            Assert.Equal("dmOffice", m.From[0].Name);
+            Assert.False(SecurityMails.SavesCopy(space.Db, account, m));
+            var text = m.TextBody;
+            m.Subject = "Notiz an mich";
+            Assert.True(SecurityMails.SavesCopy(space.Db, account, m));
+            return text;
         }
 
         SecurityNotice.Important(sp, _fx.Id("ben"), "Tresor eingerichtet");

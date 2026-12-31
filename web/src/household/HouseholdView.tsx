@@ -280,12 +280,12 @@ export default function HouseholdView() {
     // const on = page === key
     // [/feature:hhitems]
     return <div key={key} className={mergeClasses(nv.row, on && nv.active)} onClick={() => go(key)} {...pressable(() => go(key))}>
-      {icon}<span className={nv.name}>{label}</span>{count != null && <span className={nv.count}>{count}</span>}
+      {icon}<span className={nv.name} title={label}>{label}</span>{count != null && <span className={nv.count}>{count}</span>}
     </div>
   }
   // Ohne Haushalt und Einladung bliebe die Abschnittsleiste leer
   const side = (
-    <SidePane open={paneOpen && (!!h || !!list?.invites.length)} onClose={closePane} className={mergeClasses(nv.pane, s.side)} width={{ key: 'household.side', def: 230 }}>
+    <SidePane open={paneOpen && (!!h || !!list?.invites.length)} onClose={closePane} className={mergeClasses(nv.pane, s.side)} width={{ key: 'household.side', def: 250 }}>
       {h && <>
         <div className={mergeClasses(nv.section, nv.first)}>{h.name}</div>
         {sections.map(x => row(x, x[0] === 'pending' && pendingCount ? pendingCount : undefined))}
@@ -329,18 +329,19 @@ export default function HouseholdView() {
     {(list.invites.length ?? 0) > 0 && <span className={s.muted}>{t('Offene Einladungen stehen links.')}</span>}
   </EmptyState>
   else if (!settings) body = <Spinner style={{ margin: 'auto' }} />
+  // stamp lädt die Seite neu, ohne sie neu aufzubauen: Zeitraum, Suche und Auswahl bleiben nach dem Speichern stehen
   else body = <>
-    {page === 'entries' && <EntriesPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload}
+    {page === 'entries' && <EntriesPage key={h.id} stamp={stamp} h={h} settings={settings} names={names} onChanged={reload}
     />}
-    {page === 'pending' && <PendingPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload} onCount={setPendingCount} />}
-    {page === 'recurring' && <RecurringPage key={h.id + ':' + stamp} h={h} settings={settings} names={names} onChanged={reload}
+    {page === 'pending' && <PendingPage key={h.id} stamp={stamp} h={h} settings={settings} names={names} onChanged={reload} onCount={setPendingCount} />}
+    {page === 'recurring' && <RecurringPage key={h.id} stamp={stamp} h={h} settings={settings} names={names} onChanged={reload}
     />}
     {/* [feature:hhitems] */}
-    {page === 'inventory' && featureOn('hhitems') && <InventoryPage key={h.id + ':' + stamp} h={h} view={invView} onCategories={() => go('categories')} tree={invTree} onChanged={() => setInvVersion(x => x + 1)} sync={invSync}
+    {page === 'inventory' && featureOn('hhitems') && <InventoryPage key={h.id} h={h} view={invView} onCategories={() => go('categories')} tree={invTree} onChanged={() => setInvVersion(x => x + 1)} sync={invSync + stamp}
       openItem={invOpen} onOpened={() => setInvOpen(null)} guard={invGuard}
       onRecord={open => { setInvRecord(open); setTab(open ? 'item' : 'start') }} />}
     {/* [/feature:hhitems] */}
-    {page === 'report' && <ReportPage key={h.id + ':' + stamp} h={h} settings={settings} />}
+    {page === 'report' && <ReportPage key={h.id} stamp={stamp} h={h} settings={settings} />}
     {page === 'members' && <MembersPage h={h} onInvite={() => setInviting(true)} onChanged={reload} onLeave={leave} onDissolve={dissolve} />}
     {page === 'categories' && <CategoriesPage h={h} settings={settings} onChanged={categoriesChanged} />}
     {page === 'merchants' && <MerchantsPage h={h} settings={settings} onChanged={loadSettings} />}
@@ -377,7 +378,7 @@ export default function HouseholdView() {
   )
 }
 
-interface PageProps { h: Household; settings: Settings; names: string[]; onChanged: () => void
+interface PageProps { stamp: number; h: Household; settings: Settings; names: string[]; onChanged: () => void
   /** Sprung aus einer Tabelle: diese Buchung öffnen */
 }
 
@@ -421,7 +422,7 @@ function recurringFrom(e: Entry): Recurring {
 }
 
 
-function EntriesPage({ h, settings, names, onChanged, ...jump }: PageProps) {
+function EntriesPage({ h, settings, names, onChanged, stamp, ...jump }: PageProps) {
   const s = useStyles()
   const { fail, notify, me } = useApp()
   const preview = useFilePreview(fail)
@@ -438,7 +439,7 @@ function EntriesPage({ h, settings, names, onChanged, ...jump }: PageProps) {
   const file = useRef<HTMLInputElement>(null)
   const cats = settings.categories
   const load = () => { const r = periodRange(period); api.get<Entry[]>(`/api/household/${h.id}/entries?` + new URLSearchParams(Object.entries(r).filter(([, v]) => v) as [string, string][])).then(setRows).catch(fail) }
-  useEffect(() => { load() }, [period]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load() }, [period, stamp]) // eslint-disable-line react-hooks/exhaustive-deps
   const shown = useMemo(() => (rows ?? []).filter(e => (!kind || e.kind === kind) && (!search.trim() || [partyName(e.payer, h.members), partyName(e.payee, h.members), e.note,
     categoryName(cats, e.category), ...e.items.map(i => i.name)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))), [rows, kind, search, h.members, cats])
   const current = rows?.find(e => e.id === sel) ?? null
@@ -457,7 +458,7 @@ function EntriesPage({ h, settings, names, onChanged, ...jump }: PageProps) {
       if (c == null) return
       receipt = c === 'both'
     } else if (!await askConfirm(t('Buchung löschen'), text, t('Löschen'))) return
-    api.del(`/api/household/${h.id}/entries/${current.id}` + (receipt ? '?receipt=true' : '')).then(() => { setSel(null); load(); onChanged() }).catch(fail)
+    api.del(`/api/household/${h.id}/entries/${current.id}` + (receipt ? '?receipt=true' : '')).then(() => { setSel(null); onChanged() }).catch(fail)
   }
   const scanned = (scan: ScanAnswer, uploaded: boolean) => {
     const invoice = scan.kind === 'invoice'
@@ -495,12 +496,12 @@ function EntriesPage({ h, settings, names, onChanged, ...jump }: PageProps) {
     { key: 'payer', label: () => t('Zahler'), width: 150, sort: e => partyName(e.payer, h.members), render: e => partyName(e.payer, h.members) },
     { key: 'payee', label: () => t('Empfänger'), width: 150, sort: e => partyName(e.payee, h.members), render: e => partyName(e.payee, h.members) },
     { key: 'amount', label: () => t('Betrag'), width: 110, sort: e => e.amount, render: e => <div className={s.num}>{fmtMoney(e.amount)}</div> },
-    { key: 'effect', label: () => t('Haushaltssaldo'), width: 120, sort: e => effect(e), render: e => {
+    { key: 'effect', label: () => t('Haushaltssaldo'), width: 150, sort: e => effect(e), render: e => {
       const x = effect(e)
       return <div className={mergeClasses(s.num, x > 0 ? s.pos : x < 0 ? s.neg : s.muted)}>{x === 0 ? '–' : (x > 0 ? '+' : '') + fmtMoney(x)}</div>
     } },
     { key: 'items', label: () => t('Positionen'), width: 90, sort: e => e.items.length, render: e => e.items.length ? <div className={s.num}>{e.items.length}</div> : '' },
-    { key: 'payment', label: () => t('Zahlart'), width: 100, sort: e => paymentLabel(e.payment), render: e => paymentLabel(e.payment) },
+    { key: 'payment', label: () => t('Zahlart'), width: 135, sort: e => paymentLabel(e.payment), render: e => paymentLabel(e.payment) },
     { key: 'source', label: () => t('Herkunft'), width: 150, sort: e => sourceLabel(e.source), render: e => sourceLabel(e.source) },
     { key: 'note', label: () => t('Notiz'), width: 0, sort: e => e.note, render: e => e.note },
   ]
@@ -563,7 +564,7 @@ function EntriesPage({ h, settings, names, onChanged, ...jump }: PageProps) {
             onRowClick={e => setSel(e.id)} active={sel} />}
     </div>
     <div className={s.status}>
-      <span>{t('{n} Buchungen', { n: shown.length })}</span>
+      <span>{shown.length === 1 ? t('1 Buchung') : t('{n} Buchungen', { n: shown.length })}</span>
       <span>{t('Ausgaben')}: {fmtMoney(costs)}</span>
       <span>{t('Wirkung auf den Haushaltssaldo')}: <span className={total > 0 ? s.pos : total < 0 ? s.neg : undefined}>{fmtMoney(total)}</span></span>
     </div>
@@ -580,7 +581,7 @@ function EntriesPage({ h, settings, names, onChanged, ...jump }: PageProps) {
       onClose={() => setEdit(null)}
       onSave={async e => {
         const saved = e.id ? await api.put<Entry>(`/api/household/${h.id}/entries/${e.id}`, e) : await api.post<Entry>(`/api/household/${h.id}/entries`, e)
-        setEdit(null); setSel(saved.id); load(); onChanged()
+        setEdit(null); setSel(saved.id); onChanged()
       }} />}
     {recur && <RecurringDialog hid={h.id} initial={recur} members={h.members} settings={settings} names={names} onClose={() => setRecur(null)} onSave={async r => {
       await api.post<Recurring>(`/api/household/${h.id}/recurring`, r)
@@ -607,7 +608,7 @@ interface AddedAnswer { added: number; known: number; skipped: number }
  * Inbox (E1-E7): aus Mail, Dateien, DMS, Mailregeln und mehreren hochgeladenen Dateien. Gelesen wird im Hintergrund;
  * „Prüfen und buchen“ öffnet den Buchungsdialog wie „Bon übernehmen“, nach dem Speichern verschwindet der Beleg aus der Liste.
  */
-function PendingPage({ h, settings, names, onChanged, onCount }: PageProps & { onCount: (n: number) => void }) {
+function PendingPage({ h, settings, names, onChanged, onCount, stamp }: PageProps & { onCount: (n: number) => void }) {
   const s = useStyles()
   const { fail, notify } = useApp()
   const preview = useFilePreview(fail)
@@ -618,7 +619,7 @@ function PendingPage({ h, settings, names, onChanged, onCount }: PageProps & { o
   const [dragging, setDragging] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const load = () => api.get<{ items: Pending[] }>(`/api/household/${h.id}/pending`).then(r => { setRows(r.items); onCount(r.items.length) }).catch(fail)
-  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load() }, [stamp]) // eslint-disable-line react-hooks/exhaustive-deps
   // Solange gelesen wird: alle drei Sekunden nachsehen
   const busy = rows?.some(p => p.state === 'queued' || p.state === 'reading') ?? false
   useEffect(() => {
@@ -710,7 +711,7 @@ function PendingPage({ h, settings, names, onChanged, onCount }: PageProps & { o
             onRowClick={p => setSel(p.id)} active={sel} />}
     </div>
     <div className={s.status}>
-      <span>{t('{n} Belege', { n: rows?.length ?? 0 })}</span>
+      <span>{rows?.length === 1 ? t('1 Beleg') : t('{n} Belege', { n: rows?.length ?? 0 })}</span>
       {busy && <span>{t('Wird gelesen …')}</span>}
       {!settings.ocr && <span>{t('Ohne Texterkennung lesbar: PDFs mit Text, E-Rechnungen und Mailtexte.')}</span>}
     </div>
@@ -724,19 +725,19 @@ function PendingPage({ h, settings, names, onChanged, onCount }: PageProps & { o
       onSave={async e => {
         await api.post<Entry>(`/api/household/${h.id}/entries`, e)
         await api.del(`/api/household/${h.id}/pending/${edit.pending}`)
-        setEdit(null); setSel(null); load(); onChanged()
+        setEdit(null); setSel(null); onChanged()
       }} />}
   </>
 }
 
-function RecurringPage({ h, settings, names, onChanged, ...jump }: PageProps) {
+function RecurringPage({ h, settings, names, onChanged, stamp, ...jump }: PageProps) {
   const s = useStyles()
   const { fail } = useApp()
   const [rows, setRows] = useState<Recurring[] | null>(null)
   const [sel, setSel] = useState<number | null>(null)
   const [edit, setEdit] = useState<Recurring | null>(null)
   const load = () => api.get<Recurring[]>(`/api/household/${h.id}/recurring`).then(setRows).catch(fail)
-  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load() }, [stamp]) // eslint-disable-line react-hooks/exhaustive-deps
   const current = rows?.find(r => r.id === sel) ?? null
   const cats = settings.categories
   const cols: AdminCol<Recurring>[] = [
@@ -767,7 +768,7 @@ function RecurringPage({ h, settings, names, onChanged, ...jump }: PageProps) {
   ]
   return <div className={s.page}>
     <PageActions>
-      <RibbonButton icon={<Add20Regular />} label={t('Neue wiederkehrende Buchung')} primary onClick={() => setEdit(newRecurring())} />
+      <RibbonButton icon={<Add20Regular />} label={t('Neue wiederkeh\u00ADrende Buchung')} title={t('Neue wiederkehrende Buchung')} primary onClick={() => setEdit(newRecurring())} />
       <RibbonButton icon={<Edit20Regular />} label={t('Bearbeiten')} disabled={!current} onClick={() => current && setEdit(current)} />
       <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!current} onClick={async () => {
         if (!current || !await askConfirm(t('Wiederkehrende Buchung löschen'), t('Löschen? Schon gebuchte Buchungen bleiben.'), t('Löschen'))) return
@@ -791,7 +792,7 @@ function RecurringPage({ h, settings, names, onChanged, ...jump }: PageProps) {
       // [feature:hhseries:else]
       // const saved = r.id ? await api.put<Recurring>(`/api/household/${h.id}/recurring/${r.id}`, r) : await api.post<Recurring>(`/api/household/${h.id}/recurring`, r)
       // [/feature:hhseries]
-      setEdit(null); setSel(saved.id); load(); onChanged()
+      setEdit(null); setSel(saved.id); onChanged()
     }} />}
   </div>
 }
@@ -810,7 +811,7 @@ function Bars({ title, rows, label }: { title: string; rows: { key: string | nul
   </div>
 }
 
-function ReportPage({ h, settings }: { h: Household; settings: Settings }) {
+function ReportPage({ h, settings, stamp }: { h: Household; settings: Settings; stamp: number }) {
   const s = useStyles()
   const { fail } = useApp()
   const [period, setPeriod] = useState<Period>('year')
@@ -820,7 +821,7 @@ function ReportPage({ h, settings }: { h: Household; settings: Settings }) {
     setR(null)
     const range = periodRange(period)
     api.get<Report>(`/api/household/${h.id}/report?` + new URLSearchParams({ ...range, ...(scope === 'all' ? { scope: 'all' } : {}) } as Record<string, string>)).then(setR).catch(fail)
-  }, [period, scope]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [period, scope, stamp]) // eslint-disable-line react-hooks/exhaustive-deps
   const cats = settings.categories
   const maxMonth = Math.max(1, ...(r?.months ?? []).map(m => m.costs))
   const tile = (label: string, value: number, title?: string, signed?: boolean) => <div className={s.tile} title={title}>
@@ -845,7 +846,7 @@ function ReportPage({ h, settings }: { h: Household; settings: Settings }) {
     {r == null ? <Spinner /> : <>
       <div className={s.tiles}>
         {tile(t('Haushaltssaldo'), r.balance, t('Stand am Ende des Zeitraums'), true)}
-        {tile(scope === 'all' ? t('Alle erfassten Ausgaben') : t('Vom Haushalt bezahlt'), r.costs, t('{n} Buchungen', { n: r.count }))}
+        {tile(scope === 'all' ? t('Alle erfassten Ausgaben') : t('Vom Haushalt bezahlt'), r.costs, r.count === 1 ? t('1 Buchung') : t('{n} Buchungen', { n: r.count }))}
         {tile(t('Von Mitgliedern selbst bezahlt'), r.paidByMembers, t('Erfasst, berührt den Haushaltssaldo nicht'))}
         {tile(t('Einzahlungen der Mitglieder'), r.deposits)}
         {tile(t('Einnahmen des Haushalts'), r.income)}

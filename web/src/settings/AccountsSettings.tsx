@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, defaultAccount, featureOn, type Folder } from '../api'
 import { useApp } from '../App'
 import { ContextMenu, askConfirm, useContextMenu } from '../shell/context'
-import { locale, t, tError } from '../i18n'
+import { lang, locale, t, tError } from '../i18n'
 import { RichEditor, RichEditorHandle } from '../shell/RichEditor'
 import { copyText } from '../shell/browser'
 import { fmtStamp } from '../shell/hooks'
@@ -112,7 +112,7 @@ const defaultSignature = '<div>---</div><div>created with/erstellt mit <a href="
 
 const blank: AccountForm = {
   name: '', email: '', displayName: '', imapHost: '', imapPort: 993, imapSecurity: 'Ssl', imapUser: '', smtpHost: '', smtpPort: 465,
-  smtpSecurity: 'Ssl', smtpUser: '', signature: '', language: 'de', acceptAnyCertificate: false, saveSentCopy: true, syncMonths: 12, maxCachedMb: 50, trashDays: 30, junkDays: 30, focusedInbox: true,
+  smtpSecurity: 'Ssl', smtpUser: '', signature: '', language: lang, acceptAnyCertificate: false, saveSentCopy: true, syncMonths: 12, maxCachedMb: 50, trashDays: 30, junkDays: 30, focusedInbox: true,
   storage: 'slim', slimDays: 30, slimMb: 200,
 }
 

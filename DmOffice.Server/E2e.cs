@@ -305,6 +305,7 @@ public static class E2e
             return Results.Ok(new { deviceId = id, userId = space.User.Id, serverKey = key.Public, version = Version });
         }).RequireAuthorization();
 
+
         // Abmelden im Browser (auch per sendBeacon beim Schliessen des Tabs)
         api.MapPost("/unregister/{deviceId}", (string deviceId, HttpContext http) =>
         {

@@ -961,7 +961,8 @@ public static class Tresor
     {
         long n = 0;
         string db = DbPath(userId), blobs = BlobDir(userId), inbox = InboxDir(userId), notes = NotesDir(userId);
-        foreach (var f in new[] { db, db + "-wal" }) if (File.Exists(f)) n += new FileInfo(f).Length;
+        // Ohne Journal: Es wächst und schrumpft beim Arbeiten, ohne dass sich am Inhalt etwas ändert
+        if (File.Exists(db)) n += new FileInfo(db).Length;
         foreach (var d in new[] { blobs, inbox, notes })
             if (Directory.Exists(d)) n += Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
         return n;

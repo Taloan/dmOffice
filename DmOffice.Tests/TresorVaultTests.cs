@@ -131,6 +131,21 @@ public class TresorVaultTests : IClassFixture<ChatFixture>
         Assert.DoesNotContain(FileStore.Trash(db), t => t.Path.StartsWith(FileStore.SystemVault));
     }
 
+    [Fact]
+    public async Task Neues_Dokument_im_Tresor()
+    {
+        Tresor.Delete(_fx.Id("dora"));
+        var c = _fx.As("dora");
+        await Json(await c.PostAsJsonAsync("/api/tresor/setup", new { password = "tresor-pass-1" }));
+        // Auch hier nur unter freiem Namen
+        foreach (var kind in new[] { "docx", "xlsx" })
+        {
+            Assert.Equal("tresor:/Plan." + kind, (await Json(await c.PostAsJsonAsync("/api/office/new?lang=de", new { dir = "tresor:", kind, name = "Plan" }))).GetProperty("path").GetString());
+            Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsJsonAsync("/api/office/new?lang=de", new { dir = "tresor:", kind, name = "Plan" })).StatusCode);
+        }
+        Assert.Equal(DmOffice.Office.OfficeTemplates.Create("docx", "de-DE").Length, (await c.GetByteArrayAsync("/api/files/download?path=" + Uri.EscapeDataString("tresor:/Plan.docx"))).Length);
+    }
+
     /// <summary>Stufe 3a: der Tresor über die Wege der Dateiablage (/api/files mit „tresor:“), auch zwischen Tresor und „Meine Dateien“.</summary>
     [Fact]
     public async Task Tresor_in_der_Dateiansicht()

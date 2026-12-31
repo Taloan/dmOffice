@@ -112,6 +112,8 @@ public sealed partial class HouseholdStore
     /// <summary>Mitgelieferte Kategorien nur für das Inventar (Namen zum Abgleich mit eigenen Kategorien).</summary>
     private static readonly Dictionary<string, string> FormerNames = new()
         { ["furniture"] = "Möbel", ["appliances"] = "Haushaltsgeräte", ["tools"] = "Werkzeug", ["hobby"] = "Hobby", ["valuables"] = "Schmuck und Wertsachen" };
+    /// <summary>Kennungen der mitgelieferten Kategorien, die nur das Inventar kennt.</summary>
+    public static IEnumerable<string> InventoryOnlyDefaults => FormerNames.Keys;
     public static readonly string[] InventoryLinkKinds = ["photo", "invoice", "warranty", "manual", "repair", "other"];
     private static readonly string[] Conditions = ["new", "good", "used", "defective"];
     private static readonly string[] Statuses = ["use", "lent", "repair", "gone"];

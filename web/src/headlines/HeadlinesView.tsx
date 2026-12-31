@@ -23,7 +23,7 @@ import { pressable, useNavStyles } from '../shell/nav'
 import { MobileRibbonRow, Ribbon, RibbonButton, RibbonDisplayMenu, RibbonDivider, RibbonFrame, RibbonTabs, useSidePane } from '../shell/Ribbon'
 import { usePwa } from '../pwa'
 import { EmptyState } from '../shell/EmptyState'
-import { fmtStamp } from '../shell/hooks'
+import { fmtDay, fmtStamp, fmtTime } from '../shell/hooks'
 // [feature:headviews]
 import { AppsList20Regular, Grid20Regular, GroupList20Regular, TextAlignJustify20Regular } from '@fluentui/react-icons'
 import { featureOn } from '../api'
@@ -93,6 +93,7 @@ const useStyles = makeStyles({
   presets: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
   // Mini-Vorschaubild in der Liste: feste Größe, damit die Zeilen gleich hoch bleiben
   thumb: { display: 'block', width: '64px', height: '40px', objectFit: 'cover', borderRadius: tokens.borderRadiusSmall, backgroundColor: tokens.colorNeutralBackground3 },
+  when: { whiteSpace: 'nowrap', lineHeight: '18px' },
   fit: { display: 'flex', alignItems: 'center', gap: '2px' },
   fitBtn: { minWidth: 'auto', padding: '2px', height: '24px' },
   good: { color: tokens.colorPaletteGreenForeground1 },
@@ -357,7 +358,7 @@ export default function HeadlinesView() {
         onError={e => { e.currentTarget.style.visibility = 'hidden' }} />,
     },
     {
-      key: 'title', label: () => t('Schlagzeile'), width: 0, sort: r => r.title.toLowerCase(),
+      key: 'title', label: () => t('Schlagzeile'), width: 0, least: narrow ? 120 : undefined, sort: r => r.title.toLowerCase(),
       render: r => <div style={{ minWidth: 0 }}>
         <a className={mergeClasses(s.title, r.read && s.read)} href={r.link} target="_blank" rel="noopener noreferrer"
           onClick={e => { e.preventDefault(); open(r) }}>{r.title}</a>
@@ -367,7 +368,9 @@ export default function HeadlinesView() {
     ...(narrow ? [] : [{ key: 'source', label: () => t('Quelle'), width: 160, sort: (r: Item) => r.sourceName.toLowerCase(), render: (r: Item) => <div className={s.oneLine} title={r.sourceName}>{r.sourceName}</div> }]),
     ...(section === 'hidden' ? [{ key: 'why', label: () => t('Grund'), width: 190, sort: (r: Item) => reason(r.hidden, r.guess),
       render: (r: Item) => <div className={s.oneLine} title={reason(r.hidden, r.guess)}>{reason(r.hidden, r.guess)}</div> }] : []),
-    { key: 'at', label: () => t('Zeit'), width: 130, sort: r => r.at ?? '', render: r => fmtAt(r.at) },
+    { key: 'at', label: () => t('Zeit'), width: narrow ? 95 : 130, sort: r => r.at ?? '',
+      // Neben der Leseansicht in zwei Zeilen, damit „Mehr davon“ Platz hat
+      render: r => narrow && r.at ? <div className={s.when}><div>{fmtDay(new Date(r.at))}</div><div>{fmtTime(new Date(r.at))}</div></div> : fmtAt(r.at) },
     {
       key: 'fit', label: () => t('Mehr davon'), width: 110,
       // Eigene Bewertung vor der Schätzung: passend oben, unpassend unten

@@ -144,7 +144,7 @@ export function ShareDialog({ list, notesFolder, noteId, onClose }: {
     ? t('Wer hier Zugriff hat, sieht das Tagebuch bei sich im Tagebuch – Einträge, die du als privat markierst, nicht. Mit „Gemeinsam bearbeiten“ lassen sich Einträge schreiben und ändern; Fotos, die andere hinzufügen, landen in deiner Dateiablage.')
     // [/feature:journal]
     : kind === 'calendar'
-    ? t('Wer hier Zugriff hat, sieht den Kalender bei sich als „{name} (von dir)“ – mit „Ansehen und Kopie behalten“ und „Gemeinsam bearbeiten“ auch auf ihren Geräten, mit „Nur ansehen“ nur in dmOffice. Mit „Gemeinsam bearbeiten“ lassen sich Termine eintragen, ändern und löschen; Änderungen sind sofort für alle da.', { name: list.name })
+    ? t('Wer hier Zugriff hat, sieht den Kalender bei sich als „{name} (von dir)“ – mit „Ansehen und Kopie behalten“ und „Gemeinsam bearbeiten“ auch auf eigenen Geräten, mit „Nur ansehen“ nur in dmOffice. Mit „Gemeinsam bearbeiten“ lassen sich Termine eintragen, ändern und löschen; Änderungen sind sofort für alle da.', { name: list.name })
     : t('Wer hier Zugriff hat, sieht die Liste bei sich unter „Mit mir geteilt“. Mit „Gemeinsam bearbeiten“ lassen sich Einträge hinzufügen, abhaken und ändern.')
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose(false)}>

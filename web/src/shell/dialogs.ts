@@ -13,9 +13,15 @@ const defaultLabels: [string, () => string][] = [
 ]
 const nameControls = () => {
   for (const [selector, text] of defaultLabels) document.querySelectorAll(selector).forEach(el => el.setAttribute('aria-label', text()))
+  // Hat das Feld einen Namen, hängt Fluent ihn an: „Open Von“
+  document.querySelectorAll('.fui-Dropdown__expandIcon[aria-label^="Open "], .fui-Combobox__expandIcon[aria-label^="Open "]').forEach(el => {
+    const label = el.getAttribute('aria-label')!, open = t('Liste öffnen')
+    if (!label.startsWith(open)) el.setAttribute('aria-label', `${open}: ${label.slice(5)}`)
+  })
 }
 
 const topDialog = () => { const all = document.querySelectorAll<HTMLElement>(SURFACE); return all.length ? all[all.length - 1] : null }
+const pressEscape = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
 const typingIn = (el: Element | null) => !!el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || (el as HTMLElement).isContentEditable)
 
 let installed = false
@@ -35,6 +41,17 @@ export function installDialogBehaviour() {
       if (from && !surface.contains(from)) openers.set(surface, from)
     }
     lastFocus = target
+  }, true)
+  // Ein Knopf im Dialog, der beim Speichern gesperrt wird, verliert den Fokus an die Seite. Bleibt der Dialog offen (Fehlermeldung),
+  // gingen Esc und Tab an ihm vorbei: Dann zurück in den Dialog, Esc gleich an ihn.
+  window.addEventListener('keydown', e => {
+    if (!e.isTrusted || (e.target !== document.body && e.target !== document.documentElement)) return
+    const top = topDialog()
+    if (!top) return
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); pressEscape(top); return }
+    const back = lastFocus && top.contains(lastFocus) && !(lastFocus as HTMLButtonElement).disabled ? lastFocus
+      : top.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex="0"]')
+    if (e.key === 'Tab' && back) { e.preventDefault(); e.stopImmediatePropagation(); back.focus() }
   }, true)
   const returnFocus = () => {
     for (const [surface, opener] of [...openers]) {
@@ -101,7 +118,7 @@ export function installDialogBehaviour() {
     const top = topDialog()
     if (!top) return
     // Wie Esc: Rückfragen des Dialogs gelten weiter; bleibt er offen, kommt der Eintrag zurück
-    top.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+    pressEscape(top)
     window.setTimeout(sync, 120)
   })
 }

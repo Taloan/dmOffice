@@ -9,7 +9,7 @@ export const gallerytile: Record<string, string> = {
   "rechts": "right",
   "Zeile {n}": "Line {n}",
   "Feld anklicken: es kommt an die Stelle des Cursors im zuletzt gewählten Eingabefeld. Text und Felder lassen sich mischen.": "Click a field to insert it at the cursor in the last selected input. Text and fields can be mixed.",
-  "Text vor und nach einem Feld erscheint nur, wenn das Feld einen Wert hat: {\"f\"blende} ergibt „f2,8“, ohne Blende nichts.": "Text before and after a field only appears if the field has a value: {\"f\"blende} gives “f2.8”, nothing without an aperture.",
+  "Text vor und nach einem Feld erscheint nur, wenn das Feld einen Wert hat: {\"f\"blende} ergibt „f2,8“, ohne Blende nichts.": "Text before and after a field only appears if the field has a value: {\"f\"aperture} gives “f2.8”, nothing without an aperture.",
   "Vorgabe wiederherstellen": "Restore default",
   "Noch keine Fotos in der Galerie.": "No photos in the gallery yet.",
   "Aufnahmezeit": "Capture time",

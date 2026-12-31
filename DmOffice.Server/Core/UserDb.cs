@@ -220,6 +220,17 @@ public sealed class UserDb : ISqlStore
 
     // ---------------- Pflege ----------------
 
+    /// <summary>
+    /// Belegter Platz ohne freie Seiten, samt schon geschriebener Änderungen, die noch im Journal stehen. Das Journal selbst zählt nicht:
+    /// Es wächst und schrumpft beim Arbeiten, ohne dass sich am Inhalt etwas ändert.
+    /// </summary>
+    public long UsedBytes()
+    {
+        using var conn = Open();
+        long Value(string pragma) => Query(conn, "PRAGMA " + pragma, r => r.GetInt64(0)).First();
+        return Math.Max(0, Value("page_count") - Value("freelist_count")) * Value("page_size");
+    }
+
     /// <summary>Groesse der Datei, des Journals und der freien Seiten darin.</summary>
     public (long File, long Wal, long Free) SpaceInfo()
     {

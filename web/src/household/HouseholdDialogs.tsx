@@ -7,7 +7,7 @@ import {
   Add16Regular, Calculator16Regular, Delete16Regular, Dismiss16Regular, DocumentArrowUp16Regular, FolderOpen16Regular, Warning16Regular,
 } from '@fluentui/react-icons'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { api, apiUrl, featureOn, q } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
@@ -16,6 +16,7 @@ import { askChoice, askConfirm } from '../shell/context'
 import { AblagePicker } from '../shell/AblagePicker'
 import { FilterSelect } from '../shell/FilterSelect'
 import { PdfPagesView } from '../files/Viewer'
+import { changed } from './changed'
 import { useInventoryTake } from './InventoryDialogs' // [feature:hhitems]
 import { useFilePreview } from '../files/FilePreview'
 import { RibbonDivider } from '../shell/Ribbon'
@@ -26,12 +27,13 @@ import {
 } from './model'
 
 const useStyles = makeStyles({
-  form: { display: 'flex', flexDirection: 'column', gap: '10px' },
-  two: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', '@media (max-width: 767px)': { gridTemplateColumns: '1fr' } },
+  // Feste Spalte je Feld: sonst drückt ein langer Mitgliedsname die Auswahl über den Dialogrand
+  form: { display: 'flex', flexDirection: 'column', gap: '10px', '& .fui-Field': { gridTemplateColumns: 'minmax(0, 1fr)' } },
+  two: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '10px', '@media (max-width: 767px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
   party: { display: 'flex', gap: '6px', '& > *': { minWidth: 0 }, '& > :first-child': { flex: '0 0 46%' }, '& > :last-child': { flex: 1 } },
   wide: { maxWidth: 'min(1280px, 96vw)', width: '96vw' },
   normal: { maxWidth: '720px', width: '96vw' },
-  split: { display: 'grid', gridTemplateColumns: 'minmax(0, 0.8fr) minmax(0, 1.6fr)', gap: '16px', alignItems: 'start', '@media (max-width: 900px)': { gridTemplateColumns: '1fr' } },
+  split: { display: 'grid', gridTemplateColumns: 'minmax(0, 0.8fr) minmax(0, 1.6fr)', gap: '16px', alignItems: 'start', '@media (max-width: 900px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
   doc: {
     height: '66vh', overflow: 'auto', padding: '4px', backgroundColor: tokens.colorNeutralBackground3, borderRadius: tokens.borderRadiusMedium,
     '& img': { width: '100%', display: 'block' }, '@media (max-width: 900px)': { height: '30vh' },
@@ -201,6 +203,25 @@ export function PageActions({ children }: { children: React.ReactNode }) {
   return el ? createPortal(<>{children}<RibbonDivider /></>, el) : null
 }
 
+/** Immer der neueste Wert, auch in einer Rückfrage, die vor der letzten Übernahme begann. */
+function useLatest<T>(value: T) {
+  const ref = useRef(value)
+  ref.current = value
+  return ref
+}
+
+/**
+ * Darf der Dialog zugehen? Fragt nur bei geänderten Angaben. Ein Betrag gilt erst nach dem Verlassen des Felds, deshalb wird das Feld
+ * vorher verlassen; bleibt der Dialog offen, steht die Schreibmarke wieder darin.
+ */
+export async function mayDiscard(dirty: () => boolean): Promise<boolean> {
+  const field = document.activeElement
+  if (field instanceof HTMLInputElement) flushSync(() => field.blur())
+  if (!dirty() || await askConfirm('', t('Eingaben verwerfen?'), t('Verwerfen'))) return true
+  if (field instanceof HTMLElement && field.isConnected) field.focus()
+  return false
+}
+
 /** Betrag als Text eingeben, beim Verlassen in Cent übernehmen. */
 export function MoneyInput({ value, onChange, size, allowNegative, ...rest }: {
   value: number | null | undefined; onChange: (cents: number | null) => void; size?: 'small' | 'medium'; allowNegative?: boolean
@@ -231,7 +252,7 @@ export function PartyField({ label, value, onChange, members, external, names }:
   }, [names, typed])
   return <Field label={label}>
     <div className={s.party}>
-      <Select value={key} aria-label={label} onChange={(_, d) => {
+      <Select value={key} aria-label={label} select={{ style: { minWidth: 0 } }} onChange={(_, d) => {
         const v = d.value
         onChange(v === 'household' ? HOME : v === 'external' ? { type: 'external', name: value.type === 'external' ? value.name : '' } : { type: 'member', user: v.slice(2) })
       }}>
@@ -240,7 +261,7 @@ export function PartyField({ label, value, onChange, members, external, names }:
         <option value="external">{external}</option>
       </Select>
       {value.type === 'external' && <>
-        <Combobox freeform value={value.name ?? ''} placeholder={t('Name')} aria-label={external} selectedOptions={[]}
+        <Combobox freeform style={{ minWidth: 0 }} input={{ style: { minWidth: 0 } }} value={value.name ?? ''} placeholder={t('Name')} aria-label={external} selectedOptions={[]}
           expandIcon={null} open={hits.length > 0 ? undefined : false} listbox={{ style: { maxHeight: 320 } }}
           onChange={e => onChange({ type: 'external', name: e.target.value })}
           onOptionSelect={(_, d) => { if (d.optionValue) onChange({ type: 'external', name: d.optionValue }) }}>
@@ -361,7 +382,8 @@ export function EntryDialog({ hid, title, initial, members, settings, names, fix
   const detach = () => { setE(x => ({ ...x, receiptUser: null, receiptPath: null, receiptFile: null, receiptHash: null })); setDupes([]) }
   // Hochgeladene Belege, die nicht an der Buchung hängen
   const unused = (keep: string | null | undefined) => uploads.current.filter(p => p !== keep)
-  const cancel = async () => {
+  const latest = useLatest(e)
+  const cancel = async (skipAsk = false) => {
     if (busy) return
     const left = unused(null)
     if (left.length) {
@@ -373,7 +395,7 @@ export function EntryDialog({ hid, title, initial, members, settings, names, fix
           { value: 'drop', label: t('Löschen') }, { value: 'keep', label: t('Behalten') })
       if (c == null) return
       if (c === 'drop') for (const p of left) await dropUpload(hid, p).catch(fail)
-    }
+    } else if (!skipAsk && !await mayDiscard(() => changed(latest.current, initial))) return
     onClose()
   }
   const onDrop = (ev: React.DragEvent) => {
@@ -404,7 +426,7 @@ export function EntryDialog({ hid, title, initial, members, settings, names, fix
         const found = await findDouble(hid, entry)
         const c = found.length ? await askDouble(found) : 'save'
         if (c === 'back') return
-        if (c === 'cancel') { setBusy(false); await cancel(); return }
+        if (c === 'cancel') { setBusy(false); await cancel(true); return }
       } else
       // [/feature:hhdouble]
       if (!entry.id && !fixedAmount && !await checkDouble(hid, entry, members)) return
@@ -530,7 +552,7 @@ export function EntryDialog({ hid, title, initial, members, settings, names, fix
   const doc = receiptUrl ? <div className={s.doc}><ReceiptPreview url={receiptUrl} /></div> : null
 
   return (<>
-    <Dialog open onOpenChange={(_, d) => { if (!d.open) cancel() }}>
+    <Dialog open onOpenChange={(_, d) => { if (!d.open) void cancel() }}>
       <DialogSurface className={doc ? s.wide : s.normal}
         onDragOver={ev => { if (ev.dataTransfer.types.includes('Files')) { ev.preventDefault(); setDragging(true) } }}
         onDragLeave={ev => { if (ev.currentTarget === ev.target) setDragging(false) }} onDrop={onDrop}>
@@ -550,8 +572,8 @@ export function EntryDialog({ hid, title, initial, members, settings, names, fix
             </div>
           </DialogContent>
           <DialogActions>
+            <Button disabled={busy} onClick={() => { void cancel() }}>{t('Abbrechen')}</Button>
             <Button appearance="primary" disabled={busy} onClick={save}>{busy ? <Spinner size="extra-tiny" /> : t('Speichern')}</Button>
-            <Button disabled={busy} onClick={cancel}>{t('Abbrechen')}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
@@ -637,8 +659,10 @@ export function RecurringDialog({ hid, initial, members, settings, names, onSave
       // [/feature:hhseries]
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
+  const latest = useLatest(r)
+  const askClose = async () => { if (!busy && await mayDiscard(() => changed(latest.current, initial))) onClose() }
   return (
-    <Dialog open onOpenChange={(_, d) => { if (!d.open && !busy) onClose() }}>
+    <Dialog open onOpenChange={(_, d) => { if (!d.open) void askClose() }}>
       <DialogSurface className={s.normal}>
         <DialogBody>
           <DialogTitle>{r.id ? t('Wiederkehrende Buchung bearbeiten') : t('Neue wiederkehrende Buchung')}</DialogTitle>
@@ -696,8 +720,8 @@ export function RecurringDialog({ hid, initial, members, settings, names, onSave
             </div>
           </DialogContent>
           <DialogActions>
+            <Button disabled={busy} onClick={askClose}>{t('Abbrechen')}</Button>
             <Button appearance="primary" disabled={busy} onClick={save}>{t('Speichern')}</Button>
-            <Button disabled={busy} onClick={onClose}>{t('Abbrechen')}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
@@ -734,11 +758,11 @@ export function InviteDialog({ members, onInvite, onClose }: { members: Member[]
             </div>
           </DialogContent>
           <DialogActions>
+            <Button onClick={onClose}>{t('Abbrechen')}</Button>
             <Button appearance="primary" disabled={!user || busy} onClick={async () => {
               setBusy(true)
               try { await onInvite(user) } catch (e) { fail(e) } finally { setBusy(false) }
             }}>{t('Einladen')}</Button>
-            <Button onClick={onClose}>{t('Abbrechen')}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>

@@ -3,8 +3,9 @@ import { finishToFiles, uploadChunked } from '../files/chunked'
 import { UploadBar, useUploadTask } from '../files/UploadBar'
 import { Button, Checkbox, Input, Spinner, Text, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { ArrowRight16Regular, Checkmark16Regular, Dismiss16Regular, Send16Regular, Star16Filled } from '@fluentui/react-icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, fmtSize, q } from '../api'
+import { dueDay as calendarDay } from '../tasks/due'
 import { fmtIsoDay, fmtDayTime } from '../shell/hooks'
 import { featureOn } from '../api' // [feature:diaryrecallthumbs]
 import { useApp } from '../App'
@@ -12,6 +13,7 @@ import { undoAllOn } from '../shell/undo'
 import { lang, locale, t } from '../i18n'
 import { parseNaturalDate } from '../shell/naturalDate'
 import { taskDue } from '../shell/DateHint'
+import { sendIds, sendUrl } from '../chat/outbox'
 import { fromDevice, systemText } from '../chat/store'
 import { composeItem, parseItem } from '../tasks/shopParse'
 import { usePrefs } from '../prefs'
@@ -87,7 +89,7 @@ const mailLink = (m: { account: string; messageId: string | null }) => m.message
 const isoToday = () => new Date().toLocaleDateString('sv-SE')
 /** Fälligkeit in der eingestellten Sprache: „morgen“, „übermorgen“, sonst Wochentag und Datum. */
 const dueDay = (due: string) => {
-  const day = new Date(due.slice(0, 10) + 'T12:00:00'), n = Math.round((day.getTime() - new Date(isoToday() + 'T12:00:00').getTime()) / 86_400_000)
+  const day = new Date(calendarDay(due) + 'T12:00:00'), n = Math.round((day.getTime() - new Date(isoToday() + 'T12:00:00').getTime()) / 86_400_000)
   return n === 1 || n === 2 ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(n, 'day')
     : day.toLocaleDateString(locale, { weekday: 'long', day: '2-digit', month: '2-digit', ...(day.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
 }
@@ -154,7 +156,7 @@ export function EventsWidget({ w, big }: { w: Widget; big: boolean }) {
     <div className={s.row} onClick={ev => { ev.stopPropagation(); openEvent(e, d) }} onContextMenu={menu.on(() => eventItems(e, d))}>
       <div className={s.bar} style={{ background: colorOf(e.calendar), minHeight: 28 }} />
       <div style={{ minWidth: 0, flex: 1 }}>
-        <div className={s.ell} style={{ fontWeight: 600, fontSize: 13 }} title={e.title}>{e.icon ? e.icon + ' ' : ''}{e.title}</div>
+        <div className={s.ell} style={{ fontWeight: 600, fontSize: 13 }} title={e.title}>{e.icon ? e.icon + ' ' : ''}{e.title.trim() || t('(Ohne Titel)')}</div>
         <div className={mergeClasses(s.mut, s.ell)} style={{ fontSize: 12 }}>
           {e.allDay ? t('ganztägig') : `${e.start}–${e.end}`}{e.calendar ? ' · ' + e.calendar : ''}
           {e.now && <span style={{ color: tokens.colorPaletteGreenForeground1 }}> · {t('jetzt')}</span>}
@@ -410,10 +412,12 @@ export function ChatWidget({ w, big }: { w: Widget; big: boolean }) {
   const { prefs } = usePrefs()
   const { data, error, reload } = useWidgetData<{ unread: number; rooms: { id: number; title: string; kind: string; unread: number; mentioned: number; other: string | null; last: { created: string; kind?: string; sender: string; from: string; text: string | null; names?: Record<string, string> | null } | null }[]; pukki: number | null }>('chat', w.opts, 30_000)
   const [reply, setReply] = useState<{ room: number; text: string } | null>(null)
+  const attempts = useRef(sendIds()).current
   if (!data) return <Loading error={error} />
   const send = async () => {
     if (!reply?.text.trim()) return
-    try { await api.post(`/api/chat/rooms/${reply.room}/messages`, { text: reply.text.trim() }); setReply(null); reload() } catch (e) { fail(e) }
+    const text = reply.text.trim(), key = JSON.stringify([reply.room, text])
+    try { await api.post(sendUrl(reply.room, attempts.of(key)), { text }); attempts.done(key); setReply(null); reload() } catch (e) { fail(e) }
   }
   return (
     <div className={s.col} style={{ height: '100%' }}>
@@ -451,12 +455,15 @@ export function PukkiWidget({ w }: { w: Widget }) {
   const [q, setQ] = useState('')
   const [answer, setAnswer] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const attempts = useRef(sendIds()).current
   if (!data) return <Loading error={error} />
   const ask = async () => {
     const text = q.trim(); if (!text || data.room == null) return
     setBusy(true); setAnswer(null)
     try {
-      const sent = await api.post<{ id: number }>(`/api/chat/rooms/${data.room}/messages`, { text, ...fromDevice() })
+      const key = JSON.stringify([data.room, text])
+      const sent = await api.post<{ id: number }>(sendUrl(data.room, attempts.of(key)), { text, ...fromDevice() })
+      attempts.done(key)
       // Pukki antwortet sofort im selben Raum: die nächste Nachricht von ihm nach meiner
       for (let i = 0; i < 20; i++) {
         await new Promise(r => setTimeout(r, 400))

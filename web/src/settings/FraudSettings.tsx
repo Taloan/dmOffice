@@ -224,7 +224,7 @@ export function FraudSettings({ state: st, onChange }: { state: FraudState; onCh
             <p className={s.p}>{t('Mails, Betreffs, Namen, E-Mail-Adressen, Empfänger und Dateien werden nicht übertragen.')}</p>
           </Fold>
           <Fold icon={<ShieldTask20Regular />} title={t('So funktioniert die Erkennung')}
-            short={desk ? t('Die Datenbank kommt auf dieses Gerät, nicht die Mail zur Datenbank') : t('Die Datenbank kommt zum Server, nicht die Mail zur Datenbank')}>
+            short={desk ? t('Deine Mails werden auf diesem Gerät geprüft') : t('Deine Mails werden auf deinem eigenen dmOffice Server geprüft')}>
             <p className={s.p}>{desk
               ? t('dmOffice lädt die Liste der gemeldeten Prüfsummen herunter und vergleicht neue Mails auf diesem Gerät damit. Beim Prüfen werden keine Angaben zu den Mails übertragen.')
               : t('dmOffice lädt die Liste der gemeldeten Prüfsummen herunter und vergleicht neue Mails auf dem eigenen Server damit. Beim Prüfen werden keine Angaben zu den Mails übertragen.')}</p>

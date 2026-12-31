@@ -2,6 +2,7 @@
 // formatierter Text, ohne Platzhalter - die gibt es nur bei den Textbausteinen des Helpdesks.
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { spaced } from './spaced'
 
 export interface MailSnippet {
   id: string; title: string; code?: string | null; html: string; changed: string
@@ -52,7 +53,7 @@ export async function deleteSnippet(id: string) {
 export function snippetText(html: string): string {
   const d = document.createElement('div')
   // Zeilenumbrüche und Absätze als Leerzeichen, sonst klebt „Grüße<br>Max“ zusammen
-  d.innerHTML = html.replace(/<br\s*\/?>|<\/(div|p|li|h\d|tr)>/gi, m => ' ' + m)
+  d.innerHTML = spaced(html)
   return (d.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 

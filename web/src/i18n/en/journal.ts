@@ -85,6 +85,8 @@ export const journal: Record<string, string> = {
   'Atlas': 'Atlas',
   'Aufnahme beenden': 'Stop recording',
   'Aus dem Tagebuch von {name}': 'From {name}’s journal',
+  'Datum des Eintrags geändert': 'Entry date changed',
+  'Aufnahmedatum des Fotos übernommen: {date}': 'Capture date of the photo applied: {date}',
   'Dabei gehen Ort und Datum des Eintrags an Open-Meteo (Wetter) und OpenStreetMap (Ortsname). Ohne diesen Schalter fragt dmOffice dort nichts.': 'Place and date of the entry are sent to Open-Meteo (weather) and OpenStreetMap (place name). Without this switch dmOffice asks neither.',
   'Das Mikrofon lässt sich nicht verwenden.': 'The microphone cannot be used.',
   'Dazu gibt es gerade keine Angaben.': 'No information available for this right now.',

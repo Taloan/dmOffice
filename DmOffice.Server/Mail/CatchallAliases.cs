@@ -323,10 +323,11 @@ public static partial class CatchallAliases
         var address = local + "@" + d;
         var existing = Get(db, address);
         if (existing is { Auto: false }) throw new ArgumentException($"Die Adresse {address} gibt es schon.");
-        // Schon von selbst aufgenommen: jetzt mit Notiz und als selbst angelegt
-        db.Exec(@"INSERT INTO mail_alias(address, note, created, auto) VALUES($a, $n, $c, 0)
-                  ON CONFLICT(address) DO UPDATE SET note=$n, auto=0",
+        // Schon von selbst aufgenommen: jetzt mit Notiz und als selbst angelegt. Einen inzwischen von anderer Stelle angelegten lässt das unberührt
+        var rows = db.Exec(@"INSERT INTO mail_alias(address, note, created, auto) VALUES($a, $n, $c, 0)
+                  ON CONFLICT(address) DO UPDATE SET note=$n, auto=0 WHERE mail_alias.auto=1",
             ("$a", address), ("$n", (note ?? "").Trim()), ("$c", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        if (rows == 0) throw new ArgumentException($"Die Adresse {address} gibt es schon.");
         return Get(db, address)!;
     }
 

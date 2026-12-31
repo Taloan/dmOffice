@@ -50,7 +50,6 @@ export function MessageListSettings() {
         <Checkbox label={t('Absenderbilder anzeigen')} checked={prefs.showAvatars ?? true} onChange={(_, d) => update({ showAvatars: !!d.checked })} />
         {featureOn('mailsearchhist') && <Checkbox label={t('Suchbegriffe merken')} checked={!prefs.mailSearchHistoryOff}
           onChange={(_, d) => update(d.checked ? { mailSearchHistoryOff: false } : { mailSearchHistoryOff: true, mailSearchHistory: [] })} />}
-        <Hint>{t('Gruppieren nach Unterhaltung folgt.')}</Hint>
       </Section>
     </>
   )
@@ -179,7 +178,7 @@ export function ComposeSettings() {
           </Field>
         </div>
         <div style={{ fontFamily: prefs.composeFont ?? 'Aptos, Calibri, sans-serif', fontSize: prefs.composeSize ?? '11pt', padding: 12, borderRadius: 6, background: tokens.colorNeutralBackground3 }}>
-          {t('So sieht Ihr Text aus.')}
+          {t('So sieht dein Text aus.')}
         </div>
       </Section>
       <Section title={t('Antworten oder Allen antworten')} hint={t('Welche Schaltfläche im Lesebereich vorne steht.')} last>

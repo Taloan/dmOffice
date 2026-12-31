@@ -249,11 +249,11 @@ export const chatRefItem = (m: ChatMessage, r: ChatRef, i: number) =>
 
 export const refBlobUrl = (message: number, i: number, name: string) => `/api/chat/messages/${message}/refs/${i}/blob/${encodeURIComponent(name)}`
 
-/** Datei in Teilen hochladen (jedes Teil im Umschlag wie das Hochladen in der Dateiablage), danach als Anhang verschicken. */
-export async function uploadToRoom(room: number, file: File, text?: string, onProgress?: (done: number, total: number) => void, mode?: ChatMode,
+/** Datei in Teilen hochladen (jedes Teil im Umschlag wie das Hochladen in der Dateiablage), danach als Anhang verschicken. sendId: outbox.ts */
+export async function uploadToRoom(room: number, file: File, sendId: string, text?: string, onProgress?: (done: number, total: number) => void, mode?: ChatMode,
   signal?: AbortSignal, replyTo?: number): Promise<ChatMessage> {
   const id = await uploadChunked(file, file.name || 'Bild.png', loaded => onProgress?.(loaded, file.size), undefined, undefined, signal)
-  const params: Record<string, string> = {}
+  const params: Record<string, string> = { sendId }
   if (text) params.text = text
   if (mode) params.mode = mode
   if (replyTo) params.replyTo = String(replyTo)

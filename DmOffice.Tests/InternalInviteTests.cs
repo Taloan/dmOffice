@@ -60,6 +60,22 @@ public class InternalInviteTests : IClassFixture<ChatFixture>
         return (r.GetProperty("id").GetString()!.Split('/', 2)[1], cal);
     }
 
+    [Fact]
+    public async Task Antwort_nennt_wie_viele_ueber_Pukki_statt_per_Mail_eingeladen_wurden()
+    {
+        var c = _fx.As("anna");
+        var r = await Json(await c.PostAsJsonAsync("/api/pim/events", new
+        {
+            calendar = Calendar("anna"), title = "Kegeln", start = "2030-08-04T16:00:00Z", end = "2030-08-04T18:00:00Z", allDay = false, busy = true, rRule = "",
+            attendees = new[] { new { email = "ben@dmoffice.intern" }, new { email = "xaver@extern.example" } },
+        }));
+        Assert.Equal(2, r.GetProperty("invited").GetInt32());
+        Assert.Equal(1, r.GetProperty("viaChatInvited").GetInt32());
+        var gone = await Json(await c.DeleteAsync("/api/pim/events/" + r.GetProperty("id").GetString()));
+        Assert.Equal(2, gone.GetProperty("cancelled").GetInt32());
+        Assert.Equal(1, gone.GetProperty("viaChatCancelled").GetInt32());
+    }
+
     private async Task<List<JsonElement>> Events(string login, string title)
     {
         var all = await Json(await _fx.As(login).GetAsync("/api/pim/events?from=2030-01-01T00:00:00Z&to=2031-01-01T00:00:00Z"));
@@ -90,6 +106,7 @@ public class InternalInviteTests : IClassFixture<ChatFixture>
         Assert.StartsWith("Anna lädt dich ein: „Grillfest“ – Donnerstag, 4. Juli 2030, 18:00–22:00 Uhr, Küche", toBen.Text);
         Assert.Equal([InternalInvites.Accept, InternalInvites.Tentative, InternalInvites.Decline], toBen.Actions!.Select(a => a.Key));
         Assert.Equal(ChatRef.TypeEvent, toBen.Refs[0].Type);
+        Assert.Equal("Grillfest", toBen.Refs[0].Name);
         var toCleo = LastFromPukki("cleo");
         Assert.Contains("„Grillfest“", toCleo.Text);
 

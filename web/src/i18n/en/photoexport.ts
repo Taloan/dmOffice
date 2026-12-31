@@ -43,7 +43,7 @@ export const photoexport: Record<string, string> = {
   "{n} Fotos gibt es nicht mehr oder lassen sich nicht exportieren.": "{n} photos no longer exist or cannot be exported.",
   "Dafür reicht der freie Speicherplatz voraussichtlich nicht ({free} frei).": "The free storage space is probably not enough ({free} free).",
   "Wird geprüft …": "Checking …",
-  "Der Tresor kann nicht Zielordner sein.": "The vault cannot be the destination folder.",
+  "Der Tresor kann nicht Zielordner sein.": "The vault cannot be the target folder.",
   "{n} Fotos werden nach „{folder}“ exportiert – Fortschritt in der Aktivitätsanzeige.": "{n} photos are being exported to “{folder}” – progress in the activity display.",
   "Zielordner öffnen": "Open destination folder",
   "Fehler ({n})": "Errors ({n})",

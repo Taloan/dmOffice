@@ -97,8 +97,8 @@ export const fraudshare: Record<string, string> = {
   'Mails, Betreffs, Namen, E-Mail-Adressen, Empfänger und Dateien': 'Emails, subjects, names, email addresses, recipients and files',
   'Mails, Betreffs, Namen, E-Mail-Adressen, Empfänger und Dateien werden nicht übertragen.': 'Emails, subjects, names, email addresses, recipients and files are not transferred.',
   'So funktioniert die Erkennung': 'How detection works',
-  'Die Datenbank kommt zum Server, nicht die Mail zur Datenbank': 'The database comes to the server, not the email to the database',
-  'Die Datenbank kommt auf dieses Gerät, nicht die Mail zur Datenbank': 'The database comes to this device, not the email to the database',
+  'Deine Mails werden auf deinem eigenen dmOffice Server geprüft': 'Your emails are checked on your own dmOffice server',
+  'Deine Mails werden auf diesem Gerät geprüft': 'Your emails are checked on this device',
   'dmOffice lädt die Liste der gemeldeten Prüfsummen herunter und vergleicht neue Mails auf dem eigenen Server damit. Beim Prüfen werden keine Angaben zu den Mails übertragen.':
     'dmOffice downloads the list of reported checksums and compares new emails with it on your own server. No information about the emails is transferred during the check.',
   'dmOffice lädt die Liste der gemeldeten Prüfsummen herunter und vergleicht neue Mails auf diesem Gerät damit. Beim Prüfen werden keine Angaben zu den Mails übertragen.':

@@ -59,6 +59,18 @@ public class HouseholdInventoryApiTests : IClassFixture<ChatFixture>, IDisposabl
     private static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==");
 
     [Fact]
+    public async Task Mitgelieferte_Kategorien_des_Inventars_gelten_als_mitgeliefert()
+    {
+        var anna = await Session("anna");
+        var id = (await Json(await anna.PostAsJsonAsync("/api/household", new { name = "Zuhause" }))).GetProperty("id").GetInt64();
+        var info = await Json(await anna.GetAsync($"/api/household/{id}/settings"));
+        var defaults = info.GetProperty("defaults").EnumerateArray().Select(x => x.GetString()).ToHashSet();
+        var all = info.GetProperty("categories").EnumerateArray().Concat(info.GetProperty("inventoryOnly").EnumerateArray()).Select(x => (Id: x.GetProperty("id").GetString(), Name: x.GetProperty("name").GetString())).ToList();
+        Assert.Contains(all, x => x.Id == "furniture");
+        Assert.All(all, x => { Assert.Null(x.Name); Assert.Contains(x.Id, defaults); }); // ohne eigenen Namen, die Oberfläche übersetzt die Kennung
+    }
+
+    [Fact]
     public async Task Rechte_private_Eintraege_und_Dateien()
     {
         var anna = await Session("anna");

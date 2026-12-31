@@ -11,11 +11,12 @@ public static class OfficeTemplates
 {
     public static readonly string[] Kinds = ["docx", "xlsx", "pptx"];
 
-    public static byte[] Create(string ext) => ext.TrimStart('.').ToLowerInvariant() switch
+    /// <param name="lang">Sprache des Textes (de-DE), nach ihr richtet sich die Rechtschreibprüfung; null: keine Angabe</param>
+    public static byte[] Create(string ext, string? lang = null) => ext.TrimStart('.').ToLowerInvariant() switch
     {
-        "docx" => Zip(Docx),
+        "docx" => Zip(lang == null ? Docx : DocxIn(lang)),
         "xlsx" => Zip(Xlsx),
-        "pptx" => Zip(Pptx),
+        "pptx" => Zip(lang == null ? Pptx : PptxIn(lang)),
         _ => throw new ArgumentException("Unbekannte Dokumentart."),
     };
 
@@ -58,6 +59,23 @@ public static class OfficeTemplates
             + "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1417\" w:right=\"1417\" w:bottom=\"1134\" w:left=\"1417\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>"
             + "</w:body></w:document>"),
     ];
+
+    private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    /// <summary>Sprache als Vorgabe des ganzen Dokuments (docDefaults in styles.xml).</summary>
+    private static (string, string)[] DocxIn(string lang) =>
+    [
+        ("[Content_Types].xml", Types(("/word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"),
+            ("/word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"))),
+        .. Docx.Where(p => p.Item1 != "[Content_Types].xml"),
+        ("word/_rels/document.xml.rels", Rels(("rId1", "styles", "styles.xml"))),
+        ("word/styles.xml", $"<w:styles xmlns:w=\"{W}\"><w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val=\"{lang}\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults></w:styles>"),
+    ];
+
+    /// <summary>Sprache als Vorgabe für jeden Text der Präsentation (defaultTextStyle).</summary>
+    private static (string, string)[] PptxIn(string lang) =>
+        [.. Pptx.Select(p => p.Item1 != "ppt/presentation.xml" ? p
+            : (p.Item1, p.Item2.Replace("</p:presentation>", $"<p:defaultTextStyle><a:defPPr><a:defRPr lang=\"{lang}\"/></a:defPPr></p:defaultTextStyle></p:presentation>")))];
 
     private const string S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 

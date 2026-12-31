@@ -135,10 +135,11 @@ public static class CatchallAliasesApi
         // [feature:catchalldomains]
         c = CatchallAliases.Migrated(db);
         // [/feature:catchalldomains]
+        var off = space.Settings.OffMailAccountIds();
         return new
         {
             config = c,
-            accounts = space.Settings.MailAccounts.Select(a => new { id = a.Id, name = a.Name, email = a.Email }),
+            accounts = space.Settings.MailAccounts.Select(a => new { id = a.Id, name = a.Name, email = a.Email, off = off.Contains(a.Id) }),
             // Für die Seitenleiste: je Domain ihr IMAP-Ordner (Mails an unbekannte Adressen)
             domains = c.Domains.Select(d => new { domain = d, folder = CatchallAliases.DomainFolder(db, d) }),
             items = CatchallAliases.List(db).Select(a => Item(a)),

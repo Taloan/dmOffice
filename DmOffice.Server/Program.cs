@@ -38,7 +38,7 @@ DmOffice.Core.Activity.Init(paths.Root);
 DmOffice.Core.JobControl.Init(paths.Root);
 // Zwischendateien der Werkzeuge unter dem Datenverzeichnis; Reste eines abgebrochenen Laufs weg
 DmOffice.Core.WorkDir.Init(paths.Root);
-// Aus einer S3-Sicherung wiederhergestellt (Ersteinrichtung): jetzt an seinen Platz, bevor etwas die Dateien oeffnet
+// Aus dem Core-Backup wiederhergestellt (Ersteinrichtung): jetzt an seinen Platz, bevor etwas die Dateien oeffnet
 var restoredFiles = S3Backup.ApplyPending(paths);
 // [feature:masterkeyreq]
 // Ohne eigenen Hauptschlüssel startet eine neue Installation nicht (bestehende mit Schlüsseldatei laufen mit Warnung weiter).
@@ -387,7 +387,7 @@ if (configSeal?.State == ConfigSeal.State.SealedNow)
         "und nach dem Zurücklegen einer älteren Sicherung; sonst Benutzerliste und Verwaltungsrechte prüfen.", string.Join(", ", configSeal.Files), ConfigSeal.FileName);
 // [/feature:cfgseal]
 if (restoredFiles > 0)
-    app.Logger.LogWarning("Stand aus der S3-Sicherung eingespielt ({Count} Dateien) - die Dateiinhalte kommen jetzt im Hintergrund aus S3.", restoredFiles);
+    app.Logger.LogWarning("Stand aus dem Core-Backup eingespielt ({Count} Dateien) - die Dateiinhalte kommen jetzt im Hintergrund vom Ziel des Backups.", restoredFiles);
 if (vault.Migrated > 0)
     app.Logger.LogInformation("Hauptschlüssel jetzt aus DMOFFICE_MASTER_KEY: {Count} Werte neu eingepackt. Die alte Schlüsseldatei bleibt liegen, bis sie in der Verwaltung gelöscht wird.", vault.Migrated);
 if (vault.MigrationError != null)

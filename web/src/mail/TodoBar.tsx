@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, CalEvent, Collection, Contact, q, Task } from '../api'
 import { useApp } from '../App'
 import { usePrefs } from '../prefs'
+import { dueDay } from '../tasks/due'
+import { dueTime } from '../tasks/dueTime'
 import { fmtDay, fmtTime } from '../shell/hooks'
 import { locale, t } from '../i18n'
 import { parseNaturalDate } from '../shell/naturalDate'
@@ -248,13 +250,13 @@ function TasksPart({ onClose }: { onClose: () => void }) {
       {parseNaturalDate(title) && <Text size={100} className={s.small}>📅 {(() => { const nd = parseNaturalDate(title)!; return nd.date.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' }) + (nd.hasTime ? ' ' + fmtTime(nd.date) : '') })()}</Text>}
       {open.length === 0 && <Text className={s.small}>{t('Nichts offen.')}</Text>}
       {open.slice(0, 25).map(task => {
-        const late = !!task.due && task.due.slice(0, 10) < today
+        const late = !!task.due && dueDay(task.due) < today
         return (
           <div key={task.id} className={s.task} onContextMenu={pimMenus() ? e => menu.open(e, task) : undefined}>
             <Checkbox shape="circular" size="medium" checked={false} onChange={() => finish(task)} />
             <div className={s.ellipsis} style={{ flex: 1 }}>
               <div className={s.ellipsis}>{task.title}</div>
-              {task.due && <div className={mergeClasses(s.small, late && s.late)}>{t('fällig {date}', { date: fmtDay(new Date(task.due.slice(0, 10) + 'T00:00'), false) })}</div>}
+              {task.due && <div className={mergeClasses(s.small, late && s.late)}>{t('fällig {date}', { date: fmtDay(new Date(dueDay(task.due) + 'T00:00'), false) + (dueTime(task) && `, ${dueTime(task)}`) })}</div>}
             </div>
           </div>
         )

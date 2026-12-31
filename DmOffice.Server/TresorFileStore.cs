@@ -173,14 +173,15 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         return Child(parent, name);
     }
 
-    private TresorFiles.Entry? SyncedFolder(long parent, string name)
+    /// <summary>Wie <see cref="SyncedChildAsync"/>; folder: nur Ordner.</summary>
+    internal TresorFiles.Entry? SyncedChild(long parent, string name, bool folder = false)
     {
-        if (Child(parent, name, folder: true) is { } known) return known;
+        if (Child(parent, name, folder) is { } known) return known;
         if (!OnlyInVault(parent, name)) return null;
         gate.Wait();
         try { TryReconcileLocked(parent, name); }
         finally { gate.Release(); }
-        return Child(parent, name, folder: true);
+        return Child(parent, name, folder);
     }
 
     /// <summary>In der obersten Ebene liegen die internen Daten (.dmoffice) - der Name ist dort vergeben.</summary>
@@ -230,7 +231,7 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         foreach (var raw in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             var name = TresorFiles.CleanName(raw);
-            parent = SyncedFolder(parent, name)?.Id ?? CreateFolder(parent, name).Id;
+            parent = SyncedChild(parent, name, folder: true)?.Id ?? CreateFolder(parent, name).Id;
         }
         return parent;
     }
@@ -241,7 +242,7 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         long parent = 0;
         foreach (var name in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (SyncedFolder(parent, name) is not { } next) return null;
+            if (SyncedChild(parent, name, folder: true) is not { } next) return null;
             parent = next.Id;
         }
         return parent;
@@ -269,10 +270,11 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     }
 
     /// <summary>Inhalt einer Datei ersetzen (Office, Bildbearbeitung): neuer Inhalt, Vorschaubilder weg, neuer Stand. Gibt den Stand zurück.</summary>
-    public async Task<long> ReplaceAsync(long id, Stream data, string? mime, long? stamp, CancellationToken ct)
+    /// <param name="expected">Bekannter Stand: Ist es inzwischen ein anderer, bleibt die Datei (<see cref="Pim.PreconditionFailedException"/>)</param>
+    public async Task<long> ReplaceAsync(long id, Stream data, string? mime, long? stamp, CancellationToken ct, long? expected = null)
     {
         await gate.WaitAsync(ct);
-        try { return await ReplaceLockedAsync(id, data, mime, stamp, ct); }
+        try { return await ReplaceLockedAsync(id, data, mime, stamp, expected, ct); }
         finally { gate.Release(); }
     }
 
@@ -293,8 +295,9 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         && db.Scalar(@"WITH RECURSIVE tree(id) AS (SELECT $i UNION ALL SELECT f.id FROM files f JOIN tree t ON f.parent = t.id)
                 SELECT 1 FROM dms_docs d JOIN tree t ON t.id = d.fileid WHERE d.fixed = 1 LIMIT 1", ("$i", id)) != null;
 
-    private async Task<long> ReplaceLockedAsync(long id, Stream data, string? mime, long? stamp, CancellationToken ct)
+    private async Task<long> ReplaceLockedAsync(long id, Stream data, string? mime, long? stamp, long? expected, CancellationToken ct)
     {
+        if (expected != null) CheckLocked(id, expected.Value);
         GuardFixed(id);
         var e = Find(id) is { IsDir: false } f ? f : throw new KeyNotFoundException("Diese Datei gibt es im Tresor nicht.");
         var (reference, size) = await storage.WriteAsync(PathOf(id)!, data, long.MaxValue, null, ct);
@@ -386,14 +389,18 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     /// wird erst gelöscht, wenn das Neue an seinem Platz ist. Scheitert ein Schritt, liegen beide wieder da, wo sie waren. Gelingt auch
     /// das nicht, nennt der Fehler den Namen, unter dem das Alte liegt.
     /// </summary>
-    public string Swap(long id, long parent, long previous, string name)
+    /// <param name="expected">Stand von previous (<see cref="StateAsync"/>), bevor das Neue geschrieben wurde: Hat er sich geändert, bleibt
+    /// previous (<see cref="DavConflictException"/>)</param>
+    public string Swap(long id, long parent, long previous, string name, HashSet<(long, long, string, long)>? expected = null)
     {
         gate.Wait();
         try
         {
             GuardFixed(previous);
             var fresh = Find(id) ?? throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
+            var same = expected == null || StateLocked(previous).SetEquals(expected);
             var old = Find(previous) ?? throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
+            if (!same) throw new DavConflictException("Am Ziel wurde inzwischen etwas geändert. Es wurde nichts ersetzt.");
             var result = name;
             var placed = false;
             var aside = FreeName(old.Parent, old.Name);
@@ -442,6 +449,47 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         catch (Exception) { return false; }
     }
 
+    /// <summary>Hat der Eintrag noch diesen Stand, auch nach einer Änderung von außen im Cryptomator-Tresor?</summary>
+    private void CheckLocked(long id, long expected)
+    {
+        if (Find(id) is { } known) SettleLocked(known.Parent);
+        if (Find(id)?.Modified != expected) throw new Pim.PreconditionFailedException();
+    }
+
+    /// <summary><see cref="ReconcileLocked"/>; verhindert ein beschädigter Eintrag den Abgleich, gilt die Tabelle.</summary>
+    private void SettleLocked(long dir)
+    {
+        try { ReconcileLocked(dir); }
+        catch (Exception x) when (x is FormatException or System.Security.Cryptography.CryptographicException) { }
+    }
+
+    /// <summary>Stand eines Eintrags samt Inhalt, für <see cref="Swap"/>: Was sich danach darin ändert, wird nicht mit ersetzt.</summary>
+    internal async Task<HashSet<(long, long, string, long)>> StateAsync(long id, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            return StateLocked(id);
+        }
+        finally { gate.Release(); }
+    }
+
+    private HashSet<(long, long, string, long)> StateLocked(long id)
+    {
+        var state = new HashSet<(long, long, string, long)>();
+        if (Find(id) is { } known) SettleLocked(known.Parent);
+        if (Find(id) is { } top) Add(top);
+        return state;
+
+        void Add(TresorFiles.Entry e)
+        {
+            state.Add((e.Id, e.Parent, e.Name, e.IsDir ? 0 : e.Modified));
+            if (!e.IsDir) return;
+            SettleLocked(e.Id);
+            foreach (var c in Children(e.Id)) Add(c);
+        }
+    }
+
     /// <summary>Datei oder Ordner samt Inhalt endgültig löschen (im Tresor gibt es keinen Papierkorb).</summary>
     /// <param name="discard">Rest eines abgebrochenen Vorgangs: auch nicht in den Papierkorb von Sanctum</param>
     /// <param name="expected">Bekannter Stand (<see cref="TresorFiles.Entry.Modified"/>): Ist es inzwischen ein anderer, bleibt die Datei
@@ -451,13 +499,8 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         gate.Wait();
         try
         {
-            // Von außen im Cryptomator-Tresor geändert?
-            if (expected != null && Find(id) is { } known)
-                try { ReconcileLocked(known.Parent); }
-                catch (Exception x) when (x is FormatException or System.Security.Cryptography.CryptographicException) { /* ein anderer Eintrag im Ordner ist beschädigt */ }
-            var e = Find(id);
-            if (expected != null && e?.Modified != expected) throw new Pim.PreconditionFailedException();
-            if (e == null) throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
+            if (expected != null) CheckLocked(id, expected.Value);
+            var e = Find(id) ?? throw new KeyNotFoundException("Das gibt es im Tresor nicht.");
             GuardFixed(id);
             if (discard) storage.Discard(PathOf(id)!, e.Blob, e.IsDir);
             else storage.Delete(PathOf(id)!, e.Blob, e.IsDir);
@@ -599,15 +642,14 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
     /// Inhalt eines Ordners vor dem Herausnehmen, frisch abgeglichen: Was von außen hineinkam, kommt mit. Wartet auf laufendes Schreiben.
     /// Verhindert ein beschädigter Eintrag den Abgleich, gilt die Tabelle. taken hält dazu den Stand der verschlüsselten Dateien fest.
     /// </summary>
-    internal async Task<List<TresorFiles.Entry>> SyncedChildrenAsync(long dir, Taken taken, CancellationToken ct)
+    internal async Task<List<TresorFiles.Entry>> SyncedChildrenAsync(long dir, Taken? taken, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
         try
         {
-            try { ReconcileLocked(dir); }
-            catch (Exception x) when (x is FormatException or System.Security.Cryptography.CryptographicException) { }
+            SettleLocked(dir);
             var rows = Children(dir);
-            if (storage is CryptomatorTresorStorage { Vault: { Store: FileStoreVaultFiles vault } v } && PathOf(dir) is { } path && v.DirIdOf("/" + path) is { } id)
+            if (taken != null && storage is CryptomatorTresorStorage { Vault: { Store: FileStoreVaultFiles vault } v } && PathOf(dir) is { } path && v.DirIdOf("/" + path) is { } id)
             {
                 var at = Core.Cryptomator.VaultNames.DirPath(v.Key, id);
                 string Node(string name)
@@ -618,6 +660,18 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
                 taken.Content[dir] = (at, vault.Known(at), rows.ToDictionary(r => r.Id, r => Node(r.Name)));
             }
             return rows;
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>Wie <see cref="SyncedChildrenAsync"/> beim Kopieren und Herunterladen, wo die Quelle bleibt.</summary>
+    internal List<TresorFiles.Entry> SyncedChildren(long dir)
+    {
+        gate.Wait();
+        try
+        {
+            SettleLocked(dir);
+            return Children(dir);
         }
         finally { gate.Release(); }
     }
@@ -648,6 +702,11 @@ public sealed class TresorFileStore(TresorDb db, ITresorStorage storage)
         // Ein Ordner anstelle einer gleichnamigen Datei (oder umgekehrt) ist etwas Neues
         var names = inVault.Select(e => (e.Name, e.IsDir)).ToHashSet();
         var rows = Children(dir);
+        // Früher so eingetragen, wie macOS sie schickt: Zerlegte Umlaute heißen im Tresor zusammengesetzt. Der Eintrag behält seine Kennung
+        var taken = rows.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in rows.Where(r => !names.Contains((r.Name, r.IsDir)) && names.Contains((r.Name.Normalize(), r.IsDir))))
+            if (taken.Add(r.Name.Normalize())) db.Exec("UPDATE files SET name = $n WHERE id = $i", ("$n", r.Name.Normalize()), ("$i", r.Id));
+        rows = Children(dir);
         foreach (var r in rows.Where(r => !names.Contains((r.Name, r.IsDir)))) Forget(r);
         var known = rows.Where(r => names.Contains((r.Name, r.IsDir))).ToDictionary(r => r.Name, StringComparer.Ordinal);
         foreach (var e in inVault)

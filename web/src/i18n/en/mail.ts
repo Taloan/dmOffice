@@ -267,6 +267,7 @@ export const mail: Record<string, string> = {
   'Keine Kategorien': 'No categories',
   'Alle Kategorien löschen': 'Clear all categories',
   'Kategorien verwalten …': 'Manage categories…',
+  'IMAP-Tag': 'IMAP tag',
   'IMAP-Tag auf dem Mailserver': 'IMAP tag on the mail server',
   '(neu)': '(new)',
   'Nach oben': 'Move up',

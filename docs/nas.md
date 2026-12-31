@@ -8,7 +8,8 @@
 > in our [support area](https://help.dmoffice.de/support). Please include the model and the DSM, QTS or QuTS hero version. Leave
 > out the master key and the setup code.
 
-dmOffice runs on the NAS as a container. You need a folder for the data, a master key and the compose file from this page.
+dmOffice runs on the NAS as a container. You need a folder for the data, a master key and the compose file for
+[Synology](../nas/synology/docker-compose.yml) or [QNAP](../nas/qnap/docker-compose.yml).
 
 ## Requirements
 
@@ -44,7 +45,8 @@ openssl rand -hex 32
 1. Open **Container Manager** → *Project* → *Create*.
 2. **Project Name:** `dmoffice`
 3. **Path:** the folder `docker/dmoffice`
-4. **Source:** create a `docker-compose.yml` with the editor and paste this text:
+4. **Source:** create a `docker-compose.yml` with the editor and paste this text. It is also available as a
+   [ready-made file](../nas/synology/docker-compose.yml).
 
 ```yaml
 services:
@@ -90,7 +92,8 @@ Open *Container* → `dmoffice` → *Details* → *Log*. Continue with [First st
 
 1. Open **Container Station** → *Applications* → *Create*.
 2. **Application name:** `dmoffice`
-3. Paste this text into the field for the Docker Compose YAML:
+3. Paste this text into the field for the Docker Compose YAML. It is also available as a
+   [ready-made file](../nas/qnap/docker-compose.yml).
 
 ```yaml
 services:

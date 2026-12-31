@@ -1,4 +1,6 @@
 import { canSendToChat, sendToChat } from '../chat/SendToChat'
+import { dueClock, dueDay, makeDue } from './due'
+import { dueTime } from './dueTime'
 import { fmtStamp } from '../shell/hooks'
 import {
   Button, Checkbox, Dropdown, Field, Input, Option, SearchBox, Text, Textarea, makeStyles, mergeClasses, tokens, Link, Switch,
@@ -90,13 +92,6 @@ const useStyles = makeStyles({
 type View = 'today' | 'important' | 'planned' | 'all' | 'mine' | 'mail' | 'notizi' | number
 
 const today = () => new Date().toLocaleDateString('sv-SE')
-// Faelligkeit als lokales Datum - slice(0,10) waere bei Zeitangaben das UTC-Datum
-const pad2 = (n: number) => String(n).padStart(2, '0')
-const dueDay = (due: string) => {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(due)) return due
-  const d = new Date(due)
-  return isNaN(d.getTime()) ? due.slice(0, 10) : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-}
 
 const mineOf = (x: Task, mine: string | string[]) => !!x.assignee && [mine].flat().includes(x.assignee)
 
@@ -156,6 +151,16 @@ export default function TasksView() {
   const [selected, setSelected] = useState<Task | null>(null)
   // Detailbereich mit Änderungen: vor dem Verlassen nachfragen (andere Aufgabe, Esc in der Liste, Schließen, Zurück)
   const detailDirty = useRef(false)
+  /** Bereich oder Liste in der Leiste angeklickt: mit offener Änderung erst fragen, wie beim Wechsel zu einer anderen Aufgabe */
+  const goView = async (v: View) => {
+    if (v === view) return
+    if (selected && detailDirty.current) {
+      if (!await mayLeave()) return
+      detailDirty.current = false
+      setSelected(null)
+    }
+    setView(v)
+  }
   const mayLeave = (): boolean | Promise<boolean> => !selected || !detailDirty.current || askConfirm('', t('Änderungen verwerfen?'), t('Verwerfen'))
   /** Andere Aufgabe rechts zeigen bzw. schließen - ein geänderter Detailbereich erst nach Rückfrage */
   const select = async (next: Task | null) => {
@@ -397,7 +402,7 @@ export default function TasksView() {
     if (x.kind === 'list') {
       const l = x.l
       return <>
-        <MenuItem icon={<Open20Regular />} onClick={() => setView(l.id)}>{t('Öffnen')}</MenuItem>
+        <MenuItem icon={<Open20Regular />} onClick={() => goView(l.id)}>{t('Öffnen')}</MenuItem>
         {may(l, 'create') && <MenuItem icon={<TaskListAdd20Regular />} onClick={() => { setView(l.id); setTimeout(() => addInput.current?.focus(), 50) }}>{l.listType === 'tasks' || !l.listType ? t('Neue Aufgabe') : t('list|Neuer Eintrag')}</MenuItem>}
         {clipOn && clip && may(l, 'create') && <MenuItem icon={<ClipboardPaste20Regular />} onClick={() => pasteInto(l.id)}>{t('Hier einfügen')}</MenuItem>}
         {(!l.owner || !l.graph && mayAll(l)) && <MenuDivider />}
@@ -650,7 +655,7 @@ export default function TasksView() {
     mayIn(x.list, 'write')
   const count = (f: (x: Task) => boolean) => tasks.filter(x => !x.completed && f(x)).length
   const nav = (key: View, icon: JSX.Element, label: string, n: number) => (
-    <div className={mergeClasses(nv.row, view === key && nv.active, dropOn === key && nv.drop)} onClick={() => setView(key)} {...pressable(() => setView(key))} title={label}
+    <div className={mergeClasses(nv.row, view === key && nv.active, dropOn === key && nv.drop)} onClick={() => goView(key)} {...pressable(() => goView(key))} title={label}
       {...(key === 'today' || key === 'important' ? dropTarget(key) : {})}>
       {icon}<span className={nv.name}>{label}</span><span className={nv.count}>{n || ''}</span>
     </div>
@@ -667,7 +672,7 @@ export default function TasksView() {
           aria-label={task.completed ? t('Als nicht erledigt markieren') : t('Als erledigt markieren')} />
         <div className={s.title}>
           <div className={task.completed ? s.done : undefined}>{task.title}</div>
-          {task.due && <div className={mergeClasses(s.due, late && s.late)}><CalendarLtr16Regular />{new Date(task.due).toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' })}
+          {task.due && <div className={mergeClasses(s.due, late && s.late)}><CalendarLtr16Regular />{new Date(task.due).toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' })}{dueTime(task) && `, ${dueTime(task)}`}
             {(typeof view !== 'number' || searching) && <> · {lists.find(l => l.id === task.list)?.name}</>}</div>}
           {!task.due && searching && <div className={s.due}>{lists.find(l => l.id === task.list)?.name}</div>}
           {task.assignee && <div className={s.due}><Person16Regular />{task.assignee === me.id ? t('Mir zugewiesen') : names[task.assignee] ?? '…'}</div>}
@@ -680,10 +685,10 @@ export default function TasksView() {
 
   // Eine Liste im Navigationsbereich; geteilte zeigen, mit wem bzw. von wem
   const listNav = (l: Collection) => (
-    <div key={l.id} className={mergeClasses(nv.row, view === l.id && nv.active, dropOn === l.id && nv.drop)} onClick={() => setView(l.id)}
+    <div key={l.id} className={mergeClasses(nv.row, view === l.id && nv.active, dropOn === l.id && nv.drop)} onClick={() => goView(l.id)}
       onContextMenu={e => cm.open(e, { kind: 'list', l })} tabIndex={0} {...dropTarget(l.id)}
       onKeyDown={e => {
-        if (e.key === 'Enter') setView(l.id)
+        if (e.key === 'Enter') goView(l.id)
         else if (e.key === 'F2' && !l.owner) { e.preventDefault(); renameList(l) }
         else if (e.key === 'Delete' && !l.owner && !l.graph) { e.preventDefault(); deleteList(l) }
       }}
@@ -758,11 +763,11 @@ export default function TasksView() {
         {nav('planned', <CalendarClock20Regular />, t('Geplant'), count(x => !!x.due))}
         {nav('all', p3 ? <TaskListSquareLtr20Regular /> : <TaskListLtr20Regular />, p3 ? t('Alle Aufgaben') : t('Alle'), count(() => true))}
         {/* Systemliste: gekennzeichnete Mails - nicht umbenennbar, nicht loeschbar */}
-        <div className={mergeClasses(nv.row, view === 'mail' && nv.active)} onClick={() => { setView('mail'); followUps.load() }} {...pressable(() => { setView('mail'); followUps.load() })}>
+        <div className={mergeClasses(nv.row, view === 'mail' && nv.active)} onClick={() => { goView('mail'); followUps.load() }} {...pressable(() => { goView('mail'); followUps.load() })}>
           <MailFlagIcon /><span className={nv.name} title={t('E-Mail-Nachverfolgung')}>{t('E-Mail-Nachverfolgung')}</span><span className={nv.count}>{followUps.list.length || ''}</span>
         </div>
         {/* Systemliste: Kaestchen aus den Notizen (notizi) */}
-        {(noteTasks.list.length > 0 || view === 'notizi') && <div className={mergeClasses(nv.row, view === 'notizi' && nv.active)} onClick={() => { setView('notizi'); noteTasks.load() }} {...pressable(() => { setView('notizi'); noteTasks.load() })}>
+        {(noteTasks.list.length > 0 || view === 'notizi') && <div className={mergeClasses(nv.row, view === 'notizi' && nv.active)} onClick={() => { goView('notizi'); noteTasks.load() }} {...pressable(() => { goView('notizi'); noteTasks.load() })}>
           <Note20Regular /><span className={nv.name} title={t('Aufgaben aus Notizen')}>{t('Aufgaben aus Notizen')}</span><span className={nv.count}>{noteTasks.list.filter(x => !x.done).length || ''}</span>
         </div>}
         <div className={nv.section}><span style={{ flex: 1 }}>{t('Meine Listen')}</span>
@@ -841,14 +846,14 @@ export default function TasksView() {
       </div>
       {!p3 && selected && detailW.handle('left')}
       {(!p3 || mobile) && selected && (
-        <TaskDetail onContext={linksOn ? e => rowMenu(e, selected) : undefined} width={p3 ? undefined : detailW.width} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={mineIn(selected.list)} canDelete={mayIn(selected.list, 'delete')} onClose={() => { select(null) }} dirtyRef={detailDirty}
+        <TaskDetail onContext={linksOn ? e => rowMenu(e, selected) : undefined} width={p3 ? undefined : detailW.width} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={selected.list === view ? meta?.sections : undefined} check={listType === 'check'} me={mineIn(selected.list)} canDelete={mayIn(selected.list, 'delete')} onClose={() => { select(null) }} dirtyRef={detailDirty}
           onSave={async x => { if (await save(x)) setSelected(null) }} onDelete={() => remove(selected)} />
       )}
       {/* Rechts immer der Inhaltsbereich: gewählte Aufgabe, erste Ansicht oder Hinweis */}
       {/* [feature:panes3] */}
       {p3 && listW.handle('right')}
       {p3 && !mobile && <div className={s.right}>
-        {selected ? <TaskDetail fill onContext={linksOn ? e => rowMenu(e, selected) : undefined} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={meta?.sections} check={listType === 'check'} me={mineIn(selected.list)} canDelete={mayIn(selected.list, 'delete')} onClose={() => { select(null) }} dirtyRef={detailDirty}
+        {selected ? <TaskDetail fill onContext={linksOn ? e => rowMenu(e, selected) : undefined} key={selected.id + '|' + selected.etag} task={selected} lists={lists} sections={selected.list === view ? meta?.sections : undefined} check={listType === 'check'} me={mineIn(selected.list)} canDelete={mayIn(selected.list, 'delete')} onClose={() => { select(null) }} dirtyRef={detailDirty}
             onSave={async x => { if (await save(x)) setSelected(null) }} onDelete={() => remove(selected)} />
           : loaded && tasks.length === 0 && !searching && !sysView && effType === 'tasks'
             ? <EmptyState icon={<TaskListLtr24Regular />} title={t('Noch keine Aufgaben')}
@@ -891,6 +896,7 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
   const [moveTo, setMoveTo] = useState(task.list)
   const set = (p: Partial<Task>) => setCur(x => ({ ...x, ...p }))
   const [start] = useState(() => JSON.stringify(cur))
+  const [allDay] = useState(() => !dueClock(task))
   dirtyRef.current = JSON.stringify(cur) !== start || moveTo !== task.list
   useEffect(() => () => { dirtyRef.current = false }, [dirtyRef])
   // Zugewiesen an (Version 2): die Leute der Liste - nur bei geteilten Listen gibt es mehr als einen
@@ -918,7 +924,9 @@ function TaskDetail({ task, lists, sections, check, me, onSave, onClose, onDelet
           </Dropdown>
         </Field>
       </> : <Field label={t('Titel')}><Input readOnly={locked} value={cur.title} onChange={(_, d) => set({ title: d.value })} /></Field>}
-      {!typed && <Field label={t('Fällig')}><Input type="date" readOnly={locked} value={cur.due ? dueDay(cur.due) : ''} onChange={(_, d) => set({ due: d.value || null, dueAllDay: true })} /></Field>}
+      {!typed && <Field label={t('Fällig')}><Input type="date" readOnly={locked} value={cur.due ? dueDay(cur.due) : ''} onChange={(_, d) => set(makeDue(d.value, dueClock(cur)))} /></Field>}
+      {/* Mit Uhrzeit eingetragen („morgen um 9“): Sie bleibt beim Ändern des Tages stehen, geleert gilt der ganze Tag */}
+      {!typed && !!cur.due && !allDay && <Field label={t('Uhrzeit')}><Input type="time" readOnly={locked} value={dueClock(cur)} onChange={(_, d) => set(makeDue(dueDay(cur.due!), d.value))} /></Field>}
       {!typed && <Field label={t('Priorität')}>
         <Dropdown disabled={locked} value={cur.priority === 0 ? t('Keine') : cur.priority <= 4 ? t('Hoch') : cur.priority === 5 ? t('Mittel') : t('Niedrig')}
           selectedOptions={[String(cur.priority)]} onOptionSelect={(_, d) => set({ priority: Number(d.optionValue) })}>

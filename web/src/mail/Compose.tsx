@@ -21,6 +21,7 @@ import { RichEditor, RichEditorHandle } from '../shell/RichEditor'
 import { featureOn } from '../api'
 import { useSnippetShortcut } from './SnippetControls' // [feature:mailsnippets]
 import { AddressInput } from './AddressInput'
+import { badAddress } from './badAddress'
 import { t } from '../i18n'
 import { askConfirm, ContextMenu, useContextMenu } from '../shell/context'
 import { PgpEncryptButton, PgpEncryptStatus, PgpReplyWarning, PgpSignButton, usePgpEncrypt, usePgpSign } from './Pgp'
@@ -289,7 +290,10 @@ export const Compose = forwardRef<ComposeHandle, {
   const savedOnce = useRef(init.draftUid != null)
   // [/feature:maildiscard]
   const draftId = useRef(init.draftId || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''))
-  const [dirty, setDirty] = useState(init.dirty ?? false)
+  const [dirty, setDirtyState] = useState(init.dirty ?? false)
+  // Zählt Änderungen: was während des Speicherns dazukommt, bleibt ungesichert
+  const edits = useRef(0)
+  const setDirty = (on: boolean) => { if (on) edits.current++; setDirtyState(on) }
   const sending = useRef(false)
   useEffect(() => { onDirty?.(dirty) }, [dirty]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onDirty?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -402,6 +406,8 @@ export const Compose = forwardRef<ComposeHandle, {
     // Sperre gegen mehrfaches Senden (Strg+Enter, Doppelklick)
     if (sending.current) return
     if (!to.length && !cc.length && !bcc.length) { notify(t('Kein Empfänger'), undefined, 'warning'); return }
+    const wrong = [...to, ...cc, ...bcc].filter(badAddress)
+    if (wrong.length) { notify(t('Nicht gesendet'), t('Diese Empfänger haben keine vollständige Mailadresse: {list}', { list: wrong.join(', ') }), 'warning'); return }
     if (enc.problem) { notify(t('Nicht gesendet'), enc.problem, 'warning'); return }
     if (!subject.trim() && !await askConfirm('', t('Ohne Betreff senden?'))) return
     const text = editor.current?.text() ?? ''
@@ -449,14 +455,14 @@ export const Compose = forwardRef<ComposeHandle, {
   const [saving, setSaving] = useState(false)
   const inFlight = useRef<Promise<void> | null>(null)
   const saveDraft = async () => {
-    const target = account
+    const target = account, before = edits.current
     const r = await post(`/api/mail/${target}/draft`)
     draftRef.current = { uid: r.uid ?? undefined, account: target }
     savedOnce.current = true // [feature:maildiscard]
     if (r.draftId) draftId.current = r.draftId
     setDraftUid(r.uid ?? undefined)
     setDraftAccount(target)
-    setDirty(false)
+    if (edits.current === before) setDirty(false)
     onSaved?.()
   }
   const runSave = () => {
@@ -477,12 +483,12 @@ export const Compose = forwardRef<ComposeHandle, {
   const saveRef = useRef(save)
   saveRef.current = save
 
-  // Alle zwei Minuten als Entwurf sichern, wenn sich etwas geaendert hat
+  // Alle zwei Minuten als Entwurf sichern, wenn sich etwas geaendert hat (auch nach einem gescheiterten Speichern wieder)
   useEffect(() => {
-    if (!dirty) return
+    if (!dirty || saving) return
     const t = setTimeout(() => saveRef.current(true), 120000)
     return () => clearTimeout(t)
-  }, [dirty])
+  }, [dirty, saving])
 
   useImperativeHandle(ref, () => ({
     flush: async () => {
@@ -656,7 +662,7 @@ export const Compose = forwardRef<ComposeHandle, {
       {accounts.length > 1 && oldFrom && (
         <div className={s.field}>
           <span className={s.label}>{t('Von')}</span>
-          <Dropdown value={(() => { const a = accounts.find(x => x.id === account); return a ? `${a.displayName || a.name} <${a.email}>` : '' })()}
+          <Dropdown aria-label={t('Von')} value={(() => { const a = accounts.find(x => x.id === account); return a ? `${a.displayName || a.name} <${a.email}>` : '' })()}
             selectedOptions={[account]} onOptionSelect={(_, d) => { if (d.optionValue && d.optionValue !== account) { setAccount(d.optionValue); setDirty(true) } }} appearance="underline" style={{ minWidth: 'min(320px, 60vw)' }}>
             {accounts.map(a => <Option key={a.id} value={a.id}>{`${a.displayName || a.name} <${a.email}>`}</Option>)}
           </Dropdown>
@@ -671,13 +677,13 @@ export const Compose = forwardRef<ComposeHandle, {
       )}
       <div className={s.field}>
         <span className={s.label}>{t('An')}</span>
-        <AddressInput value={to} onChange={v => { setTo(v); setDirty(true) }} autoFocus={to.length === 0} />
+        <AddressInput fieldName={t('An')} value={to} onChange={v => { setTo(v); setDirty(true) }} autoFocus={to.length === 0} />
         {!showCc && <Link onClick={() => setShowCc(true)}>Cc/Bcc</Link>}
       </div>
       {showCc && (
         <>
-          <div className={s.field}><span className={s.label}>Cc</span><AddressInput value={cc} onChange={v => { setCc(v); setDirty(true) }} /></div>
-          <div className={s.field}><span className={s.label}>Bcc</span><AddressInput value={bcc} onChange={v => { setBcc(v); setDirty(true) }} /></div>
+          <div className={s.field}><span className={s.label}>Cc</span><AddressInput fieldName="Cc" value={cc} onChange={v => { setCc(v); setDirty(true) }} /></div>
+          <div className={s.field}><span className={s.label}>Bcc</span><AddressInput fieldName="Bcc" value={bcc} onChange={v => { setBcc(v); setDirty(true) }} /></div>
         </>
       )}
       <div className={s.field}>
@@ -692,24 +698,24 @@ export const Compose = forwardRef<ComposeHandle, {
           </ContextMenu>}
           {asAttachment && (
             <span className={s.att} onContextMenu={attContext(() => setAsAttachment(undefined))}>✉ {asAttachment}
-              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => setAsAttachment(undefined)} />
+              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => { setAsAttachment(undefined); setDirty(true) }} />
             </span>
           )}
           {fwd.map(a => (
             <span key={'f' + a.index} className={s.att} onContextMenu={attContext(() => setFwd(x => x.filter(y => y.index !== a.index)))}>{a.name} <Text size={200}>({fmtSize(a.size)})</Text>
-              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => setFwd(x => x.filter(y => y.index !== a.index))} />
+              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => { setFwd(x => x.filter(y => y.index !== a.index)); setDirty(true) }} />
             </span>
           ))}
           {files.map((f, i) => (
             <span key={i} className={s.att} onContextMenu={attContext(() => { setFiles(x => x.filter(y => y !== f)); setLinked(l => l.filter(x => x !== f)) })}>{f.name} <Text size={200}>({fmtSize(f.size)})</Text>
               {linkToggle(linked.includes(f), () => { setLinked(l => l.includes(f) ? l.filter(x => x !== f) : [...l, f]); setDirty(true) })}
-              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => { setFiles(x => x.filter((_, j) => j !== i)); setLinked(l => l.filter(x => x !== f)) }} />
+              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => { setFiles(x => x.filter((_, j) => j !== i)); setLinked(l => l.filter(x => x !== f)); setDirty(true) }} />
             </span>
           ))}
           {stored.map(x => (
             <span key={'s' + x.path} className={s.att} onContextMenu={attContext(() => setStored(l => l.filter(y => y.path !== x.path)))}>☁ {x.name} <Text size={200}>({fmtSize(x.size)})</Text>
               {!x.path.startsWith('ext:') && !x.path.startsWith('dms:') && linkToggle(x.link, () => { setStored(l => l.map(y => y.path === x.path ? { ...y, link: !y.link } : y)); setDirty(true) })}
-              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => setStored(l => l.filter(y => y.path !== x.path))} />
+              <Button size="small" appearance="transparent" icon={<Dismiss16Regular />} onClick={() => { setStored(l => l.filter(y => y.path !== x.path)); setDirty(true) }} />
             </span>
           ))}
           <Text size={200} style={{ alignSelf: 'center', color: total > 20e6 ? tokens.colorPaletteRedForeground1 : tokens.colorNeutralForeground3 }}>

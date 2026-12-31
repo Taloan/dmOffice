@@ -260,7 +260,12 @@ public static partial class FileStore
     private const string Columns = "path,is_dir,size,etag,mime,created,modified,COALESCE(fileid,0)";
     private const string ColumnsF = "f.path,f.is_dir,f.size,f.etag,f.mime,f.created,f.modified,COALESCE(f.fileid,0)";
 
-    private static DateTime Time(string s) => DateTime.Parse(s, null, DateTimeStyles.RoundtripKind);
+    /// <summary>Zeiten stehen in UTC in der Datenbank. Die Wurzel legt SQLite an (datetime('now'), ohne Z) - ohne die Angabe zeigte die Oberfläche UTC als Ortszeit.</summary>
+    private static DateTime Time(string s)
+    {
+        var at = DateTime.Parse(s, null, DateTimeStyles.RoundtripKind);
+        return at.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : at;
+    }
 
     private static FileEntry Read(SqliteDataReader r) => new(r.GetString(0), r.GetInt64(1) != 0, r.GetInt64(2), r.GetString(3),
         r.IsDBNull(4) ? null : r.GetString(4), Time(r.GetString(5)), Time(r.GetString(6)), r.GetInt64(7));

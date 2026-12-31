@@ -49,7 +49,7 @@ public static class CookieSessions
         var e = new Entry
         {
             Id = E2e.Base64Url(RandomNumberGenerator.GetBytes(16)), Created = now, Seen = now,
-            Browser = Auth.BrowserName(http.Request.Headers.UserAgent.ToString()), Address = http.Connection.RemoteIpAddress?.ToString() ?? "", Stamp = stamp,
+            Browser = Auth.BrowserName(http.Request.Headers.UserAgent.ToString()), Address = Auth.IpText(http.Connection.RemoteIpAddress), Stamp = stamp,
         };
         lock (list)
         {
@@ -71,7 +71,7 @@ public static class CookieSessions
             if (now - e.Seen > SeenEvery)
             {
                 e.Seen = now;
-                e.Address = http.Connection.RemoteIpAddress?.ToString() ?? e.Address;
+                if (http.Connection.RemoteIpAddress is { } ip) e.Address = Auth.IpText(ip);
                 Save(http.RequestServices, userId, list);
             }
             return true;
@@ -101,7 +101,7 @@ public static class CookieSessions
         var now = DateTime.UtcNow;
         // Abgelaufene nicht zeigen: ihr Cookie gilt nicht mehr (befristete Drive-Fenster, 30 Tage ohne Anfrage)
         lock (list) return list.Where(x => x.Stamp == stamp && now - x.Seen < Lifetime + TimeSpan.FromHours(1))
-            .OrderByDescending(x => x.Seen).Select(x => new Entry { Id = x.Id, Created = x.Created, Seen = x.Seen, Browser = x.Browser, Address = x.Address, Stamp = x.Stamp,
+            .OrderByDescending(x => x.Seen).Select(x => new Entry { Id = x.Id, Created = x.Created, Seen = x.Seen, Browser = x.Browser, Address = Auth.IpText(x.Address), Stamp = x.Stamp,
             }).ToList();
     }
 

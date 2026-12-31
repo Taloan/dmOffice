@@ -1,3 +1,4 @@
+import { localDay } from '../shell/localDay'
 import {
   Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Option, Radio, RadioGroup,
   Spinner, SpinButton, Switch, Text, Textarea, Tooltip, makeStyles, tokens, MenuItem, MenuDivider,
@@ -213,7 +214,7 @@ function EditProfile({ data, profile, onClose }: { data: Data; profile: Profile 
       onClose(true)
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDay(new Date())
   const targetFull = (f.mount ? data.mounts.find(m => m.id === f.mount)?.name ?? f.mount : t('Eigene Ablage')) + (f.target ? ' › ' + show(f.target) : '')
   return (
     <>

@@ -127,6 +127,7 @@ export const server: Record<string, string> = {
   'Kein Ordner.': 'Not a folder.',
   'Ordner lassen sich nicht herunterladen.': 'Folders cannot be downloaded.',
   'Am Ziel gibt es das schon.': 'That already exists at the destination.',
+  'Am Ziel wurde inzwischen etwas geändert. Es wurde nichts ersetzt.': 'Something at the destination has since been changed. Nothing was replaced.',
   'Am Ziel ist inzwischen eine Datei mit diesem Namen entstanden.': 'A file with this name has since been created at the destination.',
   'An der Quelle wurde während des Verschiebens etwas geändert. Das Geänderte bleibt dort, die Kopie liegt am Ziel.': 'Something was changed at the source during the move. The changed items stay there, the copy is at the destination.',
   'Die neue Datei ließ sich nicht vollständig zurücklesen. Es wurde nichts gelöscht.': 'The new file could not be read back completely. Nothing was deleted.',

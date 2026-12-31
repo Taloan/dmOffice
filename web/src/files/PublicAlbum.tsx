@@ -2,7 +2,7 @@
 import { Button, Input, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components'
 import { ArrowDownload20Regular, ChevronLeft24Regular, ChevronRight24Regular, Dismiss24Regular, LockClosed20Regular } from '@fluentui/react-icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { locale, t } from '../i18n'
+import { locale, t, tError } from '../i18n'
 
 interface Photo { k: string; name: string; mime: string | null; etag: string; taken: number; width?: number | null; height?: number | null; title?: string | null }
 interface Page { name: string; owner: string; expires: string | null; download: boolean; total: number; items: Photo[] }
@@ -35,7 +35,7 @@ export default function PublicAlbum({ token }: { token: string }) {
     const r = await fetch(`${base}/?offset=${offset}`, { credentials: 'same-origin' })
     const d = await r.json().catch(() => null)
     if (r.status === 401 && d?.needsPassword) { setLocked(true); return }
-    if (!r.ok) { setError(d?.error ?? t('Diesen Link gibt es nicht (mehr).')); return }
+    if (!r.ok) { setError(tError(d?.error ?? 'Diesen Link gibt es nicht (mehr).')); return }
     setLocked(false)
     setPage(p => offset === 0 || !p ? d : { ...d, items: [...p.items, ...d.items] })
   }, [base])
@@ -69,7 +69,7 @@ export default function PublicAlbum({ token }: { token: string }) {
 
   const unlock = async () => {
     const r = await fetch(`${base}/auth`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) })
-    if (!r.ok) { const d = await r.json().catch(() => null); setError(d?.error ?? t('Falsches Passwort.')); return }
+    if (!r.ok) { const d = await r.json().catch(() => null); setError(tError(d?.error ?? 'Falsches Passwort.')); return }
     setError(null); setPassword(''); load(0)
   }
 

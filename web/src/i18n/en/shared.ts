@@ -106,4 +106,12 @@ export const shared: Record<string, string> = {
   'Keine Antwort seit 1 Tag': 'No reply for 1 day',
   'Keine Antwort seit {n} Tagen': 'No reply for {n} days',
   'Unbekannter Zustand.': 'Unknown state.',
+  'Ohne Speichern schließen': 'Close without saving',
+  'Der Office-Server hat die letzten Änderungen noch nicht übernommen. Wird das Dokument jetzt geschlossen, können sie verloren gehen.': 'The office server has not taken over the latest changes yet. If you close the document now, they may be lost.',
+  'Der Office-Server ist neu eingetragen. Nach dem Neuladen der Seite lässt sich das Dokument öffnen.': 'The office server has just been added. You can open the document after reloading the page.',
+  'Diese Empfänger haben keine vollständige Mailadresse: {list}': 'These recipients do not have a complete email address: {list}',
+  'Bitte einen Ordner auswählen.': 'Please choose a folder.',
+  'Bitte eine Kategorie auswählen.': 'Please choose a category.',
+  'Einladung an {n} Benutzer über Pukki im Chat': 'Invitation to {n} users via Pukki in the chat',
+  'Absage an {n} Benutzer über Pukki im Chat': 'Cancellation to {n} users via Pukki in the chat',
 }

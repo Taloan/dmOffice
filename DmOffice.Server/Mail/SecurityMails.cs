@@ -19,6 +19,16 @@ public static class SecurityMails
     private static void Ensure(UserDb db) =>
         db.Exec("CREATE TABLE IF NOT EXISTS security_mails (id INTEGER PRIMARY KEY, mid TEXT NOT NULL UNIQUE, sum TEXT NOT NULL)");
 
+    /// <summary>Adresse ist die des Benutzers, als Name steht „dmOffice“ da: So ist im Posteingang zu sehen, wer geschrieben hat.</summary>
+    public static void Address(MailAccount account, MimeMessage m)
+    {
+        m.From.Add(new MailboxAddress("dmOffice", account.Email));
+        m.To.Add(new MailboxAddress(string.IsNullOrEmpty(account.DisplayName) ? null : account.DisplayName, account.Email));
+    }
+
+    /// <summary>Kopie in „Gesendet“? Eine Sicherheitsmail hat der Benutzer nicht geschrieben, sie gehört nur in den Posteingang.</summary>
+    internal static bool SavesCopy(UserDb db, MailAccount account, MimeMessage m) => account.SaveSentCopy && !Is(db, m);
+
     /// <summary>In den Postausgang legen und merken.</summary>
     public static void Send(UserDb db, MailAccount account, MimeMessage m)
     {

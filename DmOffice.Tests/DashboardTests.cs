@@ -24,6 +24,22 @@ public class DashboardTests : IClassFixture<ChatFixture>
     }
 
     [Fact]
+    public async Task Pukki_begruesst_ueber_die_Uebersicht_auf_Englisch()
+    {
+        var space = _fx.Space("cleo");
+        var before = space.Db.Get("ui.prefs");
+        space.Db.Set("ui.prefs", "{\"language\":\"en\"}");
+        try
+        {
+            await Get(_fx.As("cleo"), "/api/dashboard/w/chat");
+            var chat = (DmOffice.Chat.ChatStore)_fx.Factory.Services.GetService(typeof(DmOffice.Chat.ChatStore))!;
+            var room = chat.OpenDirect(DmOffice.Chat.Pukki.Id, space.User.Id);
+            Assert.StartsWith("Hello! ", chat.Messages(space.User.Id, room, null, 50)[0].Text);
+        }
+        finally { space.Db.Set("ui.prefs", before ?? "{}"); }
+    }
+
+    [Fact]
     public async Task Zusammenstellung_Vorgabe_speichern_und_Hintergrund()
     {
         var c = _fx.As("dora");
