@@ -233,3 +233,5 @@ Copyright (C) 2026 Taloan
 dmOffice is free software: it is licensed under the **GNU Affero General Public License, version 3** ([LICENSE](LICENSE)). You may use, modify and share dmOffice. Anyone who offers a modified version as a network service must make its source code available to its users under the AGPL as well. dmOffice is provided without any warranty.
 
 `vendor/Notizi.Core` comes from notizi by the same author and is included here under the AGPL-3.0 as well. The third-party libraries (MIT, Apache-2.0, ISC, BSD) and their licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); all are compatible with the AGPL-3.0.
+
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
