@@ -577,6 +577,11 @@ app.UseDefaultFiles();
 DmOffice.Core.WebManifest.Use(app);
 var contentTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
 contentTypes.Mappings[".webmanifest"] = "application/manifest+json";
+// [feature:pdfedit]
+// Zeichensätze und Schriften für den PDF-Editor (web/vite.config.ts legt sie unter /pdfjs/ ab)
+contentTypes.Mappings[".bcmap"] = "application/octet-stream";
+contentTypes.Mappings[".pfb"] = "application/octet-stream";
+// [/feature:pdfedit]
 // Vorkomprimierte Oberfläche (vite.config.ts legt .br/.gz daneben): nimmt der Browser br oder gzip an,
 // wird die kleinere Datei ausgeliefert - Content-Type vom Original, Content-Encoding dazu.
 var webFiles = app.Environment.WebRootFileProvider;
@@ -740,6 +745,7 @@ PimApi.Map(app);
 DmOffice.Pim.GraphApi.Map(app);
 NotesApi.Map(app);
 FilesApi.Map(app);
+CoEdit.Map(app); // [feature:dmtable]
 FileCategoriesApi.Map(app);
 DmOffice.Dms.DmsApi.Map(app);
 DmOffice.Mail.MailToDms.Map(app);
@@ -753,6 +759,7 @@ DmOffice.Mail.ForwardTargets.Map(app);
 DmOffice.Office.WopiApi.Map(app);
 DmOffice.Office.OnlyOffice.Map(app);
 DmOffice.Search.TextIndexApi.Map(app);
+DmOffice.Dav.PdfOcrApi.Map(app); // [feature:pdfconvert]
 // Plugins: Liste, Verwaltung, Routen der geladenen Plugins (404, solange eines aus ist)
 DmOffice.Plugins.PluginApi.Map(app);
 DmOffice.Plugins.PluginHost.Map(app);
@@ -838,6 +845,13 @@ app.MapFallback(async ctx =>
 // Gastkonten frueherer Versionen einmalig entfernen - bevor die Hintergrunddienste loslaufen
 DmOffice.Core.LegacyGuestCleanup.Run(app.Services, app.Logger);
 
+
+// Alle Endpunkte in einer gemeinsamen Quelle, die sie nur einmal aufbaut: Rechteprüfung (beim Start) und Routing (bei der ersten Anfrage) bauen sonst jeweils
+// alle neu auf, das dauert mehrere Sekunden. Danach keine Wege mehr anlegen
+var routes = ((IEndpointRouteBuilder)app).DataSources;
+var allRoutes = new CompositeEndpointDataSource([.. routes]);
+routes.Clear();
+routes.Add(allRoutes);
 
 app.Run();
 

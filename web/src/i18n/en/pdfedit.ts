@@ -1,0 +1,32 @@
+// [feature:pdfedit]
+// PDF-Editor (src/pdf)
+export const pdfedit: Record<string, string> = {
+  'Aktuelle Seite ({n})': 'Current page ({n})',
+  'Alle Seiten ({n})': 'All pages ({n})',
+  'Als neue PDF speichern': 'Save as new PDF',
+  'Anmerkungen': 'Annotations',
+  'Auszug': 'Excerpt',
+  'Datei wurde geändert': 'File was changed',
+  'Datei nicht gefunden': 'File not found',
+  'Die Datei wurde umbenannt, verschoben oder gelöscht. Deine Änderungen lassen sich als Kopie im bisherigen Ordner speichern.': 'The file was renamed, moved or deleted. You can save your changes as a copy in the previous folder.',
+  'Die Datei wurde inzwischen an anderer Stelle gespeichert.': 'The file has been saved elsewhere in the meantime.',
+  'Die Datei ist in einem anderen Programm geöffnet oder schreibgeschützt.': 'The file is open in another program or read-only.',
+  'Die PDF ist zu groß zum Speichern.': 'The PDF is too large to save.',
+  'Die PDF ist mit einem Passwort geschützt.': 'The PDF is protected by a password.',
+  'Die PDF lässt sich nicht öffnen.': 'The PDF cannot be opened.',
+  'Durchstreichen': 'Strikethrough',
+  'Gespeichert als {name}': 'Saved as {name}',
+  'PDF anhängen': 'Append PDF',
+  'PDF wird geladen …': 'Loading PDF …',
+  'Seite {n} von {of}': 'Page {n} of {of}',
+  'Seiten löschen': 'Delete pages',
+  'Seiten': 'Pages',
+  'Strichstärke': 'Line width',
+  'Textfeld': 'Text box',
+  'Unterstreichen': 'Underline',
+  'Wird bearbeitet …': 'Working …',
+  'Wird vorbereitet …': 'Preparing …',
+  'Zeichnen': 'Draw',
+  'Seiten drucken': 'Print pages',
+}
+// [/feature:pdfedit]

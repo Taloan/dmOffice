@@ -56,6 +56,7 @@ export interface ChatMessage {
   // [feature:emergrant:else]
   // actions?: { key: string; label: string }[]
   // [/feature:emergrant]
+  card?: import('./PukkiDay').PukkiDayData | null // [feature:pukkiday]
   /** Pukkis Stimmung: Pose neben der Nachricht (frage, daumen, checkliste …), null: er erklärt („zeigen“) */
   mood?: string | null
 }

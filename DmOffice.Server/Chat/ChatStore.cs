@@ -61,7 +61,12 @@ public sealed record ChatAction(string Key, string Label, string? Data = null);
 public sealed record ChatMessage(long Id, long Room, string Sender, DateTime Created, DateTime? Edited, bool Deleted, string Kind,
     string? Text, long? ReplyTo, List<ChatRef> Refs, List<ChatReaction> Reactions, long Seq, List<string>? Mentions = null, List<ChatAction>? Actions = null,
     /// <summary>Pukkis Stimmung zur Nachricht (Pose aus den Bögen: frage, daumen, checkliste …), null: keine besondere.</summary>
-    string? Mood = null);
+    string? Mood = null
+    // [feature:pukkiday]
+    /// <summary>Pukkis Tagesübersicht als Karte, null: gewöhnliche Nachricht.</summary>
+    , PukkiDayCard? Card = null
+    // [/feature:pukkiday]
+    );
 
 /// <param name="Color">persoenliche Farbe der Unterhaltung (nur beim eigenen Eintrag sinnvoll), null: Akzentfarbe.</param>
 /// <param name="Delivered">bis zu dieser Nachricht hat ein Gerät des Mitglieds schon abgeholt (Zustellung)</param>
@@ -194,6 +199,14 @@ public sealed partial class ChatStore
             UserDb.Exec(conn, "ALTER TABLE members ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;");
             UserDb.Exec(conn, "PRAGMA user_version=8");
         }
+        // [feature:pukkiday]
+        if (version < 9)
+        {
+            // Pukkis Tagesübersicht: Inhalt der Karte als JSON
+            UserDb.Exec(conn, "ALTER TABLE messages ADD COLUMN card TEXT;");
+            UserDb.Exec(conn, "PRAGMA user_version=9");
+        }
+        // [/feature:pukkiday]
     }
 
     // pair: bei Unterhaltungen zu zweit "a|b" (sortiert) - je Paar nur eine.
@@ -560,7 +573,9 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 
     /// <param name="sendId">Kennung des Versuchs (<see cref="SendId"/>): Gibt es dazu schon eine Nachricht, entsteht keine zweite; zurück kommt die vorhandene.</param>
     public long Post(string me, long room, string? text, long? replyTo = null, IReadOnlyList<ChatRef>? refs = null, IReadOnlyList<string>? mentions = null,
-        IReadOnlyList<ChatAction>? actions = null, string? mood = null, IReadOnlyCollection<string>? also = null, string? sendId = null)
+        IReadOnlyList<ChatAction>? actions = null, string? mood = null, IReadOnlyCollection<string>? also = null, string? sendId = null
+        , PukkiDayCard? card = null // [feature:pukkiday]
+        )
     {
         sendId = SendId.Of(sendId);
         text = text?.Trim();
@@ -592,6 +607,7 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
                 ("$f", refs.Count == 0 ? null : JsonSerializer.Serialize(refs, Json)), ("$q", seq), ("$n", mentioned),
                 ("$a", actions is { Count: > 0 } ? JsonSerializer.Serialize(actions, Json) : null), ("$o", mood));
             var id = Convert.ToInt64(UserDb.Query(conn, "SELECT last_insert_rowid()", r => r.GetInt64(0)).First());
+            if (card != null) UserDb.Exec(conn, "UPDATE messages SET card=$c WHERE id=$i", ("$c", JsonSerializer.Serialize(card, Json)), ("$i", id)); // [feature:pukkiday]
             UserDb.Exec(conn, "UPDATE rooms SET last_message=$m, seq=$s WHERE id=$r", ("$m", id), ("$s", seq), ("$r", room));
             // Eigene Nachricht ist gelesen
             UserDb.Exec(conn, "UPDATE members SET last_read=$m WHERE room=$r AND user=$u", ("$m", id), ("$r", room), ("$u", me));
@@ -630,6 +646,23 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
             return MemberIds(conn, room);
         });
     }
+
+    // [feature:pukkiday]
+    /// <summary>Karte und Knöpfe einer Nachricht ersetzen, etwa nach dem Abhaken.</summary>
+    internal void SetCard(long message, PukkiDayCard card, IReadOnlyList<ChatAction>? actions)
+    {
+        Run(conn =>
+        {
+            var room = UserDb.Query(conn, "SELECT room FROM messages WHERE id=$i AND deleted=0", r => r.GetInt64(0), ("$i", message)).FirstOrDefault();
+            if (room == 0) throw new KeyNotFoundException("Nachricht nicht gefunden.");
+            var seq = NextSeq(conn);
+            UserDb.Exec(conn, "UPDATE messages SET card=$c, actions=$a, seq=$s WHERE id=$i", ("$c", JsonSerializer.Serialize(card, Json)),
+                ("$a", actions is { Count: > 0 } ? JsonSerializer.Serialize(actions, Json) : null), ("$s", seq), ("$i", message));
+            Touch(conn, room, seq);
+            return MemberIds(conn, room);
+        });
+    }
+    // [/feature:pukkiday]
 
     /// <summary>Knoepfe mit diesem Schluessel aus allen Nachrichten nehmen.</summary>
     public void ClearActionsWith(string key)
@@ -721,6 +754,7 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
             if (v.Deleted) return Array.Empty<string>();
             var seq = NextSeq(conn);
             UserDb.Exec(conn, "UPDATE messages SET deleted=1, text=NULL, refs=NULL, seq=$s WHERE id=$i", ("$s", seq), ("$i", message));
+            UserDb.Exec(conn, "UPDATE messages SET card=NULL WHERE id=$i", ("$i", message)); // [feature:pukkiday]
             UserDb.Exec(conn, "DELETE FROM reactions WHERE message=$i", ("$i", message));
             Touch(conn, v.Room, seq);
             return MemberIds(conn, v.Room);
@@ -815,7 +849,11 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 
     // ---------------- Lesen ----------------
 
-    private const string MessageColumns = "m.id, m.room, m.sender, m.created, m.edited, m.deleted, m.kind, m.text, m.reply_to, m.refs, m.seq, m.mentions, m.actions, m.mood";
+    // [feature:pukkiday]
+    private const string MessageColumns = "m.id, m.room, m.sender, m.created, m.edited, m.deleted, m.kind, m.text, m.reply_to, m.refs, m.seq, m.mentions, m.actions, m.mood, m.card";
+    // [feature:pukkiday:else]
+    // private const string MessageColumns = "m.id, m.room, m.sender, m.created, m.edited, m.deleted, m.kind, m.text, m.reply_to, m.refs, m.seq, m.mentions, m.actions, m.mood";
+    // [/feature:pukkiday]
 
     private static ChatMessage ReadMessage(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetInt64(1), r.GetString(2), Time(r.GetString(3)), r.IsDBNull(4) ? null : Time(r.GetString(4)),
@@ -823,7 +861,9 @@ CREATE TABLE user_seq (user TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         r.IsDBNull(9) ? new() : JsonSerializer.Deserialize<List<ChatRef>>(r.GetString(9), Json) ?? new(), new(), r.GetInt64(10),
         r.IsDBNull(11) ? null : r.GetString(11).Split(',', StringSplitOptions.RemoveEmptyEntries).ToList(),
         r.IsDBNull(12) ? null : JsonSerializer.Deserialize<List<ChatAction>>(r.GetString(12), Json),
-        r.IsDBNull(13) ? null : r.GetString(13));
+        r.IsDBNull(13) ? null : r.GetString(13)
+        , r.IsDBNull(14) ? null : JsonSerializer.Deserialize<PukkiDayCard>(r.GetString(14), Json) // [feature:pukkiday]
+        );
 
     private static List<ChatMessage> WithReactions(SqliteConnection conn, List<ChatMessage> messages)
     {

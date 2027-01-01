@@ -6,15 +6,16 @@
 
 Funktionen, Anleitungen, Downloads und Neuigkeiten · Englisch: <https://dmoffice.de/en/> · **Quellcode und Fehlermeldungen:** hier auf GitHub
 
-> ## 🎉 Neu in 2.4
-> - **Menüband**: Befehle in benannten Gruppen mit großen und kleinen Symbolen; Gruppen, Reihenfolge und Symbolgröße sind für jeden Bereich einstellbar
-> - **Fraud & Junk Prevention**: Teilnehmende Installationen können sich gegenseitig vor Betrug und Junk warnen; freiwillig und anfangs deaktiviert
-> - **E-Mail:** Knöpfe für jede Mail einer Unterhaltung, Antworten mit Anhängen
-> - **Notizen:** Kartenansicht, Tabellen, Suchen und Ersetzen
-> - **Galerie:** JPG und RAW als Stapel, Porträt-Werkzeuge, Ordner ausschließen
-> - **Kontakte** mit Tags und Strukturbaum
+> ## 🎉 Neu in 2.5
+> - **Tabellen** mit Formeln, Diagrammen und PivotTables, direkt in deiner Dateiablage
+> - **Dokumente** mit Inhaltsverzeichnis, Fußnoten, Kommentaren und nachverfolgten Änderungen
+> - **Word-, Excel- und OpenDocument-Dateien** lassen sich umwandeln und speichern
+> - **PDF-Editor:** kommentieren, Formulare ausfüllen, Seiten ordnen, schwärzen
+> - **Texteditor** mit farbiger Hervorhebung
+> - **Der Tag auf einen Blick:** Wetter, Termine, Aufgaben und Schlagzeilen auf einer Karte im Chat
+> - **Speicherort wählen:** Beim Herunterladen aus „Dokumente“ kannst du den Ordner wählen
 >
-> **Erst den Server aktualisieren, dann die App.** Vor dem Update den appdata-Ordner kopieren. Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.4.1) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Erst den Server aktualisieren, dann die App.** Vor dem Update den appdata-Ordner kopieren. Neue Installationen brauchen `DMOFFICE_MASTER_KEY`. [Release-Notes](https://github.com/Taloan/dmOffice/releases/tag/v2.5.0) · [Android-App herunterladen](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 dmOffice (<https://dmoffice.de>) ist ein selbst gehostetes Büro im Browser: E-Mail, Kalender, Kontakte, Aufgaben, Notizen und Dateien – mit einem eigenen Server dazu. Alles läuft in einem Container, mit einer verschlüsselten Datenbank je Benutzer.
 
@@ -27,6 +28,7 @@ dmOffice (<https://dmoffice.de>) ist ein selbst gehostetes Büro im Browser: E-M
 | **Aufgaben** | Mein Tag, Wichtig, Geplant, Listen – als VTODO, also auch in jeder Aufgaben-App am Handy. Listen lassen sich mit anderen Benutzern teilen |
 | **Notizen** | Die Notizen aus **notizi**, über dessen Ende-zu-Ende-verschlüsselten Abgleichordner. dmOffice ist ein weiteres Gerät wie das Handy. Notizordner lassen sich mit anderen Benutzern teilen |
 | **Dateien** | Eigene Dateiablage im Browser und per WebDAV: Vorschau, Volltextsuche (mit Texterkennung für Scans und Fotos), Papierkorb, frühere Versionen, Ordner für andere Benutzer teilen, Freigabelinks (ansehen, Einwurf-Ordner, Passwort, Ablaufdatum). Word-, Excel- und PowerPoint-Dateien lassen sich im Browser bearbeiten, mit einem eigenen Office-Server (Collabora Online oder ONLYOFFICE) |
+| **Office** | Tabellen und Dokumente im Browser anlegen und bearbeiten, ohne eigenen Office-Server: Formeln, Diagramme, PivotTables, Kommentare, nachverfolgte Änderungen. Word-, Excel- und OpenDocument-Dateien lassen sich umwandeln und speichern, PDFs kommentieren und neu ordnen | <!-- [feature:dmtable] -->
 | **Chat** | Unterhaltungen und Gruppen, Sprachnachrichten, Standort, Verweise auf Dateien, Notizen und Termine, Push. **Pukki**, der Assistent, macht aus freien Sätzen Termine, Aufgaben, Einkaufsartikel und Essenspläne, schickt einen Morgenüberblick, Erinnerungen und Timer; ein KI-Dienst ist möglich |
 | **Galerie** | Zeitleiste der eigenen Fotos und von Serverordnern, Filter, RAW-Dateien, Karte, Alben und Links, Sterne, Markierungen und Farben; Foto-Bearbeitung, ohne das Original zu ändern |
 | **Audiothek** | Eigene Musikordner: abspielen, Cover, Suche, Playlists – im Browser und in der App |
@@ -108,7 +110,7 @@ Jede Benutzerdatenbank hat einen eigenen Zufallsschlüssel. Diese Schlüssel sin
 
 Ältere Installationen hatten die Dateiinhalte in der Datenbank. Nach dem Update lagert dmOffice sie im Hintergrund in `blobs/` aus (unterbrechbar, ein Neustart macht weiter). Der Platz in der Datenbank wird erst frei mit *Einstellungen* → *Speicher & Statistik* → *Datenbank verdichten* – das startet niemand von selbst. Vor jeder Datenänderung prüft dmOffice den freien Platz und sichert die Datenbanken selbst (`pre-update/`); reicht der Platz nicht, ändert es nichts und sagt in der Verwaltung, wie viel fehlt. Einzelheiten und der Weg zurück: [Aktualisieren](docs/updating.de.md). Ein Abbild des ganzen Datenverzeichnisses bleibt trotzdem die beste Versicherung.
 
-**Hauptschlüssel verloren heißt Daten verloren.** Gut aufheben, etwa im Passwortmanager.
+**Hauptschlüssel verloren heißt Daten verloren.** Bewahre ihn sicher und getrennt auf.
 
 ## Unraid
 
@@ -222,7 +224,11 @@ Mitmachen ist willkommen – siehe [CONTRIBUTING.md](CONTRIBUTING.md) (englisch)
 - Notizen: Bearbeitet werden Absätze und Listen. Tabellen, Bilder und Codeblöcke bleiben unverändert, wie auf dem Handy. notizi am PC nimmt eine Version sonst nicht an.
 - vCard-Gruppen (`item1.EMAIL` mit `X-ABLabel` von Apple) verlieren beim Bearbeiten im Browser die Beschriftung. Der Wert bleibt.
 - Sperren (WebDAV LOCK) werden bestätigt, aber nicht durchgesetzt. Schreiben ist ohnehin atomar.
-- Office-Dokumente im Browser zu bearbeiten braucht einen eigenen Office-Server (Collabora Online oder ONLYOFFICE Docs); ohne ihn funktioniert die Dateiablage wie bisher.
+<!-- [feature:dmtable] -->
+- Word-, Excel- und PowerPoint-Dateien direkt im Original zu bearbeiten braucht einen eigenen Office-Server (Collabora Online oder ONLYOFFICE Docs). Ohne ihn lassen sich Word- und Excel-Dateien zum Bearbeiten umwandeln und wieder als Word- oder Excel-Datei speichern.
+<!-- [feature:dmtable:else] -->
+<!-- - Office-Dokumente im Browser zu bearbeiten braucht einen eigenen Office-Server (Collabora Online oder ONLYOFFICE Docs); ohne ihn funktioniert die Dateiablage wie bisher. -->
+<!-- [/feature:dmtable] -->
 
 ## Lizenz
 

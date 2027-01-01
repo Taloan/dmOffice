@@ -30,7 +30,7 @@ Passwortmanager: 64 Zeichen, nur Buchstaben und Ziffern. Auf einem Rechner mit O
 openssl rand -hex 32
 ```
 
-**Hauptschlüssel verloren heißt Daten verloren.** Bewahre ihn außerhalb des NAS auf, zum Beispiel im Passwortmanager.
+**Hauptschlüssel verloren heißt Daten verloren.** Bewahre ihn sicher und getrennt vom NAS auf.
 
 ## Synology
 

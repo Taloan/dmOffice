@@ -1,5 +1,6 @@
 // Aufrufe an den Server. Fehler kommen als { error } - als Exception mit dieser Meldung weiter.
 // Alles unter /api laeuft im verschluesselten Umschlag (e2e.ts), wenn der Server ihn anbietet.
+import { fileNameOf } from './files/saveRules'
 import { e2eFetch as fetch } from './e2e'
 import { lang, locale, t } from './i18n'
 import { UnlockGate } from './unlockGate'
@@ -162,6 +163,12 @@ export const api = {
     send(url, { method: 'PUT', headers: { 'Content-Type': body.type || 'application/octet-stream', ...headers }, body }).then(r => handle<T>(r)),
   form: <T = any>(url: string, form: FormData) =>
     send(url, { method: 'POST', body: form }).then(r => handle<T>(r)),
+  /** Datei zum Herunterladen abrufen: Inhalt und der Name, den der Server nennt. Fehler wie bei den übrigen Aufrufen statt einer eigenen Seite. */
+  file: async (url: string, form?: FormData): Promise<{ name: string; data: Blob }> => {
+    const r = await send(url, form ? { method: 'POST', body: form } : {})
+    if (!r.ok) await handle(r)
+    return { name: fileNameOf(r.headers.get('Content-Disposition')), data: await r.blob() }
+  },
   /** Datei abrufen (PDF, Dokument); Fehler wie bei den übrigen Aufrufen. onBytes: bisher empfangene Byte; wirft es, bricht der Abruf ab. */
   blob: async (url: string, onBytes?: (n: number) => void): Promise<Blob> => {
     const r = await send(url, {})

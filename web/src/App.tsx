@@ -3,6 +3,7 @@ import { fmtStamp } from './shell/hooks'
 import {
   Button, Field, FluentProvider, Input, MessageBar, MessageBarActions, MessageBarBody, Spinner, Textarea, Title2, Text, makeStyles, mergeClasses, tokens,
   Toaster, useId, useToastController, Toast, ToastTitle, ToastBody, Link as FluentLink,
+  ToastFooter, // [feature:pdfconvert]
   Select,
 } from '@fluentui/react-components'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -14,6 +15,7 @@ import { applyBrand, brandLogo, setActiveThemes, storeTheme, themesFor, ThemeCho
 import { AppProvider } from './appContext'
 import { currentPrefs, PrefsContext, usePrefsState, usePrefsVersion } from './prefs'
 import { Shell } from './shell/Shell'
+import { TableSources } from './office/sources/open' // [feature:dmtable]
 import { MailWindow, isMailWindow } from './mail/MailWindow'
 // Textbaustein oder Wissensartikel im eigenen Fenster (Kennung hdinline): #/popup/helpdesk/…
 import { applyUpdate, usePwa } from './pwa'
@@ -26,6 +28,7 @@ import { UndoHost, pushUndo, undoAllOn } from './shell/undo'
 import { PageMenu } from './shell/PageMenu'
 import { processHandle } from './linkhandler'
 import { isSftp } from './files/SftpFields' // [feature:sftptrust]
+import { setActionToast } from './shell/actionToast' // [feature:pdfconvert]
 import { ensureSftpTrust } from './files/SftpTrust' // [feature:sftptrust]
 
 export { useApp, AppProvider } from './appContext'
@@ -145,6 +148,19 @@ function Root() {
     dispatchToast(<Toast><ToastTitle action={<FluentLink onClick={() => { dismissToast(id); undo().catch(e => notify(t('Fehler'), tError(e instanceof Error ? e.message : String(e)), 'error')) }}>{t('Rückgängig')}</FluentLink>}>{title}</ToastTitle></Toast>,
       { toastId: id, intent: 'success', timeout: 8000 })
   }, [dispatchToast, dismissToast, notify])
+  // [feature:pdfconvert]
+  // Meldung mit Befehlen (shell/actionToast.ts): bleibt länger stehen und wartet, solange der Mauszeiger darauf ruht
+  useEffect(() => {
+    setActionToast((title, body, actions) => {
+      const id = String(Date.now()) + Math.random()
+      dispatchToast(<Toast><ToastTitle>{title}</ToastTitle>{body && <ToastBody style={{ overflowWrap: 'anywhere' }}>{body}</ToastBody>}
+        <ToastFooter>{actions.map(a => <FluentLink key={a.label} onClick={() => { dismissToast(id); a.run() }}>{a.label}</FluentLink>)}</ToastFooter></Toast>,
+        { toastId: id, intent: 'success', timeout: 12000, pauseOnHover: true, pauseOnWindowBlur: true })
+      return () => dismissToast(id)
+    })
+    return () => setActionToast(null)
+  }, [dispatchToast, dismissToast])
+  // [/feature:pdfconvert]
   // E-Mail-Link oder Kalender-Abo, mit dem dmOffice geöffnet wurde (?handle=, Kennung linkhandler): erst, wenn die Programme da sind
   const ready = !!state?.loggedIn && !!upd && !waiting
   useEffect(() => { if (ready) processHandle(notify) }, [ready, notify])
@@ -175,6 +191,7 @@ function Root() {
           <AppProvider value={{ me: state.user, notify, fail, refreshMe: load, undoable }}>
             {!upd ? <Center><Spinner /></Center> : waiting ? <UpdateGate state={upd} /> : <WithPrefs key={round}>{isMailWindow() ? <MailWindow />
               : <Shell />}</WithPrefs>}
+            <TableSources /> {/* [feature:dmtable] */}
             {undoAllOn() && <UndoHost notify={notify} fail={fail} />}
             {relogin && <Login onDone={reloginDone} again={state.user.login} oidc={state.oidc} oidcOnly={state.oidcOnly} />}
             {!waiting && upd?.attention && !isMailWindow()

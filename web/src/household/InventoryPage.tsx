@@ -24,6 +24,8 @@ import { ListHead } from '../shell/ListHead'
 import { FindItemDialog, PlacesDialog, RetireDialog, StatusDots, UnitDialog, useInventoryMeta } from './InventoryDialogs'
 import { InventoryRecord } from './InventoryRecord'
 import { HOME, Household, Member, Party, fmtDay, fmtMoney, partyName, today } from './model'
+import { openAsTable, tableSourcesOn } from '../office/sources/open' // [feature:dmtable]
+import { Table20Regular } from '@fluentui/react-icons' // [feature:dmtable]
 import {
   InvItem, InvList, InvRecord, Row, STATUSES, Status, Unit, againUnit, invCategoryItems, invCategoryName, invTreeList, invUrl, itemExtra, lastGone, newUnit, placeItems, placePath, statusLabel, thumbUrl,
 } from './inventory'
@@ -319,6 +321,10 @@ export function InventoryPage({ h, view, onCategories, tree, onChanged, sync = 0
       <RibbonButton icon={<SignOut20Regular />} label={t('Ausscheiden')} disabled={!current || !present} onClick={() => retire()} />
       <RibbonButton icon={<ArrowCounterclockwise20Regular />} label={t('Wieder erwerben')} disabled={!current || !gone} onClick={again} />
       {view === 'list' && !mobile && <RibbonButton icon={<TableEdit20Regular />} label={t('In der Tabelle bearbeiten')} pressed={editing} onClick={() => setEditing(x => !x)} />}
+      {/* [feature:dmtable] */}
+      {tableSourcesOn() && <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} disabled={!data?.items.length} title={t('Gegenstände der Liste mit Ort, Garantie, Kaufpreis und Wert in eine neue Tabelle übernehmen')}
+        onClick={() => data && openAsTable({ name: t('Inventar'), build: async () => (await import('../office/sources/areas')).inventoryTable(picked.length > 1 ? data.items.filter(r => picked.includes(r)) : data.items, { h, places: meta?.places ?? [], categories: meta?.categories ?? [] }) })} />}
+      {/* [/feature:dmtable] */}
       <RibbonDivider />
       <RibbonButton icon={<LocationRipple20Regular />} label={t('Orte')} onClick={() => setManaging('places')} />
       <RibbonButton icon={<TagMultiple20Regular />} label={t('Kategorien')} title={t('Kategorien werden im Haushalt unter „Kategorien“ verwaltet.')} onClick={onCategories} />

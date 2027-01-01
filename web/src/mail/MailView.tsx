@@ -1593,7 +1593,8 @@ export default function MailView({ status }: { status: any }) {
     )
     const snoozeEl = snoozedFolder ? (
       <MenuItem icon={<ArrowUndo20Regular />} onClick={() => { unsnooze(); close() }}>{t('Wiedervorlage aufheben')}</MenuItem>
-    ) : (
+    ) :
+    (
       <Menu>
         <MenuTrigger disableButtonEnhancement><MenuItem icon={<Clock20Regular />}>{t('Wiedervorlage')}</MenuItem></MenuTrigger>
         <MenuPopover>

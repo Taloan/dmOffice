@@ -60,10 +60,38 @@ function precompress(): Plugin {
   }
 }
 
+// [feature:pdfedit]
+/**
+ * PDF-Editor: Zeichensätze und Schriften für pdf.js liegen unter /pdfjs/ (cmaps, standard_fonts), dazu der Entpacker für JPEG 2000 (wasm, nur die Ausgabe
+ * in JavaScript: WebAssembly lässt die Inhaltsrichtlinie nicht zu). Sie kommen erst nach dem Bauen in den Ordner
+ * (closeBundle), damit der Service Worker sie nicht vorab lädt; im Entwickeln liefert eine Zwischenschicht sie aus node_modules.
+ */
+function pdfjsFiles(): Plugin {
+  const src = (sub: string) => here('node_modules/pdfjs-dist/' + sub)
+  let outDir = ''
+  return {
+    name: 'dmoffice-pdfjs-files',
+    configResolved(c) { outDir = resolve(c.root, c.build.outDir) },
+    configureServer(server) {
+      server.middlewares.use('/pdfjs', (req, res, next) => {
+        const rel = decodeURIComponent((req.url ?? '').split('?')[0]).replace(/^\/+/, '')
+        if (!/^((cmaps|standard_fonts)\/[\w.-]+|wasm\/openjpeg_nowasm_fallback\.js)$/.test(rel)) return next()
+        try { res.setHeader('Content-Type', rel.endsWith('.js') ? 'text/javascript' : 'application/octet-stream'); res.end(readFileSync(src(rel))) } catch { next() }
+      })
+    },
+    closeBundle() {
+      if (!outDir || !statSync(outDir, { throwIfNoEntry: false })) return
+      for (const sub of ['cmaps', 'standard_fonts']) cpSync(src(sub), resolve(outDir, 'pdfjs', sub), { recursive: true, filter: f => !/LICENSE|\.md$/.test(f) || /LICENSE/.test(f) })
+      for (const f of ['openjpeg_nowasm_fallback.js', 'LICENSE_OPENJPEG', 'LICENSE_PDFJS_OPENJPEG']) cpSync(src('wasm/' + f), resolve(outDir, 'pdfjs/wasm', f))
+    },
+  }
+}
+// [/feature:pdfedit]
 
 // Gebaut wird in den wwwroot des Servers; im Entwickeln leitet Vite /api und /dav dorthin weiter.
 export default defineConfig({
   plugins: [react(), serviceWorker(),
+    pdfjsFiles(), // [feature:pdfedit]
     precompress()],
   build: {
     outDir: '../DmOffice.Server/wwwroot',

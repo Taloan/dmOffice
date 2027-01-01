@@ -1,11 +1,15 @@
 import { Button, Spinner, Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components'
 import { Calendar20Regular, Copy20Regular, DocumentText20Regular, Person20Regular, SelectObject20Regular, Tag20Regular, TextT20Regular } from '@fluentui/react-icons'
 import { useRef, useState } from 'react'
+import { useEffect } from 'react' // [feature:dmtable]
 import { api, featureOn } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { askConfirm } from '../shell/context'
 import { Doc, Entry, Kind } from './model'
+import { addToTable, tableSourcesOn } from '../office/sources/open' // [feature:dmtable]
+import { Table20Regular } from '@fluentui/react-icons' // [feature:dmtable]
+import { useIsMobile } from '../shell/mobile' // [feature:dmtable]
 import { fmtIsoDay } from '../shell/hooks'
 
 /** Feld, das aus einem Rahmen im Dokument übernommen wird; „copy“ kopiert in die Zwischenablage (dmscopy), „f:…“ ist ein eigenes Feld (dmsfields). */
@@ -30,7 +34,16 @@ const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3, overflowWrap: 'anywhere' },
   page: { position: 'relative', lineHeight: 0, '& img': { maxWidth: '100%', boxShadow: tokens.shadow8, backgroundColor: '#fff', userSelect: 'none' } },
   picking: { cursor: 'crosshair',
+    // [feature:dmtable]
+    /** am Handy zieht der Finger sonst die Seite statt des Rahmens */
+    touchAction: 'none',
+    // [/feature:dmtable]
   },
+  // [feature:dmtable]
+  // Handy: Leiste als eine Reihe über der Seite, sonst bleibt kein Platz für das Dokument
+  narrow: { width: 'auto', alignSelf: 'stretch', zIndex: 1, backgroundColor: tokens.colorNeutralBackground1, paddingBottom: '8px' },
+  chips: { display: 'flex', gap: '4px', overflowX: 'auto', scrollbarWidth: 'none', '& > button': { flexShrink: 0, alignItems: 'center' } },
+  // [/feature:dmtable]
   rect: { position: 'absolute', border: `2px solid ${tokens.colorBrandStroke1}`, backgroundColor: 'rgba(15, 108, 189, 0.12)', pointerEvents: 'none' },
 })
 
@@ -109,6 +122,7 @@ export function useRegionPick<F extends string>(docId: number, tresor: boolean, 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
       {pages.map(n => (
         <div key={n} className={mergeClasses(s.page, !!field && s.picking)} onPointerDown={down(n)} onPointerMove={move} onPointerUp={up}
+          onPointerCancel={() => { start.current = null; setDrag(null) }} // [feature:dmtable]
         >
           <img src={src(n, width)} alt={t('Seite {n}', { n: n + 1 })} loading="lazy" draggable={false} />
           {drag?.page === n && <div className={s.rect} style={{
@@ -145,6 +159,13 @@ export function usePick({ doc, tresor, entries, onChange, onEntriesChanged, onTe
   }
 
   const take = async (f: PickField, text: string, at: { page: number; box: [number, number, number, number] }) => {
+    // [feature:dmtable]
+    // In eine Tabelle: samt Seite und Rahmen, damit die Zelle zur Stelle im Dokument zurückführt. Das Werkzeug bleibt für den nächsten Wert gewählt
+    if (f === 'table') {
+      addToTable({ doc: doc.id, title: doc.title, date: doc.docDate, partner: entries.find(e => e.id === doc.correspondent)?.name ?? '', text, vault: tresor, page: at.page + 1, box: at.box })
+      return false
+    }
+    // [/feature:dmtable]
     // In die Zwischenablage: das Werkzeug bleibt gewählt, damit sich gleich der nächste Text kopieren lässt
     if (f === 'copy') {
       if (await copyText(text)) notify(t('In die Zwischenablage kopiert: „{text}“', { text: text.length > 80 ? text.slice(0, 80) + ' …' : text }))
@@ -192,7 +213,12 @@ export function PickButton({ pick, field }: { pick: Pick; field: PickField }) {
  * vorhandener Eintrag (Groß/klein und Leerzeichen egal), sonst neu angelegt.
  */
 export function PickPages({ doc, tresor, pages, src, entries, onChange, onEntriesChanged, readOnly,
+  start, // [feature:dmtable]
 }: {
+  // [feature:dmtable]
+  /** Feld, das gleich gewählt ist */
+  start?: PickField
+  // [/feature:dmtable]
   doc: Doc; tresor: boolean; pages: number[]; src: (n: number, width: number) => string; entries: Entry[]
   onChange: (body: Record<string, unknown>) => Promise<unknown>; onEntriesChanged: () => void
   /** Angaben nur ansehen: Text kopieren und in eine Tabelle übernehmen bleibt möglich */
@@ -208,7 +234,28 @@ export function PickPages({ doc, tresor, pages, src, entries, onChange, onEntrie
     { key: 'doctype', label: t('Dokumenttyp'), icon: <DocumentText20Regular />, value: name(doc.doctype) },
     { key: 'tag', label: t('Tag hinzufügen'), icon: <Tag20Regular />, value: doc.tags.map(x => name(x.id)).filter(Boolean).join(', ') },
     ...(featureOn('dmscopy') ? [{ key: 'copy' as const, label: t('In die Zwischenablage'), icon: <Copy20Regular />, value: t('Text kopieren, ohne ihn einzutragen') }] : []),
+    ...(tableSourcesOn() ? [{ key: 'table' as const, label: t('In Tabelle übernehmen'), icon: <Table20Regular />, value: t('Betrag mit Verweis auf diese Stelle') }] : []), // [feature:dmtable]
   ] as { key: PickField; label: string; icon: React.ReactNode; value: string }[]).filter(f => !readOnly || f.key === 'copy' || f.key === 'table')
+  // [feature:dmtable]
+  const mobile = useIsMobile(), chosen = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (start) { pick.choose(start); setTimeout(() => chosen.current?.scrollIntoView({ block: 'nearest', inline: 'center' }), 50) } }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  if (mobile) return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className={mergeClasses(s.bar, s.narrow)}>
+        <div className={s.chips}>
+          {fields.map(f => <button key={f.key} ref={f.key === start ? chosen : undefined} type="button" className={mergeClasses(s.field, pick.field === f.key && s.active)} aria-pressed={pick.field === f.key} onClick={() => pick.choose(f.key)}>{f.icon}<Text weight="semibold">{f.label}</Text></button>)}
+        </div>
+        {/* Feste Höhe: Die Seite darunter springt nicht, wenn sich die Zeile ändert */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 32 }}>
+          {pick.busy ? <Spinner size="tiny" label={t('Text wird gelesen …')} />
+            : pick.field ? <><Text size={200} className={s.muted} style={{ flex: 1 }}>{t('Im Dokument einen Rahmen um den Text ziehen')}</Text><Button size="small" onClick={() => pick.choose(null)}>{t('Rahmen beenden')}</Button></>
+            : <Text size={200} className={s.muted}>{pick.last ? t('Übernommen: „{text}“', { text: pick.last.text }) : t('Feld wählen, dann im Dokument einen Rahmen um den Text ziehen.')}</Text>}
+        </div>
+      </div>
+      {pick.pagesView(pages, src)}
+    </div>
+  )
+  // [/feature:dmtable]
   return (
     <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
       <div style={{ flex: 1, minWidth: 0 }}>{pick.pagesView(pages, src)}</div>

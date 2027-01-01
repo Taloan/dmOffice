@@ -11,6 +11,12 @@ import { locale, t } from '../i18n'
 import { hasThumb, Item, KindIcon, ownSource, parentOf, Thumb } from '../files/common'
 import { askRemoveMember } from './Spaces'
 import { ChatMessage, ChatMode, ChatRoom, chatSettings, freeGroup, Person, refBlobUrl, refUrl, safeNoteHtml } from './store'
+// [feature:dmdoc]
+import { lazy, Suspense } from 'react'
+import { featureOn } from '../api'
+import { isDoc } from '../files/common'
+const DmDocShareNotice = lazy(() => import('../office/doc/publicCopy'))
+// [/feature:dmdoc]
 import { useFilePreview } from '../files/FilePreview'
 
 const useStyles = makeStyles({
@@ -185,6 +191,9 @@ export function FilePickerDialog({ onClose, onPick }: { onClose: () => void; onP
     api.get<{ items: Item[] }>('/api/files/?' + q({ path })).then(d => setItems(d.items.filter(i => !i.shared && !i.owner))).catch(() => setItems([]))
   }, [path])
   const toggle = (i: Item) => setChosen(c => (c.some(x => x.path === i.path) ? c.filter(x => x.path !== i.path) : [...c, i]))
+  // [feature:dmdoc]
+  const { notify, fail } = useApp()
+  // [/feature:dmdoc]
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
       <DialogSurface className={s.surface}>
@@ -210,6 +219,7 @@ export function FilePickerDialog({ onClose, onPick }: { onClose: () => void; onP
                 </label>
               ))}
             </div>
+            {featureOn('dmdoc') && chosen.some(i => isDoc(i.name)) && <Suspense fallback={null}><DmDocShareNotice paths={chosen.filter(i => isDoc(i.name)).map(i => i.path)} notify={notify} fail={fail} chat /></Suspense>} {/* [feature:dmdoc] */}
             <div style={{ marginTop: 8 }}><ModeSwitch value={mode} onChange={setMode} /></div>
           </DialogContent>
           <DialogActions>

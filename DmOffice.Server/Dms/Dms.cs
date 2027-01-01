@@ -287,14 +287,15 @@ CREATE TABLE IF NOT EXISTS dms_seen (source TEXT NOT NULL, path TEXT NOT NULL, e
         d.error, d.original_name, d.mime, d.size, d.original_blob, d.archive, d.pdfa, d.profile, d.source, d.sender, d.auto_correspondent, d.auto_doctype,
         d.manual, d.ai_suggestion, d.pl, d.pl_correspondent, d.pl_doctype, d.pl_tags, {PlDiffers}, d.ext_mount, d.ext_path, d.ext_original IS NOT NULL, d.role, d.amount, d.fixed, d.fields";
 
-    private static DmsDoc ReadDoc(Microsoft.Data.Sqlite.SqliteDataReader r, Dictionary<long, List<DmsDocTag>> tags)
+    /// <param name="lost">Nicht mehr vorhandene Originale (<see cref="DmsImport.LostOriginals"/>): Der Verweis bleibt stehen, anbieten lässt sich nichts.</param>
+    private static DmsDoc ReadDoc(Microsoft.Data.Sqlite.SqliteDataReader r, Dictionary<long, List<DmsDocTag>> tags, HashSet<string> lost)
     {
         var id = r.GetInt64(0);
         var mount = r.IsDBNull(30) ? null : r.GetString(30);
         return new DmsDoc(id, r.GetInt64(1), mount != null ? r.IsDBNull(31) ? null : r.GetString(31) : r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5),
             DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(6)).UtcDateTime, r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
             tags.GetValueOrDefault(id) ?? [], r.GetInt64(9) != 0, r.GetInt64(10) != 0, r.IsDBNull(11) ? null : r.GetString(11), r.GetString(12),
-            r.IsDBNull(13) ? null : r.GetString(13), r.GetInt64(14), !r.IsDBNull(15) || r.GetInt64(32) != 0, r.GetInt64(16) != 0, r.GetInt64(17) != 0,
+            r.IsDBNull(13) ? null : r.GetString(13), r.GetInt64(14), !r.IsDBNull(15) && !lost.Contains(r.GetString(15)) || r.GetInt64(32) != 0, r.GetInt64(16) != 0, r.GetInt64(17) != 0,
             r.IsDBNull(18) ? null : r.GetString(18), r.GetString(19), r.IsDBNull(20) ? null : r.GetString(20), r.GetInt64(21) != 0, r.GetInt64(22) != 0,
             r.GetInt64(23) != 0, r.IsDBNull(24) ? null : r.GetString(24), r.GetInt64(1) != 0 && r.IsDBNull(2),
             r.GetInt64(25) == 0 ? null : new PaperlessValues(r.IsDBNull(26) ? null : r.GetString(26), r.IsDBNull(27) ? null : r.GetString(27),
@@ -443,6 +444,8 @@ CREATE TABLE IF NOT EXISTS dms_seen (source TEXT NOT NULL, path TEXT NOT NULL, e
         Ensure(db);
         if (ids.Count == 0) return [];
         var tags = TagsOf(db, ids);
+        // Einmal je Abfrage; der Tresor führt eigene Inhalte, die Merkliste gilt nur für die Ablage
+        var lost = db.Tresor ? [] : DmsImport.LostOriginals(db.User);
         var roles = Roles(db.User);
         // Rollen, deren geltendes Dokument im Papierkorb liegt: Es zählt nicht mehr als ersetzend; wiederhergestellt gilt es wieder
         var trashedHolders = roles.Count == 0 ? [] : db.User.Query(@"SELECT id FROM dms_docs WHERE role IS NOT NULL AND fileid IS NOT NULL
@@ -452,7 +455,7 @@ CREATE TABLE IF NOT EXISTS dms_seen (source TEXT NOT NULL, path TEXT NOT NULL, e
         {
             var names = chunk.Select((_, i) => "$d" + i).ToList();
             foreach (var d in db.Query($"SELECT {DocColumns(db)} FROM dms_docs d {db.FileJoin} WHERE d.id IN ({string.Join(",", names)})",
-                         r => ReadDoc(r, tags), chunk.Select((x, i) => (names[i], (object?)x)).ToArray()))
+                         r => ReadDoc(r, tags, lost), chunk.Select((x, i) => (names[i], (object?)x)).ToArray()))
                 // Im Tresor: Pfad aus dem Ordnerbaum; einen Papierkorb gibt es dort nicht
             {
                 var x = db.Tresor ? d with { Path = d.FileId != 0 ? db.PathOf(d.FileId) : null, Trashed = false } : d;

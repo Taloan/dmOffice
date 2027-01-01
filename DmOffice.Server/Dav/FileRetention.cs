@@ -106,6 +106,9 @@ public static class FileRetention
         {
             if (s.VersionsDays > 0) n += UserDb.Exec(conn, "DELETE FROM file_versions WHERE saved < $c", ("$c", Cut(s.VersionsDays)));
             var first = "";
+            // [feature:dmtable]
+            if (AutoSaves.Starts(conn) is { Count: > 0 } starts) first = $"(id IN ({string.Join(',', starts)})) DESC, ";
+            // [/feature:dmtable]
             n += UserDb.Exec(conn, $@"DELETE FROM file_versions WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY fileid ORDER BY {first}id DESC) AS r
                 FROM file_versions) WHERE r > $m)", ("$m", s.VersionsMax));
         }
@@ -113,9 +116,11 @@ public static class FileRetention
         {
             var all = UserDb.Query(conn, "SELECT id, fileid, saved FROM file_versions",
                 r => (Id: r.GetInt64(0), File: r.GetInt64(1), Saved: DateTime.Parse(r.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime()));
+            var starts = AutoSaves.Starts(conn); // [feature:dmtable]
             foreach (var g in all.GroupBy(v => v.File))
             {
                 var keep = Thin(g.Select(v => (v.Id, v.Saved)), now.ToUniversalTime(), s.VersionsDays);
+                keep.UnionWith(g.Where(v => starts.Contains(v.Id) && (s.VersionsDays <= 0 || now.ToUniversalTime() - v.Saved <= TimeSpan.FromDays(s.VersionsDays))).Select(v => v.Id)); // [feature:dmtable]
                 foreach (var v in g.Where(v => !keep.Contains(v.Id)))
                     n += UserDb.Exec(conn, "DELETE FROM file_versions WHERE id=$i", ("$i", v.Id));
             }

@@ -6,15 +6,16 @@
 
 Features, guides, downloads and news · German: <https://dmoffice.de> · **Source code and issues:** here on GitHub
 
-> ## 🎉 New in 2.4
-> - **Ribbon**: commands in named groups with large and small icons; groups, order and icon size can be set for each area
-> - **Fraud & Junk Prevention**: participating installations can warn each other about fraud and junk; voluntary and disabled at first
-> - **Mail:** buttons for each mail in a conversation, reply with attachments
-> - **Notes:** card view, tables, find and replace
-> - **Gallery:** JPG and RAW as a stack, portrait tools, exclude folders
-> - **Contacts** with tags and a tree view
+> ## 🎉 New in 2.5
+> - **Spreadsheets** with formulas, charts and PivotTables, right in your file storage
+> - **Documents** with table of contents, footnotes, comments and tracked changes
+> - **Word, Excel and OpenDocument** files can be converted and saved
+> - **PDF editor:** annotate, fill in forms, arrange pages, redact
+> - **Text editor** with syntax highlighting
+> - **The day at a glance:** weather, appointments, tasks and headlines on one card in the chat
+> - **Choose where documents go:** you can pick the folder when downloading from Documents
 >
-> **Update the server first, then the app.** Make a copy of the appdata folder before updating. New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.4.1) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
+> **Update the server first, then the app.** Make a copy of the appdata folder before updating. New installations need `DMOFFICE_MASTER_KEY`. [Release notes](https://github.com/Taloan/dmOffice/releases/tag/v2.5.0) · [Download the Android app](https://github.com/Taloan/dmOffice/releases/latest/download/dmOffice.apk)
 
 dmOffice (<https://dmoffice.de/en/>) is a self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files – plus a server of its own. Everything lives in one container, with one encrypted database per user.
 
@@ -27,6 +28,7 @@ dmOffice (<https://dmoffice.de/en/>) is a self-hosted office suite in the browse
 | **Tasks** | My Day, Important, Planned and lists – stored as VTODO, so they also show up in any tasks app on your phone. Lists can be shared with other users |
 | **Notes** | The notes from **notizi**, through its end-to-end encrypted sync folder; dmOffice is one more device, like your phone. Note folders can be shared with other users |
 | **Files** | Your own file storage in the browser and over WebDAV: previews, full-text search (with text recognition for scans and photos), recycle bin, previous versions, folders shared with other users, and share links (view, upload-only drop box, password, expiry). Word, Excel and PowerPoint files can be edited in the browser with an office server you run yourself (Collabora Online or ONLYOFFICE) |
+| **Office** | Create and edit spreadsheets and documents in the browser, without a separate office server: formulas, charts, PivotTables, comments, tracked changes. Word, Excel and OpenDocument files can be converted and saved, and PDFs can be annotated and rearranged | <!-- [feature:dmtable] -->
 | **Chat** | Conversations and groups, voice messages, location, links to files, notes and events, push notifications. **Pukki**, the assistant, turns plain sentences into events, tasks, shopping items and meal plans, sends a morning overview, reminders and timers; an AI service is optional |
 | **Gallery** | Timeline of your photos and of server folders, filters, RAW files, map, albums and share links, ratings, flags and colour labels; non-destructive photo editing |
 | **Music** | Your own music folders: play, covers, search, playlists – in the browser and in the app |
@@ -108,7 +110,7 @@ Each user database has its own random key. These keys are wrapped with the **mas
 
 Older installations kept file contents inside the database. After an update dmOffice moves them to `blobs/` in the background (interruptible; a restart continues). The space in the database is only released by *Settings* → *Storage & statistics* → *Compact database* – nothing starts that by itself. Before every data change dmOffice checks the free space and backs up the databases itself (`pre-update/`); if there is not enough space it changes nothing and says in the administration how much is missing. Details and the way back: [Updating](docs/updating.md). An image of the whole data directory is still the best insurance.
 
-**Losing the master key means losing the data.** Keep it safe, for example in a password manager.
+**Losing the master key means losing the data.** Keep it safe and separate.
 
 ## Unraid
 
@@ -224,7 +226,11 @@ Contributions are welcome – see [CONTRIBUTING.md](CONTRIBUTING.md).
 - Notes: paragraphs and lists can be edited. Tables, images and code blocks stay unchanged, as on the phone. notizi on the PC would otherwise not accept the version.
 - vCard groups (`item1.EMAIL` with Apple’s `X-ABLabel`) lose their label when edited in the browser. The value is kept.
 - Locks (WebDAV LOCK) are acknowledged but not enforced. Writing is atomic anyway.
-- Editing office documents in the browser needs a separate office server (Collabora Online or ONLYOFFICE Docs); without one, the file storage works as before.
+<!-- [feature:dmtable] -->
+- Editing Word, Excel and PowerPoint files in place needs a separate office server (Collabora Online or ONLYOFFICE Docs). Without one, Word and Excel files can be converted for editing and saved again as Word or Excel files.
+<!-- [feature:dmtable:else] -->
+<!-- - Editing office documents in the browser needs a separate office server (Collabora Online or ONLYOFFICE Docs); without one, the file storage works as before. -->
+<!-- [/feature:dmtable] -->
 
 ## License
 

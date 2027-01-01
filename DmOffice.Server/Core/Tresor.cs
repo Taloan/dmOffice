@@ -66,6 +66,12 @@ public sealed class TresorSettings
     public TimeSpan? Idle => AutoClose switch { Hour => TimeSpan.FromHours(1), EightHours => TimeSpan.FromHours(8), Day => TimeSpan.FromDays(1), _ => null };
 }
 
+/// <summary>Dateien des Tresors ließen sich nicht löschen. Er ist noch da, ein weiterer Aufruf räumt zu Ende.</summary>
+public sealed class TresorDeleteException(Exception? inner = null) : IOException(Text, inner)
+{
+    public const string Text = "Der Tresor konnte nicht vollständig gelöscht werden, weil einzelne Dateien noch verwendet werden oder gesperrt sind. Bitte versuche es in einigen Minuten erneut.";
+}
+
 /// <summary>Tresor geschlossen (auf diesem Gerät bzw. überall) - 423 { locked: "tresor" }.</summary>
 public sealed class TresorClosedException(string message = "Der Tresor ist gesperrt.") : Exception(message);
 
@@ -936,20 +942,52 @@ public static class Tresor
     /// <summary>Tresor samt Inhalt endgültig löschen (Person selbst mit Passwort oder Konto gelöscht).</summary>
     public static void Delete(string userId, bool systemVault = true)
     {
-        CloseAll(userId);
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        lock (Gate(userId))
+        // Unter der Sperre des Öffnens: Niemand öffnet, während gelöscht wird
+        lock (Gate(userId + ":db"))
         {
-            string db = DbPath(userId), blobs = BlobDir(userId), inbox = InboxDir(userId), notes = NotesDir(userId);
-            foreach (var f in new[] { MetaPath(userId), db, db + "-wal", db + "-shm" })
-                if (File.Exists(f)) File.Delete(f);
-            if (Directory.Exists(blobs)) Directory.Delete(blobs, recursive: true);
-            if (Directory.Exists(inbox)) Directory.Delete(inbox, recursive: true);
-            if (Directory.Exists(notes)) Directory.Delete(notes, recursive: true);
-            if (Directory.Exists(WorkDir(userId))) Directory.Delete(WorkDir(userId), recursive: true);
+            CloseAll(userId);
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            lock (Gate(userId)) DeleteFiles(userId, systemVault);
+        }
+    }
+
+    /// <summary>Test: läuft vor jedem Löschen einer Datei oder eines Ordners des bisherigen Tresors.</summary>
+    internal static Action<string>? Deleting;
+
+    private static void DeletePath(string path)
+    {
+        Deleting?.Invoke(path);
+        if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        else if (File.Exists(path)) File.Delete(path);
+    }
+
+    /// <summary>
+    /// Lässt sich etwas nicht löschen, wird der Rest trotzdem versucht; Hüllen und Ablage bleiben dann, damit es den Tresor noch gibt und ein
+    /// weiterer Aufruf zu Ende räumt.
+    /// </summary>
+    private static void DeleteFiles(string userId, bool systemVault)
+    {
+        string db = DbPath(userId), blobs = BlobDir(userId), inbox = InboxDir(userId), notes = NotesDir(userId);
+        Exception? failed = null;
+        foreach (var p in new[] { db, db + "-wal", db + "-shm", blobs, notes, WorkDir(userId) })
+            try { DeletePath(p); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed ??= e; }
+        if (failed != null) throw new TresorDeleteException(failed);
+        // Ohne Hüllen kommt nichts Neues mehr in Eingang und Ablage; scheitert das Löschen dort, kommen sie zurück
+        var meta = File.Exists(MetaPath(userId)) ? File.ReadAllBytes(MetaPath(userId)) : null;
+        try
+        {
+            DeletePath(MetaPath(userId));
+            DeletePath(inbox);
             // System-Tresor in der Dateiablage (endgültig, ohne Papierkorb)
             if (systemVault && UserDbOf?.Invoke(userId) is { } udb)
                 using (DmOffice.Dav.FileStore.SystemAccess()) DmOffice.Dav.FileStore.Delete(udb, DmOffice.Dav.FileStore.SystemVault);
+        }
+        catch (Exception e)
+        {
+            if (meta != null && !File.Exists(MetaPath(userId))) File.WriteAllBytes(MetaPath(userId), meta);
+            if (e is IOException or UnauthorizedAccessException) throw new TresorDeleteException(e);
+            throw;
         }
     }
 

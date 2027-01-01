@@ -1,4 +1,6 @@
 import { canSendToChat, sendToChat } from '../chat/SendToChat'
+import { openAsTable, tableSourcesOn } from '../office/sources/open' // [feature:dmtable]
+import { Table20Regular } from '@fluentui/react-icons' // [feature:dmtable]
 import { dueClock, dueDay, makeDue } from './due'
 import { dueTime } from './dueTime'
 import { fmtStamp } from '../shell/hooks'
@@ -134,6 +136,11 @@ export default function TasksView() {
   useEffect(() => { try { sessionStorage.setItem('dmoffice.tasks.view', JSON.stringify(view)) } catch { /* egal */ } }, [view])
   useEffect(() => {
     const open = () => {
+      // [feature:dmtable]
+      // Aufgabe aus einer Tabelle: #/tasks/open/<uri>
+      const one = /^#\/tasks\/open\/([^/]+)$/.exec(location.hash)
+      if (one) { history.replaceState(null, '', '#/tasks'); setSearch(''); setGoal(decodeURIComponent(one[1])); return }
+      // [/feature:dmtable]
       const m = location.hash.match(/^#\/tasks\/(-?\d+)$/)
       if (!m) {
         if (/^#\/tasks\/./.test(location.hash)) { history.replaceState(null, '', '#/tasks'); notify(t('Liste nicht gefunden.'), undefined, 'warning') }
@@ -169,6 +176,9 @@ export default function TasksView() {
     setSelected(next)
     return true
   }
+  // [feature:dmtable]
+  const [goal, setGoal] = useState<string | null>(null)
+  // [/feature:dmtable]
   // Handy: Zurueck-Taste schliesst die Aufgabe im Vollbild
   useBackClose(!!selected, () => { select(null) })
   const [showDone, setShowDone] = useState(false)
@@ -273,6 +283,16 @@ export default function TasksView() {
       : sort === 'importance' ? (a, b) => imp(a) - imp(b) || byDue(a, b)
       : byDue)
   }, [tasks, view, sort, query, lists]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [feature:dmtable]
+  useEffect(() => {
+    if (!goal || !loaded) return
+    setGoal(null)
+    const x = tasks.find(x => x.uri === goal)
+    if (!x) { notify(t('Die Aufgabe ist nicht mehr vorhanden.'), undefined, 'warning'); return }
+    if (x.completed) setShowDone(true)
+    setView(x.list); void select(x)
+  }, [goal, loaded, tasks]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:dmtable]
   const open = shown.filter(x => !x.completed)
   const done = shown.filter(x => x.completed)
 
@@ -284,6 +304,14 @@ export default function TasksView() {
   // Andere Liste oder Ansicht: Eine Aufgabe, die dort nicht vorkommt, bleibt nicht rechts stehen
   useEffect(() => { if (selected && !detailDirty.current && !shown.some(x => x.id === selected.id)) setSelected(null) }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
   const picked = tasks.filter(x => ms.selected.includes(x.id))
+  // [feature:dmtable]
+  /** Auswahl ab zwei Aufgaben, sonst die angezeigte Liste */
+  const tableRows = picked.length > 1 ? shown.filter(x => ms.selected.includes(x.id)) : effType === 'tasks' ? [...open, ...(showDone ? done : [])] : shown
+  const asTable = () => {
+    const title = searching ? t('Aufgaben') : viewTitle ?? t('Mir zugewiesen')
+    openAsTable({ name: title, build: async () => (await import('../office/sources/areas')).taskTable(title, tableRows, { shop: effType !== 'tasks', lists, names, me: me.id, section: sectionLabel, sectionTitle: sectionWords(effType === 'check').one, dueDay }) })
+  }
+  // [/feature:dmtable]
   type Ctx = { kind: 'task'; ids: string[] } | { kind: 'list'; l: Collection } | { kind: 'side' } | { kind: 'main' }
   const cm = useContextMenu<Ctx>()
   const mainRef = useRef<HTMLDivElement>(null)
@@ -725,6 +753,9 @@ export default function TasksView() {
           <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!(picked.length ? picked : selected ? [selected] : []).some(x => mayIn(x.list, 'delete'))} onClick={() => removeMany(picked.length ? picked : selected ? [selected] : [])} />
           <RibbonDivider />
           <RibbonButton icon={<TaskListLtr20Regular />} label={t('Neue Liste')} onClick={() => setListDialog('new')} />
+          {/* [feature:dmtable] */}
+          {tableSourcesOn() && !sysView && <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} disabled={!tableRows.length} title={picked.length > 1 ? t('Ausgewählte Aufgaben in eine neue Tabelle übernehmen') : t('Angezeigte Aufgaben in eine neue Tabelle übernehmen')} onClick={asTable} />}
+          {/* [/feature:dmtable] */}
         </>}
         view={<>
           {inList && <Menu>

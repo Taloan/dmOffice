@@ -21,8 +21,8 @@ Both are set up in **Admin → Storage** (Storage Extender and Backup). No resta
 
 ## Prerequisite: master key
 
-Set **`DMOFFICE_MASTER_KEY`** in the container template (masked variable) and keep it separately, e.g. in a password
-manager. Without it the master key lies as a file in the data directory, and the core backup cannot be switched on. The
+Set **`DMOFFICE_MASTER_KEY`** in the container template (masked variable) and keep it safe and
+separate. Without it the master key lies as a file in the data directory, and the core backup cannot be switched on. The
 administration shows a warning bar in that case. Whoever has the key and access to the backup target can read everything;
 without the key, nobody can open the backup – dmOffice included.
 
@@ -122,8 +122,8 @@ everything except the file contents; every backup is complete.
 2. **Switch on core backup** – only possible with `DMOFFICE_MASTER_KEY` and a configured target.
 3. **How often:** hourly, every 3, 6 or 12 hours, daily, weekly, monthly, with a time. **Keep backups:** the number dmOffice
    keeps at the target. **Back up now** runs one immediately.
-4. **Create recovery key** – contains the place and credentials of the backup target, encrypted with the master key. Save
-   it as a file or in the password manager next to `DMOFFICE_MASTER_KEY`. If the credentials change later, the
+4. **Create recovery key** – contains the place and credentials of the backup target, encrypted with the master key. Keep
+   it safe; it is needed together with `DMOFFICE_MASTER_KEY`. If the credentials change later, the
    administration asks to create it again.
 
 ### Content

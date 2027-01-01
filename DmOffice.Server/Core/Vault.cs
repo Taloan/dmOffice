@@ -84,7 +84,7 @@ public sealed class Vault
         return "dmOffice startet nicht: DMOFFICE_MASTER_KEY ist nicht gesetzt. Eine neue Installation braucht einen eigenen Hauptschlüssel als " +
                "Umgebungsvariable - er liegt nicht bei den Daten, so bleiben auch Kopien und Sicherungen des Datenverzeichnisses verschlüsselt. " +
                "Einen starken Wert erzeugt z. B. „openssl rand -hex 32“ (64 Zeichen). Ihn als DMOFFICE_MASTER_KEY in die Container-Vorlage " +
-               "bzw. in die .env neben compose.yaml eintragen, sicher aufbewahren (z. B. im Passwortmanager) und den Container neu starten. " +
+               "bzw. in die .env neben compose.yaml eintragen, sicher und getrennt aufbewahren und den Container neu starten. " +
                "Ohne diesen Wert lassen sich die Daten später nicht mehr öffnen.";
     }
 

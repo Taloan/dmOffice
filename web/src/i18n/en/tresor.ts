@@ -60,7 +60,7 @@ export const tresor: Record<string, string> = {
   'Tresor – Wiederherstellung': 'Vault – recovery',
   'Wiederherstellungscodes – jeder gilt einmal': 'Recovery codes – each works once',
   'Im Tresor liegen Dateien und notizi-Datenbanken verschlüsselt mit deinem eigenen Tresor-Passwort. Der Schlüssel liegt nie auf dem Server – ohne dein Tresor-Passwort, einen Wiederherstellungscode oder den Wiederherstellungsschlüssel kommt niemand an den Inhalt, auch Administratoren des Servers nicht.': 'Files and notizi databases in the vault are encrypted with your own vault password. The key is never stored on the server – without your vault password, a recovery code or the recovery key nobody can get at the contents, not even the server administrators.',
-  'Bitte drucke die Codes und den Schlüssel jetzt aus oder bewahre sie sicher auf. Wenn das Tresor-Passwort, die Codes und der Wiederherstellungsschlüssel verloren gehen, kann niemand mehr auf den Inhalt zugreifen.': 'Please print this now or store it safely. Without the vault password, the codes and the recovery key the contents are lost.',
+  'Bitte bewahre die Codes und den Schlüssel sicher auf. Wenn das Tresor-Passwort, die Codes und der Wiederherstellungsschlüssel verloren gehen, kann niemand mehr auf den Inhalt zugreifen.': 'Please keep the codes and the key safe. Without the vault password, the codes and the recovery key the contents are lost.',
   'Der Tresor ist auf diesem Gerät entsperrt.': 'The vault is unlocked on this device.',
   'Der Tresor ist auf diesem Gerät gesperrt.': 'The vault is locked on this device.',
   'Tresor-Passwort ändern': 'Change vault password',

@@ -164,6 +164,8 @@ public sealed class NotesSync : BackgroundService
 
     public async Task RunAsync(UserSpace space, CancellationToken ct)
     {
+        // Ohne Passwort oder gewählte Datenbank gibt es nichts abzugleichen (die Oberfläche stößt nach dem Nachtragen immer an)
+        if (string.IsNullOrEmpty(space.Settings.Notizi.E2eePassword) || string.IsNullOrEmpty(space.Settings.Notizi.DbFolder)) return;
         var st = StateOf(space);
         await st.Gate.WaitAsync(ct);
         st.Running = true;

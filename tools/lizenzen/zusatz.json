@@ -11,7 +11,41 @@
    "license": "BSD-3-Clause"
   }
  },
- "web": [],
+ "web": [
+  {
+   "name": "OpenJPEG (pdf.js-openjpeg)",
+   "feature": "pdfedit",
+   "copyright": "Copyright (c) 2002-2014, Universite catholique de Louvain (UCL), Belgium; Professor Benoit Macq; Antonin Descampe; Francois-Olivier Devaux; Herve Drolon, FreeImage Team; Yannick Verschueren; David Janssens; Centre National d'Etudes Spatiales (CNES), France; CS Systemes d'Information, France. Copyright (c) 2024, Mozilla Foundation",
+   "license": "BSD-2-Clause",
+   "url": "https://github.com/mozilla/pdf.js.openjpeg",
+   "note": {
+    "de": "JPEG 2000 in PDF-Dateien, liegt pdfjs-dist bei",
+    "en": "JPEG 2000 in PDF files, included in pdfjs-dist"
+   }
+  },
+  {
+   "name": "Foxit Serif, Fixed, Symbol, Dingbats",
+   "feature": "pdfedit",
+   "copyright": "Copyright 2014 PDFium Authors",
+   "license": "BSD-3-Clause",
+   "url": "https://pdfium.googlesource.com/pdfium",
+   "note": {
+    "de": "Schriften für PDF-Dateien, liegen pdfjs-dist bei",
+    "en": "fonts for PDF files, included in pdfjs-dist"
+   }
+  },
+  {
+   "name": "Liberation Sans",
+   "feature": "pdfedit",
+   "copyright": "Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine. Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.",
+   "license": "OFL-1.1",
+   "url": "https://github.com/liberationfonts/liberation-fonts",
+   "note": {
+    "de": "Schriften für PDF-Dateien, liegen pdfjs-dist bei",
+    "en": "fonts for PDF files, included in pdfjs-dist"
+   }
+  }
+ ],
  "server": [
   {
    "name": "SQLCipher Community Edition",

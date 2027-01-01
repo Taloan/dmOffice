@@ -1,0 +1,108 @@
+{
+ "ohneSperre": 26,
+ "still": [
+  "10-notenliste.xlsx",
+  "29-checkliste.xlsx"
+ ],
+ "hinweise": {
+  "12-diagramm-gemischt.xlsx": [
+   "charts"
+  ],
+  "14-formular-schutz.xlsx": [
+   "protection"
+  ],
+  "18-richtext.xlsx": [
+   "rich"
+  ],
+  "21-bilder-formen.xlsx": [
+   "objects"
+  ],
+  "22-pivot.xlsx": [
+   "pivot"
+  ],
+  "26-verweise.xlsx": [
+   "formula"
+  ],
+  "27-filter-aktiv.xlsx": [
+   "filterRule"
+  ],
+  "28-sparklines.xlsx": [
+   "sparklines"
+  ],
+  "34-notizen-struktur.xlsx": [
+   "bookProtection"
+  ],
+  "36-haushaltsbuch.ods": [
+   "print"
+  ],
+  "37-vereinsliste.ods": [
+   "print"
+  ],
+  "38-einkaufsliste.ods": [
+   "print"
+  ],
+  "39-stundenzettel.ods": [
+   "print"
+  ],
+  "40-arbeitszeiten.ods": [
+   "print"
+  ],
+  "41-preisliste.ods": [
+   "print"
+  ],
+  "42-notenregeln.ods": [
+   "print"
+  ],
+  "43-umsatz-diagramm.ods": [
+   "charts",
+   "print"
+  ],
+  "44-mitglieder-druck.ods": [
+   "print",
+   "odfNames"
+  ],
+  "45-bestellung.ods": [
+   "formula",
+   "print",
+   "odfNames"
+  ]
+ },
+ "verlust": {
+  "12-diagramm-gemischt.xlsx": [
+   "f",
+   "graphicFrame",
+   "ser"
+  ],
+  "14-formular-schutz.xlsx": [
+   "sheetProtection"
+  ],
+  "21-bilder-formen.xlsx": [
+   "cxnSp",
+   "sp"
+  ],
+  "22-pivot.xlsx": [
+   "→ pivotTable"
+  ],
+  "27-filter-aktiv.xlsx": [
+   "customFilter"
+  ],
+  "28-sparklines.xlsx": [
+   "f",
+   "sparkline"
+  ],
+  "29-checkliste.xlsx": [
+   "control",
+   "sp",
+   "→ ctrlProp"
+  ],
+  "34-notizen-struktur.xlsx": [
+   "workbookProtection"
+  ]
+ },
+ "anders": {
+  "10-notenliste.xlsx": [
+   "print"
+  ]
+ },
+ "odsKaputt": []
+}

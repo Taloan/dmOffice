@@ -196,6 +196,7 @@ const categories: Category[] = [
         render: () => <DmsSourcesSettings /> },
       { key: 'dms-profiles', label: t('Ablageprofile'), words: kw('dms dokumente ablage ablageprofil muster ordner dateiname'), render: () => <DmsProfilesSettings /> },
       { key: 'dms-assign', label: t('Einordnung'), words: kw('dms dokumente ki einordnen texterkennung pdf/a'), render: () => <DmsAssignSettings /> },
+      ...(featureOn('dmsdownload') && featureOn('filearea') ? [{ key: 'dms-save', label: t('Herunterladen'), words: kw('dms dokumente herunterladen speichern ablage download ordner fragen anhänge'), render: () => <AttachmentSettings /> }] : []), // [feature:dmsdownload]
       { key: 'dms-paperless', label: t('Übernahme aus paperless'), words: kw('dms paperless übernahme import export probelauf'), render: () => <DmsPaperlessSettings /> },
     ],
   },

@@ -461,6 +461,29 @@ public class DmsTests
     }
 
     [Fact]
+    public async Task Nicht_mehr_vorhandenes_Original_wird_nicht_angeboten()
+    {
+        var (space, host) = NewSpace();
+        var a = await Import(space, host, "a.txt", "Erstes Dokument");
+        var b = await Import(space, host, "b.txt", "Zweites Dokument");
+        var (lost, kept) = (space.Db.Blobs.Write("weg"u8.ToArray()).Id!, space.Db.Blobs.Write("da"u8.ToArray()).Id!);
+        space.Db.Exec("UPDATE dms_docs SET original_blob = $b WHERE id = $d", ("$b", lost), ("$d", a.Id));
+        space.Db.Exec("UPDATE dms_docs SET original_blob = $b WHERE id = $d", ("$b", kept), ("$d", b.Id));
+        Assert.All(D.ByIds(space.Db, [a.Id, b.Id]), d => Assert.True(d.HasOriginal));
+
+        space.Db.Blobs.Delete(lost);
+        DmsImport.MarkLost(space.Db, [lost]);
+        Assert.Equal([false, true], D.ByIds(space.Db, [a.Id, b.Id]).Select(d => d.HasOriginal));
+        Assert.Equal([false, true], D.Docs(space.Db, new D.Filter()).Items.OrderBy(d => d.Id).Select(d => d.HasOriginal));
+        // Der Verweis bleibt stehen; ist der Inhalt wieder da, gibt es auch das Original wieder
+        Assert.Equal(lost, space.Db.Scalar("SELECT original_blob FROM dms_docs WHERE id = $d", ("$d", a.Id)));
+        var gone = Assert.Throws<KeyNotFoundException>(() => DmsImport.OpenOriginal(space, host, a.Id, out _, out _));
+        Assert.Equal("Das Original zu diesem Dokument ist nicht mehr vorhanden.", gone.Message);
+        DmsImport.MarkLost(space.Db, []);
+        Assert.True(D.Get(space.Db, a.Id).HasOriginal);
+    }
+
+    [Fact]
     public async Task Import_legt_nach_Ablageprofil_ab_und_erkennt_Datum_und_Titel()
     {
         var (space, host) = NewSpace();

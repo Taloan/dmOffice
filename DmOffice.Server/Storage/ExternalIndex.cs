@@ -277,7 +277,8 @@ END;");
         using var driver = remote;
         var open = UserDb.Query(conn, "SELECT scan_stamp, root_listed FROM ext_mounts WHERE mount = $m",
             r => (Stamp: r.IsDBNull(0) ? (long?)null : r.GetInt64(0), RootListed: r.GetInt64(1)), ("$m", f.Id)).First();
-        var stamp = open.Stamp ?? Unix();
+        // Millisekunden: Zwei Durchläufe in derselben Sekunde hätten sonst dieselbe Kennung, und der zweite ließe alles als erledigt aus
+        var stamp = open.Stamp ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (open.Stamp == null) UserDb.Exec(conn, "UPDATE ext_mounts SET scan_stamp = $s, scan_seconds = 0, scan_note = NULL WHERE mount = $m", ("$s", stamp), ("$m", f.Id));
 
         var include = f.Include.Count > 0 ? new HashSet<string>(f.Include, StringComparer.Ordinal) : null;

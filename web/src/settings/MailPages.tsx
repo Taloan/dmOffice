@@ -6,8 +6,9 @@ import { usePrefs } from '../prefs'
 import { t } from '../i18n'
 import { Hint, Section, SectionTabs } from './parts'
 import { FolderPicker } from '../files/FilesView'
-import { useAttachSettings } from '../mail/AttachSave'
+import { shownDir, useAttachSettings } from '../mail/AttachSave'
 import { LinkedText } from '../shell/LinkedText'
+import { useTresor } from '../tresor/tresor' // [feature:dmsdownload]
 
 const useStyles = makeStyles({
   field: { maxWidth: '400px' },
@@ -198,9 +199,21 @@ export function AttachmentSettings() {
   const [picking, setPicking] = useState(false)
   const set = (p: Parameters<typeof save>[0]) => save(p).catch(fail)
   const intern = settings.attachSaveTarget === 'ablage'
+  let title = t('Beim Speichern von Anhängen')
+  let hint = t('Gilt für den Hauptknopf an jedem Anhang, in Web und App, und im Web für den Quelltext (.eml) einer Mail.')
+  let folderTitle = t('Standardordner für Anhänge')
+  // [feature:dmsdownload]
+  const docs = featureOn('dmsdownload') && featureOn('dms')
+  const vault = useTresor()
+  if (docs) {
+    title = t('Beim Speichern von Anhängen und Dokumenten')
+    hint = t('Gilt für Anhänge und den Quelltext (.eml) von E-Mails und für „Herunterladen“ unter Dokumente.')
+    folderTitle = t('Standardordner für Anhänge und Dokumente')
+  }
+  // [/feature:dmsdownload]
   return (
     <>
-      <Section title={t('Beim Speichern von Anhängen')} hint={t('Gilt für den Hauptknopf an jedem Anhang, in Web und App, und im Web für den Quelltext (.eml) einer Mail.')}>
+      <Section title={title} hint={hint}>
         <RadioGroup value={settings.attachSaveTarget} onChange={(_, d) => set({ attachSaveTarget: d.value as 'ablage' | 'browser' })}>
           <Radio value="ablage" label={t('Intern: in meine Ablage speichern')} />
           <Radio value="browser" label={t('Extern: Download des Browsers')} />
@@ -208,15 +221,16 @@ export function AttachmentSettings() {
         {intern ? <>
           <Field label={t('Standardordner')} hint={t('Leer: Beim ersten Speichern wird nach dem Ordner gefragt.')}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <Text>{settings.attachSaveFolder || t('Noch keiner gewählt')}</Text>
+              <Text>{settings.attachSaveFolder ? shownDir(settings.attachSaveFolder) : t('Noch keiner gewählt')}</Text>
               <Button size="small" onClick={() => setPicking(true)}>{t('Ändern …')}</Button>
               {settings.attachSaveFolder && <Button size="small" appearance="subtle" onClick={() => set({ attachSaveFolder: null })}>{t('Zurücksetzen')}</Button>}
             </div>
           </Field>
           <Switch label={t('Vor dem Speichern nach dem Ort fragen')} checked={settings.attachSaveAsk} onChange={(_, d) => set({ attachSaveAsk: d.checked })} />
+          {docs && vault?.exists && <Hint>{t('Bei Dokumenten aus dem Tresor fragt dmOffice immer nach dem Ordner, außer der Standardordner liegt im Tresor.')}</Hint>} {/* [feature:dmsdownload] */}
         </> : <Hint>{t('Ort und Rückfrage bestimmt der Browser (seine Einstellung „Vor dem Download nach dem Speicherort fragen“).')}</Hint>}
       </Section>
-      {picking && <FolderPicker title={t('Standardordner für Anhänge')} exclude={[]} start={settings.attachSaveFolder ?? ''}
+      {picking && <FolderPicker title={folderTitle} exclude={[]} savable start={settings.attachSaveFolder ?? ''}
         onPick={dir => { setPicking(false); set({ attachSaveFolder: dir || null }) }} onClose={() => setPicking(false)} />}
     </>
   )

@@ -7,6 +7,11 @@ import { api, fmtSize } from '../api'
 import { t } from '../i18n'
 import { isCmv, isTresor } from '../tresor/tresor'
 import { Item, KindIcon } from './common'
+// [feature:dmdoc]
+import { featureOn } from '../api'
+import { useApp } from '../App'
+import { isDoc } from './common'
+// [/feature:dmdoc]
 import { RibbonButton } from '../shell/Ribbon'
 
 /**
@@ -49,6 +54,7 @@ function submitZip(paths: string[], name: string, more?: (form: HTMLFormElement)
 /** Symbol mit Anzahl; öffnet den Korb: Inhalt, Größe, einzelne entfernen, „Als ZIP herunterladen“, „Leeren“. */
 export function BasketButton() {
   const items = useBasket()
+  const { fail } = useApp() // [feature:dmdoc]
   const [limit, setLimit] = useState(0)
   // Ordner: Größe samt Inhalt vom Server
   const [dirSize, setDirSize] = useState<Record<string, number>>({})
@@ -61,8 +67,19 @@ export function BasketButton() {
   const sizeOf = (i: Item) => i.isDir ? dirSize[i.path] ?? 0 : i.size
   const size = items.reduce((n, i) => n + sizeOf(i), 0)
   const tooBig = limit > 0 && size > limit
-  const more = undefined as ((form: HTMLFormElement, group: Item[]) => void) | undefined
+  // [feature:dmdoc]
   const download = () => {
+    if (!featureOn('dmdoc') || !items.some(i => i.isDir || isDoc(i.name))) { fetchAll(); return }
+    void (async () => {
+      const { outgoing, addCopies } = await import('../office/doc/outgoing'), copies = await outgoing(items.map(i => i.path))
+      if (copies) fetchAll((form, group) => addCopies(form, copies.filter(c => group.some(i => c.path === i.path || c.path.startsWith(i.path.replace(/\/$/, '') + '/') || !i.path))))
+    })().catch(fail)
+  }
+  const fetchAll = (more?: (form: HTMLFormElement, group: Item[]) => void) => {
+  // [feature:dmdoc:else]
+  // const more = undefined as ((form: HTMLFormElement, group: Item[]) => void) | undefined
+  // const download = () => {
+  // [/feature:dmdoc]
     // Je Bereich ein ZIP: Tresor, eigene Cryptomator-Tresore, „Meine Dateien“
     const groups = [items.filter(i => isTresor(i.path)), items.filter(i => isCmv(i.path)), items.filter(i => !isTresor(i.path) && !isCmv(i.path))].filter(g => g.length)
     groups.forEach((g, n) => setTimeout(() => submitZip(g.map(i => i.path), groups.length > 1 ? `${t('Downloadkorb')} ${n + 1}` : t('Downloadkorb'), more && (form => more(form, g))), n * 800))

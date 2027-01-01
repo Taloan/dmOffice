@@ -15,6 +15,7 @@ public static class SlowRequests
     /// die Anfrage darin läuft noch einmal durch die Kette und bekommt ihre eigene Zeile mit dem echten Pfad.</summary>
     internal static bool Skip(PathString path) =>
         path.Value is { } p && (p.EndsWith("/wait", StringComparison.Ordinal)
+            || path.StartsWithSegments("/api/files/coedit/live") // [feature:dmtable]
             || (path.StartsWithSegments("/api/e2e") && p.Count(c => c == '/') == 4 && !p.EndsWith("/register", StringComparison.Ordinal)));
 
     public static void Use(WebApplication app)

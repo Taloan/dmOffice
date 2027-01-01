@@ -124,6 +124,15 @@ const areas: Record<string, RibbonGroupDef[]> = {
     { name: 'Farbe und Strich', small: ['Farbe', 'Füllung', 'Strichstärke'] },
     { name: 'Einfügen', big: ['Unterschrift', 'Stempel'], small: ['Namenskürzel', 'Bild einfügen'] },
     { name: 'Bereiche', big: ['Seiten', 'Vorschau', 'Lesezeichen', 'Anmerkungen', 'Dateianhänge'] },
+    // [feature:pdfprotect]
+    { name: 'Schwärzen', big: ['Text schwärzen', 'Bereich schwärzen', 'Schwärzungen anwenden'] },
+    { name: 'Datei', big: ['Dokument bereinigen', 'Passwort', 'Eigenschaften'], small: ['Bearbeiten freigeben'] },
+    // [/feature:pdfprotect]
+    // [feature:pdfconvert]
+    { name: 'Umwandeln', big: ['In dmOffice-Dokument umwandeln'], small: ['Seiten als Bilder', 'PDF aus Bildern', 'Dateigröße verringern'] },
+    { name: 'Scan', big: ['Text erkennen', 'Scan ausrichten'] },
+    { name: 'Vergleichen', big: ['PDFs vergleichen'] },
+    // [/feature:pdfconvert]
     { name: 'Anordnung', big: ['Fortlaufend', 'Einzelne Seite', 'Doppelseite'] },
     { name: 'Zoom', small: ['Verkleinern', 'Vergrößern', 'Seitenbreite', 'Ganze Seite', 'Tatsächliche Größe'] },
     { name: 'Drehen', small: ['Nach links drehen', 'Nach rechts drehen', 'Ansicht nach links drehen', 'Ansicht nach rechts drehen'] },

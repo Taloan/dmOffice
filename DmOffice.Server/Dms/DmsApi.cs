@@ -33,6 +33,11 @@ public static class DmsApi
     public record AiApplyBody(List<long> Ids, bool Refile);
     public record BatchBody(List<long> Ids, DocBody Change);
     public record IdsBody(List<long> Ids);
+    // [feature:dmsdownload]
+    /// <param name="Original">Das Original statt der abgelegten Datei.</param>
+    /// <param name="Outside">Dokument aus dem Tresor: Die Person hat den Ordner außerhalb des Tresors selbst gewählt.</param>
+    public record SaveDocBody(string? Dir, bool Original = false, bool Outside = false);
+    // [/feature:dmsdownload]
     /// <summary>Nach Vorgabe ablegen; Profile: dieses Ablageprofil gilt danach für die Dokumente (Ordner und Dateiname).</summary>
     public record RefileBody(List<long> Ids, string? Profile);
     public record RoleNameBody(string? At);
@@ -574,6 +579,38 @@ public static class DmsApi
             return Results.File(s, mime ?? "application/octet-stream", name, enableRangeProcessing: true);
         });
 
+        // [feature:dmsdownload]
+        // Herunterladen nach der Einstellung für Mail-Anhänge (Kennung dmsdownload): ein Dokument oder sein Original in einen Ordner der eigenen
+        // Ablage, bei gleichem Namen mit Nummer. Aus dem Tresor nach außerhalb nur, wenn die Person den Ordner dafür gewählt hat
+        api.MapPost("/docs/{id:long}/save", async (long id, SaveDocBody b, string? area, HttpContext http, CancellationToken ct) =>
+        {
+            if (!Features.On(Features.DmsDownload)) return Results.NotFound();
+            if (area == "tresor" && !b.Outside && !TresorPaths.Is(b.Dir))
+                return Results.Json(new { error = "Dokumente aus dem Tresor lassen sich nur nach Auswahl des Ordners außerhalb des Tresors speichern.", code = "sealed_target" }, statusCode: 403);
+            var store = Store(http, area);
+            var doc = Dms.Get(store, id);
+            var name = DownloadName(doc);
+            Stream data;
+            try
+            {
+                if (b.Original)
+                {
+                    data = DmsImport.OpenOriginal(http.Space(), Host(), id, out var original, out _, store);
+                    name = Path.GetFileName(original.Replace('\\', '/'));
+                }
+                else data = new MemoryStream(await ReadDocAsync(http, store, doc, ct));
+            }
+            catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or HttpRequestException)
+            { return Results.Json(new { error = "Die Datei lässt sich gerade nicht lesen." }, statusCode: 503); }
+            await using (data)
+            {
+                name = Fitting(name);
+                var (path, dir) = await FilesApi.SaveNewAsync(http, b.Dir, name, data, DavServer.Mime(name), elsewhere: true, ct);
+                return Results.Ok(new { path, dir });
+            }
+        });
+        // [/feature:dmsdownload]
+
         // Herunterladen unter dem Titel des Dokuments, mehrere als ZIP - auch aus dem Tresor, solange er offen ist
         api.MapPost("/docs/download", async (HttpContext http, CancellationToken ct) =>
         {
@@ -581,14 +618,7 @@ public static class DmsApi
             var store = Store(http, form["area"].ToString() == "tresor" ? "tresor" : null);
             var ids = form["ids"].Select(x => long.TryParse(x, out var v) ? v : 0).Where(v => v > 0).Distinct().Take(MaxDownload).ToList();
             if (ids.Count == 0) return Results.BadRequest(new { error = "Nichts ausgewählt." });
-            async Task<byte[]> Read(DmsDoc d)
-            {
-                if (DmsImport.IsPlaced(d)) return await DmsImport.ReadFileAsync(http.Space(), Host(), store, d, ct);
-                using var original = DmsImport.OpenOriginal(http.Space(), Host(), d.Id, out _, out _, store);
-                using var copy = new MemoryStream();
-                await original.CopyToAsync(copy, ct);
-                return copy.ToArray();
-            }
+            Task<byte[]> Read(DmsDoc d) => ReadDocAsync(http, store, d, ct);
             var docs = ids.Select(id => Dms.Get(store, id)).ToList();
             if (docs.Count == 1)
             {
@@ -975,6 +1005,33 @@ public static class DmsApi
     }
 
     private const int MaxDownload = 500;
+
+    // [feature:dmsdownload]
+    /// <summary>Die Ablage nimmt Namen bis 255 Byte: kürzen, mit Platz für „ (2)“; Schriften mit mehreren Byte je Zeichen kommen sonst darüber.</summary>
+    internal static string Fitting(string name)
+    {
+        const int max = 240;
+        if (System.Text.Encoding.UTF8.GetByteCount(name) <= max) return name;
+        var ext = Path.GetExtension(name);
+        if (System.Text.Encoding.UTF8.GetByteCount(ext) > 40) ext = "";
+        var left = max - System.Text.Encoding.UTF8.GetByteCount(ext);
+        var stem = new System.Text.StringBuilder();
+        foreach (var rune in Path.GetFileNameWithoutExtension(name).EnumerateRunes())
+            if ((left -= rune.Utf8SequenceLength) < 0) break;
+            else stem.Append(rune.ToString());
+        return stem.ToString().TrimEnd() + ext;
+    }
+    // [/feature:dmsdownload]
+
+    /// <summary>Inhalt zum Herunterladen: die abgelegte Datei, vor dem Ablegen das Original.</summary>
+    private static async Task<byte[]> ReadDocAsync(HttpContext http, DmsStore store, DmsDoc d, CancellationToken ct)
+    {
+        if (DmsImport.IsPlaced(d)) return await DmsImport.ReadFileAsync(http.Space(), DmsHost.Current!, store, d, ct);
+        using var original = DmsImport.OpenOriginal(http.Space(), DmsHost.Current!, d.Id, out _, out _, store);
+        using var copy = new MemoryStream();
+        await original.CopyToAsync(copy, ct);
+        return copy.ToArray();
+    }
 
     /// <summary>Dateiname zum Herunterladen: Titel des Dokuments mit der Endung der Datei.</summary>
     private static string DownloadName(DmsDoc d)

@@ -14,6 +14,8 @@ import { createPortal } from 'react-dom'
 import { MessageRibbon, AttachSource, AttachAs } from './MessageRibbon'
 import { gallerySource } from '../files/GalleryFolders'
 import { ownSource, Item as FileItem } from '../files/common'
+import { isDoc } from '../files/common' // [feature:dmdoc]
+import { attUrlOf } from './AttActions' // [feature:dmdoc]
 import { Account, addrFull, api, defaultAccount, Attachment, fmtSize, Message } from '../api'
 import { useApp } from '../App'
 import { usePrefs } from '../prefs'
@@ -49,6 +51,10 @@ export interface ComposeInit {
   originalAccount?: string // [feature:mailreplyatt]
   /** Die ganze Mail als .eml anhaengen; Name fuer die Anzeige */
   forwardAsAttachment?: string
+  // [feature:dmdoc]
+  /** Anhänge der als .eml angehängten Mail (nur für den Hinweis) */
+  forwardInside?: Attachment[]
+  // [/feature:dmdoc]
   draftUid?: number
   /** Feste Kennung des Entwurfs (Message-ID): Speichern in einem zweiten Tab ersetzt denselben Entwurf statt einen weiteren anzulegen */
   draftId?: string
@@ -176,6 +182,7 @@ export function forwardAsAttachmentOf(m: Message, account: Account): ComposeInit
     html: '<div><br></div>' + sig(account),
     encrypt: m.encrypted === 'ok', forwardFolder: m.folder, forwardUid: m.uid, forwardAsAttachment: (m.subject || 'Nachricht') + '.eml',
     originalAccount: m.account, // [feature:mailreplyatt]
+    forwardInside: m.attachments, // [feature:dmdoc]
   }
 }
 
@@ -405,6 +412,7 @@ export const Compose = forwardRef<ComposeHandle, {
   const send = async (at?: Date) => {
     // Sperre gegen mehrfaches Senden (Strg+Enter, Doppelklick)
     if (sending.current) return
+    if (docCheck.current) { notify(t('Anhänge werden noch geprüft'), undefined, 'info'); return } // [feature:dmdoc]
     if (!to.length && !cc.length && !bcc.length) { notify(t('Kein Empfänger'), undefined, 'warning'); return }
     const wrong = [...to, ...cc, ...bcc].filter(badAddress)
     if (wrong.length) { notify(t('Nicht gesendet'), t('Diese Empfänger haben keine vollständige Mailadresse: {list}', { list: wrong.join(', ') }), 'warning'); return }
@@ -586,9 +594,57 @@ export const Compose = forwardRef<ComposeHandle, {
     setDirty(true)
   }
 
-  const addFiles = (list: FileList | null) => {
-    if (!list) return
-    const added = Array.from(list)
+  // [feature:dmdoc]
+  /** Dokumente mit internen Spalten: vor dem Anfügen fragen, ob sie ohne diese Spalten mitgehen. null: abgebrochen */
+  const checkDocs = async (list: File[]): Promise<File[] | null> => {
+    if (!featureOn('dmdoc') || !list.some(f => isDoc(f.name))) return list
+    try { return await (await import('../office/doc/outgoing')).outgoingFiles(list) } catch (e) { fail(e); return null }
+  }
+  const addFiles = (list: FileList | null) => { if (list) void checkDocs(Array.from(list)).then(x => x && putFiles(x)) }
+  const addLinked = (list: FileList | null) => { if (list) void checkDocs(Array.from(list)).then(x => { if (x) { setFiles(f => [...f, ...x]); setLinked(l => [...l, ...x]); setDirty(true) } }) }
+  /** Aus der Ablage: Ohne interne Spalten gehen Dokumente als fertige Dateien mit, alles andere hängt der Server an */
+  const addStored = async (items: FileItem[], as: AttachAs) => {
+    let rest = items
+    if (featureOn('dmdoc') && items.some(i => isDoc(i.name))) try {
+      const copies = await (await import('../office/doc/outgoing')).outgoing(items.filter(i => isDoc(i.name)).map(i => i.path))
+      if (!copies) return
+      rest = items.filter(i => !copies.some(c => c.path === i.path))
+      const added = copies.map(c => c.file)
+      setFiles(f => [...f, ...added])
+      setLinked(l => [...l, ...added.filter(f => as === 'link' || f.size >= LINK_FROM)])
+    } catch (e) { fail(e); return }
+    setStored(l => [...l, ...rest.filter(i => !l.some(x => x.path === i.path)).map(i => ({ path: i.path, name: i.name, size: i.size, link: as === 'link' || i.size >= LINK_FROM }))])
+    setDirty(true)
+  }
+  const docCheck = useRef<Promise<void> | null>(null)
+  // Weiterleiten: Dokumente mit internen Spalten in den Anhängen der Mail, vor dem ersten Schreiben gefragt
+  useEffect(() => {
+    const { forwardFolder: folder, forwardUid: uid, forwardAttachments: list = [], forwardInside: inside = [] } = init
+    if (!featureOn('dmdoc') || !folder || uid === undefined || ![...list, ...inside].some(a => isDoc(a.name))) return
+    let live = true
+    const url = (index: number) => attUrlOf({ account: init.originalAccount ?? init.account, folder, uid }, index)
+    docCheck.current = (async () => {
+      const { outgoingAttachments, internalAttachments } = await import('../office/doc/outgoing')
+      if (inside.length) {
+        const names = await internalAttachments(inside, url)
+        if (names && live) notify(t('Enthält interne Spalten'), t('In der weitergeleiteten Mail gibt es Dokumente mit internen Spalten: {name}. Empfänger können diese Spalten sehen. Einzeln weitergeleitet, können die Dokumente ohne sie mitgehen.', { name: names }), 'warning')
+        return
+      }
+      const made = await outgoingAttachments(list, url)
+      if (!live) return
+      // Abgebrochen: die Dokumente bleiben vorerst draußen, mitgehen kann nur, was entschieden ist
+      const gone = new Set(made ? made.map(x => x.index) : list.filter(a => isDoc(a.name)).map(a => a.index))
+      if (gone.size) { setFwd(l => l.filter(a => !gone.has(a.index))); setDirty(true) }
+      if (made?.length) setFiles(f => [...f, ...made.map(x => x.file)])
+    })().catch(fail).finally(() => { docCheck.current = null })
+    return () => { live = false }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const putFiles = (added: File[]) => {
+  // [feature:dmdoc:else]
+  // const addFiles = (list: FileList | null) => {
+  //   if (!list) return
+  //   const added = Array.from(list)
+  // [/feature:dmdoc]
     setFiles(f => [...f, ...added])
     setLinked(l => [...l, ...added.filter(f => f.size >= LINK_FROM)])
     setDirty(true)
@@ -729,8 +785,12 @@ export const Compose = forwardRef<ComposeHandle, {
         const as = pickStored
         setPickStored(false)
         if (as === 'inline') { inlineImages(items, i => ownSource.thumb(i as FileItem, 1600)); return }
-        setStored(l => [...l, ...items.filter(i => !l.some(x => x.path === i.path)).map(i => ({ path: i.path, name: i.name, size: i.size, link: as === 'link' || i.size >= LINK_FROM }))])
-        setDirty(true)
+        // [feature:dmdoc]
+        void addStored(items as FileItem[], as)
+        // [feature:dmdoc:else]
+        // setStored(l => [...l, ...items.filter(i => !l.some(x => x.path === i.path)).map(i => ({ path: i.path, name: i.name, size: i.size, link: as === 'link' || i.size >= LINK_FROM }))])
+        // setDirty(true)
+        // [/feature:dmdoc]
       }} />}
       {/* Fotos aus der Galerie: hängt der Server an, auch aus Galerie-Ordnern („ext:“ - die nie als Link, sie liegen nicht in der Ablage) */}
       {pickDms && <DmsAttachDialog onClose={() => setPickDms(false)} onPick={items => {
@@ -747,7 +807,11 @@ export const Compose = forwardRef<ComposeHandle, {
         setStored(l => [...l, ...items.filter(i => !l.some(x => x.path === i.path)).map(i => ({ path: i.path, name: i.name, size: i.size, link: !i.path.startsWith('ext:') && (as === 'link' || i.size >= LINK_FROM) }))])
         setDirty(true)
       }} />}
-      <input ref={linkInput} type="file" multiple hidden onChange={e => { const l = e.target.files; if (l) { const added = Array.from(l); setFiles(f => [...f, ...added]); setLinked(x => [...x, ...added]); setDirty(true) } e.target.value = '' }} />
+      {/* [feature:dmdoc] */}
+      <input ref={linkInput} type="file" multiple hidden onChange={e => { addLinked(e.target.files); e.target.value = '' }} />
+      {/* [feature:dmdoc:else] */}
+      {/* <input ref={linkInput} type="file" multiple hidden onChange={e => { const l = e.target.files; if (l) { const added = Array.from(l); setFiles(f => [...f, ...added]); setLinked(x => [...x, ...added]); setDirty(true) } e.target.value = '' }} /> */}
+      {/* [/feature:dmdoc] */}
       <RichEditor ref={editor} initial={initialHtml.current} onChange={() => {
         setDirty(true)
       }} areaStyle={font} toolbar={!inRibbon}

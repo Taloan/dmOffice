@@ -67,7 +67,8 @@ public static class MailApi
     // [feature:fraudshare]
     /// <param name="Reported">Davon die Mails, deren Einstufung der Klick geändert hat (uids aus der Antwort): nur ihre wird zurückgenommen</param>
     /// <param name="Spam">„Als vertrauenswürdig einstufen“ ohne Verschieben: Bewertung vor dem Klick, null: keine</param>
-    public record MoveBackBody(string Folder, string Target, List<string> MessageIds, List<string>? Reported = null, double? Spam = null);
+    public record MoveBackBody(string Folder, string Target, List<string> MessageIds, List<string>? Reported = null, double? Spam = null
+        );
     // [feature:fraudshare:else]
     // public record MoveBackBody(string Folder, string Target, List<string> MessageIds);
     // [/feature:fraudshare]
@@ -400,11 +401,8 @@ public static class MailApi
             if (body.Index < 0 || body.Index >= parts.Count) return Results.NotFound();
             var part = parts[body.Index];
             var name = SaveName(part.FileName ?? part.ContentType.Name, body.Index);
-            var dir = DmOffice.Dav.FileStore.Normalize(body.Dir ?? "");
-            DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, space, null, dir + "/*");
-            DmOffice.Dav.FileStore.EnsureDir(space.Db, dir);
             using var data = new MemoryStream(MailCompose.Decode(part));
-            var path = await DmOffice.Dav.FileStore.PutNewAsync(space.Db, DmOffice.Dav.FileStore.Normalize((dir.Length > 0 ? dir + "/" : "") + name), data, part.ContentType.MimeType, ct);
+            var (path, dir) = await DmOffice.Dav.FilesApi.SaveNewAsync(http, body.Dir, name, data, part.ContentType.MimeType, elsewhere: false, ct);
             return Results.Ok(new { path, dir });
         });
 
@@ -509,14 +507,10 @@ public static class MailApi
             var message = await Load(space, space.Account(acc), body.Folder, body.Uid, pool, ct);
             if (MailVirus.Of(space.Db, MailVirus.KeyOf(message, acc, body.Folder, body.Uid)) is { } virus)
                 return Results.Json(new { error = $"Diese Mail enthält Schadsoftware ({virus}) – ihre Anhänge sind gesperrt." }, statusCode: 403);
-            var dir = DmOffice.Dav.FileStore.Normalize(body.Dir ?? "");
-            DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, space, null, dir + "/*");
-            DmOffice.Dav.FileStore.EnsureDir(space.Db, dir);
             using var data = new MemoryStream();
             await message.WriteToAsync(data, ct);
             data.Position = 0;
-            var path = await DmOffice.Dav.FileStore.PutNewAsync(space.Db, DmOffice.Dav.FileStore.Normalize((dir.Length > 0 ? dir + "/" : "") + $"mail-{body.Uid}.eml"),
-                data, "message/rfc822", ct);
+            var (path, dir) = await DmOffice.Dav.FilesApi.SaveNewAsync(http, body.Dir, $"mail-{body.Uid}.eml", data, "message/rfc822", elsewhere: false, ct);
             return Results.Ok(new { path, dir });
         });
 
@@ -674,8 +668,9 @@ public static class MailApi
                 foreach (var id in ids) found.UnionWith(await f.SearchAsync(MailKit.Search.SearchQuery.HeaderContains("Message-ID", id), ct));
                 if (found.Count == 0) return;
                 // Die Suche findet Teilzeichenketten: nur genau passende Message-IDs
-                var exact = (await f.FetchAsync(found.ToList(), MessageSummaryItems.Envelope | MessageSummaryItems.UniqueId, ct))
-                    .Where(m => m.Envelope?.MessageId is { } mid && ids.Contains(mid.Trim('<', '>'))).Select(m => m.UniqueId).ToList();
+                var mails = (await f.FetchAsync(found.ToList(), MessageSummaryItems.Envelope | MessageSummaryItems.UniqueId, ct))
+                    .Where(m => m.Envelope?.MessageId is { } mid && ids.Contains(mid.Trim('<', '>'))).ToList();
+                var exact = mails.Select(m => m.UniqueId).ToList();
                 if (exact.Count == 0) return;
                 await f.MoveToAsync(exact, await c.GetFolderAsync(body.Target, ct), ct);
                 MailStore.Delete(space.Db, acc, body.Folder, exact.Select(u => u.Id).ToList());
@@ -1880,7 +1875,7 @@ public static class MailApi
             .ToList();
 
         return new MessageDto(acc, uid, folder, m.Subject ?? "", Addrs(m.From).FirstOrDefault(), Addrs(m.To), Addrs(m.Cc),
-            Addrs(m.Bcc), Addrs(m.ReplyTo), m.Date, sanitized.Html, sanitized.HasRemoteImages, MailStore.BodyText(m),
+            Addrs(m.Bcc), Addrs(m.ReplyTo), m.Date == default ? row.Date : m.Date, sanitized.Html, sanitized.HasRemoteImages, MailStore.BodyText(m),
             attachments, m.MessageId, m.InReplyTo, m.References.ToList(), row.Seen, row.Flagged, row.Spam, row.Cached, images, trusted,
             Unsubscribe.Offer(m), junk, ListId: m.Headers[HeaderId.ListId], Pgp: Features.On(Features.Pgp) ? OpenPgpMail.Hint(m) : null, Plain: plain && Features.On(Features.MailPlain), Encrypted: OpenPgpDecrypt.Of(m)?.State)
         {

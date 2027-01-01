@@ -30,7 +30,7 @@ characters, letters and digits only. On a computer with OpenSSL this command doe
 openssl rand -hex 32
 ```
 
-**If the master key is lost, the data is lost.** Keep it outside the NAS, for example in the password manager.
+**If the master key is lost, the data is lost.** Keep it safe and separate from the NAS.
 
 ## Synology
 

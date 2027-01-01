@@ -14,6 +14,7 @@ import {
 } from '@fluentui/react-icons'
 import { noteText } from './noteText'
 import { createNoteOutbox, sameBlocks, sendResult, type Outcome, type SendResult, type StuckNote } from './noteOutbox'
+import { createNoteKeep, tabRoll } from './noteKeep'
 import { goPim, textToHtml, usePimLink, writeMail } from '../shell/pimLinks'
 import { ArrowDownload20Regular, Mail20Regular, TaskListAdd20Regular } from '@fluentui/react-icons'
 import { NoteVersionsDialog } from './NoteVersions'
@@ -157,8 +158,8 @@ let NB = '/api/notes'
 const MAX_NOTE_FILE = 50 * 1024 * 1024
 
 /**
- * Text, der beim Verlassen einer Notiz nicht beim Server ankam: bleibt im Speicher und geht hinaus, sobald der Server wieder
- * antwortet. Solange etwas liegt, alle paar Sekunden und bei wiederkehrendem Netz ein Versuch, und die Seite warnt vor dem Schließen.
+ * Text, der beim Verlassen einer Notiz nicht beim Server ankam: bleibt im Speicher und auf dem Gerät (noteKeep) und geht hinaus,
+ * sobald der Server wieder antwortet, auch nach dem nächsten Öffnen. Solange etwas liegt, alle paar Sekunden und bei wiederkehrendem Netz ein Versuch, und die Seite warnt vor dem Schließen.
  * Ohne die Dialoge der übrigen Aufrufe (Anmeldung, Tresor öffnen): die kämen sonst bei jedem Versuch von selbst wieder.
  * Was der Server endgültig ablehnt, wird nicht weiter gesendet: Die Notizen bieten den Text zum Sichern an (stuckNotes).
  */
@@ -170,6 +171,8 @@ let leavingSaves: Promise<unknown> = Promise.resolve()
 const outboxAgain = () => { noteOutbox.flush() }
 const outboxWarn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
 let outboxTimer: number | undefined
+const noteKeep = createNoteKeep(() => localStorage, () => localStorage.getItem('dmoffice.user'), `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`)
+const openTabs = tabRoll(noteKeep.tab)
 const noteOutbox = createNoteOutbox(async (method, url, body) => {
   const r = await e2eFetch(url, method === 'GET' ? { credentials: 'same-origin' } : { method, headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body })
   return { status: r.status, data: r.ok ? await r.json().catch(() => null) : null }
@@ -188,7 +191,29 @@ const noteOutbox = createNoteOutbox(async (method, url, body) => {
   }
   stuckNotes = noteOutbox.stuck()
   stuckSubs.forEach(f => f())
-}, blocks => asEditorBlocks(blocks))
+}, blocks => asEditorBlocks(blocks), noteKeep)
+
+/** Meldet, was aus einem Text wurde; gesetzt, solange die Notizen offen sind. */
+let outboxTell: ((how: Outcome, kept: boolean) => void) | null = null
+let resumed: Promise<void> | null = null
+type Notify = (title: string, body?: string, intent?: 'warning') => void
+const tellOutcome = (how: Outcome, kept: boolean, notify: Notify, fail: (e: unknown) => void) => {
+  const stay = kept ? t('Er bleibt so lange auf diesem Gerät, auch wenn du dmOffice schließt.') : t('Lass dmOffice so lange geöffnet.')
+  if (how === 'locked') notify(t('Der Tresor ist geschlossen. Dein Text wird gespeichert, sobald du ihn wieder öffnest.'), stay, 'warning')
+  else if (how === 'waiting') notify(t('Keine Verbindung zum Server. Dein Text wird gespeichert, sobald sie wieder steht.'), stay, 'warning')
+  else if (how === 'stuck') fail(new Error(t('Dein Text ließ sich nicht speichern. In den Notizen kannst du ihn als Datei sichern oder kopieren.')))
+  else if (how === 'saved') notify(t('Dein Text ist jetzt gespeichert.'))
+  else if (how === 'copiedStale') notify(t('Die Notiz wurde inzwischen geändert. Dein Text liegt jetzt in einer eigenen Kopie.'), undefined, 'warning')
+  else notify(t('Die Notiz ließ sich nicht speichern. Dein Text liegt jetzt in einer eigenen Kopie.'), undefined, 'warning')
+}
+/** Einmal je Laden der Seite: Text vom letzten Mal wieder aufnehmen, außer ein anderer offener Tab kümmert sich noch darum. */
+const resumeNotes = () => resumed ??= (async () => {
+  if (!noteKeep.left().length) return
+  const open = await openTabs()
+  // Erst danach lesen: Was ein offener Tab inzwischen gespeichert hat, ist weg
+  const mine = noteKeep.left().filter(x => !open.has(x.note.tab))
+  await noteOutbox.resume(mine.map(({ key, note }) => ({ key, note: { ...note, done: (how: Outcome, kept: boolean) => outboxTell?.(how, kept) } })))
+})()
 
 
 interface NoteListItem { created?: string; image?: string | null; id: number; syncId: string; folder: string | null; title: string; snippet: string; color: string; modified: string; important: boolean; attachments: number; archived: string | null; deleted: string | null
@@ -328,6 +353,14 @@ export default function NotesView() {
     const f = () => setStuck(stuckNotes)
     stuckSubs.add(f); f()
     return () => { stuckSubs.delete(f) }
+  }, [])
+  const tellRef = useRef<(how: Outcome, kept: boolean) => void>(() => {})
+  tellRef.current = (how, kept) => { tellOutcome(how, kept, notify, fail); window.dispatchEvent(new Event('dmoffice:notes-synced')) }
+  useEffect(() => {
+    const tell = (how: Outcome, kept: boolean) => tellRef.current(how, kept)
+    outboxTell = tell
+    resumeNotes()
+    return () => { if (outboxTell === tell) outboxTell = null }
   }, [])
   const stuckKept = useRef(new WeakSet<StuckNote>())
   const stuckFile = (p: StuckNote) => {
@@ -1146,7 +1179,7 @@ export default function NotesView() {
         <MessageBar intent="error" layout="multiline" style={{ margin: '10px 10px 0', flexShrink: 0 }}>
           <MessageBarBody>
             {stuck.length === 1 ? t('Ein Text ließ sich nicht speichern.') : t('{n} Texte ließen sich nicht speichern.', { n: stuck.length })}{' '}
-            {t('Sichere ihn als Datei oder kopiere ihn und entferne ihn danach. Er bleibt nur erhalten, solange dmOffice geöffnet ist.')}
+            {stuck.every(p => p.kept) ? t('Sichere ihn als Datei oder kopiere ihn und entferne ihn danach.') : t('Sichere ihn als Datei oder kopiere ihn und entferne ihn danach. Er bleibt nur erhalten, solange dmOffice geöffnet ist.')}
           </MessageBarBody>
           <MessageBarActions>
             <Button size="small" onClick={() => stuckFile(stuck[0])}>{t('Als Datei sichern')}</Button>
@@ -1315,11 +1348,15 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
   // Abgeschickte Stände ohne Antwort: Der Server kann einen davon übernommen haben
   type Sent = { copy: string[]; blocks: ({ i: number } | { html: string })[]; nodes: (HTMLElement | null)[]; snap: string[] }
   const unanswered = useRef<Sent[]>([])
+  // Der noch nicht bestätigte Stand auf diesem Gerät: überdauert Neuladen und Beenden
+  const draftKey = useRef('')
+  if (!draftKey.current) draftKey.current = noteKeep.newKey()
 
   /** Laedt die Notiz. Den Editor nur neu aufbauen, wenn sich der Inhalt geaendert hat und nichts offen ist. */
   const load = useCallback(async (force = false) => {
     try {
       // Liegt von dieser Notiz noch nicht angekommener Text: erst der, sonst stünde hier der ältere Stand
+      await resumeNotes()
       if (noteOutbox.has(base, id)) await noteOutbox.flush()
       const n = await api.get<NoteDetail>(`${base}/${id}`)
       // Neuer Stand von außen: die Liste links zieht mit (Titel, Vorschau)
@@ -1331,6 +1368,7 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
         version.current = n.version
         dirty.current = false
         unanswered.current = []
+        noteKeep.drop(draftKey.current)
         setRev(r => r + 1)
       }
       return true
@@ -1507,13 +1545,11 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
     } catch { /* Schreibmarke nicht wiederherstellbar - Inhalt ist trotzdem richtig */ }
   }
 
-  const doSave = async (plain?: string, leaving = false) => {
-    const el = root.current ?? lastEl.current
-    if (!el || !note || note.readOnly) return
+  /** Der Editorinhalt, wie er abgeschickt wird; je Block der Knoten und sein Stand, um danach die Nummern nachzuführen. */
+  const collect = (el: HTMLElement) => {
     flattenDivs(el)
     const used = new Set<number>()
     const blocks: ({ i: number } | { html: string })[] = []
-    // Je Block der Knoten und sein Stand beim Absenden - danach die Nummern nachfuehren
     const nodes: (HTMLElement | null)[] = []
     const snap: string[] = []
     el.childNodes.forEach(n => {
@@ -1526,6 +1562,25 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
       else { if (i >= 0) used.add(i); blocks.push({ html: node.tagName === 'DIV' && !node.hasAttribute('data-i') ? `<p>${node.innerHTML}</p>` : now }) }
       nodes.push(node); snap.push(now)
     })
+    return { blocks, nodes, snap }
+  }
+  /** Auf dem Gerät ablegen, bis der Server den Stand bestätigt hat */
+  const keepDraft = (body: string, blocks: string[], text: string) =>
+    noteKeep.put(draftKey.current, { base, id, body, blocks, text, folder: note?.single ? null : note?.folder ?? null })
+  /** Die Seite geht zu: Das Getippte ablegen, auch wenn ein früheres Speichern noch ohne Antwort ist. */
+  const park = () => {
+    const el = root.current
+    if (!el || !note || note.readOnly || !dirty.current) return
+    const { blocks } = collect(el)
+    keepDraft(JSON.stringify({ blocks, plain: el.innerText, version: version.current }), blocksOf(el), el.innerText)
+  }
+  const parkRef = useRef(park)
+  parkRef.current = park
+
+  const doSave = async (plain?: string, leaving = false) => {
+    const el = root.current ?? lastEl.current
+    if (!el || !note || note.readOnly) return
+    const { blocks, nodes, snap } = collect(el)
     const text = plain ?? el.innerText
     // Fuer den Fall, dass der neuere Stand die Speicherung ablehnt und die Notiz schon verlassen ist
     const copy = blocksOf(el)
@@ -1535,6 +1590,7 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
     saveRun.current++
     const body = JSON.stringify({ blocks, plain: text, version: version.current })
     const sent: Sent = { copy, blocks, nodes, snap }
+    keepDraft(body, copy, text)
     // Antwort des Servers; null: keine
     let status: number | null = null
     try {
@@ -1558,6 +1614,7 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
         renumber(el, blocks, nodes, snap, data?.protected ?? null)
         unanswered.current = []
       }
+      noteKeep.drop(draftKey.current)
       setSaving(dirty.current ? 'dirty' : 'saved')
       setRejected(null)
       setConflict(false)
@@ -1612,18 +1669,13 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
    * body: die abgeschickte Anfrage (null: nur als Kopie sichern), first: wie der Versuch des Editors ausging.
    */
   const keepForLater = (body: string | null, blocks: string[], text: string, first: SendResult | undefined) => {
-    const done = (how: Outcome) => {
-      if (how === 'locked') notify(t('Der Tresor ist geschlossen. Dein Text wird gespeichert, sobald du ihn wieder öffnest.'), t('Lass dmOffice so lange geöffnet.'), 'warning')
-      else if (how === 'waiting') notify(t('Keine Verbindung zum Server. Dein Text wird gespeichert, sobald sie wieder steht.'), t('Lass dmOffice so lange geöffnet.'), 'warning')
-      else if (how === 'stuck') fail(new Error(t('Dein Text ließ sich nicht speichern. In den Notizen kannst du ihn als Datei sichern oder kopieren.')))
-      else {
-        if (how === 'saved') notify(t('Dein Text ist jetzt gespeichert.'))
-        else if (how === 'copiedStale') notify(t('Die Notiz wurde inzwischen geändert. Dein Text liegt jetzt in einer eigenen Kopie.'), undefined, 'warning')
-        else notify(t('Die Notiz ließ sich nicht speichern. Dein Text liegt jetzt in einer eigenen Kopie.'), undefined, 'warning')
-        onChangedRef.current()
-      }
+    const done = (how: Outcome, kept: boolean) => {
+      tellOutcome(how, kept, notify, fail)
+      if (how === 'saved' || how === 'copiedStale' || how === 'copiedRefused') onChangedRef.current()
     }
-    noteOutbox.add({ base, id, body, blocks, text, folder: note?.single ? null : note?.folder ?? null, done }, first)
+    noteOutbox.add({ base, id, body, blocks, text, folder: note?.single ? null : note?.folder ?? null, done }, first, draftKey.current)
+    // Der Eintrag auf dem Gerät gehört jetzt dem Nachsenden
+    draftKey.current = noteKeep.newKey()
   }
   const keepAsCopy = (blocks: string[], text: string) => keepForLater(null, blocks, text, 'stale')
 
@@ -1701,7 +1753,7 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
   const titleSaved = useRef('')
   titleSaved.current = note?.customTitle ?? ''
   useEffect(() => {
-    const sendNow = () => { if (timer.current !== undefined) { clearTimeout(timer.current); timer.current = undefined; save(undefined, true) } }
+    const sendNow = () => { parkRef.current(); if (timer.current !== undefined) { clearTimeout(timer.current); timer.current = undefined; save(undefined, true) } }
     const onLeave = (e: BeforeUnloadEvent) => {
       const typed = titleRef.current?.value
       const titleOpen = typed !== undefined && !titleRef.current?.readOnly && typed !== titleSaved.current
@@ -1777,6 +1829,7 @@ function NoteEditor({ base, id, folders, shared, sharedTargets, onChanged, onGon
       const copy = await copyToNote(blocksOf(el), el.innerText)
       clearTimeout(timer.current); timer.current = undefined
       dirty.current = false
+      noteKeep.drop(draftKey.current)
       setRejected(null); setConflict(false)
       notify(t('Als Kopie gespeichert'))
       onOpen(copy)

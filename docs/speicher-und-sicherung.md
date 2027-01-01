@@ -21,8 +21,8 @@ Beides wird unter **Verwaltung → Speicher** eingerichtet (Storage Extender und
 
 ## Voraussetzung: Hauptschlüssel
 
-**`DMOFFICE_MASTER_KEY`** in der Container-Vorlage setzen (maskierte Variable) und getrennt aufbewahren, z. B. im
-Passwortmanager. Ohne ihn liegt der Hauptschlüssel als Datei im Datenverzeichnis, und das Core-Backup lässt sich nicht
+**`DMOFFICE_MASTER_KEY`** in der Container-Vorlage setzen (maskierte Variable) und sicher und getrennt
+aufbewahren. Ohne ihn liegt der Hauptschlüssel als Datei im Datenverzeichnis, und das Core-Backup lässt sich nicht
 einschalten; die Verwaltung zeigt dann eine Warnleiste. Wer den Schlüssel und Zugang zum Sicherungsziel hat, kann alles
 lesen; ohne den Schlüssel öffnet niemand die Sicherung – auch dmOffice nicht.
 
@@ -125,7 +125,7 @@ sichert alles außer den Dateiinhalten, jeder Stand ist vollständig.
 3. **Wie oft:** stündlich, alle 3, 6 oder 12 Stunden, täglich, wöchentlich, monatlich, mit Uhrzeit. **Stände aufbewahren:**
    die Anzahl, die dmOffice am Ziel behält. **Jetzt exportieren** startet sofort einen Lauf.
 4. **Wiederherstellungsschlüssel erstellen** – enthält Ort und Zugangsdaten des Sicherungsziels, mit dem Hauptschlüssel
-   verschlüsselt. Als Datei oder im Passwortmanager neben `DMOFFICE_MASTER_KEY` ablegen. Ändern sich die Zugangsdaten
+   verschlüsselt. Sicher aufbewahren; gebraucht wird er zusammen mit `DMOFFICE_MASTER_KEY`. Ändern sich die Zugangsdaten
    später, fordert die Verwaltung zum Neuerstellen auf.
 
 ### Inhalt

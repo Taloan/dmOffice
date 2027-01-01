@@ -37,7 +37,7 @@ const DESC: Record<string, () => string> = {
   gallery: () => t('Fotos und Videos ansehen, ordnen und bearbeiten.'),
   emergency: () => t('Vertrauenspersonen erhalten im Notfall Zugriff auf Freigegebenes.'),
   files: () => t('Dateien ablegen, teilen und auf Geräten synchronisieren.'),
-  office: () => t('Texte, Tabellen und Präsentationen im Browser bearbeiten.'),
+  office: () => t('Word-, Excel- und PowerPoint-Dateien mit einem eigenen Office-Server im Browser bearbeiten.'),
 }
 
 /** Kennzeichen eines Moduls: Gruppe und bei Business das Siegel. */

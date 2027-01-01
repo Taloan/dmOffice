@@ -616,7 +616,11 @@ public static class CryptomatorPaths
             var taken = new Dictionary<string, string?>();
             try
             {
-                await CopyIn(o, src, entry, target, check, taken, ct);
+                // [feature:dmdoc]
+                await CopyIn(o, src, entry, target, check, taken, ct, DmOffice.Dav.DocPublic.For(src));
+                // [feature:dmdoc:else]
+                // await CopyIn(o, src, entry, target, check, taken, ct);
+                // [/feature:dmdoc]
                 if (replaced != null) { Swap(o.Vault, target, replaced, inner); target = inner; }
             }
             catch (Exception) { RemovePartial(o.Vault, target); throw; }
@@ -820,7 +824,11 @@ public static class CryptomatorPaths
 
     /// <summary>Aus der Ablage hinein. src: der Ort, wie der Benutzer ihn anspricht (seine Rechte gelten auch für alles darunter);
     /// check wie bei <see cref="WriteAsync"/>; taken: was gelesen wurde (Pfad → ETag davor, Ordner null).</summary>
-    private static async Task CopyIn(Open o, FileLoc src, FileEntry e, string target, bool check, Dictionary<string, string?> taken, CancellationToken ct)
+    // [feature:dmdoc]
+    private static async Task CopyIn(Open o, FileLoc src, FileEntry e, string target, bool check, Dictionary<string, string?> taken, CancellationToken ct, bool reader)
+    // [feature:dmdoc:else]
+    // private static async Task CopyIn(Open o, FileLoc src, FileEntry e, string target, bool check, Dictionary<string, string?> taken, CancellationToken ct)
+    // [/feature:dmdoc]
     {
         taken[e.Path] = e.IsDir ? null : e.Etag;
         if (e.IsDir)
@@ -828,14 +836,32 @@ public static class CryptomatorPaths
             o.Vault.CreateDirectory(Abs(target));
             foreach (var c in FileStore.Children(src.Db, e.Path))
             {
-                await CopyIn(o, src, c, Join(target, c.Path[(c.Path.LastIndexOf('/') + 1)..]), check, taken, ct);
+                // [feature:dmdoc]
+                await CopyIn(o, src, c, Join(target, c.Path[(c.Path.LastIndexOf('/') + 1)..]), check, taken, ct, reader);
+                // [feature:dmdoc:else]
+                // await CopyIn(o, src, c, Join(target, c.Path[(c.Path.LastIndexOf('/') + 1)..]), check, taken, ct);
+                // [/feature:dmdoc]
             }
             return;
         }
-        await using var s = FileStore.OpenRead(src.Db, e.Path);
+        // [feature:dmdoc]
+        await using var s = DmOffice.Dav.DocPublic.Open(src.Db, e, reader);
+        // [feature:dmdoc:else]
+        // await using var s = FileStore.OpenRead(src.Db, e.Path);
+        // [/feature:dmdoc]
         await WriteAsync(o.Vault, target, s, check, ct);
     }
 
+    // [feature:dmdoc]
+    /// <summary>Dokumente mit internen Spalten an und unter path</summary>
+    internal static IEnumerable<string> InternalDocs(HttpContext http, string path)
+    {
+        var (o, inner) = Resolve(http, path);
+        IEnumerable<string> Walk(string at, CryptomatorVault.Entry e) => e.IsDir ? o.Vault.List(Abs(at)).SelectMany(c => Walk(Join(at, c.Name), c))
+            : DmOffice.Dav.DocCopies.IsDoc(e.Name) && DmOffice.Dav.DocCopies.HasInternal(e.Size, () => o.Vault.OpenRead(Abs(at))) ? [Show(o.Root, at)] : [];
+        return Walk(inner, EntryAt(o, inner)).ToList();
+    }
+    // [/feature:dmdoc]
 
     public static async Task Zip(HttpContext http, IReadOnlyList<string> paths, string fileName)
     {
@@ -860,10 +886,18 @@ public static class CryptomatorPaths
                     return;
                 }
                 var level = DmOffice.Dav.Zip.Packed.Contains(Path.GetExtension(e.Name).ToLowerInvariant()) ? CompressionLevel.NoCompression : CompressionLevel.Fastest;
+                // [feature:dmdoc]
+                var copy = DmOffice.Dav.DocCopies.Of(http, Show(o.Root, inner));
+                if (copy != null) name = DmOffice.Dav.DocCopies.Rename(name, copy);
+                // [/feature:dmdoc]
                 var entry = zip.CreateEntry(name, level);
                 entry.LastWriteTime = DmOffice.Dav.Zip.EntryTime(e.Modified);
                 using var target = entry.Open();
-                using var s = o.Vault.OpenRead(Abs(inner));
+                // [feature:dmdoc]
+                using var s = copy != null ? new MemoryStream(copy.Data) : o.Vault.OpenRead(Abs(inner));
+                // [feature:dmdoc:else]
+                // using var s = o.Vault.OpenRead(Abs(inner));
+                // [/feature:dmdoc]
                 s.CopyTo(target);
             }
             foreach (var (o, inner) in resolved) Add(o, inner, EntryAt(o, inner).Name);

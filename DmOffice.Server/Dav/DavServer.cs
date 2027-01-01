@@ -1083,6 +1083,15 @@ public static partial class DavServer
                 var loc = SharedFiles.Resolve(http, t.FilePath);
                 if (loc.Virtual) { await DirListing(http, SharedFiles.MountsIn(http, loc.Path).Select(SharedFiles.MountEntry), t.FilesBase); return; }
                 var f = FileStore.Get(loc.Db, loc.Path) ?? throw new KeyNotFoundException();
+                // [feature:dmdoc]
+                // Dokument, das nur angesehen werden darf: der Stand ohne interne Spalten, mit seinem ETag und seiner Größe
+                Stream? seen = null;
+                if (!f.IsDir && DocPublic.For(loc) && DocCopies.IsDoc(f.Name))
+                {
+                    seen = DocPublic.Open(loc.Db, f);
+                    f = DocPublic.Seen(loc.Db, f) with { Size = seen.Length };
+                }
+                // [/feature:dmdoc]
                 if (f.IsDir) { await DirListing(http, FileStore.Children(loc.Db, loc.Path).Where(x => !loc.Protected(x.Path)).Select(loc.Show), t.FilesBase); return; }
                 if (http.Request.Headers.IfNoneMatch.ToString() == f.Etag) { http.Response.StatusCode = 304; return; }
                 http.Response.Headers["OC-FileId"] = OcId(loc.Show(f));
@@ -1100,7 +1109,11 @@ public static partial class DavServer
                     return;
                 }
                 // Gestreamt aus dem BlobStore, mit Bereichen (Range) - Clients setzen abgebrochene Downloads fort, Player spulen
-                await Results.Stream(FileStore.OpenRead(loc.Db, loc.Path), f.Mime ?? "application/octet-stream", null,
+                // [feature:dmdoc]
+                await Results.Stream(seen ?? FileStore.OpenRead(loc.Db, loc.Path), f.Mime ?? "application/octet-stream", null,
+                // [feature:dmdoc:else]
+                // await Results.Stream(FileStore.OpenRead(loc.Db, loc.Path), f.Mime ?? "application/octet-stream", null,
+                // [/feature:dmdoc]
                     new DateTimeOffset(DateTime.SpecifyKind(f.Modified, DateTimeKind.Utc)),
                     new Microsoft.Net.Http.Headers.EntityTagHeaderValue(f.Etag.StartsWith('"') ? f.Etag : $"\"{f.Etag}\""),
                     enableRangeProcessing: true).ExecuteAsync(http);
@@ -1326,6 +1339,7 @@ public static partial class DavServer
             bool created;
             bool across = from.Db != to.Db;
             // Wer die Quelle nur ansehen darf, kopiert auch innerhalb derselben Ablage nur, was er sehen darf
+            across = across || DocPublic.For(from); // [feature:dmdoc]
             if (!across) created = FileStore.MoveOrCopy(to.Db, from.Path, to.Path, overwrite, asCopy);
             else
             {

@@ -26,6 +26,7 @@ import { EditEntry, ListsView, useEntryActions } from './DmsLists'
 import { Pick, PickButton, PickField, PickPages, usePick } from './DmsPick'
 import { MoveAreaDialog } from './DmsMoveArea'
 import { RefileDialog, profilesFor } from './DmsRefile'
+import { useDocSave } from './DocSave' // [feature:dmsdownload]
 import { fmtIsoDay, fmtStamp } from '../shell/hooks'
 import { HouseholdDmsButton } from '../household/ToHousehold' // [feature:household]
 import { InventoryOfDoc } from '../household/InventoryDms' // [feature:hhitems]
@@ -34,7 +35,7 @@ import { ColDef, useGridColumns } from '../shell/GridColumns'
 import { entriesOf, readEntries } from '../files/FilesView'
 import { OfficeEditor, OfficeSession, officeMode, useOffice } from '../files/Office'
 import {
-  areaQ, contentUrl, defaultTrees, downloadDocs, Doc, Entry, Filter, filterOf, fullName, importedText, isDmsDocument, Kind, kindLabel, Level, levelLabel, LEVELS, loadDocs, monthName, Node, ordered, ownStore, rejectedText, sourceLabel, State, Tree, typeLabel,
+  areaQ, contentUrl, defaultTrees, downloadDocs, downloadOriginal, Doc, Entry, Filter, filterOf, fullName, importedText, isDmsDocument, Kind, kindLabel, Level, levelLabel, LEVELS, loadDocs, monthName, Node, ordered, ownStore, rejectedText, sourceLabel, State, Tree, typeLabel,
 } from './model'
 import { setInternalAreas, shownPath } from './model' // [feature:dmsinternal]
 import type { Profile } from './model'
@@ -57,6 +58,8 @@ import { DocumentOnePage20Regular } from '@fluentui/react-icons'
 // [/feature:dmspreview]
 import { EmptyState } from '../shell/EmptyState'
 import { textOn } from '../mail/Categories'
+import { openAsTable, tableSourcesOn } from '../office/sources/open' // [feature:dmtable]
+import { Table20Regular } from '@fluentui/react-icons' // [feature:dmtable]
 
 /** Hinweis auf fehlende Bausteine (Texterkennung) zeigen; in dmOffice Desktop fehlt der Teil ohne Hinweis. */
 let showMissing = () => true
@@ -207,6 +210,7 @@ export default function DmsView() {
   const s = useStyles()
   const nv = useNavStyles()
   const { fail, notify, undoable } = useApp()
+  const { me } = useApp() // [feature:dmtable]
   const mobile = useIsMobile()
   const { prefs, update } = usePrefs()
   const trees: Tree[] = prefs.dmsTrees?.length ? prefs.dmsTrees as Tree[] : defaultTrees()
@@ -1009,13 +1013,37 @@ export default function DmsView() {
   allIds.current = all.map(d => d.id)
   const allChecked = all.length > 0 && all.every(d => checked.has(d.id))
   const ids = [...checked]
+  // [feature:dmtable]
+  /** Auswahl als Tabelle; ohne Auswahl (null) die ganze Liste, auch was noch nicht geladen ist */
+  const asTable = (pick: number[] | null) => openAsTable({ name: heading, vault: inTresor,
+    build: async () => (await import('../office/sources/areas')).dmsTable(heading, { docs: pick ? docs?.filter(d => pick.includes(d.id)) : undefined, filter, entries, vault: inTresor, me: me.id }) })
+  // [/feature:dmtable]
   // Fixieren und Aufheben für genau ein Dokument: das markierte, sonst das geöffnete (Einzelklick markiert nur)
   const fixDoc = checked.size === 1 ? (docs ?? []).find(d => checked.has(d.id)) ?? null : checked.size ? null : doc
   // Angaben übertragen: Quelle ist das geöffnete Dokument, sonst das eine markierte
   const paintSource = doc ?? (checked.size === 1 ? (docs ?? []).find(d => checked.has(d.id)) ?? null : null)
-  const download = (list: number[]) => {
-    downloadDocs(list, inTresor)
-    if (inTresor) notify(t('Aus dem Tresor heruntergeladen'), t('Die Datei liegt jetzt unverschlüsselt in deinem Download-Ordner.'))
+  // Download des Browsers: Scheitert er, steht die Meldung hier und nicht auf einer eigenen Seite
+  const browserDownload = async (list: number[], original = false) => {
+    if (!list.length) return
+    // Das ZIP speichert der Browser erst, wenn es vollständig da ist
+    if (list.length > 1) notify(t('Die Dokumente werden geladen …'), undefined, 'info')
+    try {
+      // [feature:dmsdownload]
+      const name = original ? await downloadOriginal(list[0], inTresor) : await downloadDocs(list, inTresor)
+      if (!inTresor && featureOn('dmsdownload')
+      ) notify(t('„{name}“ ist im Download-Ordner gespeichert.', { name }))
+      // [feature:dmsdownload:else]
+      // await (original ? downloadOriginal(list[0], inTresor) : downloadDocs(list, inTresor))
+      // [/feature:dmsdownload]
+      if (inTresor && (!original
+        || featureOn('dmsdownload') // [feature:dmsdownload]
+      )) notify(t('Aus dem Tresor heruntergeladen'), t('Die Datei liegt jetzt unverschlüsselt in deinem Download-Ordner.'))
+    } catch (e) { fail(e) }
+  }
+  const docSave = useDocSave(inTresor, w => void browserDownload(w.ids, w.original)) // [feature:dmsdownload]
+  const download = (list: number[], original = false) => {
+    if (featureOn('dmsdownload')) { void docSave.download({ ids: list, original }); return } // [feature:dmsdownload]
+    void browserDownload(list, original)
   }
   // Unbestätigte (Inbox) werden bestätigt - das legt sie nach dem Ordnermuster ab; „Nach Vorgabe ablegen“ gilt nur für Bestätigte
   const target = checked.size ? (docs ?? []).filter(d => checked.has(d.id)) : doc ? [doc] : []
@@ -1339,6 +1367,10 @@ export default function DmsView() {
           {!inboxView && !shut && featureOn('dmsrework') && <RibbonButton icon={<MailInbox20Regular />} label={t('Zurück in die Inbox')} title={t('Wieder unbestätigt in die Inbox, zum Überarbeiten')}
             disabled={!toRefile.length} onClick={() => toInbox(toRefile)} />}
           <RibbonButton icon={<ArrowDownload20Regular />} label={t('Herunterladen')} disabled={!checked.size && !doc} onClick={() => download(checked.size ? ids : doc ? [doc.id] : [])} />
+          {/* [feature:dmtable] */}
+          {tableSourcesOn() && <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} disabled={!docs?.length}
+            title={checked.size ? t('Ausgewählte Dokumente mit Datum, Korrespondent, Dokumenttyp, Titel und Betrag in eine neue Tabelle übernehmen') : t('Alle Dokumente der Liste mit Datum, Korrespondent, Dokumenttyp, Titel und Betrag in eine neue Tabelle übernehmen')} onClick={() => asTable(checked.size ? ids : null)} />}
+          {/* [/feature:dmtable] */}
           {!shut && <RibbonButton icon={<Delete20Regular />} label={t('Löschen')} disabled={!checked.size && !doc} onClick={() => remove(checked.size ? ids : doc ? [doc.id] : [])} />}
           {nav.kind === 'paperless' && <RibbonButton icon={<ArrowSwap20Regular />} label={t('paperless übernehmen')} disabled={!checked.size}
             title={t('Markierte Dokumente mit den Angaben aus paperless übernehmen')} onClick={() => takePaperless(ids)} />}
@@ -1360,8 +1392,7 @@ export default function DmsView() {
           {/* Geöffnetes Dokument: hier statt im Seitenbereich, damit nichts wegscrollt */}
           {doc && detail && <>
             <RibbonDivider />
-            {doc.hasOriginal && <RibbonButton icon={<ArrowDownload20Regular />} label={t('Original herunterladen')}
-              onClick={() => { const a = document.createElement('a'); a.href = `/api/dms/docs/${doc.id}/original` + areaQ(inTresor); a.click() }} />}
+            {doc.hasOriginal && <RibbonButton icon={<ArrowDownload20Regular />} label={t('Original herunterladen')} onClick={() => download([doc.id], true)} />}
             {doc.path && !inTresor && featureOn('filearea') && <RibbonButton icon={<FolderOpen20Regular />} label={t('In Dateien zeigen')} onClick={() => {
               // [feature:dmsinternal]
               const p = doc.mount ? doc.path! : shownPath(doc.path!, false)
@@ -1509,11 +1540,13 @@ export default function DmsView() {
             {!shut && list.some(d => !d.fixed && d.state !== 'queued') && <MenuItem icon={<LockClosed20Regular />} onClick={() => setFixed(list.filter(d => !d.fixed && d.state !== 'queued'), true)}>{t('Fixieren')}</MenuItem>}
             {!shut && list.some(d => d.fixed) && <MenuItem icon={<LockOpen20Regular />} onClick={() => setFixed(list.filter(d => d.fixed), false)}>{t('Fixierung aufheben')}</MenuItem>}
             <MenuItem icon={<ArrowDownload20Regular />} onClick={() => download(ids)}>{t('Herunterladen')}</MenuItem>
+            {tableSourcesOn() && <MenuItem icon={<Table20Regular />} onClick={() => asTable(ids)}>{t('Als Tabelle öffnen')}</MenuItem>} {/* [feature:dmtable] */}
             {!shut && <MenuDivider />}
             {!shut && <MenuItem icon={<Delete20Regular />} onClick={() => remove(ids)}>{ids.length > 1 ? t('{n} Dokumente löschen', { n: ids.length }) : t('Löschen')}</MenuItem>}
           </>
         })()}
       </ContextMenu>
+      {docSave.picker} {/* [feature:dmsdownload] */}
       {refiling && <RefileDialog docs={refiling.docs} profiles={refiling.profiles} tresor={inTresor} onClose={() => setRefiling(null)}
         onDone={() => { setRefiling(null); notify(t('Nach Vorgabe abgelegt')); loadList() }} />}
       {fieldsOpen && <DmsFieldsDialog entries={entries} onClose={() => setFieldsOpen(false)} />}
@@ -1672,6 +1705,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
   const s = useStyles()
   const { fail, notify } = useApp()
   const mobile = useIsMobile()
+  const [bigTable, setBigTable] = useState(0) // [feature:dmtable]
   // Mit dmssave sammeln die Felder ihre Änderungen; gespeichert wird erst mit „Übernehmen und schließen“. Ohne: jede Änderung sofort
   const buffered = featureOn('dmssave') && !readOnly
   const [pending, setPendingState] = useState<Record<string, unknown>>({})
@@ -1855,6 +1889,10 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
           }} />
         </Field>
         </fieldset>
+        {/* [feature:dmtable] */}
+        {tableSourcesOn() && (wide || (inline && layout !== 'bottom')) && isPdf && doc.state === 'done' && <div><Button size="small" icon={<Table20Regular />} appearance={pick.field === 'table' ? 'primary' : 'secondary'} aria-pressed={pick.field === 'table'} disabled={pick.busy}
+          title={t('Im Dokument einen Rahmen um einen Betrag ziehen. Der Betrag wird mit einem Verweis auf diese Stelle in eine Tabelle übernommen.')} onClick={() => wide ? pick.choose('table') : setBigTable(n => n + 1)}>{t('Betrag in Tabelle übernehmen')}</Button></div>}
+        {/* [/feature:dmtable] */}
         <fieldset disabled={!!readOnly} style={{ display: 'contents' }}>
         <Field label={lab(t('Dokumentdatum'), 'docDate')}>
           <div className={s.dateRow}>
@@ -2006,6 +2044,7 @@ function DocDetail({ doc, entries, onChange: commit, onConfirm, confirming, onTa
       <div className={s.preview} style={layout === 'bottom' ? { height: 'auto', width: '45%' } : undefined}>
         {/* PDF als Seitenbilder vom Server: den PDF-Betrachter des Browsers blockiert Vivaldi im Rahmen unter der CSP der Seite */}
         {inline && isPdf ? <PdfPages doc={doc} tresor={tresor} className={s.pages} readOnly={readOnly} entries={entries} onChange={onChange} onEntriesChanged={onEntriesChanged}
+          openTable={bigTable} // [feature:dmtable]
         />
           : inline && isImage ? <img src={inline} alt="" /> : noPreview}
       </div>
@@ -2092,11 +2131,21 @@ const presetLabel = (r: { docFrom?: string; docTo?: string }) => {
 
 /** PDF-Vorschau als Seitenbilder (GET /api/dms/docs/{id}/pages und /page/{n}); Klick zeigt die Seiten groß. */
 function PdfPages({ doc, tresor, className, readOnly, entries, onChange, onEntriesChanged,
+  openTable, // [feature:dmtable]
 }: {
+  // [feature:dmtable]
+  /** Zählt hoch: große Ansicht mit gewähltem „In Tabelle übernehmen“ öffnen */
+  openTable?: number
+  // [/feature:dmtable]
   doc: Doc; tresor: boolean; className: string; readOnly?: boolean; entries: Entry[]; onChange: (body: Record<string, unknown>) => Promise<unknown>; onEntriesChanged: () => void
 }) {
   const [count, setCount] = useState<number | null>(null)
   const [big, setBig] = useState(false)
+  // [feature:dmtable]
+  const [toTable, setToTable] = useState(false)
+  useEffect(() => { if (openTable) { setToTable(true); setBig(true) } }, [openTable])
+  useEffect(() => { if (!big) setToTable(false) }, [big])
+  // [/feature:dmtable]
   useEffect(() => {
     setCount(null)
     api.get<{ count: number }>(`/api/dms/docs/${doc.id}/pages` + areaQ(tresor)).then(r => setCount(r.count)).catch(() => setCount(0))
@@ -2117,6 +2166,7 @@ function PdfPages({ doc, tresor, className, readOnly, entries, onChange, onEntri
             <DialogTitle action={<Button appearance="subtle" icon={<Dismiss20Regular />} aria-label={t('Schließen')} onClick={() => setBig(false)} />}>{doc.title}</DialogTitle>
             <DialogContent>
               <PickPages readOnly={readOnly} doc={doc} tresor={tresor} pages={pages} src={src} entries={entries} onChange={onChange} onEntriesChanged={onEntriesChanged}
+                start={toTable ? 'table' : undefined} // [feature:dmtable]
               />
             </DialogContent>
           </DialogBody>

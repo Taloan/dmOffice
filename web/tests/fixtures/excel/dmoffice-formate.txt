@@ -1,0 +1,3255 @@
+Zahlen	1	1	0
+Zahlen	1	2	1
+Zahlen	1	3	-1
+Zahlen	1	4	0
+Zahlen	1	5	0
+Zahlen	1	6	0
+Zahlen	1	7	1235
+Zahlen	1	8	-1235
+Zahlen	1	9	1234568
+Zahlen	1	10	0
+Zahlen	1	11	3
+Zahlen	1	12	0
+Zahlen	1	13	0
+Zahlen	1	14	123456789012
+Zahlen	1	15	Text
+Zahlen	2	1	0,00
+Zahlen	2	2	1,00
+Zahlen	2	3	-1,00
+Zahlen	2	4	0,38
+Zahlen	2	5	-0,38
+Zahlen	2	6	0,01
+Zahlen	2	7	1234,50
+Zahlen	2	8	-1234,50
+Zahlen	2	9	1234567,89
+Zahlen	2	10	0,13
+Zahlen	2	11	2,68
+Zahlen	2	12	0,33
+Zahlen	2	13	0,00
+Zahlen	2	14	123456789012,00
+Zahlen	2	15	Text
+Zahlen	3	1	0
+Zahlen	3	2	1
+Zahlen	3	3	-1
+Zahlen	3	4	0
+Zahlen	3	5	0
+Zahlen	3	6	0
+Zahlen	3	7	1.235
+Zahlen	3	8	-1.235
+Zahlen	3	9	1.234.568
+Zahlen	3	10	0
+Zahlen	3	11	3
+Zahlen	3	12	0
+Zahlen	3	13	0
+Zahlen	3	14	123.456.789.012
+Zahlen	3	15	Text
+Zahlen	4	1	0,00
+Zahlen	4	2	1,00
+Zahlen	4	3	-1,00
+Zahlen	4	4	0,38
+Zahlen	4	5	-0,38
+Zahlen	4	6	0,01
+Zahlen	4	7	1.234,50
+Zahlen	4	8	-1.234,50
+Zahlen	4	9	1.234.567,89
+Zahlen	4	10	0,13
+Zahlen	4	11	2,68
+Zahlen	4	12	0,33
+Zahlen	4	13	0,00
+Zahlen	4	14	123.456.789.012,00
+Zahlen	4	15	Text
+Zahlen	5	1	0%
+Zahlen	5	2	100%
+Zahlen	5	3	-100%
+Zahlen	5	4	38%
+Zahlen	5	5	-38%
+Zahlen	5	6	1%
+Zahlen	5	7	123450%
+Zahlen	5	8	-123450%
+Zahlen	5	9	123456789%
+Zahlen	5	10	13%
+Zahlen	5	11	268%
+Zahlen	5	12	33%
+Zahlen	5	13	0%
+Zahlen	5	14	12345678901200%
+Zahlen	5	15	Text
+Zahlen	6	1	0,0%
+Zahlen	6	2	100,0%
+Zahlen	6	3	-100,0%
+Zahlen	6	4	38,0%
+Zahlen	6	5	-38,0%
+Zahlen	6	6	0,5%
+Zahlen	6	7	123450,0%
+Zahlen	6	8	-123450,0%
+Zahlen	6	9	123456789,1%
+Zahlen	6	10	12,5%
+Zahlen	6	11	267,5%
+Zahlen	6	12	33,3%
+Zahlen	6	13	0,0%
+Zahlen	6	14	12345678901200,0%
+Zahlen	6	15	Text
+Zahlen	7	1	0,00%
+Zahlen	7	2	100,00%
+Zahlen	7	3	-100,00%
+Zahlen	7	4	38,00%
+Zahlen	7	5	-38,00%
+Zahlen	7	6	0,50%
+Zahlen	7	7	123450,00%
+Zahlen	7	8	-123450,00%
+Zahlen	7	9	123456789,10%
+Zahlen	7	10	12,50%
+Zahlen	7	11	267,50%
+Zahlen	7	12	33,33%
+Zahlen	7	13	0,00%
+Zahlen	7	14	12345678901200,00%
+Zahlen	7	15	Text
+Zahlen	8	1	0 %
+Zahlen	8	2	100 %
+Zahlen	8	3	-100 %
+Zahlen	8	4	38 %
+Zahlen	8	5	-38 %
+Zahlen	8	6	1 %
+Zahlen	8	7	123450 %
+Zahlen	8	8	-123450 %
+Zahlen	8	9	123456789 %
+Zahlen	8	10	13 %
+Zahlen	8	11	268 %
+Zahlen	8	12	33 %
+Zahlen	8	13	0 %
+Zahlen	8	14	12345678901200 %
+Zahlen	8	15	Text
+Zahlen	9	1	0%
+Zahlen	9	2	100%
+Zahlen	9	3	-100%
+Zahlen	9	4	38%
+Zahlen	9	5	-38%
+Zahlen	9	6	1%
+Zahlen	9	7	123.450%
+Zahlen	9	8	-123.450%
+Zahlen	9	9	123.456.789%
+Zahlen	9	10	13%
+Zahlen	9	11	268%
+Zahlen	9	12	33%
+Zahlen	9	13	0%
+Zahlen	9	14	12.345.678.901.200%
+Zahlen	9	15	Text
+Zahlen	10	1	0,0 %
+Zahlen	10	2	100,0 %
+Zahlen	10	3	-100,0 %
+Zahlen	10	4	38,0 %
+Zahlen	10	5	-38,0 %
+Zahlen	10	6	0,5 %
+Zahlen	10	7	123.450,0 %
+Zahlen	10	8	-123.450,0 %
+Zahlen	10	9	123.456.789,1 %
+Zahlen	10	10	12,5 %
+Zahlen	10	11	267,5 %
+Zahlen	10	12	33,3 %
+Zahlen	10	13	0,0 %
+Zahlen	10	14	12.345.678.901.200,0 %
+Zahlen	10	15	Text
+Zahlen	11	1	0,00E+00
+Zahlen	11	2	1,00E+00
+Zahlen	11	3	-1,00E+00
+Zahlen	11	4	3,80E-01
+Zahlen	11	5	-3,80E-01
+Zahlen	11	6	5,00E-03
+Zahlen	11	7	1,23E+03
+Zahlen	11	8	-1,23E+03
+Zahlen	11	9	1,23E+06
+Zahlen	11	10	1,25E-01
+Zahlen	11	11	2,68E+00
+Zahlen	11	12	3,33E-01
+Zahlen	11	13	1,00E-07
+Zahlen	11	14	1,23E+11
+Zahlen	11	15	Text
+Zahlen	12	1	000,0E+0
+Zahlen	12	2	1,0E+0
+Zahlen	12	3	-1,0E+0
+Zahlen	12	4	380,0E-3
+Zahlen	12	5	-380,0E-3
+Zahlen	12	6	5,0E-3
+Zahlen	12	7	1,2E+3
+Zahlen	12	8	-1,2E+3
+Zahlen	12	9	1,2E+6
+Zahlen	12	10	125,0E-3
+Zahlen	12	11	2,7E+0
+Zahlen	12	12	333,3E-3
+Zahlen	12	13	100,0E-9
+Zahlen	12	14	123,5E+9
+Zahlen	12	15	Text
+Zahlen	13	1	0E0
+Zahlen	13	2	1E0
+Zahlen	13	3	-1E0
+Zahlen	13	4	4E-1
+Zahlen	13	5	-4E-1
+Zahlen	13	6	5E-3
+Zahlen	13	7	1E3
+Zahlen	13	8	-1E3
+Zahlen	13	9	1E6
+Zahlen	13	10	1E-1
+Zahlen	13	11	3E0
+Zahlen	13	12	3E-1
+Zahlen	13	13	1E-7
+Zahlen	13	14	1E11
+Zahlen	13	15	Text
+Zahlen	14	1	0    
+Zahlen	14	2	1    
+Zahlen	14	3	-1    
+Zahlen	14	4	 3/8
+Zahlen	14	5	- 3/8
+Zahlen	14	6	0    
+Zahlen	14	7	1234 1/2
+Zahlen	14	8	-1234 1/2
+Zahlen	14	9	1234567 8/9
+Zahlen	14	10	 1/8
+Zahlen	14	11	2 2/3
+Zahlen	14	12	 1/3
+Zahlen	14	13	0    
+Zahlen	14	14	123456789012    
+Zahlen	14	15	Text
+Zahlen	15	1	0      
+Zahlen	15	2	1      
+Zahlen	15	3	-1      
+Zahlen	15	4	 19/50
+Zahlen	15	5	- 19/50
+Zahlen	15	6	0      
+Zahlen	15	7	1234  1/2 
+Zahlen	15	8	-1234  1/2 
+Zahlen	15	9	1234567 49/55
+Zahlen	15	10	  1/8 
+Zahlen	15	11	2 27/40
+Zahlen	15	12	  1/3 
+Zahlen	15	13	0      
+Zahlen	15	14	123456789012      
+Zahlen	15	15	Text
+Zahlen	16	1	0        
+Zahlen	16	2	1        
+Zahlen	16	3	-1        
+Zahlen	16	4	  19/50 
+Zahlen	16	5	-  19/50 
+Zahlen	16	6	   1/200
+Zahlen	16	7	1234   1/2  
+Zahlen	16	8	-1234   1/2  
+Zahlen	16	9	1234567 703/789
+Zahlen	16	10	   1/8  
+Zahlen	16	11	2  27/40 
+Zahlen	16	12	   1/3  
+Zahlen	16	13	0        
+Zahlen	16	14	123456789012        
+Zahlen	16	15	Text
+Zahlen	17	1	0    
+Zahlen	17	2	1    
+Zahlen	17	3	-1    
+Zahlen	17	4	 1/2
+Zahlen	17	5	- 1/2
+Zahlen	17	6	0    
+Zahlen	17	7	1234 1/2
+Zahlen	17	8	-1234 1/2
+Zahlen	17	9	1234568    
+Zahlen	17	10	0    
+Zahlen	17	11	2 1/2
+Zahlen	17	12	 1/2
+Zahlen	17	13	0    
+Zahlen	17	14	123456789012    
+Zahlen	17	15	Text
+Zahlen	18	1	0      
+Zahlen	18	2	1      
+Zahlen	18	3	-1      
+Zahlen	18	4	  6/16
+Zahlen	18	5	-  6/16
+Zahlen	18	6	0      
+Zahlen	18	7	1234  8/16
+Zahlen	18	8	-1234  8/16
+Zahlen	18	9	1234567 14/16
+Zahlen	18	10	  2/16
+Zahlen	18	11	2 11/16
+Zahlen	18	12	  5/16
+Zahlen	18	13	0      
+Zahlen	18	14	123456789012      
+Zahlen	18	15	Text
+Zahlen	19	1	0/1
+Zahlen	19	2	1/1
+Zahlen	19	3	-1/1
+Zahlen	19	4	3/8
+Zahlen	19	5	-3/8
+Zahlen	19	6	0/1
+Zahlen	19	7	2469/2
+Zahlen	19	8	-2469/2
+Zahlen	19	9	11111111/9
+Zahlen	19	10	1/8
+Zahlen	19	11	8/3
+Zahlen	19	12	1/3
+Zahlen	19	13	0/1
+Zahlen	19	14	####
+Zahlen	19	15	Text
+Zahlen	20	1	0    
+Zahlen	20	2	1    
+Zahlen	20	3	-1    
+Zahlen	20	4	0 3/8
+Zahlen	20	5	-0 3/8
+Zahlen	20	6	0    
+Zahlen	20	7	1234 1/2
+Zahlen	20	8	-1234 1/2
+Zahlen	20	9	1234567 8/9
+Zahlen	20	10	0 1/8
+Zahlen	20	11	2 2/3
+Zahlen	20	12	0 1/3
+Zahlen	20	13	0    
+Zahlen	20	14	123456789012    
+Zahlen	20	15	Text
+Zahlen	21	1	,
+Zahlen	21	2	1,
+Zahlen	21	3	-1,
+Zahlen	21	4	,38
+Zahlen	21	5	-,38
+Zahlen	21	6	,01
+Zahlen	21	7	1234,5
+Zahlen	21	8	-1234,5
+Zahlen	21	9	1234567,89
+Zahlen	21	10	,13
+Zahlen	21	11	2,68
+Zahlen	21	12	,33
+Zahlen	21	13	,
+Zahlen	21	14	123456789012,
+Zahlen	21	15	Text
+Zahlen	22	1	0,
+Zahlen	22	2	1,
+Zahlen	22	3	-1,
+Zahlen	22	4	0,38
+Zahlen	22	5	-0,38
+Zahlen	22	6	0,01
+Zahlen	22	7	1234,5
+Zahlen	22	8	-1234,5
+Zahlen	22	9	1234567,89
+Zahlen	22	10	0,13
+Zahlen	22	11	2,68
+Zahlen	22	12	0,33
+Zahlen	22	13	0,
+Zahlen	22	14	123456789012,
+Zahlen	22	15	Text
+Zahlen	23	1	
+Zahlen	23	2	1
+Zahlen	23	3	-1
+Zahlen	23	4	
+Zahlen	23	5	
+Zahlen	23	6	
+Zahlen	23	7	1.235
+Zahlen	23	8	-1.235
+Zahlen	23	9	1.234.568
+Zahlen	23	10	
+Zahlen	23	11	3
+Zahlen	23	12	
+Zahlen	23	13	
+Zahlen	23	14	123.456.789.012
+Zahlen	23	15	Text
+Zahlen	24	1	0000
+Zahlen	24	2	0001
+Zahlen	24	3	-0001
+Zahlen	24	4	0000
+Zahlen	24	5	0000
+Zahlen	24	6	0000
+Zahlen	24	7	1235
+Zahlen	24	8	-1235
+Zahlen	24	9	1234568
+Zahlen	24	10	0000
+Zahlen	24	11	0003
+Zahlen	24	12	0000
+Zahlen	24	13	0000
+Zahlen	24	14	123456789012
+Zahlen	24	15	Text
+Zahlen	25	1	000-000
+Zahlen	25	2	000-001
+Zahlen	25	3	-000-001
+Zahlen	25	4	000-000
+Zahlen	25	5	000-000
+Zahlen	25	6	000-000
+Zahlen	25	7	001-235
+Zahlen	25	8	-001-235
+Zahlen	25	9	1234-568
+Zahlen	25	10	000-000
+Zahlen	25	11	000-003
+Zahlen	25	12	000-000
+Zahlen	25	13	000-000
+Zahlen	25	14	123456789-012
+Zahlen	25	15	Text
+Zahlen	26	1	0
+Zahlen	26	2	0
+Zahlen	26	3	0
+Zahlen	26	4	0
+Zahlen	26	5	0
+Zahlen	26	6	0
+Zahlen	26	7	1
+Zahlen	26	8	-1
+Zahlen	26	9	1.235
+Zahlen	26	10	0
+Zahlen	26	11	0
+Zahlen	26	12	0
+Zahlen	26	13	0
+Zahlen	26	14	123.456.789
+Zahlen	26	15	Text
+Zahlen	27	1	0,0
+Zahlen	27	2	0,0
+Zahlen	27	3	0,0
+Zahlen	27	4	0,0
+Zahlen	27	5	0,0
+Zahlen	27	6	0,0
+Zahlen	27	7	0,0
+Zahlen	27	8	0,0
+Zahlen	27	9	1,2
+Zahlen	27	10	0,0
+Zahlen	27	11	0,0
+Zahlen	27	12	0,0
+Zahlen	27	13	0,0
+Zahlen	27	14	123456,8
+Zahlen	27	15	Text
+Zahlen	28	1	0,0T
+Zahlen	28	2	0,0T
+Zahlen	28	3	0,0T
+Zahlen	28	4	0,0T
+Zahlen	28	5	0,0T
+Zahlen	28	6	0,0T
+Zahlen	28	7	1,2T
+Zahlen	28	8	-1,2T
+Zahlen	28	9	1234,6T
+Zahlen	28	10	0,0T
+Zahlen	28	11	0,0T
+Zahlen	28	12	0,0T
+Zahlen	28	13	0,0T
+Zahlen	28	14	123456789,0T
+Zahlen	28	15	Text
+Zahlen	29	1	0,00 €
+Zahlen	29	2	1,00 €
+Zahlen	29	3	-1,00 €
+Zahlen	29	4	0,38 €
+Zahlen	29	5	-0,38 €
+Zahlen	29	6	0,01 €
+Zahlen	29	7	1.234,50 €
+Zahlen	29	8	-1.234,50 €
+Zahlen	29	9	1.234.567,89 €
+Zahlen	29	10	0,13 €
+Zahlen	29	11	2,68 €
+Zahlen	29	12	0,33 €
+Zahlen	29	13	0,00 €
+Zahlen	29	14	123.456.789.012,00 €
+Zahlen	29	15	Text
+Zahlen	30	1	0,00 €
+Zahlen	30	2	1,00 €
+Zahlen	30	3	-1,00 €
+Zahlen	30	4	0,38 €
+Zahlen	30	5	-0,38 €
+Zahlen	30	6	0,01 €
+Zahlen	30	7	1.234,50 €
+Zahlen	30	8	-1.234,50 €
+Zahlen	30	9	1.234.567,89 €
+Zahlen	30	10	0,13 €
+Zahlen	30	11	2,68 €
+Zahlen	30	12	0,33 €
+Zahlen	30	13	0,00 €
+Zahlen	30	14	123.456.789.012,00 €
+Zahlen	30	15	Text
+Zahlen	31	1	€ 0,00
+Zahlen	31	2	€ 1,00
+Zahlen	31	3	-€ 1,00
+Zahlen	31	4	€ 0,38
+Zahlen	31	5	-€ 0,38
+Zahlen	31	6	€ 0,01
+Zahlen	31	7	€ 1.234,50
+Zahlen	31	8	-€ 1.234,50
+Zahlen	31	9	€ 1.234.567,89
+Zahlen	31	10	€ 0,13
+Zahlen	31	11	€ 2,68
+Zahlen	31	12	€ 0,33
+Zahlen	31	13	€ 0,00
+Zahlen	31	14	€ 123.456.789.012,00
+Zahlen	31	15	Text
+Zahlen	32	1	$0,00
+Zahlen	32	2	$1,00
+Zahlen	32	3	-$1,00
+Zahlen	32	4	$0,38
+Zahlen	32	5	-$0,38
+Zahlen	32	6	$0,01
+Zahlen	32	7	$1.234,50
+Zahlen	32	8	-$1.234,50
+Zahlen	32	9	$1.234.567,89
+Zahlen	32	10	$0,13
+Zahlen	32	11	$2,68
+Zahlen	32	12	$0,33
+Zahlen	32	13	$0,00
+Zahlen	32	14	$123.456.789.012,00
+Zahlen	32	15	Text
+Zahlen	33	1	£0,00
+Zahlen	33	2	£1,00
+Zahlen	33	3	-£1,00
+Zahlen	33	4	£0,38
+Zahlen	33	5	-£0,38
+Zahlen	33	6	£0,01
+Zahlen	33	7	£1.234,50
+Zahlen	33	8	-£1.234,50
+Zahlen	33	9	£1.234.567,89
+Zahlen	33	10	£0,13
+Zahlen	33	11	£2,68
+Zahlen	33	12	£0,33
+Zahlen	33	13	£0,00
+Zahlen	33	14	£123.456.789.012,00
+Zahlen	33	15	Text
+Zahlen	34	1	¥0
+Zahlen	34	2	¥1
+Zahlen	34	3	-¥1
+Zahlen	34	4	¥0
+Zahlen	34	5	¥0
+Zahlen	34	6	¥0
+Zahlen	34	7	¥1.235
+Zahlen	34	8	-¥1.235
+Zahlen	34	9	¥1.234.568
+Zahlen	34	10	¥0
+Zahlen	34	11	¥3
+Zahlen	34	12	¥0
+Zahlen	34	13	¥0
+Zahlen	34	14	¥123.456.789.012
+Zahlen	34	15	Text
+Zahlen	35	1	¥0,00
+Zahlen	35	2	¥1,00
+Zahlen	35	3	-¥1,00
+Zahlen	35	4	¥0,38
+Zahlen	35	5	-¥0,38
+Zahlen	35	6	¥0,01
+Zahlen	35	7	¥1.234,50
+Zahlen	35	8	-¥1.234,50
+Zahlen	35	9	¥1.234.567,89
+Zahlen	35	10	¥0,13
+Zahlen	35	11	¥2,68
+Zahlen	35	12	¥0,33
+Zahlen	35	13	¥0,00
+Zahlen	35	14	¥123.456.789.012,00
+Zahlen	35	15	Text
+Zahlen	36	1	￥0,00
+Zahlen	36	2	￥1,00
+Zahlen	36	3	-￥1,00
+Zahlen	36	4	￥0,38
+Zahlen	36	5	-￥0,38
+Zahlen	36	6	￥0,01
+Zahlen	36	7	￥1.234,50
+Zahlen	36	8	-￥1.234,50
+Zahlen	36	9	￥1.234.567,89
+Zahlen	36	10	￥0,13
+Zahlen	36	11	￥2,68
+Zahlen	36	12	￥0,33
+Zahlen	36	13	￥0,00
+Zahlen	36	14	￥123.456.789.012,00
+Zahlen	36	15	Text
+Zahlen	37	1	¥0
+Zahlen	37	2	¥1
+Zahlen	37	3	-¥1
+Zahlen	37	4	¥0
+Zahlen	37	5	¥0
+Zahlen	37	6	¥0
+Zahlen	37	7	¥1.235
+Zahlen	37	8	-¥1.235
+Zahlen	37	9	¥1.234.568
+Zahlen	37	10	¥0
+Zahlen	37	11	¥3
+Zahlen	37	12	¥0
+Zahlen	37	13	¥0
+Zahlen	37	14	¥123.456.789.012
+Zahlen	37	15	Text
+Zahlen	38	1	¥0
+Zahlen	38	2	¥1
+Zahlen	38	3	-¥1
+Zahlen	38	4	¥0
+Zahlen	38	5	¥0
+Zahlen	38	6	¥0
+Zahlen	38	7	¥1.235
+Zahlen	38	8	-¥1.235
+Zahlen	38	9	¥1.234.568
+Zahlen	38	10	¥0
+Zahlen	38	11	¥3
+Zahlen	38	12	¥0
+Zahlen	38	13	¥0
+Zahlen	38	14	¥123.456.789.012
+Zahlen	38	15	Text
+Zahlen	39	1	$0,00
+Zahlen	39	2	$1,00
+Zahlen	39	3	-$1,00
+Zahlen	39	4	$0,38
+Zahlen	39	5	-$0,38
+Zahlen	39	6	$0,01
+Zahlen	39	7	$1.234,50
+Zahlen	39	8	-$1.234,50
+Zahlen	39	9	$1.234.567,89
+Zahlen	39	10	$0,13
+Zahlen	39	11	$2,68
+Zahlen	39	12	$0,33
+Zahlen	39	13	$0,00
+Zahlen	39	14	$123.456.789.012,00
+Zahlen	39	15	Text
+Zahlen	40	1	$0,00
+Zahlen	40	2	$1,00
+Zahlen	40	3	-$1,00
+Zahlen	40	4	$0,38
+Zahlen	40	5	-$0,38
+Zahlen	40	6	$0,01
+Zahlen	40	7	$1.234,50
+Zahlen	40	8	-$1.234,50
+Zahlen	40	9	$1.234.567,89
+Zahlen	40	10	$0,13
+Zahlen	40	11	$2,68
+Zahlen	40	12	$0,33
+Zahlen	40	13	$0,00
+Zahlen	40	14	$123.456.789.012,00
+Zahlen	40	15	Text
+Zahlen	41	1	$0,00
+Zahlen	41	2	$1,00
+Zahlen	41	3	-$1,00
+Zahlen	41	4	$0,38
+Zahlen	41	5	-$0,38
+Zahlen	41	6	$0,01
+Zahlen	41	7	$1.234,50
+Zahlen	41	8	-$1.234,50
+Zahlen	41	9	$1.234.567,89
+Zahlen	41	10	$0,13
+Zahlen	41	11	$2,68
+Zahlen	41	12	$0,33
+Zahlen	41	13	$0,00
+Zahlen	41	14	$123.456.789.012,00
+Zahlen	41	15	Text
+Zahlen	42	1	0,00 JPY
+Zahlen	42	2	1,00 JPY
+Zahlen	42	3	-1,00 JPY
+Zahlen	42	4	0,38 JPY
+Zahlen	42	5	-0,38 JPY
+Zahlen	42	6	0,01 JPY
+Zahlen	42	7	1.234,50 JPY
+Zahlen	42	8	-1.234,50 JPY
+Zahlen	42	9	1.234.567,89 JPY
+Zahlen	42	10	0,13 JPY
+Zahlen	42	11	2,68 JPY
+Zahlen	42	12	0,33 JPY
+Zahlen	42	13	0,00 JPY
+Zahlen	42	14	123.456.789.012,00 JPY
+Zahlen	42	15	Text
+Zahlen	43	1	JPY 0
+Zahlen	43	2	JPY 1
+Zahlen	43	3	-JPY 1
+Zahlen	43	4	JPY 0
+Zahlen	43	5	JPY 0
+Zahlen	43	6	JPY 0
+Zahlen	43	7	JPY 1.235
+Zahlen	43	8	-JPY 1.235
+Zahlen	43	9	JPY 1.234.568
+Zahlen	43	10	JPY 0
+Zahlen	43	11	JPY 3
+Zahlen	43	12	JPY 0
+Zahlen	43	13	JPY 0
+Zahlen	43	14	JPY 123.456.789.012
+Zahlen	43	15	Text
+Zahlen	44	1	0,00 CHF
+Zahlen	44	2	1,00 CHF
+Zahlen	44	3	-1,00 CHF
+Zahlen	44	4	0,38 CHF
+Zahlen	44	5	-0,38 CHF
+Zahlen	44	6	0,01 CHF
+Zahlen	44	7	1.234,50 CHF
+Zahlen	44	8	-1.234,50 CHF
+Zahlen	44	9	1.234.567,89 CHF
+Zahlen	44	10	0,13 CHF
+Zahlen	44	11	2,68 CHF
+Zahlen	44	12	0,33 CHF
+Zahlen	44	13	0,00 CHF
+Zahlen	44	14	123.456.789.012,00 CHF
+Zahlen	44	15	Text
+Zahlen	45	1	0,00 PLN
+Zahlen	45	2	1,00 PLN
+Zahlen	45	3	-1,00 PLN
+Zahlen	45	4	0,38 PLN
+Zahlen	45	5	-0,38 PLN
+Zahlen	45	6	0,01 PLN
+Zahlen	45	7	1.234,50 PLN
+Zahlen	45	8	-1.234,50 PLN
+Zahlen	45	9	1.234.567,89 PLN
+Zahlen	45	10	0,13 PLN
+Zahlen	45	11	2,68 PLN
+Zahlen	45	12	0,33 PLN
+Zahlen	45	13	0,00 PLN
+Zahlen	45	14	123.456.789.012,00 PLN
+Zahlen	45	15	Text
+Zahlen	46	1	0,00 zł
+Zahlen	46	2	1,00 zł
+Zahlen	46	3	-1,00 zł
+Zahlen	46	4	0,38 zł
+Zahlen	46	5	-0,38 zł
+Zahlen	46	6	0,01 zł
+Zahlen	46	7	1.234,50 zł
+Zahlen	46	8	-1.234,50 zł
+Zahlen	46	9	1.234.567,89 zł
+Zahlen	46	10	0,13 zł
+Zahlen	46	11	2,68 zł
+Zahlen	46	12	0,33 zł
+Zahlen	46	13	0,00 zł
+Zahlen	46	14	123.456.789.012,00 zł
+Zahlen	46	15	Text
+Zahlen	47	1	₹0,00
+Zahlen	47	2	₹1,00
+Zahlen	47	3	-₹1,00
+Zahlen	47	4	₹0,38
+Zahlen	47	5	-₹0,38
+Zahlen	47	6	₹0,01
+Zahlen	47	7	₹1.234,50
+Zahlen	47	8	-₹1.234,50
+Zahlen	47	9	₹1.234.567,89
+Zahlen	47	10	₹0,13
+Zahlen	47	11	₹2,68
+Zahlen	47	12	₹0,33
+Zahlen	47	13	₹0,00
+Zahlen	47	14	₹123.456.789.012,00
+Zahlen	47	15	Text
+Zahlen	48	1	kr 0,00
+Zahlen	48	2	kr 1,00
+Zahlen	48	3	-kr 1,00
+Zahlen	48	4	kr 0,38
+Zahlen	48	5	-kr 0,38
+Zahlen	48	6	kr 0,01
+Zahlen	48	7	kr 1.234,50
+Zahlen	48	8	-kr 1.234,50
+Zahlen	48	9	kr 1.234.567,89
+Zahlen	48	10	kr 0,13
+Zahlen	48	11	kr 2,68
+Zahlen	48	12	kr 0,33
+Zahlen	48	13	kr 0,00
+Zahlen	48	14	kr 123.456.789.012,00
+Zahlen	48	15	Text
+Zahlen	49	1	0,00
+Zahlen	49	2	1,00
+Zahlen	49	3	-1,00
+Zahlen	49	4	0,38
+Zahlen	49	5	-0,38
+Zahlen	49	6	0,01
+Zahlen	49	7	1.234,50
+Zahlen	49	8	-1.234,50
+Zahlen	49	9	1.234.567,89
+Zahlen	49	10	0,13
+Zahlen	49	11	2,68
+Zahlen	49	12	0,33
+Zahlen	49	13	0,00
+Zahlen	49	14	123.456.789.012,00
+Zahlen	49	15	Text
+Zahlen	50	1	0,00 
+Zahlen	50	2	1,00 
+Zahlen	50	3	(1,00)
+Zahlen	50	4	0,38 
+Zahlen	50	5	(0,38)
+Zahlen	50	6	0,01 
+Zahlen	50	7	1.234,50 
+Zahlen	50	8	(1.234,50)
+Zahlen	50	9	1.234.567,89 
+Zahlen	50	10	0,13 
+Zahlen	50	11	2,68 
+Zahlen	50	12	0,33 
+Zahlen	50	13	0,00 
+Zahlen	50	14	123.456.789.012,00 
+Zahlen	50	15	Text
+Zahlen	51	1	null
+Zahlen	51	2	1
+Zahlen	51	3	(1)
+Zahlen	51	4	0
+Zahlen	51	5	(0)
+Zahlen	51	6	0
+Zahlen	51	7	1235
+Zahlen	51	8	(1235)
+Zahlen	51	9	1234568
+Zahlen	51	10	0
+Zahlen	51	11	3
+Zahlen	51	12	0
+Zahlen	51	13	0
+Zahlen	51	14	123456789012
+Zahlen	51	15	Text
+Zahlen	52	1	
+Zahlen	52	2	1
+Zahlen	52	3	-1
+Zahlen	52	4	0
+Zahlen	52	5	-0
+Zahlen	52	6	0
+Zahlen	52	7	1235
+Zahlen	52	8	-1235
+Zahlen	52	9	1234568
+Zahlen	52	10	0
+Zahlen	52	11	3
+Zahlen	52	12	0
+Zahlen	52	13	0
+Zahlen	52	14	123456789012
+Zahlen	52	15	Text
+Zahlen	53	1	0
+Zahlen	53	2	1
+Zahlen	53	3	-1
+Zahlen	53	4	0
+Zahlen	53	5	0
+Zahlen	53	6	0
+Zahlen	53	7	1,2k
+Zahlen	53	8	-1235
+Zahlen	53	9	1.234,6k
+Zahlen	53	10	0
+Zahlen	53	11	3
+Zahlen	53	12	0
+Zahlen	53	13	0
+Zahlen	53	14	123.456.789,0k
+Zahlen	53	15	Text
+Zahlen	54	1	0
+Zahlen	54	2	1
+Zahlen	54	3	1
+Zahlen	54	4	0
+Zahlen	54	5	0
+Zahlen	54	6	0
+Zahlen	54	7	1235
+Zahlen	54	8	1235
+Zahlen	54	9	1234568
+Zahlen	54	10	0
+Zahlen	54	11	3
+Zahlen	54	12	0
+Zahlen	54	13	0
+Zahlen	54	14	123456789012
+Zahlen	54	15	Text
+Zahlen	55	1	                                                                                                  -   € 
+Zahlen	55	2	                                                                                               1,00 € 
+Zahlen	55	3	-                                                                                              1,00 € 
+Zahlen	55	4	                                                                                               0,38 € 
+Zahlen	55	5	-                                                                                              0,38 € 
+Zahlen	55	6	                                                                                               0,01 € 
+Zahlen	55	7	                                                                                         1.234,50 € 
+Zahlen	55	8	-                                                                                        1.234,50 € 
+Zahlen	55	9	                                                                                   1.234.567,89 € 
+Zahlen	55	10	                                                                                               0,13 € 
+Zahlen	55	11	                                                                                               2,68 € 
+Zahlen	55	12	                                                                                               0,33 € 
+Zahlen	55	13	                                                                                               0,00 € 
+Zahlen	55	14	                                                                         123.456.789.012,00 € 
+Zahlen	55	15	 Text 
+Zahlen	56	1	                                                                                                    -   
+Zahlen	56	2	                                                                                                  1,00 
+Zahlen	56	3	-                                                                                                1,00 
+Zahlen	56	4	                                                                                                  0,38 
+Zahlen	56	5	-                                                                                                0,38 
+Zahlen	56	6	                                                                                                  0,01 
+Zahlen	56	7	                                                                                            1.234,50 
+Zahlen	56	8	-                                                                                          1.234,50 
+Zahlen	56	9	                                                                                      1.234.567,89 
+Zahlen	56	10	                                                                                                  0,13 
+Zahlen	56	11	                                                                                                  2,68 
+Zahlen	56	12	                                                                                                  0,33 
+Zahlen	56	13	                                                                                                  0,00 
+Zahlen	56	14	                                                                            123.456.789.012,00 
+Zahlen	56	15	 Text 
+Zahlen	57	1	0,0 kg
+Zahlen	57	2	1,0 kg
+Zahlen	57	3	-1,0 kg
+Zahlen	57	4	0,4 kg
+Zahlen	57	5	-0,4 kg
+Zahlen	57	6	0,0 kg
+Zahlen	57	7	1234,5 kg
+Zahlen	57	8	-1234,5 kg
+Zahlen	57	9	1234567,9 kg
+Zahlen	57	10	0,1 kg
+Zahlen	57	11	2,7 kg
+Zahlen	57	12	0,3 kg
+Zahlen	57	13	0,0 kg
+Zahlen	57	14	123456789012,0 kg
+Zahlen	57	15	Text
+Zahlen	58	1	0
+Zahlen	58	2	1
+Zahlen	58	3	-1
+Zahlen	58	4	0,38
+Zahlen	58	5	-0,38
+Zahlen	58	6	0,005
+Zahlen	58	7	1234,5
+Zahlen	58	8	-1234,5
+Zahlen	58	9	1234567,891
+Zahlen	58	10	0,125
+Zahlen	58	11	2,675
+Zahlen	58	12	0,333333333
+Zahlen	58	13	0,0000001
+Zahlen	58	14	1,23457E+11
+Zahlen	58	15	Text
+Zahlen	59	1	0 Stk
+Zahlen	59	2	1 Stk
+Zahlen	59	3	-1 Stk
+Zahlen	59	4	0,38 Stk
+Zahlen	59	5	-0,38 Stk
+Zahlen	59	6	0,005 Stk
+Zahlen	59	7	1234,5 Stk
+Zahlen	59	8	-1234,5 Stk
+Zahlen	59	9	1234567,891 Stk
+Zahlen	59	10	0,125 Stk
+Zahlen	59	11	2,675 Stk
+Zahlen	59	12	0,333333333 Stk
+Zahlen	59	13	0,0000001 Stk
+Zahlen	59	14	1,23457E+11 Stk
+Zahlen	59	15	Text
+Zahlen	60	1	0 %
+Zahlen	60	2	1 %
+Zahlen	60	3	-1 %
+Zahlen	60	4	0 %
+Zahlen	60	5	0 %
+Zahlen	60	6	0 %
+Zahlen	60	7	1235 %
+Zahlen	60	8	-1235 %
+Zahlen	60	9	1234568 %
+Zahlen	60	10	0 %
+Zahlen	60	11	3 %
+Zahlen	60	12	0 %
+Zahlen	60	13	0 %
+Zahlen	60	14	123456789012 %
+Zahlen	60	15	Text
+Zahlen	61	1	0%
+Zahlen	61	2	1%
+Zahlen	61	3	-1%
+Zahlen	61	4	0%
+Zahlen	61	5	0%
+Zahlen	61	6	0%
+Zahlen	61	7	1235%
+Zahlen	61	8	-1235%
+Zahlen	61	9	1234568%
+Zahlen	61	10	0%
+Zahlen	61	11	3%
+Zahlen	61	12	0%
+Zahlen	61	13	0%
+Zahlen	61	14	123456789012%
+Zahlen	61	15	Text
+Zahlen	62	1	0
+Zahlen	62	2	+1
+Zahlen	62	3	-1
+Zahlen	62	4	+0
+Zahlen	62	5	-0
+Zahlen	62	6	+0
+Zahlen	62	7	+1235
+Zahlen	62	8	-1235
+Zahlen	62	9	+1234568
+Zahlen	62	10	+0
+Zahlen	62	11	+3
+Zahlen	62	12	+0
+Zahlen	62	13	+0
+Zahlen	62	14	+123456789012
+Zahlen	62	15	Text
+Zahlen	63	1	KW 00
+Zahlen	63	2	KW 01
+Zahlen	63	3	-KW 01
+Zahlen	63	4	KW 00
+Zahlen	63	5	KW 00
+Zahlen	63	6	KW 00
+Zahlen	63	7	KW 1235
+Zahlen	63	8	-KW 1235
+Zahlen	63	9	KW 1234568
+Zahlen	63	10	KW 00
+Zahlen	63	11	KW 03
+Zahlen	63	12	KW 00
+Zahlen	63	13	KW 00
+Zahlen	63	14	KW 123456789012
+Zahlen	63	15	Text
+Zahlen	64	1	0,   
+Zahlen	64	2	1,   
+Zahlen	64	3	-1,   
+Zahlen	64	4	0,38 
+Zahlen	64	5	-0,38 
+Zahlen	64	6	0,005
+Zahlen	64	7	1234,5  
+Zahlen	64	8	-1234,5  
+Zahlen	64	9	1234567,891
+Zahlen	64	10	0,125
+Zahlen	64	11	2,675
+Zahlen	64	12	0,333
+Zahlen	64	13	0,   
+Zahlen	64	14	123456789012,   
+Zahlen	64	15	Text
+Zahlen	65	1	   0,0
+Zahlen	65	2	   1,0
+Zahlen	65	3	-   1,0
+Zahlen	65	4	   0,4
+Zahlen	65	5	-   0,4
+Zahlen	65	6	   0,0
+Zahlen	65	7	1234,5
+Zahlen	65	8	-1234,5
+Zahlen	65	9	1234567,9
+Zahlen	65	10	   0,1
+Zahlen	65	11	   2,7
+Zahlen	65	12	   0,3
+Zahlen	65	13	   0,0
+Zahlen	65	14	123456789012,0
+Zahlen	65	15	Text
+Zahlen	66	1	0,0 
+Zahlen	66	2	1,0 
+Zahlen	66	3	-1,0 
+Zahlen	66	4	0,38
+Zahlen	66	5	-0,38
+Zahlen	66	6	0,01
+Zahlen	66	7	1234,5 
+Zahlen	66	8	-1234,5 
+Zahlen	66	9	1234567,89
+Zahlen	66	10	0,13
+Zahlen	66	11	2,68
+Zahlen	66	12	0,33
+Zahlen	66	13	0,0 
+Zahlen	66	14	123456789012,0 
+Zahlen	66	15	Text
+Zahlen	67	1	0
+Zahlen	67	2	1
+Zahlen	67	3	-1
+Zahlen	67	4	0,38
+Zahlen	67	5	-0,38
+Zahlen	67	6	0,005
+Zahlen	67	7	1234,5
+Zahlen	67	8	-1234,5
+Zahlen	67	9	1234567,891
+Zahlen	67	10	0,125
+Zahlen	67	11	2,675
+Zahlen	67	12	0,333333333
+Zahlen	67	13	0,0000001
+Zahlen	67	14	1,23457E+11
+Zahlen	67	15	Text
+Zahlen	68	1	0
+Zahlen	68	2	1
+Zahlen	68	3	-1
+Zahlen	68	4	0,38
+Zahlen	68	5	-0,38
+Zahlen	68	6	0,005
+Zahlen	68	7	1234,5
+Zahlen	68	8	-1234,5
+Zahlen	68	9	1234567,891
+Zahlen	68	10	0,125
+Zahlen	68	11	2,675
+Zahlen	68	12	0,333333333
+Zahlen	68	13	0,0000001
+Zahlen	68	14	1,23457E+11
+Zahlen	68	15	Text x
+Zahlen	69	1	0
+Zahlen	69	2	1
+Zahlen	69	3	1
+Zahlen	69	4	0
+Zahlen	69	5	0
+Zahlen	69	6	0
+Zahlen	69	7	1235
+Zahlen	69	8	1235
+Zahlen	69	9	1234568
+Zahlen	69	10	0
+Zahlen	69	11	3
+Zahlen	69	12	0
+Zahlen	69	13	0
+Zahlen	69	14	123456789012
+Zahlen	69	15	T: Text
+Zahlen	70	1	0,00 €
+Zahlen	70	2	1,00 €
+Zahlen	70	3	-1,00 €
+Zahlen	70	4	0,38 €
+Zahlen	70	5	-0,38 €
+Zahlen	70	6	0,01 €
+Zahlen	70	7	1.234,50 €
+Zahlen	70	8	-1.234,50 €
+Zahlen	70	9	1.234.567,89 €
+Zahlen	70	10	0,13 €
+Zahlen	70	11	2,68 €
+Zahlen	70	12	0,33 €
+Zahlen	70	13	0,00 €
+Zahlen	70	14	123.456.789.012,00 €
+Zahlen	70	15	Text
+Zahlen	71	1	0 °C
+Zahlen	71	2	1 °C
+Zahlen	71	3	-1 °C
+Zahlen	71	4	0 °C
+Zahlen	71	5	0 °C
+Zahlen	71	6	0 °C
+Zahlen	71	7	1235 °C
+Zahlen	71	8	-1235 °C
+Zahlen	71	9	1234568 °C
+Zahlen	71	10	0 °C
+Zahlen	71	11	3 °C
+Zahlen	71	12	0 °C
+Zahlen	71	13	0 °C
+Zahlen	71	14	123456789012 °C
+Zahlen	71	15	Text
+Zahlen	72	1	
+Zahlen	72	2	1
+Zahlen	72	3	-1
+Zahlen	72	4	
+Zahlen	72	5	
+Zahlen	72	6	
+Zahlen	72	7	1235
+Zahlen	72	8	-1235
+Zahlen	72	9	1234568
+Zahlen	72	10	
+Zahlen	72	11	3
+Zahlen	72	12	
+Zahlen	72	13	
+Zahlen	72	14	123456789012
+Zahlen	72	15	Text
+Zahlen	73	1	,
+Zahlen	73	2	1,
+Zahlen	73	3	-1,
+Zahlen	73	4	,4
+Zahlen	73	5	-,4
+Zahlen	73	6	,
+Zahlen	73	7	1234,5
+Zahlen	73	8	-1234,5
+Zahlen	73	9	1234567,9
+Zahlen	73	10	,1
+Zahlen	73	11	2,7
+Zahlen	73	12	,3
+Zahlen	73	13	,
+Zahlen	73	14	123456789012,
+Zahlen	73	15	Text
+Zahlen	74	1	,00
+Zahlen	74	2	1,00
+Zahlen	74	3	-1,00
+Zahlen	74	4	,38
+Zahlen	74	5	-,38
+Zahlen	74	6	,01
+Zahlen	74	7	1234,50
+Zahlen	74	8	-1234,50
+Zahlen	74	9	1234567,89
+Zahlen	74	10	,13
+Zahlen	74	11	2,68
+Zahlen	74	12	,33
+Zahlen	74	13	,00
+Zahlen	74	14	123456789012,00
+Zahlen	74	15	Text
+Zahlen	75	1	0,
+Zahlen	75	2	1,
+Zahlen	75	3	-1,
+Zahlen	75	4	0,
+Zahlen	75	5	0,
+Zahlen	75	6	0,
+Zahlen	75	7	1235,
+Zahlen	75	8	-1235,
+Zahlen	75	9	1234568,
+Zahlen	75	10	0,
+Zahlen	75	11	3,
+Zahlen	75	12	0,
+Zahlen	75	13	0,
+Zahlen	75	14	123456789012,
+Zahlen	75	15	Text
+Zahlen	76	1	00,00%
+Zahlen	76	2	100,00%
+Zahlen	76	3	-100,00%
+Zahlen	76	4	38,00%
+Zahlen	76	5	-38,00%
+Zahlen	76	6	00,50%
+Zahlen	76	7	123450,00%
+Zahlen	76	8	-123450,00%
+Zahlen	76	9	123456789,10%
+Zahlen	76	10	12,50%
+Zahlen	76	11	267,50%
+Zahlen	76	12	33,33%
+Zahlen	76	13	00,00%
+Zahlen	76	14	12345678901200,00%
+Zahlen	76	15	Text
+Zahlen	77	1	0,0
+Zahlen	77	2	1,0
+Zahlen	77	3	-1,0
+Zahlen	77	4	0,38
+Zahlen	77	5	-0,38
+Zahlen	77	6	0,005
+Zahlen	77	7	1.234,5
+Zahlen	77	8	-1.234,5
+Zahlen	77	9	1.234.567,891
+Zahlen	77	10	0,125
+Zahlen	77	11	2,675
+Zahlen	77	12	0,333
+Zahlen	77	13	0,0
+Zahlen	77	14	123.456.789.012,0
+Zahlen	77	15	Text
+Zahlen	78	1	0.000,0
+Zahlen	78	2	0.001,0
+Zahlen	78	3	-0.001,0
+Zahlen	78	4	0.000,4
+Zahlen	78	5	-0.000,4
+Zahlen	78	6	0.000,0
+Zahlen	78	7	1.234,5
+Zahlen	78	8	-1.234,5
+Zahlen	78	9	1.234.567,9
+Zahlen	78	10	0.000,1
+Zahlen	78	11	0.002,7
+Zahlen	78	12	0.000,3
+Zahlen	78	13	0.000,0
+Zahlen	78	14	123.456.789.012,0
+Zahlen	78	15	Text
+Zahlen	79	1	-
+Zahlen	79	2	-1
+Zahlen	79	3	--1
+Zahlen	79	4	-
+Zahlen	79	5	-
+Zahlen	79	6	-
+Zahlen	79	7	123-5
+Zahlen	79	8	-123-5
+Zahlen	79	9	123456-8
+Zahlen	79	10	-
+Zahlen	79	11	-3
+Zahlen	79	12	-
+Zahlen	79	13	-
+Zahlen	79	14	12345678901-2
+Zahlen	79	15	Text
+Zahlen	80	1	(0)
+Zahlen	80	2	(1)
+Zahlen	80	3	-(1)
+Zahlen	80	4	(0)
+Zahlen	80	5	(0)
+Zahlen	80	6	(0)
+Zahlen	80	7	(1235)
+Zahlen	80	8	-(1235)
+Zahlen	80	9	(1234568)
+Zahlen	80	10	(0)
+Zahlen	80	11	(3)
+Zahlen	80	12	(0)
+Zahlen	80	13	(0)
+Zahlen	80	14	(123456789012)
+Zahlen	80	15	Text
+Zahlen	81	1	0'0
+Zahlen	81	2	0'1
+Zahlen	81	3	-0'1
+Zahlen	81	4	0'0
+Zahlen	81	5	0'0
+Zahlen	81	6	0'0
+Zahlen	81	7	123'5
+Zahlen	81	8	-123'5
+Zahlen	81	9	123456'8
+Zahlen	81	10	0'0
+Zahlen	81	11	0'3
+Zahlen	81	12	0'0
+Zahlen	81	13	0'0
+Zahlen	81	14	12345678901'2
+Zahlen	81	15	Text
+Zahlen	82	1	0/1
+Zahlen	82	2	1/1
+Zahlen	82	3	-1/1
+Zahlen	82	4	3/8
+Zahlen	82	5	-3/8
+Zahlen	82	6	0/1
+Zahlen	82	7	2469/2
+Zahlen	82	8	-2469/2
+Zahlen	82	9	11111111/9
+Zahlen	82	10	1/8
+Zahlen	82	11	8/3
+Zahlen	82	12	1/3
+Zahlen	82	13	0/1
+Zahlen	82	14	####
+Zahlen	82	15	Text
+Zahlen	83	1	0!
+Zahlen	83	2	1!
+Zahlen	83	3	-1!
+Zahlen	83	4	0!
+Zahlen	83	5	0!
+Zahlen	83	6	0!
+Zahlen	83	7	1235!
+Zahlen	83	8	-1235!
+Zahlen	83	9	1234568!
+Zahlen	83	10	0!
+Zahlen	83	11	3!
+Zahlen	83	12	0!
+Zahlen	83	13	0!
+Zahlen	83	14	123456789012!
+Zahlen	83	15	Text
+Zahlen	84	1	0&a
+Zahlen	84	2	1&a
+Zahlen	84	3	-1&a
+Zahlen	84	4	0&a
+Zahlen	84	5	0&a
+Zahlen	84	6	0&a
+Zahlen	84	7	1235&a
+Zahlen	84	8	-1235&a
+Zahlen	84	9	1234568&a
+Zahlen	84	10	0&a
+Zahlen	84	11	3&a
+Zahlen	84	12	0&a
+Zahlen	84	13	0&a
+Zahlen	84	14	123456789012&a
+Zahlen	84	15	Text
+Zahlen	85	1	-
+Zahlen	85	2	1
+Zahlen	85	3	-1
+Zahlen	85	4	0
+Zahlen	85	5	-0
+Zahlen	85	6	0
+Zahlen	85	7	1.235
+Zahlen	85	8	-1.235
+Zahlen	85	9	1.234.568
+Zahlen	85	10	0
+Zahlen	85	11	3
+Zahlen	85	12	0
+Zahlen	85	13	0
+Zahlen	85	14	123.456.789.012
+Zahlen	85	15	Text
+Zahlen	86	1	
+Zahlen	86	2	1
+Zahlen	86	3	
+Zahlen	86	4	0
+Zahlen	86	5	
+Zahlen	86	6	0
+Zahlen	86	7	1235
+Zahlen	86	8	
+Zahlen	86	9	1234568
+Zahlen	86	10	0
+Zahlen	86	11	3
+Zahlen	86	12	0
+Zahlen	86	13	0
+Zahlen	86	14	123456789012
+Zahlen	86	15	Text
+Zahlen	87	1	
+Zahlen	87	2	
+Zahlen	87	3	
+Zahlen	87	4	
+Zahlen	87	5	
+Zahlen	87	6	
+Zahlen	87	7	
+Zahlen	87	8	
+Zahlen	87	9	
+Zahlen	87	10	
+Zahlen	87	11	
+Zahlen	87	12	
+Zahlen	87	13	
+Zahlen	87	14	
+Zahlen	87	15	
+Zahlen	88	1	
+Zahlen	88	2	1
+Zahlen	88	3	-1
+Zahlen	88	4	0
+Zahlen	88	5	0
+Zahlen	88	6	0
+Zahlen	88	7	1235
+Zahlen	88	8	-1235
+Zahlen	88	9	1234568
+Zahlen	88	10	0
+Zahlen	88	11	3
+Zahlen	88	12	0
+Zahlen	88	13	0
+Zahlen	88	14	123456789012
+Zahlen	88	15	Text
+Zahlen	89	1	0,00
+Zahlen	89	2	1,00
+Zahlen	89	3	-1,00
+Zahlen	89	4	0,38
+Zahlen	89	5	-0,38
+Zahlen	89	6	0,01
+Zahlen	89	7	1.234,50
+Zahlen	89	8	-1.234,50
+Zahlen	89	9	1.234.567,89
+Zahlen	89	10	0,13
+Zahlen	89	11	2,68
+Zahlen	89	12	0,33
+Zahlen	89	13	0,00
+Zahlen	89	14	123.456.789.012,00
+Zahlen	89	15	Text
+Zahlen	90	1	0,00
+Zahlen	90	2	1,00
+Zahlen	90	3	-1,00
+Zahlen	90	4	0,38
+Zahlen	90	5	-0,38
+Zahlen	90	6	0,01
+Zahlen	90	7	1.234,50
+Zahlen	90	8	-1.234,50
+Zahlen	90	9	1.234.567,89
+Zahlen	90	10	0,13
+Zahlen	90	11	2,68
+Zahlen	90	12	0,33
+Zahlen	90	13	0,00
+Zahlen	90	14	123.456.789.012,00
+Zahlen	90	15	Text
+Zeiten	1	1	00.01.1900
+Zeiten	1	2	00.01.1900
+Zeiten	1	3	01.01.1900
+Zeiten	1	4	28.02.1900
+Zeiten	1	5	29.02.1900
+Zeiten	1	6	01.03.1900
+Zeiten	1	7	15.12.2026
+Zeiten	1	8	15.12.2026
+Zeiten	1	9	15.12.2026
+Zeiten	1	10	01.01.1900
+Zeiten	1	11	01.01.1900
+Zeiten	1	12	00.01.1900
+Zeiten	1	13	15.03.2023
+Zeiten	1	14	####
+Zeiten	1	15	31.12.9999
+Zeiten	2	1	00.01.1900
+Zeiten	2	2	00.01.1900
+Zeiten	2	3	01.01.1900
+Zeiten	2	4	28.02.1900
+Zeiten	2	5	29.02.1900
+Zeiten	2	6	01.03.1900
+Zeiten	2	7	15.12.2026
+Zeiten	2	8	15.12.2026
+Zeiten	2	9	15.12.2026
+Zeiten	2	10	01.01.1900
+Zeiten	2	11	01.01.1900
+Zeiten	2	12	00.01.1900
+Zeiten	2	13	15.03.2023
+Zeiten	2	14	####
+Zeiten	2	15	31.12.9999
+Zeiten	3	1	0.1.00
+Zeiten	3	2	0.1.00
+Zeiten	3	3	1.1.00
+Zeiten	3	4	28.2.00
+Zeiten	3	5	29.2.00
+Zeiten	3	6	1.3.00
+Zeiten	3	7	15.12.26
+Zeiten	3	8	15.12.26
+Zeiten	3	9	15.12.26
+Zeiten	3	10	1.1.00
+Zeiten	3	11	1.1.00
+Zeiten	3	12	0.1.00
+Zeiten	3	13	15.3.23
+Zeiten	3	14	####
+Zeiten	3	15	31.12.99
+Zeiten	4	1	1900-01-00
+Zeiten	4	2	1900-01-00
+Zeiten	4	3	1900-01-01
+Zeiten	4	4	1900-02-28
+Zeiten	4	5	1900-02-29
+Zeiten	4	6	1900-03-01
+Zeiten	4	7	2026-12-15
+Zeiten	4	8	2026-12-15
+Zeiten	4	9	2026-12-15
+Zeiten	4	10	1900-01-01
+Zeiten	4	11	1900-01-01
+Zeiten	4	12	1900-01-00
+Zeiten	4	13	2023-03-15
+Zeiten	4	14	####
+Zeiten	4	15	9999-12-31
+Zeiten	5	1	01-00-00
+Zeiten	5	2	01-00-00
+Zeiten	5	3	01-01-00
+Zeiten	5	4	02-28-00
+Zeiten	5	5	02-29-00
+Zeiten	5	6	03-01-00
+Zeiten	5	7	12-15-26
+Zeiten	5	8	12-15-26
+Zeiten	5	9	12-15-26
+Zeiten	5	10	01-01-00
+Zeiten	5	11	01-01-00
+Zeiten	5	12	01-00-00
+Zeiten	5	13	03-15-23
+Zeiten	5	14	####
+Zeiten	5	15	12-31-99
+Zeiten	6	1	01-00-00
+Zeiten	6	2	01-00-00
+Zeiten	6	3	01-01-00
+Zeiten	6	4	02-28-00
+Zeiten	6	5	02-29-00
+Zeiten	6	6	03-01-00
+Zeiten	6	7	12-15-26
+Zeiten	6	8	12-15-26
+Zeiten	6	9	12-15-26
+Zeiten	6	10	01-01-00
+Zeiten	6	11	01-01-00
+Zeiten	6	12	01-00-00
+Zeiten	6	13	03-15-23
+Zeiten	6	14	####
+Zeiten	6	15	12-31-99
+Zeiten	7	1	00. Jan 00
+Zeiten	7	2	00. Jan 00
+Zeiten	7	3	01. Jan 00
+Zeiten	7	4	28. Feb 00
+Zeiten	7	5	29. Feb 00
+Zeiten	7	6	01. Mrz 00
+Zeiten	7	7	15. Dez 26
+Zeiten	7	8	15. Dez 26
+Zeiten	7	9	15. Dez 26
+Zeiten	7	10	01. Jan 00
+Zeiten	7	11	01. Jan 00
+Zeiten	7	12	00. Jan 00
+Zeiten	7	13	15. Mrz 23
+Zeiten	7	14	####
+Zeiten	7	15	31. Dez 99
+Zeiten	8	1	00. Jan
+Zeiten	8	2	00. Jan
+Zeiten	8	3	01. Jan
+Zeiten	8	4	28. Feb
+Zeiten	8	5	29. Feb
+Zeiten	8	6	01. Mrz
+Zeiten	8	7	15. Dez
+Zeiten	8	8	15. Dez
+Zeiten	8	9	15. Dez
+Zeiten	8	10	01. Jan
+Zeiten	8	11	01. Jan
+Zeiten	8	12	00. Jan
+Zeiten	8	13	15. Mrz
+Zeiten	8	14	####
+Zeiten	8	15	31. Dez
+Zeiten	9	1	Jan 00
+Zeiten	9	2	Jan 00
+Zeiten	9	3	Jan 00
+Zeiten	9	4	Feb 00
+Zeiten	9	5	Feb 00
+Zeiten	9	6	Mrz 00
+Zeiten	9	7	Dez 26
+Zeiten	9	8	Dez 26
+Zeiten	9	9	Dez 26
+Zeiten	9	10	Jan 00
+Zeiten	9	11	Jan 00
+Zeiten	9	12	Jan 00
+Zeiten	9	13	Mrz 23
+Zeiten	9	14	####
+Zeiten	9	15	Dez 99
+Zeiten	10	1	0. Jan 1900
+Zeiten	10	2	0. Jan 1900
+Zeiten	10	3	1. Jan 1900
+Zeiten	10	4	28. Feb 1900
+Zeiten	10	5	29. Feb 1900
+Zeiten	10	6	1. Mrz 1900
+Zeiten	10	7	15. Dez 2026
+Zeiten	10	8	15. Dez 2026
+Zeiten	10	9	15. Dez 2026
+Zeiten	10	10	1. Jan 1900
+Zeiten	10	11	1. Jan 1900
+Zeiten	10	12	0. Jan 1900
+Zeiten	10	13	15. Mrz 2023
+Zeiten	10	14	####
+Zeiten	10	15	31. Dez 9999
+Zeiten	11	1	0. Januar 1900
+Zeiten	11	2	0. Januar 1900
+Zeiten	11	3	1. Januar 1900
+Zeiten	11	4	28. Februar 1900
+Zeiten	11	5	29. Februar 1900
+Zeiten	11	6	1. März 1900
+Zeiten	11	7	15. Dezember 2026
+Zeiten	11	8	15. Dezember 2026
+Zeiten	11	9	15. Dezember 2026
+Zeiten	11	10	1. Januar 1900
+Zeiten	11	11	1. Januar 1900
+Zeiten	11	12	0. Januar 1900
+Zeiten	11	13	15. März 2023
+Zeiten	11	14	####
+Zeiten	11	15	31. Dezember 9999
+Zeiten	12	1	Sa, 00.01.1900
+Zeiten	12	2	Sa, 00.01.1900
+Zeiten	12	3	So, 01.01.1900
+Zeiten	12	4	Di, 28.02.1900
+Zeiten	12	5	Mi, 29.02.1900
+Zeiten	12	6	Do, 01.03.1900
+Zeiten	12	7	Di, 15.12.2026
+Zeiten	12	8	Di, 15.12.2026
+Zeiten	12	9	Di, 15.12.2026
+Zeiten	12	10	So, 01.01.1900
+Zeiten	12	11	So, 01.01.1900
+Zeiten	12	12	Sa, 00.01.1900
+Zeiten	12	13	Mi, 15.03.2023
+Zeiten	12	14	####
+Zeiten	12	15	Fr, 31.12.9999
+Zeiten	13	1	Samstag, 0. Januar 1900
+Zeiten	13	2	Samstag, 0. Januar 1900
+Zeiten	13	3	Sonntag, 1. Januar 1900
+Zeiten	13	4	Dienstag, 28. Februar 1900
+Zeiten	13	5	Mittwoch, 29. Februar 1900
+Zeiten	13	6	Donnerstag, 1. März 1900
+Zeiten	13	7	Dienstag, 15. Dezember 2026
+Zeiten	13	8	Dienstag, 15. Dezember 2026
+Zeiten	13	9	Dienstag, 15. Dezember 2026
+Zeiten	13	10	Sonntag, 1. Januar 1900
+Zeiten	13	11	Sonntag, 1. Januar 1900
+Zeiten	13	12	Samstag, 0. Januar 1900
+Zeiten	13	13	Mittwoch, 15. März 2023
+Zeiten	13	14	####
+Zeiten	13	15	Freitag, 31. Dezember 9999
+Zeiten	14	1	Samstag
+Zeiten	14	2	Samstag
+Zeiten	14	3	Sonntag
+Zeiten	14	4	Dienstag
+Zeiten	14	5	Mittwoch
+Zeiten	14	6	Donnerstag
+Zeiten	14	7	Dienstag
+Zeiten	14	8	Dienstag
+Zeiten	14	9	Dienstag
+Zeiten	14	10	Sonntag
+Zeiten	14	11	Sonntag
+Zeiten	14	12	Samstag
+Zeiten	14	13	Mittwoch
+Zeiten	14	14	####
+Zeiten	14	15	Freitag
+Zeiten	15	1	J
+Zeiten	15	2	J
+Zeiten	15	3	J
+Zeiten	15	4	F
+Zeiten	15	5	F
+Zeiten	15	6	M
+Zeiten	15	7	D
+Zeiten	15	8	D
+Zeiten	15	9	D
+Zeiten	15	10	J
+Zeiten	15	11	J
+Zeiten	15	12	J
+Zeiten	15	13	M
+Zeiten	15	14	####
+Zeiten	15	15	D
+Zeiten	16	1	00
+Zeiten	16	2	00
+Zeiten	16	3	00
+Zeiten	16	4	00
+Zeiten	16	5	00
+Zeiten	16	6	00
+Zeiten	16	7	26
+Zeiten	16	8	26
+Zeiten	16	9	26
+Zeiten	16	10	00
+Zeiten	16	11	00
+Zeiten	16	12	00
+Zeiten	16	13	23
+Zeiten	16	14	####
+Zeiten	16	15	99
+Zeiten	17	1	1900
+Zeiten	17	2	1900
+Zeiten	17	3	1900
+Zeiten	17	4	1900
+Zeiten	17	5	1900
+Zeiten	17	6	1900
+Zeiten	17	7	2026
+Zeiten	17	8	2026
+Zeiten	17	9	2026
+Zeiten	17	10	1900
+Zeiten	17	11	1900
+Zeiten	17	12	1900
+Zeiten	17	13	2023
+Zeiten	17	14	####
+Zeiten	17	15	9999
+Zeiten	18	1	00.01.1900 00:00
+Zeiten	18	2	00.01.1900 12:00
+Zeiten	18	3	01.01.1900 00:00
+Zeiten	18	4	28.02.1900 00:00
+Zeiten	18	5	29.02.1900 00:00
+Zeiten	18	6	01.03.1900 00:00
+Zeiten	18	7	15.12.2026 00:00
+Zeiten	18	8	15.12.2026 18:00
+Zeiten	18	9	15.12.2026 02:57
+Zeiten	18	10	01.01.1900 12:00
+Zeiten	18	11	01.01.1900 00:00
+Zeiten	18	12	00.01.1900 01:00
+Zeiten	18	13	15.03.2023 23:59
+Zeiten	18	14	####
+Zeiten	18	15	31.12.9999 00:00
+Zeiten	19	1	00.01.1900 00:00
+Zeiten	19	2	00.01.1900 12:00
+Zeiten	19	3	01.01.1900 00:00
+Zeiten	19	4	28.02.1900 00:00
+Zeiten	19	5	29.02.1900 00:00
+Zeiten	19	6	01.03.1900 00:00
+Zeiten	19	7	15.12.2026 00:00
+Zeiten	19	8	15.12.2026 18:00
+Zeiten	19	9	15.12.2026 02:57
+Zeiten	19	10	01.01.1900 12:00
+Zeiten	19	11	01.01.1900 00:00
+Zeiten	19	12	00.01.1900 01:00
+Zeiten	19	13	15.03.2023 23:59
+Zeiten	19	14	####
+Zeiten	19	15	31.12.9999 00:00
+Zeiten	20	1	00.01.1900 00:00:00
+Zeiten	20	2	00.01.1900 12:00:00
+Zeiten	20	3	01.01.1900 00:00:00
+Zeiten	20	4	28.02.1900 00:00:00
+Zeiten	20	5	29.02.1900 00:00:00
+Zeiten	20	6	01.03.1900 00:00:00
+Zeiten	20	7	15.12.2026 00:00:00
+Zeiten	20	8	15.12.2026 18:00:00
+Zeiten	20	9	15.12.2026 02:57:47
+Zeiten	20	10	01.01.1900 12:00:00
+Zeiten	20	11	01.01.1900 00:00:00
+Zeiten	20	12	00.01.1900 01:00:37
+Zeiten	20	13	15.03.2023 23:59:59
+Zeiten	20	14	####
+Zeiten	20	15	31.12.9999 00:00:00
+Zeiten	21	1	0:00
+Zeiten	21	2	12:00
+Zeiten	21	3	0:00
+Zeiten	21	4	0:00
+Zeiten	21	5	0:00
+Zeiten	21	6	0:00
+Zeiten	21	7	0:00
+Zeiten	21	8	18:00
+Zeiten	21	9	2:57
+Zeiten	21	10	12:00
+Zeiten	21	11	0:00
+Zeiten	21	12	1:00
+Zeiten	21	13	23:59
+Zeiten	21	14	####
+Zeiten	21	15	0:00
+Zeiten	22	1	00:00
+Zeiten	22	2	12:00
+Zeiten	22	3	00:00
+Zeiten	22	4	00:00
+Zeiten	22	5	00:00
+Zeiten	22	6	00:00
+Zeiten	22	7	00:00
+Zeiten	22	8	18:00
+Zeiten	22	9	02:57
+Zeiten	22	10	12:00
+Zeiten	22	11	00:00
+Zeiten	22	12	01:00
+Zeiten	22	13	23:59
+Zeiten	22	14	####
+Zeiten	22	15	00:00
+Zeiten	23	1	0:00:00
+Zeiten	23	2	12:00:00
+Zeiten	23	3	0:00:00
+Zeiten	23	4	0:00:00
+Zeiten	23	5	0:00:00
+Zeiten	23	6	0:00:00
+Zeiten	23	7	0:00:00
+Zeiten	23	8	18:00:00
+Zeiten	23	9	2:57:47
+Zeiten	23	10	12:00:00
+Zeiten	23	11	0:00:00
+Zeiten	23	12	1:00:37
+Zeiten	23	13	23:59:59
+Zeiten	23	14	####
+Zeiten	23	15	0:00:00
+Zeiten	24	1	12:00 AM
+Zeiten	24	2	12:00 PM
+Zeiten	24	3	12:00 AM
+Zeiten	24	4	12:00 AM
+Zeiten	24	5	12:00 AM
+Zeiten	24	6	12:00 AM
+Zeiten	24	7	12:00 AM
+Zeiten	24	8	6:00 PM
+Zeiten	24	9	2:57 AM
+Zeiten	24	10	12:00 PM
+Zeiten	24	11	12:00 AM
+Zeiten	24	12	1:00 AM
+Zeiten	24	13	11:59 PM
+Zeiten	24	14	####
+Zeiten	24	15	12:00 AM
+Zeiten	25	1	12:00:00 AM
+Zeiten	25	2	12:00:00 PM
+Zeiten	25	3	12:00:00 AM
+Zeiten	25	4	12:00:00 AM
+Zeiten	25	5	12:00:00 AM
+Zeiten	25	6	12:00:00 AM
+Zeiten	25	7	12:00:00 AM
+Zeiten	25	8	6:00:00 PM
+Zeiten	25	9	2:57:47 AM
+Zeiten	25	10	12:00:00 PM
+Zeiten	25	11	12:00:00 AM
+Zeiten	25	12	1:00:37 AM
+Zeiten	25	13	11:59:59 PM
+Zeiten	25	14	####
+Zeiten	25	15	12:00:00 AM
+Zeiten	26	1	12 AM
+Zeiten	26	2	12 PM
+Zeiten	26	3	12 AM
+Zeiten	26	4	12 AM
+Zeiten	26	5	12 AM
+Zeiten	26	6	12 AM
+Zeiten	26	7	12 AM
+Zeiten	26	8	06 PM
+Zeiten	26	9	02 AM
+Zeiten	26	10	12 PM
+Zeiten	26	11	12 AM
+Zeiten	26	12	01 AM
+Zeiten	26	13	11 PM
+Zeiten	26	14	####
+Zeiten	26	15	12 AM
+Zeiten	27	1	12:00 A
+Zeiten	27	2	12:00 P
+Zeiten	27	3	12:00 A
+Zeiten	27	4	12:00 A
+Zeiten	27	5	12:00 A
+Zeiten	27	6	12:00 A
+Zeiten	27	7	12:00 A
+Zeiten	27	8	6:00 P
+Zeiten	27	9	2:57 A
+Zeiten	27	10	12:00 P
+Zeiten	27	11	12:00 A
+Zeiten	27	12	1:00 A
+Zeiten	27	13	11:59 P
+Zeiten	27	14	####
+Zeiten	27	15	12:00 A
+Zeiten	28	1	00:00
+Zeiten	28	2	00:00
+Zeiten	28	3	00:00
+Zeiten	28	4	00:00
+Zeiten	28	5	00:00
+Zeiten	28	6	00:00
+Zeiten	28	7	00:00
+Zeiten	28	8	00:00
+Zeiten	28	9	57:47
+Zeiten	28	10	00:00
+Zeiten	28	11	00:00
+Zeiten	28	12	00:37
+Zeiten	28	13	59:59
+Zeiten	28	14	####
+Zeiten	28	15	00:00
+Zeiten	29	1	00:00,0
+Zeiten	29	2	00:00,0
+Zeiten	29	3	00:00,0
+Zeiten	29	4	00:00,0
+Zeiten	29	5	00:00,0
+Zeiten	29	6	00:00,0
+Zeiten	29	7	00:00,0
+Zeiten	29	8	00:00,0
+Zeiten	29	9	57:46,6
+Zeiten	29	10	00:00,0
+Zeiten	29	11	00:00,0
+Zeiten	29	12	00:37,4
+Zeiten	29	13	59:59,5
+Zeiten	29	14	####
+Zeiten	29	15	00:00,0
+Zeiten	30	1	00:00,000
+Zeiten	30	2	00:00,000
+Zeiten	30	3	00:00,000
+Zeiten	30	4	00:00,000
+Zeiten	30	5	00:00,000
+Zeiten	30	6	00:00,000
+Zeiten	30	7	00:00,000
+Zeiten	30	8	00:00,000
+Zeiten	30	9	57:46,598
+Zeiten	30	10	00:00,000
+Zeiten	30	11	59:59,999
+Zeiten	30	12	00:37,440
+Zeiten	30	13	59:59,482
+Zeiten	30	14	####
+Zeiten	30	15	00:00,000
+Zeiten	31	1	00,00
+Zeiten	31	2	00,00
+Zeiten	31	3	00,00
+Zeiten	31	4	00,00
+Zeiten	31	5	00,00
+Zeiten	31	6	00,00
+Zeiten	31	7	00,00
+Zeiten	31	8	00,00
+Zeiten	31	9	46,60
+Zeiten	31	10	00,00
+Zeiten	31	11	00,00
+Zeiten	31	12	37,44
+Zeiten	31	13	59,48
+Zeiten	31	14	####
+Zeiten	31	15	00,00
+Zeiten	32	1	0:00:00,0
+Zeiten	32	2	12:00:00,0
+Zeiten	32	3	0:00:00,0
+Zeiten	32	4	0:00:00,0
+Zeiten	32	5	0:00:00,0
+Zeiten	32	6	0:00:00,0
+Zeiten	32	7	0:00:00,0
+Zeiten	32	8	18:00:00,0
+Zeiten	32	9	2:57:46,6
+Zeiten	32	10	12:00:00,0
+Zeiten	32	11	0:00:00,0
+Zeiten	32	12	1:00:37,4
+Zeiten	32	13	23:59:59,5
+Zeiten	32	14	####
+Zeiten	32	15	0:00:00,0
+Zeiten	33	1	0:00
+Zeiten	33	2	12:00
+Zeiten	33	3	24:00
+Zeiten	33	4	1416:00
+Zeiten	33	5	1440:00
+Zeiten	33	6	1464:00
+Zeiten	33	7	1112904:00
+Zeiten	33	8	1112922:00
+Zeiten	33	9	1112906:57
+Zeiten	33	10	36:00
+Zeiten	33	11	24:00
+Zeiten	33	12	1:00
+Zeiten	33	13	1080023:59
+Zeiten	33	14	####
+Zeiten	33	15	71003160:00
+Zeiten	34	1	0:00:00
+Zeiten	34	2	12:00:00
+Zeiten	34	3	24:00:00
+Zeiten	34	4	1416:00:00
+Zeiten	34	5	1440:00:00
+Zeiten	34	6	1464:00:00
+Zeiten	34	7	1112904:00:00
+Zeiten	34	8	1112922:00:00
+Zeiten	34	9	1112906:57:47
+Zeiten	34	10	36:00:00
+Zeiten	34	11	24:00:00
+Zeiten	34	12	1:00:37
+Zeiten	34	13	1080023:59:59
+Zeiten	34	14	####
+Zeiten	34	15	71003160:00:00
+Zeiten	35	1	00:00
+Zeiten	35	2	12:00
+Zeiten	35	3	24:00
+Zeiten	35	4	1416:00
+Zeiten	35	5	1440:00
+Zeiten	35	6	1464:00
+Zeiten	35	7	1112904:00
+Zeiten	35	8	1112922:00
+Zeiten	35	9	1112906:57
+Zeiten	35	10	36:00
+Zeiten	35	11	24:00
+Zeiten	35	12	01:00
+Zeiten	35	13	1080023:59
+Zeiten	35	14	####
+Zeiten	35	15	71003160:00
+Zeiten	36	1	00:00
+Zeiten	36	2	720:00
+Zeiten	36	3	1440:00
+Zeiten	36	4	84960:00
+Zeiten	36	5	86400:00
+Zeiten	36	6	87840:00
+Zeiten	36	7	66774240:00
+Zeiten	36	8	66775320:00
+Zeiten	36	9	66774417:47
+Zeiten	36	10	2160:00
+Zeiten	36	11	1440:00
+Zeiten	36	12	60:37
+Zeiten	36	13	64801439:59
+Zeiten	36	14	####
+Zeiten	36	15	4260189600:00
+Zeiten	37	1	00
+Zeiten	37	2	43200
+Zeiten	37	3	86400
+Zeiten	37	4	5097600
+Zeiten	37	5	5184000
+Zeiten	37	6	5270400
+Zeiten	37	7	4006454400
+Zeiten	37	8	4006519200
+Zeiten	37	9	4006465067
+Zeiten	37	10	129600
+Zeiten	37	11	86400
+Zeiten	37	12	3637
+Zeiten	37	13	3888086399
+Zeiten	37	14	-86400
+Zeiten	37	15	255611376000
+Zeiten	38	1	0,00
+Zeiten	38	2	43200,00
+Zeiten	38	3	86400,00
+Zeiten	38	4	5097600,00
+Zeiten	38	5	5184000,00
+Zeiten	38	6	5270400,00
+Zeiten	38	7	4006454400,00
+Zeiten	38	8	4006519200,00
+Zeiten	38	9	4006465066,60
+Zeiten	38	10	129600,00
+Zeiten	38	11	86400,00
+Zeiten	38	12	3637,44
+Zeiten	38	13	3888086399,48
+Zeiten	38	14	####
+Zeiten	38	15	255611376000,00
+Zeiten	39	1	Januar
+Zeiten	39	2	Januar
+Zeiten	39	3	Januar
+Zeiten	39	4	Februar
+Zeiten	39	5	Februar
+Zeiten	39	6	März
+Zeiten	39	7	Dezember
+Zeiten	39	8	Dezember
+Zeiten	39	9	Dezember
+Zeiten	39	10	Januar
+Zeiten	39	11	Januar
+Zeiten	39	12	Januar
+Zeiten	39	13	März
+Zeiten	39	14	####
+Zeiten	39	15	Dezember
+Zeiten	40	1	January 0, 1900
+Zeiten	40	2	January 0, 1900
+Zeiten	40	3	January 1, 1900
+Zeiten	40	4	February 28, 1900
+Zeiten	40	5	February 29, 1900
+Zeiten	40	6	March 1, 1900
+Zeiten	40	7	December 15, 2026
+Zeiten	40	8	December 15, 2026
+Zeiten	40	9	December 15, 2026
+Zeiten	40	10	January 1, 1900
+Zeiten	40	11	January 1, 1900
+Zeiten	40	12	January 0, 1900
+Zeiten	40	13	March 15, 2023
+Zeiten	40	14	####
+Zeiten	40	15	December 31, 9999
+Zeiten	41	1	0-Jan-00
+Zeiten	41	2	0-Jan-00
+Zeiten	41	3	1-Jan-00
+Zeiten	41	4	28-Feb-00
+Zeiten	41	5	29-Feb-00
+Zeiten	41	6	1-Mar-00
+Zeiten	41	7	15-Dec-26
+Zeiten	41	8	15-Dec-26
+Zeiten	41	9	15-Dec-26
+Zeiten	41	10	1-Jan-00
+Zeiten	41	11	1-Jan-00
+Zeiten	41	12	0-Jan-00
+Zeiten	41	13	15-Mar-23
+Zeiten	41	14	####
+Zeiten	41	15	31-Dec-99
+Zeiten	42	1	12:00 AM
+Zeiten	42	2	12:00 PM
+Zeiten	42	3	12:00 AM
+Zeiten	42	4	12:00 AM
+Zeiten	42	5	12:00 AM
+Zeiten	42	6	12:00 AM
+Zeiten	42	7	12:00 AM
+Zeiten	42	8	6:00 PM
+Zeiten	42	9	2:57 AM
+Zeiten	42	10	12:00 PM
+Zeiten	42	11	12:00 AM
+Zeiten	42	12	1:00 AM
+Zeiten	42	13	11:59 PM
+Zeiten	42	14	####
+Zeiten	42	15	12:00 AM
+Zeiten	43	1	Sa 00. Jan
+Zeiten	43	2	Sa 00. Jan
+Zeiten	43	3	So 01. Jan
+Zeiten	43	4	Di 28. Feb
+Zeiten	43	5	Mi 29. Feb
+Zeiten	43	6	Do 01. Mrz
+Zeiten	43	7	Di 15. Dez
+Zeiten	43	8	Di 15. Dez
+Zeiten	43	9	Di 15. Dez
+Zeiten	43	10	So 01. Jan
+Zeiten	43	11	So 01. Jan
+Zeiten	43	12	Sa 00. Jan
+Zeiten	43	13	Mi 15. Mrz
+Zeiten	43	14	####
+Zeiten	43	15	Fr 31. Dez
+Zeiten	44	1	Samstag, 0. Januar 1900
+Zeiten	44	2	Samstag, 0. Januar 1900
+Zeiten	44	3	Sonntag, 1. Januar 1900
+Zeiten	44	4	Dienstag, 28. Februar 1900
+Zeiten	44	5	Mittwoch, 29. Februar 1900
+Zeiten	44	6	Donnerstag, 1. März 1900
+Zeiten	44	7	Dienstag, 15. Dezember 2026
+Zeiten	44	8	Dienstag, 15. Dezember 2026
+Zeiten	44	9	Dienstag, 15. Dezember 2026
+Zeiten	44	10	Sonntag, 1. Januar 1900
+Zeiten	44	11	Sonntag, 1. Januar 1900
+Zeiten	44	12	Samstag, 0. Januar 1900
+Zeiten	44	13	Mittwoch, 15. März 2023
+Zeiten	44	14	####
+Zeiten	44	15	Freitag, 31. Dezember 9999
+Zeiten	45	1	00:00:00
+Zeiten	45	2	12:00:00
+Zeiten	45	3	00:00:00
+Zeiten	45	4	00:00:00
+Zeiten	45	5	00:00:00
+Zeiten	45	6	00:00:00
+Zeiten	45	7	00:00:00
+Zeiten	45	8	18:00:00
+Zeiten	45	9	02:57:47
+Zeiten	45	10	12:00:00
+Zeiten	45	11	00:00:00
+Zeiten	45	12	01:00:37
+Zeiten	45	13	23:59:59
+Zeiten	45	14	####
+Zeiten	45	15	00:00:00
+Zeiten	46	1	janvier
+Zeiten	46	2	janvier
+Zeiten	46	3	janvier
+Zeiten	46	4	février
+Zeiten	46	5	février
+Zeiten	46	6	mars
+Zeiten	46	7	décembre
+Zeiten	46	8	décembre
+Zeiten	46	9	décembre
+Zeiten	46	10	janvier
+Zeiten	46	11	janvier
+Zeiten	46	12	janvier
+Zeiten	46	13	mars
+Zeiten	46	14	####
+Zeiten	46	15	décembre
+Zeiten	47	1	00.01.1900
+Zeiten	47	2	00.01.1900
+Zeiten	47	3	01.01.1900
+Zeiten	47	4	28.02.1900
+Zeiten	47	5	29.02.1900
+Zeiten	47	6	01.03.1900
+Zeiten	47	7	15.12.2026
+Zeiten	47	8	15.12.2026
+Zeiten	47	9	15.12.2026
+Zeiten	47	10	01.01.1900
+Zeiten	47	11	01.01.1900
+Zeiten	47	12	00.01.1900
+Zeiten	47	13	15.03.2023
+Zeiten	47	14	####
+Zeiten	47	15	31.12.9999
+Zeiten	48	1	00.01.1900
+Zeiten	48	2	00.01.1900
+Zeiten	48	3	01.01.1900
+Zeiten	48	4	28.02.1900
+Zeiten	48	5	29.02.1900
+Zeiten	48	6	01.03.1900
+Zeiten	48	7	15.12.2026
+Zeiten	48	8	15.12.2026
+Zeiten	48	9	15.12.2026
+Zeiten	48	10	01.01.1900
+Zeiten	48	11	01.01.1900
+Zeiten	48	12	00.01.1900
+Zeiten	48	13	15.03.2023
+Zeiten	48	14	####
+Zeiten	48	15	31.12.9999
+Zeiten	49	1	00.01.1900
+Zeiten	49	2	00.01.1900
+Zeiten	49	3	01.01.1900
+Zeiten	49	4	28.02.1900
+Zeiten	49	5	29.02.1900
+Zeiten	49	6	01.03.1900
+Zeiten	49	7	15.12.2026
+Zeiten	49	8	15.12.2026
+Zeiten	49	9	15.12.2026
+Zeiten	49	10	01.01.1900
+Zeiten	49	11	01.01.1900
+Zeiten	49	12	00.01.1900
+Zeiten	49	13	15.03.2023
+Zeiten	49	14	####
+Zeiten	49	15	31.12.9999
+Zeiten	50	1	01.00.00
+Zeiten	50	2	01.00.00
+Zeiten	50	3	01.01.00
+Zeiten	50	4	02.28.00
+Zeiten	50	5	02.29.00
+Zeiten	50	6	03.01.00
+Zeiten	50	7	12.15.26
+Zeiten	50	8	12.15.26
+Zeiten	50	9	12.15.26
+Zeiten	50	10	01.01.00
+Zeiten	50	11	01.01.00
+Zeiten	50	12	01.00.00
+Zeiten	50	13	03.15.23
+Zeiten	50	14	####
+Zeiten	50	15	12.31.99
+Zeiten	51	1	1900年1月
+Zeiten	51	2	1900年1月
+Zeiten	51	3	1900年1月
+Zeiten	51	4	1900年2月
+Zeiten	51	5	1900年2月
+Zeiten	51	6	1900年3月
+Zeiten	51	7	2026年12月
+Zeiten	51	8	2026年12月
+Zeiten	51	9	2026年12月
+Zeiten	51	10	1900年1月
+Zeiten	51	11	1900年1月
+Zeiten	51	12	1900年1月
+Zeiten	51	13	2023年3月
+Zeiten	51	14	####
+Zeiten	51	15	9999年12月
+Zeiten	52	1	00.01
+Zeiten	52	2	00.01
+Zeiten	52	3	01.01
+Zeiten	52	4	28.02
+Zeiten	52	5	29.02
+Zeiten	52	6	01.03
+Zeiten	52	7	15.12
+Zeiten	52	8	15.12
+Zeiten	52	9	15.12
+Zeiten	52	10	01.01
+Zeiten	52	11	01.01
+Zeiten	52	12	00.01
+Zeiten	52	13	15.03
+Zeiten	52	14	####
+Zeiten	52	15	31.12
+Zeiten	53	1	01.1900
+Zeiten	53	2	01.1900
+Zeiten	53	3	01.1900
+Zeiten	53	4	02.1900
+Zeiten	53	5	02.1900
+Zeiten	53	6	03.1900
+Zeiten	53	7	12.2026
+Zeiten	53	8	12.2026
+Zeiten	53	9	12.2026
+Zeiten	53	10	01.1900
+Zeiten	53	11	01.1900
+Zeiten	53	12	01.1900
+Zeiten	53	13	03.2023
+Zeiten	53	14	####
+Zeiten	53	15	12.9999
+Zeiten	54	1	1900.01.00
+Zeiten	54	2	1900.01.00
+Zeiten	54	3	1900.01.01
+Zeiten	54	4	1900.02.28
+Zeiten	54	5	1900.02.29
+Zeiten	54	6	1900.03.01
+Zeiten	54	7	2026.12.15
+Zeiten	54	8	2026.12.15
+Zeiten	54	9	2026.12.15
+Zeiten	54	10	1900.01.01
+Zeiten	54	11	1900.01.01
+Zeiten	54	12	1900.01.00
+Zeiten	54	13	2023.03.15
+Zeiten	54	14	####
+Zeiten	54	15	9999.12.31
+Zeiten	55	1	00.01.00
+Zeiten	55	2	00.01.00
+Zeiten	55	3	01.01.00
+Zeiten	55	4	28.02.00
+Zeiten	55	5	29.02.00
+Zeiten	55	6	01.03.00
+Zeiten	55	7	15.12.26
+Zeiten	55	8	15.12.26
+Zeiten	55	9	15.12.26
+Zeiten	55	10	01.01.00
+Zeiten	55	11	01.01.00
+Zeiten	55	12	00.01.00
+Zeiten	55	13	15.03.23
+Zeiten	55	14	####
+Zeiten	55	15	31.12.99
+Zeiten	56	1	0. 1. 1900
+Zeiten	56	2	0. 1. 1900
+Zeiten	56	3	1. 1. 1900
+Zeiten	56	4	28. 2. 1900
+Zeiten	56	5	29. 2. 1900
+Zeiten	56	6	1. 3. 1900
+Zeiten	56	7	15. 12. 2026
+Zeiten	56	8	15. 12. 2026
+Zeiten	56	9	15. 12. 2026
+Zeiten	56	10	1. 1. 1900
+Zeiten	56	11	1. 1. 1900
+Zeiten	56	12	0. 1. 1900
+Zeiten	56	13	15. 3. 2023
+Zeiten	56	14	####
+Zeiten	56	15	31. 12. 9999
+Zeiten	57	1	0.1.1900
+Zeiten	57	2	0.1.1900
+Zeiten	57	3	1.1.1900
+Zeiten	57	4	28.2.1900
+Zeiten	57	5	29.2.1900
+Zeiten	57	6	1.3.1900
+Zeiten	57	7	15.12.2026
+Zeiten	57	8	15.12.2026
+Zeiten	57	9	15.12.2026
+Zeiten	57	10	1.1.1900
+Zeiten	57	11	1.1.1900
+Zeiten	57	12	0.1.1900
+Zeiten	57	13	15.3.2023
+Zeiten	57	14	####
+Zeiten	57	15	31.12.9999
+Zeiten	58	1	Jan 00
+Zeiten	58	2	Jan 00
+Zeiten	58	3	Jan 01
+Zeiten	58	4	Feb 28
+Zeiten	58	5	Feb 29
+Zeiten	58	6	Mrz 01
+Zeiten	58	7	Dez 15
+Zeiten	58	8	Dez 15
+Zeiten	58	9	Dez 15
+Zeiten	58	10	Jan 01
+Zeiten	58	11	Jan 01
+Zeiten	58	12	Jan 00
+Zeiten	58	13	Mrz 15
+Zeiten	58	14	####
+Zeiten	58	15	Dez 31
+Zeiten	59	1	00h00
+Zeiten	59	2	12h00
+Zeiten	59	3	00h00
+Zeiten	59	4	00h00
+Zeiten	59	5	00h00
+Zeiten	59	6	00h00
+Zeiten	59	7	00h00
+Zeiten	59	8	18h00
+Zeiten	59	9	02h57
+Zeiten	59	10	12h00
+Zeiten	59	11	00h00
+Zeiten	59	12	01h00
+Zeiten	59	13	23h59
+Zeiten	59	14	####
+Zeiten	59	15	00h00
+Zeiten	60	1	1900-01-00T00:00:00
+Zeiten	60	2	1900-01-00T12:00:00
+Zeiten	60	3	1900-01-01T00:00:00
+Zeiten	60	4	1900-02-28T00:00:00
+Zeiten	60	5	1900-02-29T00:00:00
+Zeiten	60	6	1900-03-01T00:00:00
+Zeiten	60	7	2026-12-15T00:00:00
+Zeiten	60	8	2026-12-15T18:00:00
+Zeiten	60	9	2026-12-15T02:57:47
+Zeiten	60	10	1900-01-01T12:00:00
+Zeiten	60	11	1900-01-01T00:00:00
+Zeiten	60	12	1900-01-00T01:00:37
+Zeiten	60	13	2023-03-15T23:59:59
+Zeiten	60	14	####
+Zeiten	60	15	9999-12-31T00:00:00
+Zeiten	61	1	0 Tage 0 Std
+Zeiten	61	2	0 Tage 12 Std
+Zeiten	61	3	1 Tage 0 Std
+Zeiten	61	4	28 Tage 0 Std
+Zeiten	61	5	29 Tage 0 Std
+Zeiten	61	6	1 Tage 0 Std
+Zeiten	61	7	15 Tage 0 Std
+Zeiten	61	8	15 Tage 18 Std
+Zeiten	61	9	15 Tage 2 Std
+Zeiten	61	10	1 Tage 12 Std
+Zeiten	61	11	1 Tage 0 Std
+Zeiten	61	12	0 Tage 1 Std
+Zeiten	61	13	15 Tage 23 Std
+Zeiten	61	14	####
+Zeiten	61	15	31 Tage 0 Std
+Einfach	1	1	0
+Einfach	1	2	1
+Einfach	1	3	-1
+Einfach	1	4	0,38
+Einfach	1	5	-0,38
+Einfach	1	6	0,005
+Einfach	1	7	1234,5
+Einfach	1	8	-1234,5
+Einfach	1	9	1234567,891
+Einfach	1	10	0,125
+Einfach	1	11	2,675
+Einfach	1	12	0,333333333
+Einfach	1	13	0,0000001
+Einfach	1	14	1,23457E+11
+Einfach	1	15	Text
+Einfach	1	16	0
+Einfach	1	17	0,5
+Einfach	1	18	1
+Einfach	1	19	59
+Einfach	1	20	60
+Einfach	1	21	61
+Einfach	1	22	46371
+Einfach	1	23	46371,75
+Einfach	1	24	46371,12346
+Einfach	1	25	1,5
+Einfach	1	26	0,99999999
+Einfach	1	27	0,0421
+Einfach	1	28	45000,99999
+Einfach	1	29	-1
+Einfach	1	30	2958465
+Einfach	2	1	0
+Einfach	2	2	1
+Einfach	2	3	-1
+Einfach	2	4	0
+Einfach	2	5	0
+Einfach	2	6	0
+Einfach	2	7	1.235
+Einfach	2	8	-1.235
+Einfach	2	9	1.234.568
+Einfach	2	10	0
+Einfach	2	11	3
+Einfach	2	12	0
+Einfach	2	13	0
+Einfach	2	14	123.456.789.012
+Einfach	2	15	Text
+Einfach	2	16	0
+Einfach	2	17	1
+Einfach	2	18	1
+Einfach	2	19	59
+Einfach	2	20	60
+Einfach	2	21	61
+Einfach	2	22	46.371
+Einfach	2	23	46.372
+Einfach	2	24	46.371
+Einfach	2	25	2
+Einfach	2	26	1
+Einfach	2	27	0
+Einfach	2	28	45.001
+Einfach	2	29	-1
+Einfach	2	30	2.958.465
+Einfach	3	1	0%
+Einfach	3	2	100%
+Einfach	3	3	-100%
+Einfach	3	4	38%
+Einfach	3	5	-38%
+Einfach	3	6	1%
+Einfach	3	7	123450%
+Einfach	3	8	-123450%
+Einfach	3	9	123456789%
+Einfach	3	10	13%
+Einfach	3	11	268%
+Einfach	3	12	33%
+Einfach	3	13	0%
+Einfach	3	14	12345678901200%
+Einfach	3	15	Text
+Einfach	3	16	0%
+Einfach	3	17	50%
+Einfach	3	18	100%
+Einfach	3	19	5900%
+Einfach	3	20	6000%
+Einfach	3	21	6100%
+Einfach	3	22	4637100%
+Einfach	3	23	4637175%
+Einfach	3	24	4637112%
+Einfach	3	25	150%
+Einfach	3	26	100%
+Einfach	3	27	4%
+Einfach	3	28	4500100%
+Einfach	3	29	-100%
+Einfach	3	30	295846500%
+Einfach	4	1	0,0
+Einfach	4	2	1,0
+Einfach	4	3	-1,0
+Einfach	4	4	0,4
+Einfach	4	5	-0,4
+Einfach	4	6	0,0
+Einfach	4	7	1.234,5
+Einfach	4	8	-1.234,5
+Einfach	4	9	1.234.567,9
+Einfach	4	10	0,1
+Einfach	4	11	2,7
+Einfach	4	12	0,3
+Einfach	4	13	0,0
+Einfach	4	14	123.456.789.012,0
+Einfach	4	15	Text
+Einfach	4	16	0,0
+Einfach	4	17	0,5
+Einfach	4	18	1,0
+Einfach	4	19	59,0
+Einfach	4	20	60,0
+Einfach	4	21	61,0
+Einfach	4	22	46.371,0
+Einfach	4	23	46.371,8
+Einfach	4	24	46.371,1
+Einfach	4	25	1,5
+Einfach	4	26	1,0
+Einfach	4	27	0,0
+Einfach	4	28	45.001,0
+Einfach	4	29	-1,0
+Einfach	4	30	2.958.465,0
+Einfach	5	1	0,0%
+Einfach	5	2	100,0%
+Einfach	5	3	-100,0%
+Einfach	5	4	38,0%
+Einfach	5	5	-38,0%
+Einfach	5	6	0,5%
+Einfach	5	7	123450,0%
+Einfach	5	8	-123450,0%
+Einfach	5	9	123456789,1%
+Einfach	5	10	12,5%
+Einfach	5	11	267,5%
+Einfach	5	12	33,3%
+Einfach	5	13	0,0%
+Einfach	5	14	12345678901200,0%
+Einfach	5	15	Text
+Einfach	5	16	0,0%
+Einfach	5	17	50,0%
+Einfach	5	18	100,0%
+Einfach	5	19	5900,0%
+Einfach	5	20	6000,0%
+Einfach	5	21	6100,0%
+Einfach	5	22	4637100,0%
+Einfach	5	23	4637175,0%
+Einfach	5	24	4637112,3%
+Einfach	5	25	150,0%
+Einfach	5	26	100,0%
+Einfach	5	27	4,2%
+Einfach	5	28	4500100,0%
+Einfach	5	29	-100,0%
+Einfach	5	30	295846500,0%
+Einfach	6	1	0,00
+Einfach	6	2	1,00
+Einfach	6	3	-1,00
+Einfach	6	4	0,38
+Einfach	6	5	-0,38
+Einfach	6	6	0,01
+Einfach	6	7	1.234,50
+Einfach	6	8	-1.234,50
+Einfach	6	9	1.234.567,89
+Einfach	6	10	0,13
+Einfach	6	11	2,68
+Einfach	6	12	0,33
+Einfach	6	13	0,00
+Einfach	6	14	123.456.789.012,00
+Einfach	6	15	Text
+Einfach	6	16	0,00
+Einfach	6	17	0,50
+Einfach	6	18	1,00
+Einfach	6	19	59,00
+Einfach	6	20	60,00
+Einfach	6	21	61,00
+Einfach	6	22	46.371,00
+Einfach	6	23	46.371,75
+Einfach	6	24	46.371,12
+Einfach	6	25	1,50
+Einfach	6	26	1,00
+Einfach	6	27	0,04
+Einfach	6	28	45.001,00
+Einfach	6	29	-1,00
+Einfach	6	30	2.958.465,00
+Einfach	7	1	0,00%
+Einfach	7	2	100,00%
+Einfach	7	3	-100,00%
+Einfach	7	4	38,00%
+Einfach	7	5	-38,00%
+Einfach	7	6	0,50%
+Einfach	7	7	123450,00%
+Einfach	7	8	-123450,00%
+Einfach	7	9	123456789,10%
+Einfach	7	10	12,50%
+Einfach	7	11	267,50%
+Einfach	7	12	33,33%
+Einfach	7	13	0,00%
+Einfach	7	14	12345678901200,00%
+Einfach	7	15	Text
+Einfach	7	16	0,00%
+Einfach	7	17	50,00%
+Einfach	7	18	100,00%
+Einfach	7	19	5900,00%
+Einfach	7	20	6000,00%
+Einfach	7	21	6100,00%
+Einfach	7	22	4637100,00%
+Einfach	7	23	4637175,00%
+Einfach	7	24	4637112,35%
+Einfach	7	25	150,00%
+Einfach	7	26	100,00%
+Einfach	7	27	4,21%
+Einfach	7	28	4500100,00%
+Einfach	7	29	-100,00%
+Einfach	7	30	295846500,00%
+Einfach	8	1	0,0000
+Einfach	8	2	1,0000
+Einfach	8	3	-1,0000
+Einfach	8	4	0,3800
+Einfach	8	5	-0,3800
+Einfach	8	6	0,0050
+Einfach	8	7	1.234,5000
+Einfach	8	8	-1.234,5000
+Einfach	8	9	1.234.567,8910
+Einfach	8	10	0,1250
+Einfach	8	11	2,6750
+Einfach	8	12	0,3333
+Einfach	8	13	0,0000
+Einfach	8	14	123.456.789.012,0000
+Einfach	8	15	Text
+Einfach	8	16	0,0000
+Einfach	8	17	0,5000
+Einfach	8	18	1,0000
+Einfach	8	19	59,0000
+Einfach	8	20	60,0000
+Einfach	8	21	61,0000
+Einfach	8	22	46.371,0000
+Einfach	8	23	46.371,7500
+Einfach	8	24	46.371,1235
+Einfach	8	25	1,5000
+Einfach	8	26	1,0000
+Einfach	8	27	0,0421
+Einfach	8	28	45.001,0000
+Einfach	8	29	-1,0000
+Einfach	8	30	2.958.465,0000
+Einfach	9	1	0,0000%
+Einfach	9	2	100,0000%
+Einfach	9	3	-100,0000%
+Einfach	9	4	38,0000%
+Einfach	9	5	-38,0000%
+Einfach	9	6	0,5000%
+Einfach	9	7	123450,0000%
+Einfach	9	8	-123450,0000%
+Einfach	9	9	123456789,1000%
+Einfach	9	10	12,5000%
+Einfach	9	11	267,5000%
+Einfach	9	12	33,3333%
+Einfach	9	13	0,0000%
+Einfach	9	14	12345678901200,0000%
+Einfach	9	15	Text
+Einfach	9	16	0,0000%
+Einfach	9	17	50,0000%
+Einfach	9	18	100,0000%
+Einfach	9	19	5900,0000%
+Einfach	9	20	6000,0000%
+Einfach	9	21	6100,0000%
+Einfach	9	22	4637100,0000%
+Einfach	9	23	4637175,0000%
+Einfach	9	24	4637112,3456%
+Einfach	9	25	150,0000%
+Einfach	9	26	100,0000%
+Einfach	9	27	4,2100%
+Einfach	9	28	4500099,9994%
+Einfach	9	29	-100,0000%
+Einfach	9	30	295846500,0000%
+Einfach	10	1	0,00 €
+Einfach	10	2	1,00 €
+Einfach	10	3	-1,00 €
+Einfach	10	4	0,38 €
+Einfach	10	5	-0,38 €
+Einfach	10	6	0,01 €
+Einfach	10	7	1.234,50 €
+Einfach	10	8	-1.234,50 €
+Einfach	10	9	1.234.567,89 €
+Einfach	10	10	0,13 €
+Einfach	10	11	2,68 €
+Einfach	10	12	0,33 €
+Einfach	10	13	0,00 €
+Einfach	10	14	123.456.789.012,00 €
+Einfach	10	15	Text
+Einfach	10	16	0,00 €
+Einfach	10	17	0,50 €
+Einfach	10	18	1,00 €
+Einfach	10	19	59,00 €
+Einfach	10	20	60,00 €
+Einfach	10	21	61,00 €
+Einfach	10	22	46.371,00 €
+Einfach	10	23	46.371,75 €
+Einfach	10	24	46.371,12 €
+Einfach	10	25	1,50 €
+Einfach	10	26	1,00 €
+Einfach	10	27	0,04 €
+Einfach	10	28	45.001,00 €
+Einfach	10	29	-1,00 €
+Einfach	10	30	2.958.465,00 €
+Einfach	11	1	0 €
+Einfach	11	2	1 €
+Einfach	11	3	-1 €
+Einfach	11	4	0 €
+Einfach	11	5	0 €
+Einfach	11	6	0 €
+Einfach	11	7	1.235 €
+Einfach	11	8	-1.235 €
+Einfach	11	9	1.234.568 €
+Einfach	11	10	0 €
+Einfach	11	11	3 €
+Einfach	11	12	0 €
+Einfach	11	13	0 €
+Einfach	11	14	123.456.789.012 €
+Einfach	11	15	Text
+Einfach	11	16	0 €
+Einfach	11	17	1 €
+Einfach	11	18	1 €
+Einfach	11	19	59 €
+Einfach	11	20	60 €
+Einfach	11	21	61 €
+Einfach	11	22	46.371 €
+Einfach	11	23	46.372 €
+Einfach	11	24	46.371 €
+Einfach	11	25	2 €
+Einfach	11	26	1 €
+Einfach	11	27	0 €
+Einfach	11	28	45.001 €
+Einfach	11	29	-1 €
+Einfach	11	30	2.958.465 €
+Einfach	12	1	$0,00
+Einfach	12	2	$1,00
+Einfach	12	3	-$1,00
+Einfach	12	4	$0,38
+Einfach	12	5	-$0,38
+Einfach	12	6	$0,01
+Einfach	12	7	$1.234,50
+Einfach	12	8	-$1.234,50
+Einfach	12	9	$1.234.567,89
+Einfach	12	10	$0,13
+Einfach	12	11	$2,68
+Einfach	12	12	$0,33
+Einfach	12	13	$0,00
+Einfach	12	14	$123.456.789.012,00
+Einfach	12	15	Text
+Einfach	12	16	$0,00
+Einfach	12	17	$0,50
+Einfach	12	18	$1,00
+Einfach	12	19	$59,00
+Einfach	12	20	$60,00
+Einfach	12	21	$61,00
+Einfach	12	22	$46.371,00
+Einfach	12	23	$46.371,75
+Einfach	12	24	$46.371,12
+Einfach	12	25	$1,50
+Einfach	12	26	$1,00
+Einfach	12	27	$0,04
+Einfach	12	28	$45.001,00
+Einfach	12	29	-$1,00
+Einfach	12	30	$2.958.465,00
+Einfach	13	1	$0
+Einfach	13	2	$1
+Einfach	13	3	-$1
+Einfach	13	4	$0
+Einfach	13	5	$0
+Einfach	13	6	$0
+Einfach	13	7	$1.235
+Einfach	13	8	-$1.235
+Einfach	13	9	$1.234.568
+Einfach	13	10	$0
+Einfach	13	11	$3
+Einfach	13	12	$0
+Einfach	13	13	$0
+Einfach	13	14	$123.456.789.012
+Einfach	13	15	Text
+Einfach	13	16	$0
+Einfach	13	17	$1
+Einfach	13	18	$1
+Einfach	13	19	$59
+Einfach	13	20	$60
+Einfach	13	21	$61
+Einfach	13	22	$46.371
+Einfach	13	23	$46.372
+Einfach	13	24	$46.371
+Einfach	13	25	$2
+Einfach	13	26	$1
+Einfach	13	27	$0
+Einfach	13	28	$45.001
+Einfach	13	29	-$1
+Einfach	13	30	$2.958.465
+Einfach	14	1	£0,00
+Einfach	14	2	£1,00
+Einfach	14	3	-£1,00
+Einfach	14	4	£0,38
+Einfach	14	5	-£0,38
+Einfach	14	6	£0,01
+Einfach	14	7	£1.234,50
+Einfach	14	8	-£1.234,50
+Einfach	14	9	£1.234.567,89
+Einfach	14	10	£0,13
+Einfach	14	11	£2,68
+Einfach	14	12	£0,33
+Einfach	14	13	£0,00
+Einfach	14	14	£123.456.789.012,00
+Einfach	14	15	Text
+Einfach	14	16	£0,00
+Einfach	14	17	£0,50
+Einfach	14	18	£1,00
+Einfach	14	19	£59,00
+Einfach	14	20	£60,00
+Einfach	14	21	£61,00
+Einfach	14	22	£46.371,00
+Einfach	14	23	£46.371,75
+Einfach	14	24	£46.371,12
+Einfach	14	25	£1,50
+Einfach	14	26	£1,00
+Einfach	14	27	£0,04
+Einfach	14	28	£45.001,00
+Einfach	14	29	-£1,00
+Einfach	14	30	£2.958.465,00
+Einfach	15	1	£0
+Einfach	15	2	£1
+Einfach	15	3	-£1
+Einfach	15	4	£0
+Einfach	15	5	£0
+Einfach	15	6	£0
+Einfach	15	7	£1.235
+Einfach	15	8	-£1.235
+Einfach	15	9	£1.234.568
+Einfach	15	10	£0
+Einfach	15	11	£3
+Einfach	15	12	£0
+Einfach	15	13	£0
+Einfach	15	14	£123.456.789.012
+Einfach	15	15	Text
+Einfach	15	16	£0
+Einfach	15	17	£1
+Einfach	15	18	£1
+Einfach	15	19	£59
+Einfach	15	20	£60
+Einfach	15	21	£61
+Einfach	15	22	£46.371
+Einfach	15	23	£46.372
+Einfach	15	24	£46.371
+Einfach	15	25	£2
+Einfach	15	26	£1
+Einfach	15	27	£0
+Einfach	15	28	£45.001
+Einfach	15	29	-£1
+Einfach	15	30	£2.958.465
+Einfach	16	1	0,00 CHF
+Einfach	16	2	1,00 CHF
+Einfach	16	3	-1,00 CHF
+Einfach	16	4	0,38 CHF
+Einfach	16	5	-0,38 CHF
+Einfach	16	6	0,01 CHF
+Einfach	16	7	1.234,50 CHF
+Einfach	16	8	-1.234,50 CHF
+Einfach	16	9	1.234.567,89 CHF
+Einfach	16	10	0,13 CHF
+Einfach	16	11	2,68 CHF
+Einfach	16	12	0,33 CHF
+Einfach	16	13	0,00 CHF
+Einfach	16	14	123.456.789.012,00 CHF
+Einfach	16	15	Text
+Einfach	16	16	0,00 CHF
+Einfach	16	17	0,50 CHF
+Einfach	16	18	1,00 CHF
+Einfach	16	19	59,00 CHF
+Einfach	16	20	60,00 CHF
+Einfach	16	21	61,00 CHF
+Einfach	16	22	46.371,00 CHF
+Einfach	16	23	46.371,75 CHF
+Einfach	16	24	46.371,12 CHF
+Einfach	16	25	1,50 CHF
+Einfach	16	26	1,00 CHF
+Einfach	16	27	0,04 CHF
+Einfach	16	28	45.001,00 CHF
+Einfach	16	29	-1,00 CHF
+Einfach	16	30	2.958.465,00 CHF
+Einfach	17	1	0 CHF
+Einfach	17	2	1 CHF
+Einfach	17	3	-1 CHF
+Einfach	17	4	0 CHF
+Einfach	17	5	0 CHF
+Einfach	17	6	0 CHF
+Einfach	17	7	1.235 CHF
+Einfach	17	8	-1.235 CHF
+Einfach	17	9	1.234.568 CHF
+Einfach	17	10	0 CHF
+Einfach	17	11	3 CHF
+Einfach	17	12	0 CHF
+Einfach	17	13	0 CHF
+Einfach	17	14	123.456.789.012 CHF
+Einfach	17	15	Text
+Einfach	17	16	0 CHF
+Einfach	17	17	1 CHF
+Einfach	17	18	1 CHF
+Einfach	17	19	59 CHF
+Einfach	17	20	60 CHF
+Einfach	17	21	61 CHF
+Einfach	17	22	46.371 CHF
+Einfach	17	23	46.372 CHF
+Einfach	17	24	46.371 CHF
+Einfach	17	25	2 CHF
+Einfach	17	26	1 CHF
+Einfach	17	27	0 CHF
+Einfach	17	28	45.001 CHF
+Einfach	17	29	-1 CHF
+Einfach	17	30	2.958.465 CHF
+Einfach	18	1	¥0,00
+Einfach	18	2	¥1,00
+Einfach	18	3	-¥1,00
+Einfach	18	4	¥0,38
+Einfach	18	5	-¥0,38
+Einfach	18	6	¥0,01
+Einfach	18	7	¥1.234,50
+Einfach	18	8	-¥1.234,50
+Einfach	18	9	¥1.234.567,89
+Einfach	18	10	¥0,13
+Einfach	18	11	¥2,68
+Einfach	18	12	¥0,33
+Einfach	18	13	¥0,00
+Einfach	18	14	¥123.456.789.012,00
+Einfach	18	15	Text
+Einfach	18	16	¥0,00
+Einfach	18	17	¥0,50
+Einfach	18	18	¥1,00
+Einfach	18	19	¥59,00
+Einfach	18	20	¥60,00
+Einfach	18	21	¥61,00
+Einfach	18	22	¥46.371,00
+Einfach	18	23	¥46.371,75
+Einfach	18	24	¥46.371,12
+Einfach	18	25	¥1,50
+Einfach	18	26	¥1,00
+Einfach	18	27	¥0,04
+Einfach	18	28	¥45.001,00
+Einfach	18	29	-¥1,00
+Einfach	18	30	¥2.958.465,00
+Einfach	19	1	¥0
+Einfach	19	2	¥1
+Einfach	19	3	-¥1
+Einfach	19	4	¥0
+Einfach	19	5	¥0
+Einfach	19	6	¥0
+Einfach	19	7	¥1.235
+Einfach	19	8	-¥1.235
+Einfach	19	9	¥1.234.568
+Einfach	19	10	¥0
+Einfach	19	11	¥3
+Einfach	19	12	¥0
+Einfach	19	13	¥0
+Einfach	19	14	¥123.456.789.012
+Einfach	19	15	Text
+Einfach	19	16	¥0
+Einfach	19	17	¥1
+Einfach	19	18	¥1
+Einfach	19	19	¥59
+Einfach	19	20	¥60
+Einfach	19	21	¥61
+Einfach	19	22	¥46.371
+Einfach	19	23	¥46.372
+Einfach	19	24	¥46.371
+Einfach	19	25	¥2
+Einfach	19	26	¥1
+Einfach	19	27	¥0
+Einfach	19	28	¥45.001
+Einfach	19	29	-¥1
+Einfach	19	30	¥2.958.465
+Einfach	20	1	0,00 PLN
+Einfach	20	2	1,00 PLN
+Einfach	20	3	-1,00 PLN
+Einfach	20	4	0,38 PLN
+Einfach	20	5	-0,38 PLN
+Einfach	20	6	0,01 PLN
+Einfach	20	7	1.234,50 PLN
+Einfach	20	8	-1.234,50 PLN
+Einfach	20	9	1.234.567,89 PLN
+Einfach	20	10	0,13 PLN
+Einfach	20	11	2,68 PLN
+Einfach	20	12	0,33 PLN
+Einfach	20	13	0,00 PLN
+Einfach	20	14	123.456.789.012,00 PLN
+Einfach	20	15	Text
+Einfach	20	16	0,00 PLN
+Einfach	20	17	0,50 PLN
+Einfach	20	18	1,00 PLN
+Einfach	20	19	59,00 PLN
+Einfach	20	20	60,00 PLN
+Einfach	20	21	61,00 PLN
+Einfach	20	22	46.371,00 PLN
+Einfach	20	23	46.371,75 PLN
+Einfach	20	24	46.371,12 PLN
+Einfach	20	25	1,50 PLN
+Einfach	20	26	1,00 PLN
+Einfach	20	27	0,04 PLN
+Einfach	20	28	45.001,00 PLN
+Einfach	20	29	-1,00 PLN
+Einfach	20	30	2.958.465,00 PLN
+Einfach	21	1	0 PLN
+Einfach	21	2	1 PLN
+Einfach	21	3	-1 PLN
+Einfach	21	4	0 PLN
+Einfach	21	5	0 PLN
+Einfach	21	6	0 PLN
+Einfach	21	7	1.235 PLN
+Einfach	21	8	-1.235 PLN
+Einfach	21	9	1.234.568 PLN
+Einfach	21	10	0 PLN
+Einfach	21	11	3 PLN
+Einfach	21	12	0 PLN
+Einfach	21	13	0 PLN
+Einfach	21	14	123.456.789.012 PLN
+Einfach	21	15	Text
+Einfach	21	16	0 PLN
+Einfach	21	17	1 PLN
+Einfach	21	18	1 PLN
+Einfach	21	19	59 PLN
+Einfach	21	20	60 PLN
+Einfach	21	21	61 PLN
+Einfach	21	22	46.371 PLN
+Einfach	21	23	46.372 PLN
+Einfach	21	24	46.371 PLN
+Einfach	21	25	2 PLN
+Einfach	21	26	1 PLN
+Einfach	21	27	0 PLN
+Einfach	21	28	45.001 PLN
+Einfach	21	29	-1 PLN
+Einfach	21	30	2.958.465 PLN
+Einfach	22	1	0,00 SEK
+Einfach	22	2	1,00 SEK
+Einfach	22	3	-1,00 SEK
+Einfach	22	4	0,38 SEK
+Einfach	22	5	-0,38 SEK
+Einfach	22	6	0,01 SEK
+Einfach	22	7	1.234,50 SEK
+Einfach	22	8	-1.234,50 SEK
+Einfach	22	9	1.234.567,89 SEK
+Einfach	22	10	0,13 SEK
+Einfach	22	11	2,68 SEK
+Einfach	22	12	0,33 SEK
+Einfach	22	13	0,00 SEK
+Einfach	22	14	123.456.789.012,00 SEK
+Einfach	22	15	Text
+Einfach	22	16	0,00 SEK
+Einfach	22	17	0,50 SEK
+Einfach	22	18	1,00 SEK
+Einfach	22	19	59,00 SEK
+Einfach	22	20	60,00 SEK
+Einfach	22	21	61,00 SEK
+Einfach	22	22	46.371,00 SEK
+Einfach	22	23	46.371,75 SEK
+Einfach	22	24	46.371,12 SEK
+Einfach	22	25	1,50 SEK
+Einfach	22	26	1,00 SEK
+Einfach	22	27	0,04 SEK
+Einfach	22	28	45.001,00 SEK
+Einfach	22	29	-1,00 SEK
+Einfach	22	30	2.958.465,00 SEK
+Einfach	23	1	0 SEK
+Einfach	23	2	1 SEK
+Einfach	23	3	-1 SEK
+Einfach	23	4	0 SEK
+Einfach	23	5	0 SEK
+Einfach	23	6	0 SEK
+Einfach	23	7	1.235 SEK
+Einfach	23	8	-1.235 SEK
+Einfach	23	9	1.234.568 SEK
+Einfach	23	10	0 SEK
+Einfach	23	11	3 SEK
+Einfach	23	12	0 SEK
+Einfach	23	13	0 SEK
+Einfach	23	14	123.456.789.012 SEK
+Einfach	23	15	Text
+Einfach	23	16	0 SEK
+Einfach	23	17	1 SEK
+Einfach	23	18	1 SEK
+Einfach	23	19	59 SEK
+Einfach	23	20	60 SEK
+Einfach	23	21	61 SEK
+Einfach	23	22	46.371 SEK
+Einfach	23	23	46.372 SEK
+Einfach	23	24	46.371 SEK
+Einfach	23	25	2 SEK
+Einfach	23	26	1 SEK
+Einfach	23	27	0 SEK
+Einfach	23	28	45.001 SEK
+Einfach	23	29	-1 SEK
+Einfach	23	30	2.958.465 SEK
+Einfach	24	1	0,00 INR
+Einfach	24	2	1,00 INR
+Einfach	24	3	-1,00 INR
+Einfach	24	4	0,38 INR
+Einfach	24	5	-0,38 INR
+Einfach	24	6	0,01 INR
+Einfach	24	7	1.234,50 INR
+Einfach	24	8	-1.234,50 INR
+Einfach	24	9	1.234.567,89 INR
+Einfach	24	10	0,13 INR
+Einfach	24	11	2,68 INR
+Einfach	24	12	0,33 INR
+Einfach	24	13	0,00 INR
+Einfach	24	14	123.456.789.012,00 INR
+Einfach	24	15	Text
+Einfach	24	16	0,00 INR
+Einfach	24	17	0,50 INR
+Einfach	24	18	1,00 INR
+Einfach	24	19	59,00 INR
+Einfach	24	20	60,00 INR
+Einfach	24	21	61,00 INR
+Einfach	24	22	46.371,00 INR
+Einfach	24	23	46.371,75 INR
+Einfach	24	24	46.371,12 INR
+Einfach	24	25	1,50 INR
+Einfach	24	26	1,00 INR
+Einfach	24	27	0,04 INR
+Einfach	24	28	45.001,00 INR
+Einfach	24	29	-1,00 INR
+Einfach	24	30	2.958.465,00 INR
+Einfach	25	1	0 INR
+Einfach	25	2	1 INR
+Einfach	25	3	-1 INR
+Einfach	25	4	0 INR
+Einfach	25	5	0 INR
+Einfach	25	6	0 INR
+Einfach	25	7	1.235 INR
+Einfach	25	8	-1.235 INR
+Einfach	25	9	1.234.568 INR
+Einfach	25	10	0 INR
+Einfach	25	11	3 INR
+Einfach	25	12	0 INR
+Einfach	25	13	0 INR
+Einfach	25	14	123.456.789.012 INR
+Einfach	25	15	Text
+Einfach	25	16	0 INR
+Einfach	25	17	1 INR
+Einfach	25	18	1 INR
+Einfach	25	19	59 INR
+Einfach	25	20	60 INR
+Einfach	25	21	61 INR
+Einfach	25	22	46.371 INR
+Einfach	25	23	46.372 INR
+Einfach	25	24	46.371 INR
+Einfach	25	25	2 INR
+Einfach	25	26	1 INR
+Einfach	25	27	0 INR
+Einfach	25	28	45.001 INR
+Einfach	25	29	-1 INR
+Einfach	25	30	2.958.465 INR
+Einfach	26	1	0,00 CNY
+Einfach	26	2	1,00 CNY
+Einfach	26	3	-1,00 CNY
+Einfach	26	4	0,38 CNY
+Einfach	26	5	-0,38 CNY
+Einfach	26	6	0,01 CNY
+Einfach	26	7	1.234,50 CNY
+Einfach	26	8	-1.234,50 CNY
+Einfach	26	9	1.234.567,89 CNY
+Einfach	26	10	0,13 CNY
+Einfach	26	11	2,68 CNY
+Einfach	26	12	0,33 CNY
+Einfach	26	13	0,00 CNY
+Einfach	26	14	123.456.789.012,00 CNY
+Einfach	26	15	Text
+Einfach	26	16	0,00 CNY
+Einfach	26	17	0,50 CNY
+Einfach	26	18	1,00 CNY
+Einfach	26	19	59,00 CNY
+Einfach	26	20	60,00 CNY
+Einfach	26	21	61,00 CNY
+Einfach	26	22	46.371,00 CNY
+Einfach	26	23	46.371,75 CNY
+Einfach	26	24	46.371,12 CNY
+Einfach	26	25	1,50 CNY
+Einfach	26	26	1,00 CNY
+Einfach	26	27	0,04 CNY
+Einfach	26	28	45.001,00 CNY
+Einfach	26	29	-1,00 CNY
+Einfach	26	30	2.958.465,00 CNY
+Einfach	27	1	0 CNY
+Einfach	27	2	1 CNY
+Einfach	27	3	-1 CNY
+Einfach	27	4	0 CNY
+Einfach	27	5	0 CNY
+Einfach	27	6	0 CNY
+Einfach	27	7	1.235 CNY
+Einfach	27	8	-1.235 CNY
+Einfach	27	9	1.234.568 CNY
+Einfach	27	10	0 CNY
+Einfach	27	11	3 CNY
+Einfach	27	12	0 CNY
+Einfach	27	13	0 CNY
+Einfach	27	14	123.456.789.012 CNY
+Einfach	27	15	Text
+Einfach	27	16	0 CNY
+Einfach	27	17	1 CNY
+Einfach	27	18	1 CNY
+Einfach	27	19	59 CNY
+Einfach	27	20	60 CNY
+Einfach	27	21	61 CNY
+Einfach	27	22	46.371 CNY
+Einfach	27	23	46.372 CNY
+Einfach	27	24	46.371 CNY
+Einfach	27	25	2 CNY
+Einfach	27	26	1 CNY
+Einfach	27	27	0 CNY
+Einfach	27	28	45.001 CNY
+Einfach	27	29	-1 CNY
+Einfach	27	30	2.958.465 CNY
+Einfach	28	1	0,00 KRW
+Einfach	28	2	1,00 KRW
+Einfach	28	3	-1,00 KRW
+Einfach	28	4	0,38 KRW
+Einfach	28	5	-0,38 KRW
+Einfach	28	6	0,01 KRW
+Einfach	28	7	1.234,50 KRW
+Einfach	28	8	-1.234,50 KRW
+Einfach	28	9	1.234.567,89 KRW
+Einfach	28	10	0,13 KRW
+Einfach	28	11	2,68 KRW
+Einfach	28	12	0,33 KRW
+Einfach	28	13	0,00 KRW
+Einfach	28	14	123.456.789.012,00 KRW
+Einfach	28	15	Text
+Einfach	28	16	0,00 KRW
+Einfach	28	17	0,50 KRW
+Einfach	28	18	1,00 KRW
+Einfach	28	19	59,00 KRW
+Einfach	28	20	60,00 KRW
+Einfach	28	21	61,00 KRW
+Einfach	28	22	46.371,00 KRW
+Einfach	28	23	46.371,75 KRW
+Einfach	28	24	46.371,12 KRW
+Einfach	28	25	1,50 KRW
+Einfach	28	26	1,00 KRW
+Einfach	28	27	0,04 KRW
+Einfach	28	28	45.001,00 KRW
+Einfach	28	29	-1,00 KRW
+Einfach	28	30	2.958.465,00 KRW
+Einfach	29	1	0 KRW
+Einfach	29	2	1 KRW
+Einfach	29	3	-1 KRW
+Einfach	29	4	0 KRW
+Einfach	29	5	0 KRW
+Einfach	29	6	0 KRW
+Einfach	29	7	1.235 KRW
+Einfach	29	8	-1.235 KRW
+Einfach	29	9	1.234.568 KRW
+Einfach	29	10	0 KRW
+Einfach	29	11	3 KRW
+Einfach	29	12	0 KRW
+Einfach	29	13	0 KRW
+Einfach	29	14	123.456.789.012 KRW
+Einfach	29	15	Text
+Einfach	29	16	0 KRW
+Einfach	29	17	1 KRW
+Einfach	29	18	1 KRW
+Einfach	29	19	59 KRW
+Einfach	29	20	60 KRW
+Einfach	29	21	61 KRW
+Einfach	29	22	46.371 KRW
+Einfach	29	23	46.372 KRW
+Einfach	29	24	46.371 KRW
+Einfach	29	25	2 KRW
+Einfach	29	26	1 KRW
+Einfach	29	27	0 KRW
+Einfach	29	28	45.001 KRW
+Einfach	29	29	-1 KRW
+Einfach	29	30	2.958.465 KRW
+Einfach	30	1	0,00 CAD
+Einfach	30	2	1,00 CAD
+Einfach	30	3	-1,00 CAD
+Einfach	30	4	0,38 CAD
+Einfach	30	5	-0,38 CAD
+Einfach	30	6	0,01 CAD
+Einfach	30	7	1.234,50 CAD
+Einfach	30	8	-1.234,50 CAD
+Einfach	30	9	1.234.567,89 CAD
+Einfach	30	10	0,13 CAD
+Einfach	30	11	2,68 CAD
+Einfach	30	12	0,33 CAD
+Einfach	30	13	0,00 CAD
+Einfach	30	14	123.456.789.012,00 CAD
+Einfach	30	15	Text
+Einfach	30	16	0,00 CAD
+Einfach	30	17	0,50 CAD
+Einfach	30	18	1,00 CAD
+Einfach	30	19	59,00 CAD
+Einfach	30	20	60,00 CAD
+Einfach	30	21	61,00 CAD
+Einfach	30	22	46.371,00 CAD
+Einfach	30	23	46.371,75 CAD
+Einfach	30	24	46.371,12 CAD
+Einfach	30	25	1,50 CAD
+Einfach	30	26	1,00 CAD
+Einfach	30	27	0,04 CAD
+Einfach	30	28	45.001,00 CAD
+Einfach	30	29	-1,00 CAD
+Einfach	30	30	2.958.465,00 CAD
+Einfach	31	1	0 CAD
+Einfach	31	2	1 CAD
+Einfach	31	3	-1 CAD
+Einfach	31	4	0 CAD
+Einfach	31	5	0 CAD
+Einfach	31	6	0 CAD
+Einfach	31	7	1.235 CAD
+Einfach	31	8	-1.235 CAD
+Einfach	31	9	1.234.568 CAD
+Einfach	31	10	0 CAD
+Einfach	31	11	3 CAD
+Einfach	31	12	0 CAD
+Einfach	31	13	0 CAD
+Einfach	31	14	123.456.789.012 CAD
+Einfach	31	15	Text
+Einfach	31	16	0 CAD
+Einfach	31	17	1 CAD
+Einfach	31	18	1 CAD
+Einfach	31	19	59 CAD
+Einfach	31	20	60 CAD
+Einfach	31	21	61 CAD
+Einfach	31	22	46.371 CAD
+Einfach	31	23	46.372 CAD
+Einfach	31	24	46.371 CAD
+Einfach	31	25	2 CAD
+Einfach	31	26	1 CAD
+Einfach	31	27	0 CAD
+Einfach	31	28	45.001 CAD
+Einfach	31	29	-1 CAD
+Einfach	31	30	2.958.465 CAD
+Einfach	32	1	00.01.1900
+Einfach	32	2	01.01.1900
+Einfach	32	3	####
+Einfach	32	4	00.01.1900
+Einfach	32	5	####
+Einfach	32	6	00.01.1900
+Einfach	32	7	18.05.1903
+Einfach	32	8	####
+Einfach	32	9	15.02.5280
+Einfach	32	10	00.01.1900
+Einfach	32	11	02.01.1900
+Einfach	32	12	00.01.1900
+Einfach	32	13	00.01.1900
+Einfach	32	14	####
+Einfach	32	15	Text
+Einfach	32	16	00.01.1900
+Einfach	32	17	00.01.1900
+Einfach	32	18	01.01.1900
+Einfach	32	19	28.02.1900
+Einfach	32	20	29.02.1900
+Einfach	32	21	01.03.1900
+Einfach	32	22	15.12.2026
+Einfach	32	23	15.12.2026
+Einfach	32	24	15.12.2026
+Einfach	32	25	01.01.1900
+Einfach	32	26	01.01.1900
+Einfach	32	27	00.01.1900
+Einfach	32	28	15.03.2023
+Einfach	32	29	####
+Einfach	32	30	31.12.9999
+Einfach	33	1	0
+Einfach	33	2	1
+Einfach	33	3	-1
+Einfach	33	4	0,38
+Einfach	33	5	-0,38
+Einfach	33	6	0,005
+Einfach	33	7	1234,5
+Einfach	33	8	-1234,5
+Einfach	33	9	1234567,891
+Einfach	33	10	0,125
+Einfach	33	11	2,675
+Einfach	33	12	0,333333333
+Einfach	33	13	0,0000001
+Einfach	33	14	1,23457E+11
+Einfach	33	15	Text
+Einfach	33	16	0
+Einfach	33	17	0,5
+Einfach	33	18	1
+Einfach	33	19	59
+Einfach	33	20	60
+Einfach	33	21	61
+Einfach	33	22	46371
+Einfach	33	23	46371,75
+Einfach	33	24	46371,12346
+Einfach	33	25	1,5
+Einfach	33	26	0,99999999
+Einfach	33	27	0,0421
+Einfach	33	28	45000,99999
+Einfach	33	29	-1
+Einfach	33	30	2958465

@@ -600,7 +600,7 @@ function AblagePicker({ mode, onClose, onPick }: { mode: 'folder' | 'file'; onCl
 function Flow() {
   const s = useStyles()
   const steps = [
-    [t('Vorbereiten'), t('Du legst ein Notfallpaket an und gibst jedem Berechtigten seine Anleitung mit dem Link und dem Notfallcode, am besten ausgedruckt.')],
+    [t('Vorbereiten'), t('Du legst ein Notfallpaket an und gibst jedem Berechtigten seine Anleitung mit dem Link und dem Notfallcode.')],
     [t('Anfordern'), t('Im Notfall öffnet ein Berechtigter seinen Link und fordert den Zugriff mit dem Notfallcode an.')],
     [t('Frist'), t('Alle, die widersprechen dürfen, werden täglich im Chat benachrichtigt. Mit „Kein Notfall“ kann jeder von ihnen die Anforderung beenden.')],
     [t('Zugriff'), t('Widerspricht bis zum Ende der Frist niemand, erhält der Berechtigte Zugriff. Notfalltext und Dateien öffnet er mit demselben Notfallcode.')],

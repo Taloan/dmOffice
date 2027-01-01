@@ -27,8 +27,10 @@ public static partial class MailDraftParts
 
     public static void ForgetLinks(UserDb db, string? messageId)
     {
-        if (!string.IsNullOrEmpty(messageId)) db.Set(Key(messageId), null);
+        if (string.IsNullOrEmpty(messageId)) return;
+        db.Set(Key(messageId), null);
     }
+
 
     public static Links? LinksOf(UserDb db, string? messageId)
     {

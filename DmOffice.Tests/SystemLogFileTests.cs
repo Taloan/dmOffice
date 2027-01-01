@@ -34,7 +34,7 @@ public class SystemLogFileTests : IDisposable
         var second = Assert.Single(File.ReadAllLines(Path.Combine(_dir, "dmoffice-2026-11-18.log")));
         Assert.StartsWith("2026-11-18T00:00:01.000Z\tInformation\tStorage.PlainBackupService\tDatenexport x: 3 Dateien fertig\t", second);
 
-        var read = new SystemLogFile(_dir).Read("2026-11-17");
+        var read = new SystemLogFile(_dir, now: () => Day1).Read("2026-11-17");
         Assert.NotNull(read);
         var e = Assert.Single(read.Value.Entries);
         Assert.Equal("Mail.MailSync", e.Category);

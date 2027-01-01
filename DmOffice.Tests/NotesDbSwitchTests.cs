@@ -10,6 +10,17 @@ namespace DmOffice.Tests;
 /// </summary>
 public class NotesDbSwitchTests
 {
+    /// <summary>Die Oberfläche stößt den Abgleich auch ohne gewählte Datenbank an: nichts anlegen, kein Fehler im Stand.</summary>
+    [Theory, InlineData(null), InlineData("geheim-123")]
+    public async Task Abgleich_ohne_Datenbank_tut_nichts(string? password)
+    {
+        var (space, _, sync) = Setup();
+        space.UpdateSettings(s => { s.Notizi.Enabled = password != null; s.Notizi.E2eePassword = password; s.Notizi.DbFolder = ""; });
+        await sync.RunAsync(space, CancellationToken.None);
+        Assert.Null(NotesSync.StateOf(space).Error);
+        Assert.Null(Dav.FileStore.Get(space.Db, Dav.FileStore.Normalize(space.Settings.Notizi.Root)));
+    }
+
     private static (UserSpace Space, NotesDb Notes, NotesSync Sync) Setup()
     {
         var dir = Directory.CreateTempSubdirectory("dmnoteswitch");

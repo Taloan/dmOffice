@@ -110,7 +110,12 @@ public static partial class ChatApi
             if (FileStore.Get(owner.Db, full) is not { IsDir: true }) throw new KeyNotFoundException("Nicht mehr verfügbar.");
             var prefix = dir.Path.Length == 0 ? "" : dir.Path + "/";
             var system = FileStore.SystemFilter(owner.Db);
-            return FileStore.Children(owner.Db, full).Where(f => !system(f.Path)).Select(f => new
+            // [feature:dmdoc]
+            var reader = RefAt(http, chat, id, i).Owner != Me(http);
+            return FileStore.Children(owner.Db, full).Where(f => !system(f.Path)).Select(f => reader ? DocPublic.Seen(owner.Db, f) : f).Select(f => new
+            // [feature:dmdoc:else]
+            // return FileStore.Children(owner.Db, full).Where(f => !system(f.Path)).Select(f => new
+            // [/feature:dmdoc]
             {
                 path = f.Path[prefix.Length..], f.Name, f.IsDir, f.Size, mime = f.Mime is { Length: > 0 } m ? m : DavServer.Mime(f.Path), f.Etag,
             });
@@ -125,6 +130,7 @@ public static partial class ChatApi
             var f = FileStore.Get(owner.Db, full);
             if (f == null || f.IsDir) throw new KeyNotFoundException("Nicht mehr verfügbar.");
             if (r.EffectiveMode == ChatRef.Show && r.Owner != Me(http) && !FilesApi.Viewable(f)) throw new UnauthorizedAccessException("Nur gezeigt – diese Datei lässt sich hier nicht ansehen.");
+            if (DocCopies.IsDoc(f.Name) && r.Owner != Me(http)) return DocPublic.Send(http, owner.Db, f); // [feature:dmdoc]
             return FilesApi.Send(http, owner.Db, f, inline == true);
         });
 
@@ -149,7 +155,11 @@ public static partial class ChatApi
             DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, me, null, dir + "/*");
             FileStore.EnsureDir(me.Db, dir);
             var target = FileStore.FreeName(me.Db, (dir.Length == 0 ? "" : dir + "/") + f.Name);
-            await using (var data = FileStore.OpenRead(owner.Db, f.Path))
+            // [feature:dmdoc]
+            await using (var data = DocPublic.Open(owner.Db, f, r.Owner != me.User.Id))
+            // [feature:dmdoc:else]
+            // await using (var data = FileStore.OpenRead(owner.Db, f.Path))
+            // [/feature:dmdoc]
                 await FileStore.PutAsync(me.Db, target, data, f.Mime, ifNoneMatch: "*", ct: ct);
             return Results.Ok(new { type = ChatRef.TypeFile, path = target });
         });

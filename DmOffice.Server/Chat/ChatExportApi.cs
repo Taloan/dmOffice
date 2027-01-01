@@ -102,7 +102,12 @@ public static partial class ChatApi
             if (r.Type == ChatRef.TypeFile && r.FileId is { } fid && FileStore.ById(owner.Db, fid) is { IsDir: false } f)
             {
                 var path = $"Anhänge/{m.Id}-{i + 1} {SafeName(r.Name)}";
-                await using var source = FileStore.OpenRead(owner.Db, f.Path);
+                // [feature:dmdoc]
+                // Erst öffnen: Was nicht ausgeliefert wird, hinterlässt keinen leeren Eintrag
+                await using var source = DocPublic.Open(owner.Db, f, r.Owner != me);
+                // [feature:dmdoc:else]
+                // await using var source = FileStore.OpenRead(owner.Db, f.Path);
+                // [/feature:dmdoc]
                 await using var target = zip.CreateEntry(path, CompressionLevel.Fastest).Open();
                 await source.CopyToAsync(target);
                 return $"{label} → {path}";
@@ -116,6 +121,7 @@ public static partial class ChatApi
             }
         }
         catch (KeyNotFoundException) { }
+        catch (UnauthorizedAccessException) { return label + " (enthält interne Spalten)"; } // [feature:dmdoc]
         return r.Type is ChatRef.TypeFile or ChatRef.TypeNote ? label + " (nicht mehr verfügbar)" : label;
     }
 

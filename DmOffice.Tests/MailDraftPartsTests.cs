@@ -74,4 +74,5 @@ public class MailDraftPartsTests
         MailDraftParts.KeepLinks(db, "k@beispiel.de", new MailCompose.Draft());
         Assert.Null(MailDraftParts.LinksOf(db, "k@beispiel.de"));
     }
+
 }

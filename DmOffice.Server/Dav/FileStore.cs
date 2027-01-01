@@ -376,6 +376,7 @@ public static partial class FileStore
 
     private static string Etag(byte[] sha256) => "\"" + Convert.ToHexString(sha256)[..24].ToLowerInvariant() + "\"";
 
+    internal static string EtagOf(byte[] data) => Etag(SHA256.HashData(data)); // [feature:dmtable]
 
     /// <summary>Pruefsumme als Text, wie in der Spalte sha256: 64 Zeichen hex, klein.</summary>
     public static string Hex(byte[] sha256) => Convert.ToHexString(sha256).ToLowerInvariant();
@@ -512,12 +513,17 @@ public static partial class FileStore
         // Fruehere Version sichern: nur echter Inhalt (Windows legt erst eine leere Datei an), nur wenn er sich aendert
         // Wie viele, bestimmt die Aufbewahrung des Benutzers (FileRetention). Die Version uebernimmt den Blob - keine Kopie.
         var (keepVersion, maxVersions) = FileRetention.OnSave(FileRetention.Load(db));
+        if (exists && existing.FileId > 0 && AutoSaves.Bundle(conn, existing.FileId, existing.Etag, etag)) keepVersion = false; // [feature:dmtable]
         if (keepVersion && exists && existing.Size > 0 && existing.Etag != etag && existing.FileId > 0 && !InRoot(path, root) && !InRoot(path, SystemVault))
         {
             UserDb.Exec(conn, "INSERT INTO file_versions(fileid,size,etag,modified,saved,data,blob,sha256) SELECT fileid,size,etag,modified,$n,data,blob,sha256 FROM files WHERE path=$p",
                 ("$p", path), ("$n", Now()));
-            UserDb.Exec(conn, "DELETE FROM file_versions WHERE fileid=$f AND id NOT IN (SELECT id FROM file_versions WHERE fileid=$f ORDER BY id DESC LIMIT $m)",
-                ("$f", existing.FileId), ("$m", maxVersions));
+            // [feature:dmtable]
+            AutoSaves.Trim(conn, existing.FileId, maxVersions);
+            // [feature:dmtable:else]
+            // UserDb.Exec(conn, "DELETE FROM file_versions WHERE fileid=$f AND id NOT IN (SELECT id FROM file_versions WHERE fileid=$f ORDER BY id DESC LIMIT $m)",
+            //     ("$f", existing.FileId), ("$m", maxVersions));
+            // [/feature:dmtable]
         }
         UserDb.Exec(conn, @"INSERT INTO files(path,parent,is_dir,data,blob,size,etag,mime,created,modified,sha256) VALUES($p,$par,0,NULL,$b,$s,$e,$m,$c,$n,$h)
             ON CONFLICT(path) DO UPDATE SET data=NULL, blob=$b, size=$s, etag=$e, mime=COALESCE($m,mime), modified=$n, sha256=$h",

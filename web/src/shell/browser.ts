@@ -53,7 +53,12 @@ export function newId(): string {
 
 /** Text als Datei herunterladen. */
 export function saveText(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  saveBlob(name, new Blob([text], { type: 'text/plain;charset=utf-8' }))
+}
+
+/** Geladenen Inhalt als Datei an den Browser geben (Download-Ordner). */
+export function saveBlob(name: string, data: Blob) {
+  const url = URL.createObjectURL(data)
   const a = document.createElement('a')
   a.href = url
   a.download = name

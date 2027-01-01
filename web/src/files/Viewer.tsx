@@ -18,6 +18,7 @@ import { stackRaw, stackShown } from './common' // [feature:rawstack]
 import { stackJpg } from './common'
 import { Markdown } from './Markdown'
 import { askConfirm } from '../shell/context'
+import { Print20Regular } from '@fluentui/react-icons' // [feature:pdfedit]
 
 const useStyles = makeStyles({
   root: {
@@ -786,11 +787,24 @@ export function PdfPagesView({ url, title }: { url: string; title: string }) {
     const w = box.current?.clientWidth ?? 1000
     setWidth(Math.min(2000, Math.ceil(Math.min(w - 24, 1000) * (window.devicePixelRatio || 1) / 400) * 400))
   }, [count])
+  // [feature:pdfedit]
+  const [printing, setPrinting] = useState(false)
+  // Alle Seiten drucken, auch über die ersten 100 hinaus (die Seiten werden in hoher Auflösung gezeichnet)
+  const print = async () => {
+    setPrinting(true)
+    try {
+      const r = await fetch(url, { credentials: 'same-origin' })
+      if (!r.ok) throw new Error('download')
+      await (await import('../pdf/print')).printPdf(new Uint8Array(await r.arrayBuffer()))
+    } catch { /* der Browser zeigt nichts an; erneut versuchen */ } finally { setPrinting(false) }
+  }
+  // [/feature:pdfedit]
   if (count === null) return <div className={s.none}><Spinner /></div>
   if (count === 0) return <div className={s.none}><Text>{t('Die PDF lässt sich nicht anzeigen.')}</Text></div>
   const shown = Math.min(count, 100)
   return (
     <div ref={box} className={s.pages}>
+      {featureOn('pdfedit') && <Button appearance="secondary" icon={printing ? <Spinner size="tiny" /> : <Print20Regular />} disabled={printing} onClick={() => void print()} style={{ position: 'sticky', top: 0, alignSelf: 'flex-end', zIndex: 2, flexShrink: 0 }}>{t('Drucken')}</Button>} {/* [feature:pdfedit] */}
       {Array.from({ length: shown }, (_, n) => (
         <img key={n} className={s.page} src={page(`pdfpage=${n}&width=${width}`)} alt={t('Seite {n}', { n: n + 1 })} title={`${title} – ${n + 1}/${count}`} loading="lazy" />
       ))}

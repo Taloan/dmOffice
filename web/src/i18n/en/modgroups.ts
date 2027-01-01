@@ -28,7 +28,7 @@ export const modgroups: Record<string, string> = {
   'Fotos und Videos ansehen, ordnen und bearbeiten.': 'View, organize and edit photos and videos.',
   'Vertrauenspersonen erhalten im Notfall Zugriff auf Freigegebenes.': 'Trusted persons get access to shared items in an emergency.',
   'Dateien ablegen, teilen und auf Geräten synchronisieren.': 'Store, share and sync files across devices.',
-  'Texte, Tabellen und Präsentationen im Browser bearbeiten.': 'Edit documents, spreadsheets and presentations in the browser.',
+  'Word-, Excel- und PowerPoint-Dateien mit einem eigenen Office-Server im Browser bearbeiten.': 'Edit Word, Excel and PowerPoint files in the browser with your own office server.',
   'Voraussetzungen: {list}': 'Requirements: {list}',
   'Aktiviert': 'Enabled',
   'Deaktiviert': 'Disabled',

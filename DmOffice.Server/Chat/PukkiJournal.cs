@@ -90,12 +90,23 @@ public static partial class Pukki
     /// <summary>Für den Morgenüberblick: „Heute vor einem Jahr hast du geschrieben: …“ (nur eigene Tagebücher). Null: nichts.</summary>
     internal static string? JournalLookBack(UserSpace space, DateOnly today)
     {
+        if (YearsAgo(space, today) is not { } hit) return null;
+        var text = Shorten(hit.Entry);
+        return text.Length == 0 ? $"📔 Heute {hit.Label} gab es einen Tagebucheintrag – schau mal rein." : $"📔 Heute {hit.Label}: „{text}“";
+    }
+
+    /// <summary>Der jüngste eigene Eintrag vom selben Tag eines früheren Jahres. Null: keiner.</summary>
+    private static (string Label, DateOnly Day, JournalEntry Entry)? YearsAgo(UserSpace space, DateOnly today)
+    {
         var entries = JournalStore.Journals(space.Db).SelectMany(j => JournalStore.Entries(space.Db, j));
         var hit = JournalApi.OnThisDay(entries, today, space.Zone).FirstOrDefault(g => g.Label.Contains("Jahr"));
-        if (hit.Entries == null) return null;
-        var e = hit.Entries[0];
+        return hit.Entries == null ? null : (hit.Label, hit.Day, hit.Entries[0]);
+    }
+
+    /// <summary>Anfang eines Eintrags in einer Zeile.</summary>
+    private static string Shorten(JournalEntry e)
+    {
         var text = (e.Title is { Length: > 0 } t ? t + ": " : "") + e.Text.Replace('\n', ' ');
-        if (text.Length > 160) text = text[..160].TrimEnd() + " …";
-        return text.Length == 0 ? $"📔 Heute {hit.Label} gab es einen Tagebucheintrag – schau mal rein." : $"📔 Heute {hit.Label}: „{text}“";
+        return text.Length > 160 ? text[..160].TrimEnd() + " …" : text;
     }
 }

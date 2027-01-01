@@ -42,7 +42,8 @@ export interface PendingNote {
   text: string
   /** Ordner für die Kopie; geht das dort nicht, kommt sie zu den eigenen Notizen */
   folder: string | null
-  done: (how: Outcome) => void
+  /** kept: Der Text liegt auch auf dem Gerät und überdauert das Beenden */
+  done: (how: Outcome, kept: boolean) => void
 }
 
 interface Entry extends PendingNote {
@@ -56,10 +57,20 @@ interface Entry extends PendingNote {
   compared?: boolean
   /** Vom Server endgültig abgelehnt, auch als Kopie: kein weiterer Versuch */
   stuck?: boolean
+  /** Eintrag auf diesem Gerät (noteKeep.ts) und ob er dort wirklich liegt */
+  key?: string
+  kept?: boolean
+}
+
+/** Ablage auf diesem Gerät: put liefert false, wenn der Text dort nicht liegt */
+export interface NoteStore {
+  newKey: () => string
+  put: (key: string, p: PendingNote & { why?: 'stale' | 'refused'; stuck?: boolean }) => boolean
+  drop: (key: string) => void
 }
 
 /** Ein Text, den der Server nirgends annimmt: zum Sichern von Hand */
-export type StuckNote = Pick<PendingNote, 'base' | 'id' | 'blocks' | 'text'>
+export type StuckNote = Pick<Entry, 'base' | 'id' | 'blocks' | 'text' | 'kept'>
 
 /** Eine Anfrage an den Server (GET ohne Inhalt); ohne Antwort wirft sie. */
 export type NoteRequest = (method: 'GET' | 'POST' | 'PUT', url: string, body: string) => Promise<{ status: number; data: any }>
@@ -67,10 +78,13 @@ export type NoteRequest = (method: 'GET' | 'POST' | 'PUT', url: string, body: st
 /**
  * onSize: wie viele Texte liegen (n) und wie viele davon noch gesendet werden (open).
  * asSent: bringt Blöcke vom Server in die Schreibweise, in der der Editor seine eigenen schickt.
+ * store: legt die Texte zusätzlich auf dem Gerät ab, bis sie angekommen sind.
  */
-export function createNoteOutbox(request: NoteRequest, onSize: (n: number, open: number) => void = () => {}, asSent: (blocks: string[]) => string[] = b => b) {
+export function createNoteOutbox(request: NoteRequest, onSize: (n: number, open: number) => void = () => {}, asSent: (blocks: string[]) => string[] = b => b, store?: NoteStore) {
   const items: Entry[] = []
   const sized = () => onSize(items.length, items.filter(p => !p.stuck).length)
+  const keep = (p: Entry) => { if (store) p.kept = store.put(p.key ??= store.newKey(), p) }
+  const forget = (p: Entry) => { if (store && p.key) store.drop(p.key) }
   let run: Promise<void> = Promise.resolve()
 
   /** Letzte Antwort (null: keine): entscheidet, ob ein wartender Text auch die übrigen aufhält */
@@ -102,7 +116,7 @@ export function createNoteOutbox(request: NoteRequest, onSize: (n: number, open:
     return put === 'ok' || put === 'wait' ? put : 'refused'
   }
 
-  const tell = (p: Entry, how: Outcome) => { if (!(p.told ??= new Set()).has(how)) { p.told.add(how); p.done(how) } }
+  const tell = (p: Entry, how: Outcome) => { if (!(p.told ??= new Set()).has(how)) { p.told.add(how); p.done(how, !!p.kept) } }
 
   /**
    * Ein Durchgang in der Reihenfolge des Eingangs. Ohne Antwort, ohne Anmeldung oder gebremst endet er: die übrigen kämen auch nicht an.
@@ -116,7 +130,7 @@ export function createNoteOutbox(request: NoteRequest, onSize: (n: number, open:
       let r: SendResult | 'same' = 'stale'
       if (p.body !== null) {
         r = sendResult((await ask('PUT', `${p.base}/${p.id}/content`, p.body)).status)
-        if (r === 'stale' || r === 'refused') { p.body = null; p.why = r }
+        if (r === 'stale' || r === 'refused') { p.body = null; p.why = r; keep(p) }
       }
       if (p.body === null) r = await copy(p)
       const inNote = r === 'same' || (p.body !== null && r === 'ok')
@@ -129,12 +143,13 @@ export function createNoteOutbox(request: NoteRequest, onSize: (n: number, open:
         continue
       }
       // Warten ändert an der Ablehnung nichts: liegen lassen, nicht weiter anfragen
-      if (r !== 'ok') { p.stuck = true; sized(); tell(p, 'stuck'); continue }
+      if (r !== 'ok') { p.stuck = true; keep(p); sized(); tell(p, 'stuck'); continue }
       items.splice(items.indexOf(p), 1)
+      forget(p)
       sized()
       // Still gespeichert, wenn vorher nichts gemeldet wurde: das ist der gewöhnliche Lauf
-      if (!inNote) p.done(p.why === 'refused' ? 'copiedRefused' : 'copiedStale')
-      else if (p.told) p.done('saved')
+      if (!inNote) p.done(p.why === 'refused' ? 'copiedRefused' : 'copiedStale', false)
+      else if (p.told) p.done('saved', false)
     }
   }
 
@@ -143,13 +158,26 @@ export function createNoteOutbox(request: NoteRequest, onSize: (n: number, open:
   return {
     /**
      * Nimmt einen Text auf und versucht es gleich. first: wie der Versuch des Editors ausging -
-     * bei neuerem Stand oder Ablehnung bleibt nur die Kopie.
+     * bei neuerem Stand oder Ablehnung bleibt nur die Kopie. key: Eintrag, unter dem der Text schon auf dem Gerät liegt.
      */
-    add(p: PendingNote, first?: SendResult) {
-      const e: Entry = { ...p }
+    add(p: PendingNote, first?: SendResult, key?: string) {
+      const e: Entry = { ...p, key }
       if (first === 'stale' || first === 'refused') { e.body = null; e.why = first }
+      keep(e)
       items.push(e)
       sized()
+      return flush()
+    },
+    /** Texte vom letzten Mal, die noch auf dem Gerät liegen, wieder aufnehmen und nachsenden */
+    resume(l: { key: string; note: PendingNote & { why?: 'stale' | 'refused'; stuck?: boolean } }[]) {
+      for (const { key, note } of l) {
+        const { base, id, body, blocks, text, folder, done, why, stuck } = note
+        // told: Auch was gleich im ersten Versuch ankommt, wird gemeldet - die Person hat die Notiz zuletzt ohne diesen Text gesehen
+        const e: Entry = { base, id, body, blocks, text, folder, done, why, stuck, key, told: new Set() }
+        keep(e)
+        items.push(e)
+      }
+      if (l.length) sized()
       return flush()
     },
     flush,
@@ -163,6 +191,7 @@ export function createNoteOutbox(request: NoteRequest, onSize: (n: number, open:
     drop(p: StuckNote) {
       const i = items.findIndex(x => x === p && x.stuck)
       if (i < 0) return
+      forget(items[i])
       items.splice(i, 1)
       sized()
     },

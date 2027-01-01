@@ -549,6 +549,7 @@ public static class DmsImport
     }
 
     private const string LostKey = "blobs_lost";
+    internal const string OriginalGone = "Das Original zu diesem Dokument ist nicht mehr vorhanden.";
 
     /// <summary>Originale abgelegter Dokumente, auf die sonst nichts zeigt (keine Datei, Version oder Papierkorb).</summary>
     public static HashSet<string> OnlyOriginals(UserDb db)
@@ -666,7 +667,17 @@ public static class DmsImport
     private static async Task<byte[]?> ReadOriginalAsync(UserSpace space, DmsHost host, DmsStore db, DmsDoc doc, CancellationToken ct)
     {
         if (doc.Mount != null) return ExtOriginal(db, doc.Id) is { } o ? await host.ReadAsync(space, doc.Mount, o, ct) : null;
-        return db.Scalar("SELECT original_blob FROM dms_docs WHERE id = $d", ("$d", doc.Id)) is string b ? db.Blobs.ReadAll(b) : null;
+        return db.Scalar("SELECT original_blob FROM dms_docs WHERE id = $d", ("$d", doc.Id)) is string b ? OriginalBytes(db, b) : null;
+    }
+
+    /// <summary>
+    /// Der Inhalt eines Originals; null nur, wenn er fehlt und auf der Liste der nicht mehr vorhandenen steht (<see cref="LostOriginals"/>).
+    /// Fehlt ein anderer oder ist der Inhalt gerade nicht erreichbar, bleibt es beim Fehler: Das Original kann noch da sein.
+    /// </summary>
+    internal static byte[]? OriginalBytes(DmsStore db, string blob)
+    {
+        try { return db.Blobs.ReadAll(blob); }
+        catch (BlobMissingException) when (!db.Tresor && LostOriginals(db.User).Contains(blob)) { return null; }
     }
 
     /// <summary>
@@ -736,9 +747,11 @@ public static class DmsImport
         var file = await ReadFileAsync(space, host, from, doc, ct);
         var separate = await ReadOriginalAsync(space, host, from, doc, ct);
         var original = separate ?? file;
+        // Archivfassung ohne Original: Sie kommt als einzige Datei an, also mit ihrer eigenen Endung statt der des Originals
+        var name = separate == null && doc.Archive ? Path.ChangeExtension(doc.OriginalName, Path.GetExtension(doc.Path)) : doc.OriginalName;
         var given = new Given(doc.Title, doc.DocDate, doc.Imported, Dms.Text(from, id) ?? "", doc.Correspondent, doc.Doctype, doc.Tags.Select(t => t.Id).ToList(),
             null, null, [], Compare: false);
-        var r = await ImportAsync(space, new MemoryStream(original), doc.OriginalName, separate != null ? null : doc.Mime,
+        var r = await ImportAsync(space, new MemoryStream(original), name, separate != null ? null : doc.Mime,
             new Info(doc.Source, null, doc.Sender, null, profile.Id, Given: given, Archive: separate != null ? new MemoryStream(file) : null), ct, to);
         if (r.Duplicate)
         {
@@ -1178,7 +1191,8 @@ public static class DmsImport
         if (blob != null)
         {
             mime = Dav.DavServer.Mime(n);
-            return db.Blobs.OpenRead(blob);
+            try { return db.Blobs.OpenRead(blob); }
+            catch (BlobMissingException) { throw new KeyNotFoundException(OriginalGone); }
         }
         mime = m;
         return files.OpenRead(space, db, fileId);

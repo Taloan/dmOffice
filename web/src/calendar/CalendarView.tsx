@@ -1,5 +1,7 @@
 import { PlaceMenu } from '../shell/PlaceMenu' // [feature:moduleplaces]
 import { inviteNotice, type Sent } from './inviteNotice'
+import { openAsTable, tableSourcesOn } from '../office/sources/open' // [feature:dmtable]
+import { Table20Regular } from '@fluentui/react-icons' // [feature:dmtable]
 import { saveUrl } from '../shell/browser'
 import { canSendToChat, sendToChat } from '../chat/SendToChat'
 import FullCalendar from '@fullcalendar/react'
@@ -269,6 +271,16 @@ export default function CalendarView() {
   useEffect(() => { try { localStorage.setItem(HIDDEN, JSON.stringify(hidden)) } catch { /* egal */ } }, [hidden])
   const isOff = (c: Collection) => hidden.includes(c.id)
 
+  // [feature:dmtable]
+  /** Zeitraum ist vorbelegt mit dem, was der Kalender gerade zeigt; übernommen werden die eingeblendeten Kalender. */
+  const asTable = () => {
+    const v = fc.current?.getApi().view, day = (d: Date) => d.toLocaleDateString('sv-SE'), now = new Date()
+    const from = v?.currentStart ?? new Date(now.getFullYear(), now.getMonth(), 1), end = new Date(v?.currentEnd ?? new Date(now.getFullYear(), now.getMonth() + 1, 1))
+    end.setDate(end.getDate() - 1)
+    const visible = calendars.filter(c => inNormalViews(c) && !isOff(c))
+    openAsTable({ name: t('Termine'), range: { from: day(from), to: day(end) }, build: async range => (await import('../office/sources/areas')).eventTable(range, visible, me.id) })
+  }
+  // [/feature:dmtable]
 
   const colorOf = (id: number) => [...calendars, ...taskLists].find(c => c.id === id)?.color || '#0F6CBD'
 
@@ -870,6 +882,9 @@ export default function CalendarView() {
           <RibbonDivider />
           <RibbonButton icon={<CalendarLtr20Regular />} label={t('Kalender hinzufügen')} onClick={() => setEditColl('new')} />
           <RibbonButton icon={<Rss20Regular />} label={t('Kalender abonnieren')} onClick={() => setSubscribe('new')} />
+          {/* [feature:dmtable] */}
+          {tableSourcesOn() && !planKind && <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} title={t('Termine eines Zeitraums mit Beginn, Ende und Stunden in eine neue Tabelle übernehmen')} onClick={asTable} />}
+          {/* [/feature:dmtable] */}
           <RibbonDivider />
           {CALENDAR_KINDS.flatMap(k => k.plan ? [{ key: k.key, ...k.plan }] : []).map(({ key, icon: Icon, label }) => <RibbonButton key={key} icon={<Icon />} label={label()} pressed={plan === key} onClick={() => togglePlan(key)} />)}
           {/* Knöpfe der Planansicht (etwa Essensplan) */}

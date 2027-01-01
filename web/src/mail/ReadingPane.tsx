@@ -577,7 +577,8 @@ img[data-remote-src]{display:inline-block;min-width:16px;min-height:16px;backgro
       )}
       {/* [/feature:attpreview] */}
       {shownAttachments.length > 0 && attOn && !junkLock && !column && (
-        <div className={s.atts} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+        // Ohne nowrap richtete sich die Breite nach dem längsten Namen, die Knöpfe lägen außerhalb des Lesebereichs
+        <div className={s.atts} style={{ flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' }}>
           <AttachHead count={shownAttachments.length} onAll={() => saveAtt(shownAttachments.map(a => a.index))} info={attInfo} onClose={() => setAttInfo(null)} />
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {shownAttachments.map(a => {

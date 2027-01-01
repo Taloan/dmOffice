@@ -3,6 +3,7 @@ import { AreaLock } from './AreaLock' // [feature:filesalign]
 import { DocumentSettings16Regular } from '@fluentui/react-icons' // [feature:filesalign]
 import { draggedPaths, extArea, extDirs, noteDrag, useNavAccordion } from './navAccordion' // [feature:navaccordion]
 import { importedText, rejectedText } from '../dms/model'
+import { inCmvRoot } from '../tresor/paths.ts' // [feature:pdfconvert]
 import { closeTresor, CMV, cmvRoots, isCmv, isEncrypted, isTresor, OPEN_COLOR, openRemembered, refreshTresor, requestTresorOpen, TRESOR, TRESOR_EVENT, TresorUnlock, useTresor,
 } from '../tresor/tresor'
 // [feature:dmsinternal]
@@ -32,6 +33,8 @@ import { extFolders } from './GalleryFolders' // [feature:galexclctx]
 import { ImageArrowCounterclockwise20Regular } from '@fluentui/react-icons' // [feature:galexclctx]
 import { RibbonButton, RibbonDivider, RibbonHeader, RibbonSlot, RibbonViewSlot, useSidePane } from '../shell/Ribbon'
 import { SidePane, useBackClose, useHistoryClose, useIsMobile } from '../shell/mobile'
+import { afterBack } from '../shell/mobile' // [feature:pdfconvert]
+import { actionToast } from '../shell/actionToast' // [feature:pdfconvert]
 import { usePrefs } from '../prefs'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react'
 import { ApiError, api, canLeaveShared, featureOn, fmtSize, q } from '../api'
@@ -52,9 +55,17 @@ import {
   // [/feature:dmsinternal]
 } from './common'
 import { pickTitle, shownNameOf, touchOnly, isSharedRoot, setSharedRoots } from './common'
+import { waitsForShares } from './openWhen'
 import { stackShown } from './common' // [feature:rawstack]
 import { stackJpg, stackOut } from './common'
+import { isSheetFile, isTable } from './common' // [feature:dmtable]
+import type { Note as TableNote } from '../office/xlsx/notes.ts' // [feature:dmtable]
+import { DmFileIcon } from '../office/DmFileIcon' // [feature:dmtable]
+import { isDoc, isWordFile } from './common' // [feature:dmdoc]
+import type { Note as WordNote } from '../office/docx/notes.ts' // [feature:dmdoc]
+import { Receipt20Color as DmOfferIcon } from '@fluentui/react-icons' // [feature:dmdoc]
 import { SourceCloud, showSource } from './SourceCloud'
+import { offersFolder, takesFiles } from './saveRules'
 import { BindExternalDialog, draggedClip, ExternalMount, ExternalMountDialog, ExternalView, type ExtRibbon } from './ExternalView'
 import { innerDrag, putIntoExt } from './ExternalView' // [feature:navaccordion]
 import { ExtFolderMenu, type ExtFolderReq } from './extFolderOps' // [feature:navaccordion]
@@ -113,6 +124,8 @@ import { createPortal } from 'react-dom'
 import { ArrowExportLtr20Regular, ArrowExportRtl20Regular, ArrowSwap20Regular, ColumnDoubleCompare20Regular, SplitVertical20Regular, TabAdd20Regular, ImageAdd20Regular, SaveSearch20Regular } from '@fluentui/react-icons'
 import { TableFrame } from '../shell/Table'
 import { DRAG_FOLDER } from '../shell/Bookmarks' // [feature:folderbm]
+import { openLink } from '../office/sources/open' // [feature:dmtable]
+import { isTextFile } from '../textedit/kinds' // [feature:textedit]
 import { EmptyState } from '../shell/EmptyState'
 
 /** Ordner vergleichen (zwei Fenster, wie im Midnight Commander): jedes Fenster meldet seine Liste, das Ereignis lässt beide markieren */
@@ -355,6 +368,13 @@ const LIST_STEP = 100
 interface Block { key: string; label: string; head: boolean; items: Item[]; start: number; off: number; h: number; count: number; bucket?: string; ph?: boolean; rows?: MosaicRow[] }
 /** Abstand im Mosaik (Kennung mosaicweb) */
 const MOSAIC_GAP = 4
+const DmDocEditor = lazy(() => import('../office/doc/DmDocEditor')) // [feature:dmdoc]
+const ImportWord = lazy(() => import('../office/doc/ImportWord')) // [feature:dmdoc]
+const TableEditor = lazy(() => import('../office/TableEditor')) // [feature:dmtable]
+const PdfEditor = lazy(() => import('../pdf/PdfEditor')) // [feature:pdfedit]
+const ImagesDialog = lazy(() => import('../pdf/ConvertDialogs').then(m => ({ default: m.ImagesDialog }))) // [feature:pdfconvert]
+const ImportTable = lazy(() => import('../office/ImportTable')) // [feature:dmtable]
+const TextEditor = lazy(() => import('../textedit/TextEditor')) // [feature:textedit]
 // Karte erst laden, wenn man den Atlas öffnet (Leaflet)
 const GalleryAtlas = lazy(() => import('./GalleryAtlas'))
 
@@ -380,6 +400,8 @@ const listDirs = (path: string) => api.get<{ items: Item[]; locked?: boolean }>(
 // [feature:dmsinternal:else]
 // const listDirs = (path: string) => api.get<{ items: Item[] }>('/api/files/?' + q({ path })).then(d => d.items.filter(i => i.isDir))
 // [/feature:dmsinternal]
+/** Wie listDirs, ohne Ordner, in denen sich nichts speichern lässt (Bereiche des DMS, nur lesbare Freigaben) */
+const savableDirs = (path: string) => listDirs(path).then(d => d.filter(offersFolder))
 
 /** Ordnerbaum, Unterordner werden beim Aufklappen geladen. Ordner sind Ablageziele fuer Ziehen und Ablegen. */
 /** Ordner für Dateien aus dem Chat (fest, siehe ChatApi.UploadFolder): unten bei den festen Einträgen statt im Baum. */
@@ -543,10 +565,12 @@ function FolderTree({ current, onOpen, onDropOn, canDrop = dragOk, onContext, on
 let pendingFocus: string | null = null
 
 /** Zielordner waehlen fuer Verschieben/Kopieren (auch für den Zielordner von „In Ablage sichern“). */
-export function FolderPicker({ title, exclude, onPick, onClose, externals, sanctum, start = '' , blocked }: {
+export function FolderPicker({ title, exclude, onPick, onClose, externals, sanctum, start = '' , blocked, savable }: {
   title: string; exclude: string[]; onPick: (path: string) => void; onClose: () => void
   /** Ziele, die sich nicht wählen lassen (Verschieben: der Ordner, in dem die Einträge schon liegen) */
   blocked?: (path: string) => boolean
+  /** Ziel zum Speichern: Ordner, in denen sich nichts speichern lässt, erscheinen nicht */
+  savable?: boolean
   /** Externe Ordner als weitere Ziele (Übertragung zwischen Ablage und extern) */
   externals?: ExternalMount[]
   /** Sanctum als weiteres Ziel (nur für Einträge aus der Ablage) */
@@ -560,6 +584,18 @@ export function FolderPicker({ title, exclude, onPick, onClose, externals, sanct
   const [version, setVersion] = useState(0)
   // Der Tresor als Ziel (offen: seine Ordner; geschlossen: erst öffnen)
   const tresor = useTresor()
+  // Ein vorgegebener Ordner oder „Mit mir geteilt“ selbst kann trotzdem eines sein, das nichts annimmt: „Hierher“ erst nach der Antwort.
+  // Bei gesperrtem Tresor nicht nachfragen (das öffnete den Dialog zum Entsperren); scheitert die Anfrage, prüft der Server beim Speichern
+  const [checked, setChecked] = useState<{ path: string; ok: boolean } | null>(null)
+  const sealed = isTresor(target) && !tresor?.open
+  useEffect(() => {
+    if (!savable || sealed) return
+    let gone = false
+    const done = (ok: boolean) => { if (!gone) setChecked({ path: target, ok }) }
+    api.get<Parameters<typeof takesFiles>[0]>('/api/files/?' + q({ path: target })).then(d => done(takesFiles(d)), () => done(true))
+    return () => { gone = true }
+  }, [savable, sealed, target])
+  const refused = !!savable && !sealed && !(checked?.path === target && checked.ok)
   // Neuer Ordner im gewaehlten Ziel, ohne den Dialog zu verlassen
   const [naming, setNaming] = useState<string | null>(null)
   const create = async () => {
@@ -587,10 +623,10 @@ export function FolderPicker({ title, exclude, onPick, onClose, externals, sanct
         <DialogBody>
           <DialogTitle>{title}</DialogTitle>
           <DialogContent style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className={s.picker}><FolderTree showHidden={prefs.fileHidden} current={target} onOpen={setTarget} version={version} exclude={exclude.length ? exclude : undefined} />
+            <div className={s.picker}><FolderTree list={savable ? savableDirs : undefined} showHidden={prefs.fileHidden} current={target} onOpen={setTarget} version={version} exclude={exclude.length ? exclude : undefined} />
               {tresor?.exists && featureOn('vault') &&
                 (tresor.open
-                ? <FolderTree root={TRESOR}
+                ? <FolderTree root={TRESOR} list={savable ? savableDirs : undefined}
                     rootLabel={t('Tresor')}
                     rootIcon={<LockOpen20Regular style={{ color: OPEN_COLOR }} />} current={target} onOpen={setTarget} version={version}
                     exclude={exclude.length ? exclude : undefined} />
@@ -608,7 +644,7 @@ export function FolderPicker({ title, exclude, onPick, onClose, externals, sanct
           </DialogContent>
           <DialogActions>
             <Button onClick={onClose}>{t('Abbrechen')}</Button>
-            <Button appearance="primary" disabled={!!blocked?.(target)} onClick={() => onPick(target)}>{t('Hierher')}</Button>
+            <Button appearance="primary" disabled={!!blocked?.(target) || refused} onClick={() => onPick(target)}>{t('Hierher')}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
@@ -1000,6 +1036,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const [favOpen, setFavOpen] = useState(() => { try { return localStorage.getItem('dm.files.favOpen') === '1' } catch { return false } })
   const toggleFavs = () => setFavOpen(o => { try { localStorage.setItem('dm.files.favOpen', o ? '0' : '1') } catch { /* egal */ } return !o })
   // Mit mir geteilte Ordner ("Mit mir geteilt"): Pfad, Besitzer, ob ich dort schreiben darf
+  const [sharesRead, setSharesRead] = useState(!featureOn('sharing')) // Freigaben geladen: Vorher weiß die Seite nicht, was nur zum Ansehen geteilt ist
   const [withMe, setWithMe] = useState<{ id: number; path: string; name: string; owner: string; canWrite: boolean; showOnly?: boolean; isDir?: boolean; team?: string | null; teamShare?: boolean; teamManage?: boolean }[]>([])
   const anyShared = withMe.length > 0
   /**
@@ -1054,6 +1091,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Office-Dokument im Editor (Vollbild); beim Start schon gesetzt, wenn die Adresse darauf zeigt
   const [editing, setEditing] = useState<{
     path: string; name: string; view?: boolean
+    wordNotes?: WordNote[] // [feature:dmdoc]
+    notes?: TableNote[] // [feature:dmtable]
+    office?: boolean // Textdatei (CSV), die der Office-Server öffnen soll und nicht der Texteditor // [feature:textedit]
+    text?: boolean // Datei ohne Endung, die der Texteditor öffnen soll // [feature:textedit]
   } | null>(() => {
     const p = pane ? null : officeHash()
     return p ? { path: p, name: nameOf(p) } : null
@@ -1184,6 +1225,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const cmvRoot = isCmv(path) && vaultInfo?.path === path ? vaultInfo.root : null
   /** „Tresor sperren“ im Kontextmenü eines eigenen Cryptomator-Tresors; root: sein Ordner in der Ablage */
   const lockVault = (root: string) => api.post('/api/files/vault/lock', { path: root }).then(() => {
+    sealedShut(inCmvRoot(root)) // [feature:pdfconvert]
     refresh.current()
   }).catch(fail)
   const [tresorFolders, setTresorFolders] = useState<Item[]>([])
@@ -1614,6 +1656,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       if (view.kind === 'folder' && isCmv(view.path) && e instanceof ApiError && e.status === 423) {
         const rest = view.path.slice(CMV.length + 1)
         const root = cmvRoots.get().filter(r => rest === r || rest.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0]
+        sealedShut(root ? inCmvRoot(root) : p => p === view.path || p.startsWith(view.path + '/')) // [feature:pdfconvert]
         if (root?.startsWith('x:')) { const [m, ...rest2] = root.slice(2).split('/'); setExt({ mount: m, path: rest2.join('/') }) }
         else setView({ kind: 'folder', path: root ?? '' })
         return
@@ -1631,6 +1674,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       setSharedRoots((d.items as { path: string }[]).map(i => i.path))
       setWithMe(d.items)
     }).catch(() => {})
+      .finally(() => setSharesRead(true))
   }, [])
   useEffect(() => {
     if (!usage) api.get('/api/files/?path=').then(r => setUsage({ usage: r.usage, trash: r.trash, versions: r.versions, quota: r.quota, used: r.used })).catch(() => {})
@@ -1699,6 +1743,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     // Die Galerie ist ein eigenes Modul: hin und zurück über den Hash, damit die Leiste links umschaltet
     if (gallery) { if (view.kind !== 'photos' || ext) location.hash = h; else if (!/^#\/?gallery/.test(location.hash)) history.replaceState(null, '', '#/gallery'); return }
     if (view.kind === 'photos' && !ext) { location.hash = '#/gallery'; return }
+    // [feature:dmtable]
+    // Dokument über seine Adresse geöffnet: Die Adresse bleibt, bis der Editor schließt (closeEditor), sonst führte Zurück wieder hinein
+    if (officeHash() !== null) return
+    // [/feature:dmtable]
     // Ein Ordnerwechsel ist ein eigener Schritt im Verlauf: Zurück (auch Wischen am Handy) geht in den vorigen Ordner.
     // Nur beim ersten Zeichnen ersetzen (aus #/files wird der genaue Ordner, kein zusätzlicher Schritt)
     if (location.hash !== h) {
@@ -2386,6 +2434,13 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   const xhr = useRef<XMLHttpRequest | null>(null)
   const cancelled = useRef(false)
   // Version 2: in Stuecken - fortsetzbar nach Netzabbruechen, ohne Groessengrenze je Datei
+  // [feature:dmdoc]
+  /** Abgelegtes mit internen Spalten, die andere im Ordner sehen können: Hinweis */
+  const docHint = (placed: string[]) => {
+    if (!featureOn('dmdoc') || !placed.length) return
+    void import('../office/doc/outgoing').then(x => x.placedNote(placed)).then(text => { if (text) notify(t('Enthält interne Spalten'), text, 'warning') }).catch(() => { /* nur ein Hinweis */ })
+  }
+  // [/feature:dmdoc]
   const sendOne = async (file: File, rel: string, dir: string, mode: string, onBytes: (n: number) => void) => {
     const id = await uploadChunked(file, rel, onBytes, x => { xhr.current = x })
     if (cancelled.current) { dropUpload(id); throw new Error('abort') }
@@ -2445,6 +2500,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     else if (failed) fail(lastError ?? new Error(t('{n} Dateien nicht hochgeladen', { n: failed })))
     else notify(todo.length === 1 ? t('Hochgeladen') : t('{n} Dateien hochgeladen', { n: todo.length }))
     changed()
+    if (ok.some(isDoc)) docHint([...new Set(ok.filter(isDoc).map(rel => join(dir, rel)))]) // [feature:dmdoc]
     return { arrived: ok, aborted: cancelled.current }
   }
   const fromInput = (files: FileList) => Array.from(files).map(f => ({ file: f, rel: (f as any).webkitRelativePath || f.name }))
@@ -2480,6 +2536,9 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         await api.post('/api/files/save', { path: join(dir, name), text: '', create: true })
         setNaming(null); changed()
         const r = await api.get<{ item: Item }>('/api/files/info?' + q({ path: join(dir, name) }))
+        // [feature:textedit]
+        if (canText(r.item) || bareText(r.item)) { setSelected([r.item.path]); setEditing({ path: r.item.path, name: r.item.name, text: true }); return }
+        // [/feature:textedit]
         setViewer({ list: [r.item], index: 0 }); setStartEdit(true)
       } catch (e) { return newFailed(e, name) }
     },
@@ -2496,13 +2555,119 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       } catch (e) { return newFailed(e, name) }
     },
   })
+  // [feature:dmtable]
+  // Eigene Tabelle (.dmtable): ohne Office-Server
+  const newTable = () => setNaming({
+    title: t('Neue Tabelle'), initial: freshName(t('Neue Tabelle'), '.dmtable'), ok: t('Anlegen'), done: async name => {
+      const file = isTable(name) ? name : name + '.dmtable'
+      try {
+        const r = await api.post<{ path: string }>('/api/files/save', { path: join(path ?? '', file), text: await (await import('../office/table.ts')).newTableText(lang, t('table|Tabelle') + '1'), create: true })
+        setNaming(null); changed(); setSelected([r.path])
+        setEditing({ path: r.path, name: file })
+      } catch (e) { return newFailed(e, file) }
+    },
+  })
+  // Excel und CSV in eine eigene Tabelle umwandeln; das Original bleibt
+  const [convert, setConvert] = useState<Item | null>(null)
+  const canConvert = (i: Item) => featureOn('dmtable') && !i.isDir && !isExt(i) && isSheetFile(i.name) && writableAt(parentOf(i.path))
+  const converted = (p: string, notes: TableNote[]) => {
+    setConvert(null)
+    changed(); setSelected([p]); setEditing({ path: p, name: nameOf(p), notes })
+  }
+  // [/feature:dmtable]
   const officeNew = (path && isCmv(path) ? [] : office?.create ?? []).map(k => (
     <MenuItem key={k} icon={<DocumentAdd20Regular />} onClick={() => newOffice(k)}>{OFFICE_NEW[k] ?? k}</MenuItem>
   ))
+  if (featureOn('dmtable')) officeNew.unshift(<MenuItem key="dmtable" icon={<DmFileIcon kind="sheet" />} onClick={newTable}>{t('Tabelle')}</MenuItem>) // [feature:dmtable]
+  // [feature:dmdoc]
+  // Word-Datei in ein eigenes Dokument umwandeln; das Original bleibt
+  const [convertDoc, setConvertDoc] = useState<Item | null>(null)
+  const canConvertDoc = (i: Item) => featureOn('dmdoc') && !i.isDir && !isExt(i) && isWordFile(i.name) && writableAt(parentOf(i.path))
+  const convertedDoc = (p: string, wordNotes: WordNote[]) => {
+    setConvertDoc(null)
+    changed(); setSelected([p]); setEditing({ path: p, name: nameOf(p), wordNotes })
+  }
+  // [feature:pdfconvert]
+  // PDF in ein eigenes Dokument umwandeln; geöffnet wird es, sobald der PDF-Editor zu ist
+  const pdfDoc = (path: string) => featureOn('dmdoc') && writableAt(parentOf(path)) ? {
+    save: async (text: string) => (await import('../office/files')).saveNew(path.replace(/\.[^./]*$/, ''), '.dmdoc', (p, create) => api.post('/api/files/save', { path: p, text, create }), e => e instanceof ApiError && e.status === 409),
+    open: (p: string) => { afterBack(() => convertedDoc(p, [])); setEditing(null) }, // die Abweichungen standen schon im Dialog
+  } : undefined
+  // Bilder der Ablage zu einer PDF zusammenfassen
+  const [imagesPdf, setImagesPdf] = useState<Item[] | null>(null)
+  const canImagesPdf = (l: Item[]) => featureOn('pdfconvert') && l.length > 0 && l.length <= 200 && l.every(i => !i.isDir && !isExt(i) && /\.(jpe?g|png|webp|gif|bmp)$/i.test(i.name)) && writableAt(parentOf(l[0].path))
+  const imagesPdfItem = (l: Item[]) => canImagesPdf(l) && <MenuItem icon={<DmFileIcon kind="pdf" />} onClick={() => setImagesPdf(l)}>{t('PDF aus Bildern …')}</MenuItem>
+  /** Neue PDF: Ordnerauswahl im Dialog und danach die Meldung mit Ordner, „Öffnen“ und „Speicherort öffnen“ */
+  const placeLabel = (dir: string) => (isTresor(dir) ? [t('Tresor'), ...dir.slice(TRESOR.length).split('/')] : isCmv(dir) ? dir.slice(CMV.length).split('/') : [t('Meine Dateien'), ...dir.split('/')]).filter(Boolean).join(' / ')
+  /** Die Meldung steht noch, wenn sich Ordner, Bereich oder geöffnete Datei längst geändert haben: Ihre Befehle gehen vom Stand beim Klick aus */
+  const nowRef = useRef({ editing, openPlace }); nowRef.current = { editing, openPlace }
+  const toastOff = useRef<{ from: typeof editing; dir: string; off: () => void } | null>(null)
+  /** Ein verschlüsselter Bereich wird gesperrt: Der Dialog mit Bildern aus ihm schließt, die Meldung mit einem Ordner darin verschwindet */
+  const sealedShut = (inside: (p: string) => boolean) => {
+    setImagesPdf(l => l?.some(i => inside(i.path)) ? null : l)
+    const m = toastOff.current
+    if (m && inside(m.dir)) { toastOff.current = null; m.off() }
+  }
+  // Eine andere Datei wird geöffnet: Die Meldung gehört nicht mehr dazu
+  useEffect(() => { const m = toastOff.current; if (m && editing && editing !== m.from) { toastOff.current = null; m.off() } }, [editing])
+  const saveHost: import('../pdf/ConvertDialogs').SaveHost = {
+    // Mit Bildern aus dem Tresor lässt sich nur ein verschlüsselter Ordner bestätigen
+    pick: p => <FolderPicker title={t('Zielordner')} exclude={[]} start={p.start} blocked={f => !writableAt(f) || (p.sealedOnly && !isEncrypted(f))} onPick={p.onPick} onClose={p.onClose} />,
+    label: placeLabel,
+    saved: (made, leave) => {
+      const dir = parentOf(made), name = nameOf(made), from = nowRef.current.editing
+      changed()
+      // Anderer Bereich aktiv (die Shell blendet diesen nur aus): erst über die Adresse hierher
+      const here = () => !!pane || (gallery ? /^#\/?(gallery|files\/:photos)/ : /^#\/?files/).test(location.hash)
+      // Aus dem PDF-Editor heraus: erst ihn schließen (leave), sonst bliebe sein Eintrag im Verlauf stehen. Ist er schon zu, geht es direkt
+      const go = (run: () => void) => { const ed = nowRef.current.editing; if (!ed) run(); else if (leave && ed === from) leave(() => { afterBack(run); setEditing(null) }) }
+      const place = () => { if (here()) nowRef.current.openPlace(dir, made); else { pendingFocus = made; location.hash = hashOf({ kind: 'folder', path: dir }) } }
+      const title = t('Gespeichert als {name}', { name }), where = t('Ordner: {where}', { where: placeLabel(dir) })
+      toastOff.current?.off()
+      const off = actionToast(title, where, [
+        // Nur eine PDF öffnet der PDF-Editor; ein Archiv mit Bildern zeigt der Ordner
+        ...(/\.pdf$/i.test(name) && featureOn('pdfedit') ? [{ label: t('Öffnen'), run: () => go(() => { const open = () => { setSelected([made]); setEditing({ path: made, name }) }; if (here()) open(); else { place(); setTimeout(open, 300) } }) }] : []),
+        { label: t('Speicherort öffnen'), run: () => go(place) },
+      ])
+      if (off) toastOff.current = { from, dir, off }; else notify(title, where)
+    },
+  }
+  // [/feature:pdfconvert]
+  // Eigenes Dokument (.dmdoc): ohne Office-Server
+  const newDoc = (offer: boolean) => setNaming({
+    title: offer ? t('Neues Angebot') : t('Neues Dokument'), initial: freshName(offer ? t('doc|Angebot') : t('Neues Dokument'), '.dmdoc'), ok: t('Anlegen'), done: async name => {
+      const file = isDoc(name) ? name : name + '.dmdoc'
+      try {
+        const text = offer ? (await import('../office/doc/offer')).offerText(t, locale.startsWith('de') ? 'de' : 'en', d => fmtDay(d)) : ''
+        const r = await api.post<{ path: string }>('/api/files/save', { path: join(path ?? '', file), text, create: true })
+        setNaming(null); changed(); setSelected([r.path])
+        setEditing({ path: r.path, name: file })
+      } catch (e) { return newFailed(e, file) }
+    },
+  })
+  if (featureOn('dmdoc')) officeNew.unshift(<MenuItem key="dmdoc" icon={<DmFileIcon kind="doc" />} onClick={() => newDoc(false)}>{t('Dokument')}</MenuItem>, <MenuItem key="dmoffer" icon={<DmOfferIcon />} onClick={() => newDoc(true)}>{t('Angebot (Vorlage)')}</MenuItem>)
+  // [/feature:dmdoc]
   const closeEditor = () => {
     setEditing(null)
     if (!pane && officeHash() !== null) {
-      history.replaceState(history.state, '', hashOf(view))
+      // [feature:dmtable]
+      // Der Editor baut beim Schließen seinen eigenen Verlaufseintrag mit einem Schritt zurück ab. Erst danach die Adresse ersetzen, sonst führt
+      // dieser Schritt wieder auf die Adresse der Datei und öffnet sie erneut. Aus einem anderen Bereich geöffnet (dmOrigin): dorthin zurück.
+      // Übrig gebliebene Einträge früherer Editor-Sitzungen derselben Datei (dmBack, gleiche Adresse) werden übersprungen.
+      const leave = (n = 0) => {
+        if (officeHash() === null) return
+        if (history.state?.dmOrigin) history.back()
+        else if (history.state?.dmBack && n < 8) { window.addEventListener('popstate', () => leave(n + 1), { once: true }); history.back() }
+        else history.replaceState(history.state, '', hashOf(view))
+      }
+      if (history.state?.dmBack) {
+        const done = () => { window.removeEventListener('popstate', done); clearTimeout(late); leave() }
+        const late = setTimeout(done, 400)
+        window.addEventListener('popstate', done)
+      } else leave()
+      // [feature:dmtable:else]
+      // history.replaceState(history.state, '', hashOf(view))
+      // [/feature:dmtable]
     }
     changed()
     mainRef.current?.focus()
@@ -2742,6 +2907,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       const here = path !== null && featureOn('ribbonfolder') ? moved.find(m => !m.copied && inside(m.from, path)) : undefined
       if (here && path !== null) openFolder(here.to + path.slice(here.from.length))
       // [/feature:ribbonfolder]
+      docHint(moved.map(m => m.to)) // [feature:dmdoc]
     } else if (skipped) notify(t('{n} übersprungen', { n: skipped }), undefined, 'info')
     changed()
   }
@@ -2842,11 +3008,25 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   // Pfad kopieren (Kennung copypath): so, wie er in die Adresszeile eingetippt werden kann
   const copyPath = async (p: string) => { if (await copyText('/' + p)) notify(t('Pfad kopiert'), '/' + p) }
   const offlineNote = () => notify(t('Ordner nicht erreichbar'), t('Der externe Ordner ist gerade nicht erreichbar – nur die Vorschau ist da.'))
+  // [feature:textedit]
+  /** Textdatei, die der Texteditor öffnet: nach Name oder Endung, nicht in Galerie-Ordnern */
+  const canText = (i: Item) => featureOn('textedit') && !i.isDir && !isExt(i) && isTextFile(i.name)
+  /** Datei ohne Endung, zu der es weder Ansicht noch Editor gibt: Der Texteditor öffnet sie auf Wunsch */
+  const bareText = (i: Item) => featureOn('textedit') && !i.isDir && !isExt(i) && !canText(i) && i.name.lastIndexOf('.') <= 0
+  /** Im Texteditor öffnen; steht wie jede geöffnete Datei unter „Zuletzt verwendet“ */
+  const openText = (i: Item) => { if (!isTresor(i.path)) api.post('/api/files/used', { path: i.path }).catch(() => {}); setEditing({ path: i.path, name: i.name, text: true }) }
+  /** Die frühere Ansicht einer Textdatei (Markdown gesetzt, sonst der reine Text) */
+  const previewText = (i: Item) => { setStartEdit(false); setViewer({ list: [i], index: 0 }) }
+  // [/feature:textedit]
   const open = (i: Item) => {
     if (i.isDir) { openFolder(i.path); return }
     if (extOffline(i)) { offlineNote(); return }
     // Archiv (eigene Ablage und geteilte Ordner, nicht Galerie-Ordner): wie einen Ordner öffnen
     if (isArchive(i.name) && !isExt(i) && !isEncrypted(i.path)) { setSearch(''); setArc({ file: i.path, dir: '' }); return }
+    if (featureOn('dmtable') && isTable(i.name) && !isExt(i)) { setEditing({ path: i.path, name: i.name }); return } // [feature:dmtable]
+    if (featureOn('dmdoc') && isDoc(i.name) && !isExt(i)) { setEditing({ path: i.path, name: i.name }); return } // [feature:dmdoc]
+    if (featureOn('pdfedit') && /\.pdf$/i.test(i.name) && !isExt(i)) { if (!isTresor(i.path)) api.post('/api/files/used', { path: i.path }).catch(() => {}); setEditing({ path: i.path, name: i.name }); return } // [feature:pdfedit]
+    if (canText(i) && kindOf(i) !== 'image') { openText(i); return } // Bilder wie .svg zeigt der Betrachter, F4 öffnet ihren Text // [feature:textedit]
     // Office-Dateien (ohne eigenen Betrachter, also nicht CSV) im Editor des Office-Servers
     // PDF und Office-Dateien über den Office-Server (EuroOffice), wenn er sie kann; sonst der eigene Betrachter.
     // PDF aus dem Tresor immer im eigenen Betrachter - der Server gibt sie nicht an den Office-Server
@@ -2857,6 +3037,13 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       setViewer({ list, index: Math.max(0, list.findIndex(x => x.path === i.path)), tl: tlOn })
     } else download([i])
   }
+  // [feature:dmdoc]
+  const toChat = (picked: Item[]) => {
+    const list = picked.map(stackJpg)
+    const docs = list.filter(i => i.isDir || isDoc(i.name)).map(i => ({ path: i.path, isDir: i.isDir, fileId: i.fileId! }))
+    sendToChat(list.map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })), undefined, docs.length ? docs : undefined)
+  }
+  // [/feature:dmdoc]
   /** Eine Datei direkt, sonst (Ordner, mehrere) als ZIP - gestreamt vom Server. */
   const download = (stacked: Item[]) => {
     if (stacked.some(extOffline)) { offlineNote(); return }
@@ -2868,6 +3055,17 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       for (const i of list.filter(isExt)) { const a = document.createElement('a'); a.href = gallerySource.download(i); a.download = i.name; a.click() }
       return
     }
+    // [feature:dmdoc]
+    if (featureOn('dmdoc') && list.some(i => i.isDir || isDoc(i.name))) {
+      void (async () => {
+        const { outgoing, addCopies } = await import('../office/doc/outgoing'), copies = await outgoing(list.map(i => i.path))
+        if (!copies) return
+        if (copies.length && list.length === 1 && !list[0].isDir) { (await import('../office/files')).saveBlob(copies[0].file, copies[0].file.name); return }
+        fetchFiles(list, form => addCopies(form, copies))
+      })().catch(fail)
+      return
+    }
+    // [/feature:dmdoc]
     fetchFiles(list)
   }
   const fetchFiles = (list: Item[], more?: (form: HTMLFormElement) => void) => {
@@ -2938,9 +3136,16 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     const done = () => { e.preventDefault(); return true }
     switch (e.key) {
       case 'F3':
+        // [feature:textedit]
+        // Ansehen bleibt die Vorschau, Bearbeiten (F4) ist der Texteditor
+        if (cur && canText(cur) && viewKind(cur)) { previewText(cur); return done() }
+        // [/feature:textedit]
         if (cur && !cur.isDir) { setStartEdit(false); open(cur) }
         return done()
       case 'F4':
+        // [feature:textedit]
+        if (cur && canText(cur)) { openText(cur); return done() }
+        // [/feature:textedit]
         if (cur && !cur.isDir) {
           if (officeMode(cur, office) === 'edit' && !isCmv(cur.path)) setEditing({ path: cur.path, name: cur.name })
           else if (viewKind(cur) === 'text') { setViewer({ list: [cur], index: 0 }); setStartEdit(true) }
@@ -3377,7 +3582,16 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         : <MenuItem icon={<LockOpen20Regular />} onClick={() => open(single)}>{t('Tresor entsperren …')}</MenuItem>)}
       {view.kind === 'photos' && album == null && list.every(i => !i.isDir) && addToAlbumMenu(list)}
       {canEdit(list) && !noEnhance && list.some(isPhoto) && <MenuItem icon={<Wand20Regular />} onClick={() => setAutoFor(list)}>{featureOn('enhancebtn') ? t('Verbessern …') : t('Automatisch verbessern …')}</MenuItem>}
-      {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name })}>{t('Im Browser bearbeiten')}</MenuItem>}
+      {single && canConvertDoc(single) && <MenuItem icon={<DmFileIcon kind="doc" />} onClick={() => setConvertDoc(single)}>{t('In dmOffice-Dokument umwandeln')}</MenuItem>} {/* [feature:dmdoc] */}
+      {imagesPdfItem(list)} {/* [feature:pdfconvert] */}
+      {single && canConvert(single) && <MenuItem icon={<DmFileIcon kind="sheet" />} onClick={() => setConvert(single)}>{t('In dmOffice-Tabelle umwandeln')}</MenuItem>} {/* [feature:dmtable] */}
+      {/* [feature:textedit] */}
+      {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name, office: true })}>{t('Im Browser bearbeiten')}</MenuItem>}
+      {/* [feature:textedit:else] */}
+      {/* {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name })}>{t('Im Browser bearbeiten')}</MenuItem>} */}
+      {/* [/feature:textedit] */}
+      {single && (bareText(single) || canText(single) && (kindOf(single) === 'image' || officeMode(single, office) === 'edit')) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => openText(single)}>{t('Als Text bearbeiten')}</MenuItem>} {/* [feature:textedit] */}
+      {single && canText(single) && kindOf(single) !== 'image' && viewKind(single) && <MenuItem icon={<Eye20Regular />} onClick={() => previewText(single)}>{t('Vorschau')}</MenuItem>} {/* [feature:textedit] */}
     </> : n === 'place' ? <>
       {single && flat && <MenuItem icon={<Folder20Regular />} onClick={() => { openFolder(parentOf(single.path)); setTimeout(() => setSelected([single.path]), 300) }}>{t('Speicherort öffnen')}</MenuItem>}
     </> : n === 'load' ? <>
@@ -3386,7 +3600,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
       {single && mine && (featureOn('sharing') || featureOn('publiclinks')) && <MenuItem icon={<Share20Regular />} onClick={() => setShare(stackJpg(single))}>{t('Teilen …')}</MenuItem>}
       {!single && mine && list.length > 1 && featureOn('sharing') && <MenuItem icon={<Share20Regular />} onClick={() => setShareMany(list.map(stackJpg))}>{t('Mit Benutzern teilen …')}</MenuItem>}
       {single && mine && featureOn('publiclinks') && <MenuItem icon={<Link20Regular />} onClick={() => quickLink(stackJpg(single))}>{t('Öffentlichen Link erstellen')}</MenuItem>}
-      {mine && featureOn('chat') && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(list.map(stackJpg).map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })))}>{t('Im Chat …')}</MenuItem>}
+      {/* [feature:dmdoc] */}
+      {mine && canSendToChat() && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => toChat(list)}>{t('Im Chat …')}</MenuItem>}
+      {/* [feature:dmdoc:else] */}
+      {/* {mine && featureOn('chat') && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(list.map(stackJpg).map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })))}>{t('Im Chat …')}</MenuItem>} */}
+      {/* [/feature:dmdoc] */}
     </> : n === 'organize' ? <>
       {single && mine && <MenuItem icon={single.favorite ? <Star20Filled color="#E8A33D" /> : <Star20Regular />} onClick={() => favorite(single, !single.favorite)}>
         {single.favorite ? t('Aus Favoriten entfernen') : t('Zu Favoriten hinzufügen')}</MenuItem>}
@@ -3487,7 +3705,16 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         {view.kind === 'photos' && album == null && list.every(i => !i.isDir) && addToAlbumMenu(list)}
         {canEdit(list) && !noEnhance && list.some(isPhoto) && <MenuItem icon={<Wand20Regular />} onClick={() => setAutoFor(list)}>{featureOn('enhancebtn') ? t('Verbessern …') : t('Automatisch verbessern …')}</MenuItem>}
         {infoable(list) && <MenuItem icon={<Edit20Regular />} onClick={() => setInfoFor(list)}>{t('Titel, Tags, Bewertung …')}</MenuItem>}
-        {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name })}>{t('Im Browser bearbeiten')}</MenuItem>}
+        {single && canConvertDoc(single) && <MenuItem icon={<DmFileIcon kind="doc" />} onClick={() => setConvertDoc(single)}>{t('In dmOffice-Dokument umwandeln')}</MenuItem>} {/* [feature:dmdoc] */}
+        {imagesPdfItem(list)} {/* [feature:pdfconvert] */}
+        {single && canConvert(single) && <MenuItem icon={<DmFileIcon kind="sheet" />} onClick={() => setConvert(single)}>{t('In dmOffice-Tabelle umwandeln')}</MenuItem>} {/* [feature:dmtable] */}
+        {/* [feature:textedit] */}
+        {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name, office: true })}>{t('Im Browser bearbeiten')}</MenuItem>}
+        {/* [feature:textedit:else] */}
+        {/* {single && officeMode(single, office) === 'edit' && !isCmv(single.path) && canEdit([single]) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => setEditing({ path: single.path, name: single.name })}>{t('Im Browser bearbeiten')}</MenuItem>} */}
+        {/* [/feature:textedit] */}
+      {single && (bareText(single) || canText(single) && (kindOf(single) === 'image' || officeMode(single, office) === 'edit')) && <MenuItem icon={<DocumentEdit20Regular />} onClick={() => openText(single)}>{t('Als Text bearbeiten')}</MenuItem>} {/* [feature:textedit] */}
+      {single && canText(single) && kindOf(single) !== 'image' && viewKind(single) && <MenuItem icon={<Eye20Regular />} onClick={() => previewText(single)}>{t('Vorschau')}</MenuItem>} {/* [feature:textedit] */}
         {single && canRename(single) && <MenuItem icon={<Rename20Regular />} secondaryContent="F2" onClick={() => rename(single)}>{t('Umbenennen')}</MenuItem>}
         {!single && bulkable(list) && <MenuItem icon={<Rename20Regular />} secondaryContent="F2" onClick={() => setBulk(list)}>{t('Umbenennen …')}</MenuItem>}
         {single && flat && <MenuItem icon={<Folder20Regular />} onClick={() => { openFolder(parentOf(single.path)); setTimeout(() => setSelected([single.path]), 300) }}>{t('Speicherort öffnen')}</MenuItem>}
@@ -3496,7 +3723,11 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         {single && mine && (featureOn('sharing') || featureOn('publiclinks')) && <MenuItem icon={<Share20Regular />} onClick={() => setShare(stackJpg(single))}>{t('Teilen …')}</MenuItem>}
         {!single && mine && list.length > 1 && featureOn('sharing') && <MenuItem icon={<Share20Regular />} onClick={() => setShareMany(list.map(stackJpg))}>{t('Mit Benutzern teilen …')}</MenuItem>}
         {single && mine && featureOn('publiclinks') && <MenuItem icon={<Link20Regular />} onClick={() => quickLink(stackJpg(single))}>{t('Öffentlichen Link erstellen')}</MenuItem>}
-        {mine && featureOn('chat') && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(list.map(stackJpg).map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })))}>{t('Im Chat …')}</MenuItem>}
+        {/* [feature:dmdoc] */}
+        {mine && canSendToChat() && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => toChat(list)}>{t('Im Chat …')}</MenuItem>}
+        {/* [feature:dmdoc:else] */}
+        {/* {mine && featureOn('chat') && list.every(i => stackJpg(i).fileId) && <MenuItem icon={<Chat20Regular />} onClick={() => sendToChat(list.map(stackJpg).map(i => ({ type: i.isDir ? 'folder' as const : 'file' as const, fileId: i.fileId! })))}>{t('Im Chat …')}</MenuItem>} */}
+        {/* [/feature:dmdoc] */}
         {single && mine && <MenuItem icon={single.favorite ? <Star20Filled color="#E8A33D" /> : <Star20Regular />} onClick={() => favorite(single, !single.favorite)}>
           {single.favorite ? t('Aus Favoriten entfernen') : t('Zu Favoriten hinzufügen')}</MenuItem>}
         {single?.isDir && mine && !isExt(single) && !isCmv(single.path) && (
@@ -3623,6 +3854,10 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
     }
   }, [gallery, viewerPath]) // eslint-disable-line react-hooks/exhaustive-deps
   // Dokument und Tabelle schließen selbst, nachdem sie gespeichert haben (Zurück auf dem Handy)
+  const ownDoc = !!editing && isDoc(editing.path) && featureOn('dmdoc') // [feature:dmdoc]
+  const ownTable = !!editing && isTable(editing.path) && featureOn('dmtable') // [feature:dmtable]
+  const ownPdf = !!editing && /\.pdf$/i.test(editing.path) && featureOn('pdfedit') // [feature:pdfedit]
+  const ownText = !!editing && featureOn('textedit') && !editing.office && (!!editing.text || isTextFile(editing.path)) // [feature:textedit]
 
   // ---------------- Menueband ----------------
   // [feature:ribbonfolder]
@@ -3705,6 +3940,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
         try {
           if (cmvRoot) {
             await api.post('/api/files/vault/lock', { path: cmvRoot })
+            sealedShut(inCmvRoot(cmvRoot)) // [feature:pdfconvert]
             // Tresor in einem externen Ordner (Wurzel „x:Kennung/Pfad“): zurück in diesen Ordner
             if (cmvRoot.startsWith('x:')) { const [m, ...rest] = cmvRoot.slice(2).split('/'); setExt({ mount: m, path: rest.join('/') }) }
             else openFolder(cmvRoot)
@@ -4269,6 +4505,7 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
   }
   /** Tresor wird geschlossen: Fenster, die darin stehen, vorher hinaus - sonst lädt die Ansicht ihn noch einmal und fragt nach dem Passwort */
   const leaveTresor = () => {
+    sealedShut(isTresor) // [feature:pdfconvert]
     if (inTresor) openFolder('')
     if (!pane && dual && isTresor(path2Live)) paneGo({ kind: 'folder', path: '' })
   }
@@ -4841,7 +5078,25 @@ export default function FilesView({ gallery = false, pane }: { gallery?: boolean
           }))}
         />
       )}
+      {convertDoc && <Suspense fallback={null}><ImportWord path={convertDoc.path} size={convertDoc.size} onClose={() => setConvertDoc(null)} onDone={convertedDoc} /></Suspense>} {/* [feature:dmdoc] */}
+      {/* [feature:pdfconvert] */}
+      {imagesPdf && <Suspense fallback={null}><ImagesDialog title={t('PDF aus Bildern')} name={t('Bilder')} start={imagesPdf.map(i => i.path)} folder={parentOf(imagesPdf[0].path)} onClose={() => setImagesPdf(null)}
+        place={{ name: imagesPdf[0].name.replace(/\.[^.]*$/, ''), folder: parentOf((imagesPdf.find(i => isEncrypted(i.path)) ?? imagesPdf[0]).path) }} host={saveHost}
+        // Ohne gewählten Ort: neben dem ersten Bild aus dem Tresor, sonst neben dem ersten Bild. Die Herkunft geht mit, io.ts und der Server prüfen das Ziel noch einmal
+        save={async (b, at) => { const dir = at?.folder ?? parentOf((imagesPdf.find(i => isEncrypted(i.path)) ?? imagesPdf[0]).path), made = await (await import('../pdf/io')).writeNew(dir, at?.name ?? imagesPdf[0].name.replace(/\.[^.]*$/, '') + '.pdf', b, 'application/pdf', at?.from ?? imagesPdf.map(i => i.path)); saveHost.saved(join(dir, made)) }} /></Suspense>}
+      {/* [/feature:pdfconvert] */}
+      {convert && <Suspense fallback={null}><ImportTable path={convert.path} size={convert.size} onClose={() => setConvert(null)} onDone={converted} /></Suspense>} {/* [feature:dmtable] */}
       {editing && (
+        // Über die Adresse geöffnet: erst die Freigaben, sonst käme zu „nur ansehen“ der Editor mit allen Befehlen
+        waitsForShares(editing.path, sharesRead) ? null :
+        ownTable ? <Suspense fallback={null}><TableEditor key={editing.path} path={editing.path} notes={editing.notes} write={writableAt(editing.path, 'write')} onClose={closeEditor} openLink={l => openLink(l, editing.path)} // [feature:dmtable]
+          /></Suspense> : // [feature:dmtable]
+        ownPdf ? <Suspense fallback={null}><PdfEditor key={editing.path} path={editing.path} name={editing.name} write={writableAt(editing.path, 'write')} onClose={closeEditor} // [feature:pdfedit]
+          docTarget={pdfDoc(editing.path)} // [feature:pdfconvert]
+          host={saveHost} // [feature:pdfconvert]
+          /></Suspense> : // [feature:pdfedit]
+        ownText ? <Suspense fallback={null}><TextEditor key={editing.path} path={editing.path} name={editing.name} write={writableAt(editing.path, 'write')} onClose={closeEditor} /></Suspense> : // [feature:textedit]
+        ownDoc ? <Suspense fallback={null}><DmDocEditor key={editing.path} path={editing.path} notes={editing.wordNotes} write={writableAt(editing.path, 'write')} onClose={closeEditor} /></Suspense> : // [feature:dmdoc]
         <OfficeEditor key={editing.path} name={editing.name} onClose={closeEditor}
           open={() => api.post<OfficeSession>('/api/office/open?lang=' + lang, { path: editing.path, view: editing.view || undefined })} />
       )}

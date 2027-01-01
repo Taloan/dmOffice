@@ -119,7 +119,7 @@ const ACTION: React.CSSProperties = { justifyContent: 'flex-start', color: '#fff
  * fest Zurücksetzen, Abbrechen und Speichern. Ist „Zuschneiden“ aufgeklappt, sind die übrigen Bereiche zu und das Bild zeigt Ausschnitt mit Ecken und
  * Gitter, sonst nur den Ausschnitt. Speichern rechnet der Server aus dem Original (Metadaten bleiben) - als Kopie oder überschreibend.
  */
-export function PhotoEditor({ src, path, onApply, onExport, onCancel, cancelRef,
+export function PhotoEditor({ src, path, onApply, onExport, onCancel, cancelRef, onChanged,
   variant, // [feature:rawstack]
   preview, // [feature:editpreview]
 }: {
@@ -131,6 +131,8 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel, cancelRef,
   onExport: (s: PhotoSettings) => Promise<void>; onCancel: () => void
   /** Abbrechen von außen (Esc und Schließen im Bildbetrachter): fragt bei Änderungen nach wie der Knopf */
   cancelRef?: MutableRefObject<((then?: () => void) => void) | null>
+  /** Ob es ungespeicherte Änderungen gibt (dmOffice Drive fragt vor dem Schließen der Ansicht selbst nach) */
+  onChanged?: (changed: boolean) => void
   // [feature:rawstack]
   /** Stapel aus RAW und JPG: welche der beiden Dateien bearbeitet wird, und der Wechsel */
   /** onUnreadable: die Photo-Engine kann das RAW nicht lesen - im Stapel weiter mit dem JPG */
@@ -444,10 +446,12 @@ export function PhotoEditor({ src, path, onApply, onExport, onCancel, cancelRef,
   // [feature:lenscorr]
   lensNow = lens && lensAuto && JSON.stringify(lens) === JSON.stringify(LENS_DEF) ? null : lens
   // [/feature:lenscorr]
+  const changed = stateKey(rotate, crop, adjust, lensNow) !== start.current && stateKey(rotate, crop, adjust, lens) !== start.current
+  useEffect(() => { onChanged?.(changed) }, [changed]) // eslint-disable-line react-hooks/exhaustive-deps
   const leaving = useRef(false)
   const leave = async (then: () => void) => {
     if (busy || leaving.current) return
-    if (stateKey(rotate, crop, adjust, lensNow) !== start.current && stateKey(rotate, crop, adjust, lens) !== start.current) {
+    if (changed) {
       leaving.current = true
       if (cancelRef) cancelRef.current = null // Solange die Rückfrage offen ist, gehört Esc ihr
       try { if (!await askConfirm('', t('Änderungen verwerfen?'), t('Verwerfen'))) return }

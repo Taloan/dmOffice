@@ -632,12 +632,25 @@ export const servermessages: Record<string, string> = {
   // [feature:cfgseal]
   'Version {a} unbekannt': 'Version {a} unknown',
   // [/feature:cfgseal]
+  // [feature:dmdoc]
+  'Diese Version enthält interne Spalten und kann deshalb nur mit Schreibrecht geöffnet werden.': 'This version contains internal columns and can therefore only be opened with write access.',
+  '„{a}“ enthält interne Spalten. Du kannst das Dokument ansehen, sobald es jemand mit Schreibrecht in dmOffice geöffnet hat.': '“{a}” contains internal columns. You can view the document once someone with write access has opened it in dmOffice.',
+  'Die Kopien ohne interne Spalten sind unvollständig angekommen.': 'The copies without internal columns arrived incomplete.',
+  'Ungültiger Dateiname.': 'Invalid file name.',
+  // [/feature:dmdoc]
   // [feature:dmsinternal]
   'Tresor gesperrt.': 'Vault locked.',
   // [/feature:dmsinternal]
   // [feature:dmsreclass]
   'Keine Dokumente zum Einordnen.': 'No documents to classify.',
   // [/feature:dmsreclass]
+  // [feature:dmtable]
+  'Die Datei ist zu groß für das gemeinsame Bearbeiten.': 'The file is too large for editing together.',
+  'Die Datei ändert sich gerade.': 'The file is currently being changed.',
+  // [/feature:dmtable]
+  // [feature:textedit]
+  'Die Datei ist gerade in einem anderen Editor geöffnet.': 'The file is currently open in another editor.',
+  // [/feature:textedit]
   // [feature:emergrant]
   'Dieser Schlüssel wird nicht unterstützt.': 'This key is not supported.',
   'Sofort gewähren kann nur der Besitzer des Notfallpakets.': 'Only the owner of the emergency package can grant access immediately.',
@@ -732,6 +745,8 @@ export const servermessages: Record<string, string> = {
   'Einen geänderten Fingerabdruck bestätigt ein Admin.': 'An admin confirms a changed fingerprint.',
   'Den Fingerabdruck dieses Ordners bestätigt ein Admin.': 'An admin confirms the fingerprint of this folder.',
   // [/feature:sftptrust]
+  'Der Tresor konnte nicht vollständig gelöscht werden, weil einzelne Dateien noch verwendet werden oder gesperrt sind. Bitte versuche es in einigen Minuten erneut.':
+    'The Vault could not be deleted completely because some files are still in use or locked. Please try again in a few minutes.',
   'Serverordner sind als Ziel nicht möglich.': 'Server folders cannot be used as a target.',
   'Der Inhalt kam nicht vollständig an.': 'The content did not arrive completely.',
   'Bilddaten werden nicht entpackt.': 'Image data is not unpacked.',

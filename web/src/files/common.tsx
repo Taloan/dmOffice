@@ -12,6 +12,10 @@ import {
 import { q } from '../api'
 import { featureOn } from '../api' // [feature:rawstack]
 import { t } from '../i18n'
+import { DmFileIcon } from '../office/DmFileIcon' // [feature:dmtable]
+import { Code20Regular, Code24Regular } from '@fluentui/react-icons' // [feature:textedit]
+import { featureOn as textOn } from '../api' // [feature:textedit]
+import { isCode, isTextFile } from '../textedit/kinds' // [feature:textedit]
 
 export interface Item {
   path: string; name: string; isDir: boolean; size: number; mime: string | null; modified: string
@@ -147,7 +151,9 @@ const add = (k: Kind, list: string) => list.split(' ').forEach(e => { EXT['.' + 
 add('image', 'jpg jpeg png gif webp bmp svg heic heif tif tiff ico jfif avif arw cr2 cr3 nef nrw orf rw2 raf pef dng srw 3fr erf')
 add('pdf', 'pdf')
 add('doc', 'doc docx odt rtf pages')
+add('doc', 'dmdoc') // [feature:dmdoc]
 add('sheet', 'xls xlsx ods csv numbers')
+add('sheet', 'dmtable') // [feature:dmtable]
 add('slides', 'ppt pptx odp key')
 add('audio', 'mp3 m4a wav ogg oga opus flac aac wma')
 add('video', 'mp4 m4v mov webm mkv avi wmv ogv')
@@ -159,6 +165,7 @@ export function kindOf(i: { name: string; isDir: boolean; mime?: string | null }
   if (i.isDir) return 'folder'
   const k = EXT[extOf(i.name)]
   if (k) return k
+  if (textOn('textedit') && isTextFile(i.name)) return 'text' // Was der Texteditor öffnet, ist eine Textdatei (.gitignore, Dockerfile, .properties …) // [feature:textedit]
   const m = i.mime ?? ''
   return m.startsWith('image/') ? 'image' : m.startsWith('audio/') ? 'audio' : m.startsWith('video/') ? 'video' : m.startsWith('text/') ? 'text' : 'other'
 }
@@ -185,6 +192,23 @@ export const shownNameOf = (path: string, name = nameOf(path)) => {
 }
 export const ShownName = ({ name, path }: { name: string; path?: string }) => <bdi>{plainName(path === undefined ? name : shownNameOf(path, name))}</bdi>
 
+// [feature:dmtable]
+// [feature:odf]
+const ODF_SHEET = ['.ods', '.ots'], ODF_WORD = ['.odt', '.ott']
+// [feature:odf:else]
+// const ODF_SHEET: string[] = [], ODF_WORD: string[] = []
+// [/feature:odf]
+/** Eigene Tabelle (office/TableEditor) */
+export const isTable = (name: string) => extOf(name) === '.dmtable'
+/** Lässt sich in eine eigene Tabelle umwandeln */
+export const isSheetFile = (name: string) => ['.xlsx', '.xlsm', '.xltx', '.xltm', '.csv', '.tsv', ...ODF_SHEET].includes(extOf(name))
+// [/feature:dmtable]
+// [feature:dmdoc]
+/** Eigenes Dokument (office/doc/DmDocEditor) */
+export const isDoc = (name: string) => extOf(name) === '.dmdoc'
+/** Lässt sich in ein eigenes Dokument umwandeln */
+export const isWordFile = (name: string) => ['.docx', '.docm', '.dotx', '.dotm', ...ODF_WORD].includes(extOf(name))
+// [/feature:dmdoc]
 
 /** Filter in Liste und Suche. */
 export const FILTERS: Kind[] = ['folder', 'image', 'pdf', 'doc', 'sheet', 'slides', 'text', 'audio', 'video', 'archive']
@@ -195,6 +219,16 @@ export function KindIcon({ item, large }: { item: { name: string; isDir: boolean
   // Eigener Cryptomator-Tresor: Ordner mit Schloss, offen grün (wie der Tresor in der Seitenleiste)
   if (item.vault) { const c = item.vaultOpen ? tokens.colorPaletteGreenForeground1 : FOLDER; return large ? <ShieldLock48Filled color={c} /> : <ShieldLock20Filled color={c} /> }
   const k = kindOf(item)
+  // [feature:dmtable]
+  if (!item.isDir && isTable(item.name)) return <DmFileIcon kind="sheet" size={large ? 48 : 20} />
+  // [/feature:dmtable]
+  // [feature:dmdoc]
+  if (!item.isDir && isDoc(item.name)) return <DmFileIcon kind="doc" size={large ? 48 : 20} />
+  // [/feature:dmdoc]
+  // [feature:textedit]
+  // Quelltext und Auszeichnung unterscheiden sich in der Liste von schlichtem Text
+  if (!item.isDir && k === 'text' && textOn('textedit') && isCode(item.name)) return large ? <Code24Regular style={{ width: 48, height: 48 }} /> : <Code20Regular />
+  // [/feature:textedit]
   const style = large ? { width: 48, height: 48 } : undefined
   if (large) switch (k) {
     case 'folder': return <Folder48Filled color={FOLDER} />

@@ -200,6 +200,8 @@ export interface UiPrefs {
   listSort?: 'newest' | 'oldest' | 'from' | 'subject' | 'size' | 'attachment' | 'unread' | 'flagged' | 'to'   // Reihenfolge der Mailliste
   mailToColumn?: boolean   // Mailliste: Spalte „An“ (Kennung mailtocolumn), Vorgabe aus
   mailThreads?: boolean   // Mailliste: Als Unterhaltungen anzeigen (Kennung mailthreads), Vorgabe aus
+  textEdit?: Partial<import('./textedit/settings').TextSettings>   // Texteditor: Zeilennummern, Umbruch, Einrückung, Zoom (textedit/settings.ts) // [feature:textedit]
+  pdfSign?: { sign?: { data: string; ratio: number }; initials?: { data: string; ratio: number } }   // PDF-Editor: gemerkte Unterschrift und Kürzel (PNG-Adresse) // [feature:pdfannot2]
 }
 
 const KEY = 'dmoffice.ui'
@@ -261,6 +263,17 @@ export function usePrefsState() {
   return { prefs, update }
 }
 
+// [feature:textedit]
+/** Fenster ohne Server (Texteditor in dmOffice Drive und dmOffice Desktop): Die Einstellungen kommen vom Programm, Änderungen gehen an es zurück. */
+export function useHostPrefs(save: (patch: Partial<UiPrefs>) => void) {
+  const [prefs, setPrefs] = useState<UiPrefs>(currentPrefs)
+  const update = useCallback((patch: Partial<UiPrefs>) => {
+    const next = { ...currentPrefs, ...patch }
+    setPrefs(next); publish(next); save(patch)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  return { prefs, update }
+}
+// [/feature:textedit]
 
 /** Neu zeichnen, wenn sich die Einstellungen aendern (fuer Teile ausserhalb des Kontexts). */
 export function usePrefsVersion(): number {

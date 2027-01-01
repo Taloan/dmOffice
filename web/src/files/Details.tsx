@@ -13,6 +13,7 @@ import { t } from '../i18n'
 import { failedText } from './failedText'
 import { Item, KindIcon, ShownName, shownNameOf, Thumb, hasThumb, plainName, kindLabel, kindOf, ownSource, parentOf, unstack } from './common'
 import { stackJpg } from './common' // [feature:rawfront]
+import { isDoc } from './common' // [feature:dmdoc]
 import { Link, copyText, linkStatus } from './Dialogs'
 import { extPlace, gallerySource, isExt } from './GalleryFolders'
 import { FilterAttr, Meta, dimsOf, fmtAperture, fmtDuration, fmtExposure, labelColor, labelName, MARK_LABELS } from './PhotoFilter'
@@ -311,6 +312,7 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
                 <span style={{ flex: 1 }}>{fmtStamp(v.modified)}<br /><span className={s.muted}>{fmtSize(v.size)}</span></span>
                 {!info.showOnly && <Tooltip content={t('Herunterladen')} relationship="label">
                   <Button size="small" appearance="subtle" icon={<ArrowDownload20Regular />} as="a"
+                    {...featureOn('dmdoc') && isDoc(i.name) ? { onClick: (e: React.MouseEvent) => { e.preventDefault(); void docVersion('/api/files/download?' + q({ path: i.path, version: v.id }), i.name).catch(fail) } } : {}} // [feature:dmdoc]
                     href={'/api/files/download?' + q({ path: i.path, version: v.id })} />
                 </Tooltip>}
                 {mayWrite && <Button size="small" onClick={() => restore(v.id)}>{t('Wiederherstellen')}</Button>}
@@ -322,6 +324,13 @@ export function Details({ item, selection, onClose, onOpen, onOpenFolder, onShar
   )
 }
 
+// [feature:dmdoc]
+/** Frühere Version eines Dokuments: mit internen Spalten erst nach Rückfrage herunterladen */
+async function docVersion(url: string, name: string) {
+  const list = await (await import('../office/doc/outgoing')).outgoingFiles([new File([await api.blob(url)], name)])
+  if (list) (await import('../office/files')).saveBlob(list[0], list[0].name)
+}
+// [/feature:dmdoc]
 
 /** Alle Angaben in der Datei (EXIF, XMP, IPTC, Hersteller) - erst auf Knopfdruck, die Datei muss dafür gelesen werden. */
 function AllTags({ item }: { item: Item }) {

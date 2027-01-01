@@ -433,8 +433,26 @@ public static partial class ChatApi
             if (key == DmOffice.Emergency.EmergencyService.DenyKey && http.User.FindFirst(DmOffice.Emergency.EmergencyApi.SessionClaim) != null)
                 return Results.Json(new { error = "Im Notfallzugang nicht erlaubt." }, statusCode: 403);
             using (Pukki.ForDevice(space)) Pukki.Act(services, chat, space, m, key);
+            if (m.Card != null) Pukki.SyncDay(services, chat, space, id); // [feature:pukkiday]
             return Results.Ok();
         });
+
+        // [feature:pukkiday]
+        // Pukkis Tagesübersicht: beim Anzeigen mit dem heutigen Stand abgleichen, Aufgaben abhaken und wieder öffnen
+        api.MapPost("/messages/{id:long}/day", (long id, HttpContext http, ChatStore chat, UserStore users, IServiceProvider services) =>
+        {
+            var space = http.Space();
+            Pukki.SyncDay(services, chat, space, id);
+            return MessageDto(chat.Message(space.User.Id, id), users, chat);
+        });
+        api.MapPut("/messages/{id:long}/day/tasks/{task:int}", (long id, int task, DayTaskBody body, HttpContext http, ChatStore chat, UserStore users, IServiceProvider services) =>
+        {
+            if (!Features.On(Features.PukkiDay)) return Results.NotFound();
+            var space = http.Space();
+            Pukki.CheckDayTask(services, chat, space, id, task, body.Done);
+            return Results.Ok(MessageDto(chat.Message(space.User.Id, id), users, chat));
+        });
+        // [/feature:pukkiday]
 
         api.MapDelete("/messages/{id:long}", (long id, HttpContext http, ChatStore chat) =>
         {
@@ -480,6 +498,7 @@ public static partial class ChatApi
             var (owner, f) = OpenFile(http, chat, spaces, id, i);
             // Auch mit inline nur, was der Browser anzeigt - sonst kaeme die Datei zum Speichern heraus
             if (r.EffectiveMode == ChatRef.Show && r.Owner != Me(http) && !FilesApi.Viewable(f)) throw new UnauthorizedAccessException("Nur gezeigt – diese Datei lässt sich hier nicht ansehen.");
+            if (DocCopies.IsDoc(f.Name) && r.Owner != Me(http)) return DocPublic.Send(http, owner.Db, f); // [feature:dmdoc]
             return FilesApi.Send(http, owner.Db, f, inline == true);
         });
 
@@ -531,7 +550,11 @@ public static partial class ChatApi
                 DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, me, null, dir + "/*");
                 FileStore.EnsureDir(me.Db, dir);
                 var target = FileStore.FreeName(me.Db, (dir.Length == 0 ? "" : dir + "/") + f.Name);
-                await using (var data = FileStore.OpenRead(owner.Db, f.Path))
+                // [feature:dmdoc]
+                await using (var data = DocPublic.Open(owner.Db, f, r.Owner != me.User.Id))
+                // [feature:dmdoc:else]
+                // await using (var data = FileStore.OpenRead(owner.Db, f.Path))
+                // [/feature:dmdoc]
                     await FileStore.PutAsync(me.Db, target, data, f.Mime, ifNoneMatch: "*", ct: ct);
                 return Results.Ok(new { type = r.Type, path = target });
             }
@@ -773,6 +796,10 @@ public static partial class ChatApi
         catch (KeyNotFoundException) { return MessageDto(new ChatMessage(id, room, me, DateTime.UtcNow, null, true, ChatStore.KindText, null, null, [], [], 0), users, chat); }
     }
 
+    // [feature:pukkiday]
+    public sealed record DayTaskBody(bool Done);
+
+    // [/feature:pukkiday]
     private static object MessageDto(ChatMessage m, UserStore users, ChatStore chat) => new
     {
         m.Id, m.Room, m.Sender, senderName = NameOf(users, m.Sender), m.Created, m.Edited, m.Deleted, m.Kind, m.Text, m.ReplyTo,
@@ -782,6 +809,7 @@ public static partial class ChatApi
         // Pukkis Stimmung (Pose neben der Nachricht); ai: die Antwort stammt von der KI
         Mood = m.Mood == Pukki.AiMood ? null : m.Mood,
         ai = m.Mood == Pukki.AiMood,
+        card = PukkiDayCard.View(m.Card), // [feature:pukkiday]
         // Knöpfe (Pukki) - ihre Daten bleiben auf dem Server
         // [feature:emergrant]
         // Außer bei „Sofort gewähren“: Web und App bestätigen selbst (Passwort, Fingerabdruck) und brauchen dafür die Anfrage

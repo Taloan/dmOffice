@@ -167,7 +167,12 @@ public sealed record FileLoc(UserSpace Space, string Path, FileMount? Mount, boo
     // public string Show(string path) => Mount == null ? path : Mount.Path + path[Mount.Dir.Path.Length..];
     // [/feature:dmsinternal]
 
-    private FileEntry Seen(FileEntry f) => f;
+    // [feature:dmdoc]
+    /// <summary>Wer nur ansehen darf, sieht Größe und ETag des Stands, den er bekommt.</summary>
+    private FileEntry Seen(FileEntry f) => DocPublic.For(this) ? DocPublic.Seen(Db, f) : f;
+    // [feature:dmdoc:else]
+    // private FileEntry Seen(FileEntry f) => f;
+    // [/feature:dmdoc]
 
     /// <summary>Eintrag beim Besitzer → wie der Benutzer ihn sieht (Pfad und fileid umgerechnet).</summary>
     // [feature:dmsinternal]
@@ -333,7 +338,11 @@ public static class SharedFiles
     }
 
     /// <summary>Ein geteilter Ordner, wie er in „Mit mir geteilt“ liegt.</summary>
-    public static FileEntry MountEntry(FileMount m) => m.Dir with { Path = m.Path, FileId = m.Id(m.Dir.FileId) };
+    // [feature:dmdoc]
+    public static FileEntry MountEntry(FileMount m) => new FileLoc(m.Owner, m.Dir.Path, m).Show(m.Dir);
+    // [feature:dmdoc:else]
+    // public static FileEntry MountEntry(FileMount m) => m.Dir with { Path = m.Path, FileId = m.Id(m.Dir.FileId) };
+    // [/feature:dmdoc]
 
     /// <summary>
     /// Kopieren zwischen zwei Ablagen (eigene ↔ geteilt, oder zwei Besitzer): Inhalt fuer Inhalt neu geschrieben, das Kontingent
@@ -366,7 +375,12 @@ public static class SharedFiles
                 ct.ThrowIfCancellationRequested();
                 var rel = f.Path[src.Path.Length..];
                 if (f.IsDir) { copy.AddDir(rel); continue; }
-                await using var data = FileStore.OpenRead(from.Db, f.Path);
+                // [feature:dmdoc]
+                await using var data = DocPublic.Open(from.Db, f, DocPublic.For(from));
+                // [feature:dmdoc:else]
+                // await using var data = FileStore.OpenRead(from.Db, f.Path);
+                // [/feature:dmdoc]
+                DocPublic.Carry(from.Db, to.Db, f); // [feature:dmdoc]
                 await copy.AddFileAsync(rel, data, f.Mime, f.Modified, ct);
             }
             ct.ThrowIfCancellationRequested();

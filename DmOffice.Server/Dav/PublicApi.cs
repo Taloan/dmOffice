@@ -122,7 +122,11 @@ public static class PublicApi
 
     private static string Rel(Access a, string path) => path == a.Root.Path ? "" : a.Root.Path.Length == 0 ? path : path[(a.Root.Path.Length + 1)..];
 
-    private static object Item(Access a, FileEntry f) => ItemOf(a, f);
+    // [feature:dmdoc]
+    private static object Item(Access a, FileEntry f) => ItemOf(a, DocPublic.Seen(a.Db, f));
+    // [feature:dmdoc:else]
+    // private static object Item(Access a, FileEntry f) => ItemOf(a, f);
+    // [/feature:dmdoc]
     private static object ItemOf(Access a, FileEntry f) => new { path = Rel(a, f.Path), f.Name, f.IsDir, f.Size, f.Mime, f.Modified, f.Etag };
 
     public static void Map(WebApplication app)
@@ -182,8 +186,10 @@ public static class PublicApi
             if (a.Link.Mode == "drop") return Gone("Nur zum Hochladen.", 403);
             var f = Under(a, path);
             if (f.IsDir) throw new ArgumentException("Ordner als ZIP herunterladen.");
+            if (DocCopies.IsDoc(f.Name)) DocPublic.Open(a.Db, f).Dispose(); // [feature:dmdoc]
             // Jeder Abruf zaehlt, auch Ansehen im Browser - sonst liesse sich die Grenze mit inline=true umgehen
             if (!TakeDownload(http, a.Db, a.Link.Id)) return Gone("Dieser Link ist abgelaufen – er wurde so oft abgerufen wie erlaubt.", 410);
+            if (DocCopies.IsDoc(f.Name)) return DocPublic.Send(http, a.Db, f); // [feature:dmdoc]
             return FilesApi.Send(http, a.Db, f, inline == true);
         });
 
@@ -206,6 +212,7 @@ public static class PublicApi
             if (a.Link.Mode == "drop") { await Gone("Nur zum Hochladen.", 403).ExecuteAsync(http); return; }
             var f = Under(a, path);
             if (!Links.Take(a.Db, a.Link.Id)) { await Gone("Dieser Link ist abgelaufen – er wurde so oft abgerufen wie erlaubt.", 410).ExecuteAsync(http); return; }
+            DocPublic.Restrict(http); // [feature:dmdoc]
             await Zip.Write(http, a.Db, FileStore.Parent(f.Path) ?? "", [f.Path], a.Hidden, (f.Name.Length == 0 ? "Dateien" : f.Name) + ".zip", () => { });
         });
 

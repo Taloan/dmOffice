@@ -287,6 +287,74 @@ public class DmsTresorTests : IClassFixture<ChatFixture>
         Tresor.Delete(_fx.Id("dora"));
     }
 
+    /// <summary>
+    /// Steht das Original auf der Liste der nicht mehr vorhandenen, kommt die abgelegte Datei ohne Original mit - unter einem Namen, der zu
+    /// ihr passt. Fehlt ein Original, das nicht darauf steht, oder ist es gerade nicht erreichbar, bleibt das Dokument, wo es ist.
+    /// </summary>
+    [Fact]
+    public async Task Verschieben_ohne_Original_nur_wenn_es_nirgends_mehr_liegt()
+    {
+        var (m, doc) = await ForMove("dora");
+        var db = m.Space.Db;
+        var blob = (string)db.Scalar("SELECT original_blob FROM dms_docs WHERE id = $d", ("$d", doc))!;
+        var before = DmsImport.LostOriginals(db);
+        var fetch = BlobStore.Fetch;
+        async Task Kept(string error)
+        {
+            var r = await m.To("tresor", doc, m.Inside);
+            Assert.Equal(0, r.GetProperty("moved").GetInt32());
+            Assert.Equal(error, Failure(r));
+            Assert.Equal(0, m.Count(m.Vault));
+            Assert.Equal("Fassung", await m.File(m.Open, doc));
+            Assert.Equal(blob, db.Scalar("SELECT original_blob FROM dms_docs WHERE id = $d", ("$d", doc)));
+        }
+        try
+        {
+            // Auf der Liste, aber doch noch da: kommt mit
+            DmsImport.MarkLost(db, [blob]);
+            Assert.Equal(1, (await m.To("tresor", doc, m.Inside)).GetProperty("moved").GetInt32());
+            Assert.Equal("Vorlage", m.Original(m.Vault, m.Only(m.Vault)));
+            Assert.Equal(1, (await m.To("files", m.Only(m.Vault), m.Files)).GetProperty("moved").GetInt32());
+            doc = m.Only(m.Open);
+            blob = (string)db.Scalar("SELECT original_blob FROM dms_docs WHERE id = $d", ("$d", doc))!;
+
+            // Fehlt, steht aber nicht auf der Liste
+            db.Blobs.Delete(blob);
+            await Kept("Der Inhalt fehlt auf dem Server.");
+
+            // Gerade nicht erreichbar: auch dann nicht, wenn es auf der Liste steht
+            DmsImport.MarkLost(db, [blob]);
+            BlobStore.Fetch = (b, id) => id == blob ? new BlobStore.FetchResult(false) : fetch?.Invoke(b, id);
+            await Kept("Der Inhalt liegt im Storage Extender, der gerade nicht erreichbar ist. Bitte später noch einmal versuchen.");
+
+            // Nirgends mehr da und auf der Liste
+            BlobStore.Fetch = (b, id) => id == blob ? new BlobStore.FetchResult(false, Missing: true) : fetch?.Invoke(b, id);
+            var moved = await m.To("tresor", doc, m.Inside);
+            Assert.True(moved.GetProperty("moved").GetInt32() == 1, moved.GetRawText());
+            Assert.Equal(0, m.Count(m.Open));
+            await Alone(m.Vault);
+            Assert.Equal(1, (await m.To("files", m.Only(m.Vault), m.Files)).GetProperty("moved").GetInt32());
+            await Alone(m.Open);
+        }
+        finally
+        {
+            BlobStore.Fetch = fetch;
+            DmsImport.MarkLost(db, before);
+            Tresor.Delete(_fx.Id("dora"));
+        }
+
+        async Task Alone(DmsStore s)
+        {
+            var d = Dms.Dms.Get(s, m.Only(s));
+            Assert.Equal("Fassung", await m.File(s, d.Id));
+            Assert.Equal("zl-scan.pdf", d.OriginalName);
+            Assert.EndsWith(".pdf", d.Path);
+            Assert.Equal("application/pdf", d.Mime);
+            Assert.False(d.HasOriginal);
+            Assert.Equal("Fassung", m.Original(s, d.Id));
+        }
+    }
+
     /// <summary>Aus dem Tresor in einen externen Ordner: lässt sich dort nichts ablegen oder fehlt das Original, bleibt das Dokument im Tresor.</summary>
     [Fact]
     public async Task Verschieben_in_einen_externen_Ordner_behaelt_das_Dokument_bis_beides_dort_liegt()

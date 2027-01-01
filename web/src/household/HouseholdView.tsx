@@ -16,6 +16,7 @@ import { api, featureOn, q } from '../api'
 import { useFilePreview } from '../files/FilePreview'
 import { useApp } from '../App'
 import { t, tError } from '../i18n'
+import { locale } from '../i18n' // [feature:dmtable]
 import { AdminCol, AdminTable, pickCol } from '../admin/AdminTable'
 import { askChoice, askConfirm, askText } from '../shell/context'
 import { AblagePicker } from '../shell/AblagePicker'
@@ -39,6 +40,8 @@ import {
   pendingOriginLabel, pendingStateLabel,
   inReceipts, intervalText, iso, merchantMatch, kindLabel, paymentLabel, periodLabel, periodRange, partyName, sourceLabel, today,
 } from './model'
+import { openAsTable, tableSourcesOn } from '../office/sources/open' // [feature:dmtable]
+import { Table20Regular } from '@fluentui/react-icons' // [feature:dmtable]
 
 /** Hinweis auf fehlende Bausteine (Texterkennung) zeigen; in dmOffice Desktop fehlt der Teil ohne Hinweis. */
 let showMissing = () => true
@@ -126,6 +129,7 @@ export default function HouseholdView() {
   const showInv = (v: 'list' | 'tiles') => { setInvView(v); try { localStorage.setItem(INV_VIEW_KEY, v) } catch { /* nur für jetzt */ } }
   // [/feature:hhitems]
 
+  const [target, setTarget] = useState<{ hid: number; page: 'entries' | 'recurring'; id: number } | null>(null) // [feature:dmtable]
   const load = () => api.get<{ households: Household[]; invites: Invite[] }>('/api/household').then(l => {
     forgetHouseholds()
     setList(l)
@@ -162,8 +166,19 @@ export default function HouseholdView() {
       return true
     }
     // [/feature:hhitems]
+    // [feature:dmtable]
+    // Sprung aus einer Tabelle: #/household/entry/<Haushalt>/<Buchung> bzw. #/household/recurring/<Haushalt>/<Buchung>
+    const toEntry = () => {
+      const m = /^#\/household\/(entry|recurring)\/(\d+)\/(\d+)/.exec(location.hash)
+      if (!m) return false
+      history.replaceState(history.state, '', '#/household')
+      setCur(Number(m[2])); setTarget({ hid: Number(m[2]), page: m[1] === 'entry' ? 'entries' : 'recurring', id: Number(m[3]) }); setPage(m[1] === 'entry' ? 'entries' : 'recurring')
+      return true
+    }
+    // [/feature:dmtable]
     const jump = () => {
       if (featureOn('hhitems') && toItem()) return // [feature:hhitems]
+      if (toEntry()) return // [feature:dmtable]
       pending()
     }
     jump()
@@ -332,9 +347,11 @@ export default function HouseholdView() {
   // stamp lädt die Seite neu, ohne sie neu aufzubauen: Zeitraum, Suche und Auswahl bleiben nach dem Speichern stehen
   else body = <>
     {page === 'entries' && <EntriesPage key={h.id} stamp={stamp} h={h} settings={settings} names={names} onChanged={reload}
+      target={target?.page === 'entries' && target.hid === h.id ? target.id : null} onTarget={() => setTarget(null)} // [feature:dmtable]
     />}
     {page === 'pending' && <PendingPage key={h.id} stamp={stamp} h={h} settings={settings} names={names} onChanged={reload} onCount={setPendingCount} />}
     {page === 'recurring' && <RecurringPage key={h.id} stamp={stamp} h={h} settings={settings} names={names} onChanged={reload}
+      target={target?.page === 'recurring' && target.hid === h.id ? target.id : null} onTarget={() => setTarget(null)} // [feature:dmtable]
     />}
     {/* [feature:hhitems] */}
     {page === 'inventory' && featureOn('hhitems') && <InventoryPage key={h.id} h={h} view={invView} onCategories={() => go('categories')} tree={invTree} onChanged={() => setInvVersion(x => x + 1)} sync={invSync + stamp}
@@ -380,6 +397,7 @@ export default function HouseholdView() {
 
 interface PageProps { stamp: number; h: Household; settings: Settings; names: string[]; onChanged: () => void
   /** Sprung aus einer Tabelle: diese Buchung öffnen */
+  target?: number | null; onTarget?: () => void // [feature:dmtable]
 }
 
 /** Buchung aus einem gelesenen Bon: Positionen mit Kategorie-Vorschlag, Händler als Empfänger, Haushalt gesamt als Zahler. */
@@ -445,6 +463,13 @@ function EntriesPage({ h, settings, names, onChanged, stamp, ...jump }: PageProp
   const current = rows?.find(e => e.id === sel) ?? null
 
   const openNew = () => setEdit({ title: t('Neue Buchung'), entry: emptyEntry() })
+  // [feature:dmtable]
+  // Auch außerhalb des gewählten Zeitraums: die Buchung selbst laden
+  useEffect(() => {
+    if (!jump.target) return
+    api.get<Entry>(`/api/household/${h.id}/entries/${jump.target}`).then(e => { setSel(e.id); openEdit(e) }).catch(fail).finally(() => jump.onTarget?.())
+  }, [jump.target]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:dmtable]
   const openWithReceipt = () => setEdit({ title: t('Neue Buchung'), entry: { ...emptyEntry(), source: 'receipt' }, tab: 'receipt' })
   const openEdit = (e: Entry) => setEdit({ title: t('Buchung bearbeiten'), entry: e })
   const remove = async () => {
@@ -535,6 +560,10 @@ function EntriesPage({ h, settings, names, onChanged, stamp, ...jump }: PageProp
       <RibbonButton icon={<Open20Regular />} label={t('Beleg öffnen')} disabled={!current?.receiptPath} onClick={() => current && preview.open({ url: entryReceiptUrl(h.id, current.id), name: receiptName(current.receiptPath) })} />
       <RibbonButton icon={<ArrowRepeatAll20Regular />} label={t('Wiederkehrend buchen …')} title={t('Legt aus der gewählten Buchung eine wiederkehrende Buchung an. Sie bucht ab dem nächsten Stichtag automatisch.')}
         disabled={!current} onClick={() => current && setRecur(recurringFrom(current))} />
+      {/* [feature:dmtable] */}
+      {tableSourcesOn() && <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} disabled={!shown.length} title={t('Buchungen der Liste in eine neue Tabelle übernehmen')}
+        onClick={() => openAsTable({ name: t('household|Buchungen') + (period === 'all' ? '' : ' ' + periodLabel(period)), build: async () => (await import('../office/sources/areas')).householdTable(shown, h, cats) })} />}
+      {/* [/feature:dmtable] */}
     </PageActions>
     {preview.element}
     <input ref={file} type="file" accept={settings.ocr ? RECEIPT_ACCEPT : 'application/pdf'} hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f) }} />
@@ -739,6 +768,12 @@ function RecurringPage({ h, settings, names, onChanged, stamp, ...jump }: PagePr
   const load = () => api.get<Recurring[]>(`/api/household/${h.id}/recurring`).then(setRows).catch(fail)
   useEffect(() => { load() }, [stamp]) // eslint-disable-line react-hooks/exhaustive-deps
   const current = rows?.find(r => r.id === sel) ?? null
+  // [feature:dmtable]
+  useEffect(() => {
+    const r = jump.target && rows?.find(x => x.id === jump.target)
+    if (r) { setSel(r.id); setEdit(r); jump.onTarget?.() }
+  }, [jump.target, rows]) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:dmtable]
   const cats = settings.categories
   const cols: AdminCol<Recurring>[] = [
     pickCol<Recurring, number>({ id: r => r.id, selected: sel, onChange: setSel }),
@@ -774,6 +809,10 @@ function RecurringPage({ h, settings, names, onChanged, stamp, ...jump }: PagePr
         if (!current || !await askConfirm(t('Wiederkehrende Buchung löschen'), t('Löschen? Schon gebuchte Buchungen bleiben.'), t('Löschen'))) return
         api.del(`/api/household/${h.id}/recurring/${current.id}`).then(() => { setSel(null); load() }).catch(fail)
       }} />
+      {/* [feature:dmtable] */}
+      {tableSourcesOn() && <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} disabled={!rows?.length} title={t('Wiederkehrende Buchungen mit den Kosten im Monat und im Jahr in eine neue Tabelle übernehmen')}
+        onClick={() => rows && openAsTable({ name: t('Wiederkehrende Buchungen'), build: async () => (await import('../office/sources/areas')).recurringTable(rows, h, cats) })} />}
+      {/* [/feature:dmtable] */}
     </PageActions>
     <ListHead title={t('Wiederkehrende Buchungen')} count={rows?.length} />
     {rows == null ? <Spinner />
@@ -811,6 +850,13 @@ function Bars({ title, rows, label }: { title: string; rows: { key: string | nul
   </div>
 }
 
+// [feature:dmtable]
+/** „Auswertung 2026“ oder „Auswertung Dezember 2026“: gilt auch noch, wenn die Tabelle später geöffnet wird */
+const reportName = (p: Period) => {
+  const { from } = periodRange(p)
+  return [t('Auswertung'), !from ? '' : p === 'year' || p === 'lastYear' ? from.slice(0, 4) : new Date(from + 'T12:00:00').toLocaleDateString(locale, { month: 'long', year: 'numeric' })].filter(Boolean).join(' ')
+}
+// [/feature:dmtable]
 function ReportPage({ h, settings, stamp }: { h: Household; settings: Settings; stamp: number }) {
   const s = useStyles()
   const { fail } = useApp()
@@ -829,6 +875,12 @@ function ReportPage({ h, settings, stamp }: { h: Household; settings: Settings; 
     <div className={mergeClasses(s.tileValue, signed && (value > 0 ? s.pos : value < 0 ? s.neg : undefined))}>{fmtMoney(value)}</div>
   </div>
   return <div className={s.page}>
+    {/* [feature:dmtable] */}
+    {tableSourcesOn() && <PageActions>
+      <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} disabled={!r?.months.length} title={t('Summen je Kategorie und Monat in eine neue Tabelle übernehmen')}
+        onClick={() => r && openAsTable({ name: reportName(period), summary: true, build: async () => (await import('../office/sources/areas')).reportTable(h, cats, scope === 'all', r) })} />
+    </PageActions>}
+    {/* [/feature:dmtable] */}
     <ListHead title={t('Auswertung')} />
     <div className={`${s.filters} dm-card dm-card-box dm-filterbar`}>
       <Field label={t('Zeitraum')} size="small">

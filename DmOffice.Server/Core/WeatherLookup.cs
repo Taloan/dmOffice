@@ -42,6 +42,24 @@ public static class WeatherLookup
         catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException or TaskCanceledException or InvalidOperationException) { return null; }
     }
 
+    // [feature:pukkiday]
+    /// <summary>Wettercode (häufigster am Tag), Höchst- und Tiefstwert in °C für Pukkis Tagesübersicht. Null: nichts zu bekommen.</summary>
+    public static async Task<(int Code, int Max, int Min)?> DayAsync(HttpClient http, double lat, double lon, DateOnly day, CancellationToken ct)
+    {
+        var url = $"https://api.open-meteo.com/v1/forecast?latitude={lat.ToString("0.####", CultureInfo.InvariantCulture)}&longitude={lon.ToString("0.####", CultureInfo.InvariantCulture)}"
+            + $"&start_date={day:yyyy-MM-dd}&end_date={day:yyyy-MM-dd}&daily=weather_code,temperature_2m_max,temperature_2m_min&hourly=weather_code&timezone=auto";
+        try
+        {
+            using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
+            var d = doc.RootElement.GetProperty("daily");
+            double? Num(string name) => d.TryGetProperty(name, out var a) && a.GetArrayLength() > 0 && a[0].ValueKind == JsonValueKind.Number ? a[0].GetDouble() : null;
+            return (Daytime(doc.RootElement) ?? Num("weather_code")) is { } code && Num("temperature_2m_max") is { } max && Num("temperature_2m_min") is { } min
+                ? ((int)code, (int)Math.Round(max), (int)Math.Round(min)) : null;
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException or TaskCanceledException or InvalidOperationException) { return null; }
+    }
+    // [/feature:pukkiday]
+
     /// <summary>Häufigster Wettercode von 9 bis 18 Uhr Ortszeit (bei Gleichstand der spätere), null ohne Stundenwerte.</summary>
     internal static double? Daytime(JsonElement root)
     {

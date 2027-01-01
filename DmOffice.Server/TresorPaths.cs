@@ -292,6 +292,13 @@ public static class TresorPaths
         return (entry == null ? null : Item(http, entry, Files(http).PathOf(entry.Id)!), error);
     }
 
+    /// <summary>Eine Datei neben Vorhandenem speichern (Nummer am Namen, wenn es ihn gibt). Gibt den Pfad zurück, wie ihn die Person sieht.</summary>
+    internal static async Task<string> SaveNewAsync(HttpContext http, string dirPath, string name, Stream body, string? mime, CancellationToken ct)
+    {
+        var (entry, _) = await Store(http, dirPath, name, body, mime, "rename", ct);
+        return Show(http, Files(http).PathOf(entry!.Id)!);
+    }
+
     private static async Task<(TresorFiles.Entry? Entry, IResult? Error)> Store(HttpContext http, string dirPath, string fileName, Stream body, string? contentType,
         string? conflict, CancellationToken ct)
     {
@@ -454,7 +461,11 @@ public static class TresorPaths
             var taken = new Dictionary<string, string?>();
             try
             {
-                var id = await CopyIn(files, src, entry, files.EnsureFolder(toDir), toName, ct, !copy || replacedId != null, taken, x => made = x);
+                // [feature:dmdoc]
+                var id = await CopyIn(files, src, entry, files.EnsureFolder(toDir), toName, ct, DmOffice.Dav.DocPublic.For(src), !copy || replacedId != null, taken, x => made = x);
+                // [feature:dmdoc:else]
+                // var id = await CopyIn(files, src, entry, files.EnsureFolder(toDir), toName, ct, !copy || replacedId != null, taken, x => made = x);
+                // [/feature:dmdoc]
                 result = Show(http, Placed(id));
             }
             catch (Exception) { RemovePartial(files, null, made, written); throw; }
@@ -526,7 +537,11 @@ public static class TresorPaths
 
     /// <summary>Aus der Ablage hinein. src: der Ort, wie der Benutzer ihn anspricht (seine Rechte gelten auch für alles darunter).
     /// Rückgabe, check und made wie bei <see cref="CopyWithin"/>. taken: was gelesen wurde (Pfad → ETag davor, Ordner null).</summary>
-    private static async Task<long> CopyIn(TresorFileStore files, FileLoc src, FileEntry e, long parent, string toName, CancellationToken ct, bool check, Dictionary<string, string?> taken, Action<long>? made = null)
+    // [feature:dmdoc]
+    private static async Task<long> CopyIn(TresorFileStore files, FileLoc src, FileEntry e, long parent, string toName, CancellationToken ct, bool reader, bool check, Dictionary<string, string?> taken, Action<long>? made = null)
+    // [feature:dmdoc:else]
+    // private static async Task<long> CopyIn(TresorFileStore files, FileLoc src, FileEntry e, long parent, string toName, CancellationToken ct, bool check, Dictionary<string, string?> taken, Action<long>? made = null)
+    // [/feature:dmdoc]
     {
         taken[e.Path] = e.IsDir ? null : e.Etag;
         if (e.IsDir)
@@ -535,11 +550,19 @@ public static class TresorPaths
             made?.Invoke(at);
             foreach (var c in FileStore.Children(src.Db, e.Path))
             {
-                await CopyIn(files, src, c, at, c.Path[(c.Path.LastIndexOf('/') + 1)..], ct, check, taken);
+                // [feature:dmdoc]
+                await CopyIn(files, src, c, at, c.Path[(c.Path.LastIndexOf('/') + 1)..], ct, reader, check, taken);
+                // [feature:dmdoc:else]
+                // await CopyIn(files, src, c, at, c.Path[(c.Path.LastIndexOf('/') + 1)..], ct, check, taken);
+                // [/feature:dmdoc]
             }
             return at;
         }
-        await using var s = FileStore.OpenRead(src.Db, e.Path);
+        // [feature:dmdoc]
+        await using var s = DmOffice.Dav.DocPublic.Open(src.Db, e, reader);
+        // [feature:dmdoc:else]
+        // await using var s = FileStore.OpenRead(src.Db, e.Path);
+        // [/feature:dmdoc]
         return await CreateChecked(files, parent, toName, s, e.Mime, check, ct, made);
     }
 
@@ -566,6 +589,18 @@ public static class TresorPaths
         }
     }
 
+    // [feature:dmdoc]
+    /// <summary>Dokumente mit internen Spalten an und unter path, so wie der Benutzer sie sieht</summary>
+    internal static IEnumerable<string> InternalDocs(HttpContext http, string path)
+    {
+        var files = Files(http);
+        var rel = Rel(http, path);
+        IEnumerable<string> Walk(long id, string at) => files.Children(id).SelectMany(c => One(c, Join(at, c.Name)));
+        IEnumerable<string> One(TresorFiles.Entry e, string at) => e.IsDir ? Walk(e.Id, at)
+            : DmOffice.Dav.DocCopies.IsDoc(e.Name) && DmOffice.Dav.DocCopies.HasInternal(e.Size, () => files.OpenRead(e.Id)) ? [Show(http, at)] : [];
+        return (rel.Length == 0 ? Walk(0, "") : One(EntryAt(files, rel), rel)).ToList();
+    }
+    // [/feature:dmdoc]
 
     /// <summary>Mehrere Einträge als ZIP (Inhalte entschlüsselt) - gestreamt wie <see cref="Zip.Write"/>.</summary>
     public static async Task Zip(HttpContext http, IReadOnlyList<string> paths, string fileName)
@@ -582,23 +617,43 @@ public static class TresorPaths
         await using var buffered = new BufferedStream(http.Response.Body, 256 * 1024);
         using (var zip = new ZipArchive(buffered, ZipArchiveMode.Create, leaveOpen: true))
         {
-            void Add(TresorFiles.Entry e, string name)
+            // [feature:dmdoc]
+            void Add(TresorFiles.Entry e, string name, string rel)
+            // [feature:dmdoc:else]
+            // void Add(TresorFiles.Entry e, string name)
+            // [/feature:dmdoc]
             {
                 http.RequestAborted.ThrowIfCancellationRequested();
                 if (e.IsDir)
                 {
                     zip.CreateEntry(name + "/");
-                    foreach (var c in files.SyncedChildren(e.Id)) Add(c, name + "/" + c.Name);
+                    // [feature:dmdoc]
+                    foreach (var c in files.SyncedChildren(e.Id)) Add(c, name + "/" + c.Name, Join(rel, c.Name));
+                    // [feature:dmdoc:else]
+                    // foreach (var c in files.SyncedChildren(e.Id)) Add(c, name + "/" + c.Name);
+                    // [/feature:dmdoc]
                     return;
                 }
                 var level = DmOffice.Dav.Zip.Packed.Contains(Path.GetExtension(e.Name).ToLowerInvariant()) ? CompressionLevel.NoCompression : CompressionLevel.Fastest;
+                // [feature:dmdoc]
+                var copy = DmOffice.Dav.DocCopies.Of(http, Prefix + rel);
+                if (copy != null) name = DmOffice.Dav.DocCopies.Rename(name, copy);
+                // [/feature:dmdoc]
                 var entry = zip.CreateEntry(name, level);
                 entry.LastWriteTime = DmOffice.Dav.Zip.EntryTime(DateTimeOffset.FromUnixTimeMilliseconds(e.Modified));
                 using var target = entry.Open();
-                using var s = files.OpenRead(e.Id);
+                // [feature:dmdoc]
+                using var s = copy != null ? new MemoryStream(copy.Data) : files.OpenRead(e.Id);
+                // [feature:dmdoc:else]
+                // using var s = files.OpenRead(e.Id);
+                // [/feature:dmdoc]
                 s.CopyTo(target);
             }
-            foreach (var r in roots) Add(r, r.Name);
+            // [feature:dmdoc]
+            foreach (var (r, p) in roots.Zip(paths)) Add(r, r.Name, Rel(http, p));
+            // [feature:dmdoc:else]
+            // foreach (var r in roots) Add(r, r.Name);
+            // [/feature:dmdoc]
         }
         await buffered.FlushAsync();
     }

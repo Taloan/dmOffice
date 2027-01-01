@@ -5,6 +5,9 @@ import {
 import { People20Regular, Search20Regular } from '@fluentui/react-icons'
 import { useEffect, useRef, useState } from 'react'
 import { api, featureOn } from '../api'
+// [feature:dmdoc]
+import { lazy, Suspense } from 'react'
+// [/feature:dmdoc]
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { sendIds, sendUrl } from './outbox'
@@ -19,8 +22,13 @@ export type ChatRefInput =
   | { type: 'event' | 'task' | 'contact'; collection: number; item: string }
 
 const EVENT = 'dmoffice:sendtochat'
+// [feature:dmdoc]
+const DmDocShareNotice = lazy(() => import('../office/doc/publicCopy'))
+export interface DocPath { path: string; isDir: boolean; fileId: number }
+// [/feature:dmdoc]
 interface Sending {
   refs: ChatRefInput[]; text?: string
+  docs?: DocPath[] // [feature:dmdoc]
 }
 
 /** „Im Chat …“ anbieten: nur mit möglichen Empfängern. In dmOffice Desktop gibt es einen Benutzer, dort entfällt es überall. */
@@ -29,13 +37,22 @@ export const canSendToChat = (): boolean => {
 }
 
 /** "Im Chat …" aus einem Bereich (Dateiablage, Notizen): oeffnet den Dialog in der Shell. */
-export function sendToChat(refs: ChatRefInput[], text?: string) {
+// [feature:dmdoc]
+/** docs: Pfade zu den Verweisen auf Dateien und Ordner, für den Hinweis auf interne Spalten */
+export function sendToChat(refs: ChatRefInput[], text?: string, docs?: DocPath[]) {
+// [feature:dmdoc:else]
+// export function sendToChat(refs: ChatRefInput[], text?: string) {
+// [/feature:dmdoc]
   // [feature:journal]
   // text: vorausgefüllte Nachricht (etwa ein Tagebucheintrag) - dann auch ohne Verweise
   // [feature:journal:else]
   // // text: vorausgefüllte Nachricht (etwa ein Text) - dann auch ohne Verweise
   // [/feature:journal]
-  if (refs.length || text) window.dispatchEvent(new CustomEvent<Sending>(EVENT, { detail: { refs, text } }))
+  // [feature:dmdoc]
+  if (refs.length || text) window.dispatchEvent(new CustomEvent<Sending>(EVENT, { detail: { refs, text, docs } }))
+  // [feature:dmdoc:else]
+  // if (refs.length || text) window.dispatchEvent(new CustomEvent<Sending>(EVENT, { detail: { refs, text } }))
+  // [/feature:dmdoc]
 }
 
 const useStyles = makeStyles({
@@ -61,10 +78,15 @@ export function SendToChatHost() {
     return () => window.removeEventListener(EVENT, on)
   }, [])
   return refs ? <SendToChatDialog refs={refs.refs} initialText={refs.text}
+    docs={refs.docs} // [feature:dmdoc]
     onClose={() => setRefs(null)} /> : null
 }
 
-function SendToChatDialog({ refs, initialText, onClose }: { refs: ChatRefInput[]; initialText?: string; onClose: () => void }) {
+// [feature:dmdoc]
+function SendToChatDialog({ refs, initialText, docs, onClose }: { refs: ChatRefInput[]; initialText?: string; docs?: DocPath[]; onClose: () => void }) {
+// [feature:dmdoc:else]
+// function SendToChatDialog({ refs, initialText, onClose }: { refs: ChatRefInput[]; initialText?: string; onClose: () => void }) {
+// [/feature:dmdoc]
   const s = useStyles()
   const { fail, notify } = useApp()
   const [targets, setTargets] = useState<Target[] | null>(null)
@@ -128,6 +150,7 @@ function SendToChatDialog({ refs, initialText, onClose }: { refs: ChatRefInput[]
                 </label>
               ))}
             </div>
+            {featureOn('dmdoc') && docs && <Suspense fallback={null}><DmDocShareNotice paths={docs.filter(x => !x.isDir).map(x => x.path)} dirs={docs.filter(x => x.isDir).map(x => x.path)} notify={notify} fail={fail} chat /></Suspense>} {/* [feature:dmdoc] */}
             {/* Alben gehen nur als Zeigen */}
             {!!refs.length && !refs.every(r => r.type === 'album') && <ModeSwitch value={mode} onChange={setMode} />}
             <Textarea style={{ width: '100%', marginTop: 8 }} resize="vertical" placeholder={t('Nachricht dazu (optional)')} value={text} onChange={(_, d) => setText(d.value)} />

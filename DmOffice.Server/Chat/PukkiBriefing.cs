@@ -171,21 +171,51 @@ public static class PukkiBriefing
     public static async Task<string?> TextAsync(HttpClient http, UserSpace space, DateOnly today, CancellationToken ct)
     {
         var s = Of(space.Db);
+        var weather = s.Weather && s.Lat is double lat && s.Lon is double lon ? await WeatherLookup.Weather(http, lat, lon, today, ct) : null;
+        return Text(s, weather, await NewsAsync(http, s, ct));
+    }
+
+    private static async Task<List<Headline>> NewsAsync(HttpClient http, Settings s, CancellationToken ct)
+    {
+        if (!s.News || s.Sources.Count == 0) return [];
+        var feeds = await Task.WhenAll(s.Sources.Select(x => Presets.FirstOrDefault(p => p.Id == x) is { } p
+            ? FeedAsync(http, p.Url, p.Name, ct) : FeedAsync(http, x, new Uri(x).Host.Replace("www.", ""), ct)));
+        return Pick(feeds.ToList(), s);
+    }
+
+    private static string? Text(Settings s, string? weather, List<Headline> picked)
+    {
         var parts = new List<string>();
-        if (s.Weather && s.Lat is double lat && s.Lon is double lon && await WeatherLookup.Weather(http, lat, lon, today, ct) is { } w)
-            parts.Add($"🌤 Wetter{(string.IsNullOrWhiteSpace(s.Place) ? "" : " in " + s.Place)}: {w}");
-        if (s.News && s.Sources.Count > 0)
-        {
-            var feeds = await Task.WhenAll(s.Sources.Select(x => Presets.FirstOrDefault(p => p.Id == x) is { } p
-                ? FeedAsync(http, p.Url, p.Name, ct) : FeedAsync(http, x, new Uri(x).Host.Replace("www.", ""), ct)));
-            var picked = Pick(feeds.ToList(), s);
-            // Als Link mit Überschrift ([Titel](Adresse) - Web und App zeigen nur den Titel); Google News nennt die Quelle schon im Titel
-            if (picked.Count > 0)
-                parts.Add("📰 Schlagzeilen:\n" + string.Join("\n", picked.Select(h =>
+        if (weather != null) parts.Add($"🌤 Wetter{(string.IsNullOrWhiteSpace(s.Place) ? "" : " in " + s.Place)}: {weather}");
+        // Als Link mit Überschrift ([Titel](Adresse) - Web und App zeigen nur den Titel); Google News nennt die Quelle schon im Titel
+        if (picked.Count > 0)
+            parts.Add("📰 Schlagzeilen:\n" + string.Join("\n", picked.Select(h =>
                     $"• [{h.Title.Replace("[", "(").Replace("]", ")")}]({h.Link.Replace(")", "%29")})" + (h.Source == "Google News" ? "" : $" – {h.Source}"))));
-        }
         return parts.Count > 0 ? string.Join("\n\n", parts) : null;
     }
+
+    // [feature:pukkiday]
+    /// <summary>Wetter und Schlagzeilen für Pukkis Tagesübersicht.</summary>
+    internal sealed record Found(PukkiDayWeather? Weather, List<Headline> News);
+
+    /// <summary>Aus dem Hintergrund (synchron, höchstens 20 Sekunden); was bis dahin nicht kam, fehlt.</summary>
+    internal static Found Find(IServiceProvider services, UserSpace space, DateOnly today)
+    {
+        var s = Of(space.Db);
+        if (!s.News && !s.Weather) return new(null, []);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var http = services.GetRequiredService<IHttpClientFactory>().CreateClient();
+        // Jedes für sich: Ein hängender Feed nimmt das Wetter nicht mit
+        T? Take<T>(Task<T> task) { try { return task.GetAwaiter().GetResult(); } catch (OperationCanceledException) { return default; } }
+        var weather = s.Weather && s.Lat is double lat && s.Lon is double lon ? WeatherLookup.DayAsync(http, lat, lon, today, cts.Token) : Task.FromResult<(int, int, int)?>(null);
+        var news = NewsAsync(http, s, cts.Token);
+        var w = Take(weather) is (int code, int max, int min)
+            ? new PukkiDayWeather(code, max, min, WeatherLookup.Describe(code), WeatherLookup.Describe(code, true), string.IsNullOrWhiteSpace(s.Place) ? null : s.Place) : null;
+        return new(w, Take(news) ?? []);
+    }
+
+    internal static string? Format(Settings s, Found f) => Text(s, f.Weather is { } w ? $"{w.Text}, {w.Max} / {w.Min} °C" : null, f.News);
+    // [/feature:pukkiday]
 
     /// <summary>Für den Morgenüberblick aus dem Hintergrund (synchron, höchstens 20 Sekunden).</summary>
     public static string? Text(IServiceProvider services, UserSpace space, DateOnly today)

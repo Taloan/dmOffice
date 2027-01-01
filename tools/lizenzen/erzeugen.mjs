@@ -142,7 +142,7 @@ function nugetSection() {
   const assetsFile = path.join(SERVER, 'obj', 'project.assets.json')
   if (!exists(assetsFile)) return null
   const assets = readJson(assetsFile)
-  const folders = Object.keys(assets.packageFolders || {}).concat(path.join(os.homedir(), '.nuget', 'packages'))
+  const folders = Object.keys(assets.packageFolders || {}).concat(process.env.NUGET_PACKAGES || [], path.join(os.homedir(), '.nuget', 'packages'))
   const used = new Set(Object.values(assets.targets).flatMap(t => Object.entries(t).filter(([, v]) => v.type === 'package').map(([k]) => k)))
   const direct = new Set(assets.project?.frameworks ? Object.values(assets.project.frameworks).flatMap(f => Object.keys(f.dependencies || {})) : [])
   const pkgs = []

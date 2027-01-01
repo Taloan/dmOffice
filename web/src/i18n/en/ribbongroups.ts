@@ -69,6 +69,7 @@ export const ribbongroups: Record<string, string> = {
   'ribbongroup|Playlist': 'Playlist',
   'ribbongroup|Projekt': 'Project',
   'ribbongroup|Quelle': 'Source',
+  'ribbongroup|Datei': 'File',
   'ribbongroup|Suchen': 'Search',
   'ribbongroup|Suchergebnis': 'Search results',
   'ribbongroup|Tagebuch': 'Journal',
@@ -101,6 +102,10 @@ export const ribbongroups: Record<string, string> = {
   'ribbongroup|Dokument': 'Document',
   'ribbongroup|Format': 'Format',
   'ribbongroup|Gestaltung': 'Design',
+  'ribbongroup|Schwärzen': 'Redact', // [feature:pdfprotect]
+  'ribbongroup|Umwandeln': 'Convert', // [feature:pdfconvert]
+  'ribbongroup|Scan': 'Scan', // [feature:pdfconvert]
+  'ribbongroup|Vergleichen': 'Compare', // [feature:pdfconvert]
   // Dialog
   'Gruppen': 'Groups',
   'Gruppe entfernen': 'Remove group',

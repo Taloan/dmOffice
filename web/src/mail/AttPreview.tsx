@@ -38,8 +38,9 @@ const useStyles = makeStyles({
   name: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   sub: { fontSize: '12px', color: tokens.colorNeutralForeground3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   sep: { width: '1px', alignSelf: 'stretch', margin: '8px 4px', backgroundColor: tokens.colorNeutralStroke2, flexShrink: 0 },
-  info: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '4px 12px', fontSize: '13px', flexShrink: 0, backgroundColor: tokens.colorStatusSuccessBackground1, color: tokens.colorStatusSuccessForeground1 },
-  body: { flex: 1, minHeight: 0, display: 'flex' },
+  // Liegt über dem unteren Rand und verschwindet von selbst: schiebt den Anhang nicht nach unten
+  info: { position: 'absolute', left: '12px', bottom: '12px', maxWidth: 'calc(100% - 24px)', boxSizing: 'border-box', zIndex: 4, display: 'flex', alignItems: 'center', gap: '8px', '& .fui-Button': { flexShrink: 0, whiteSpace: 'nowrap', minWidth: 'auto' }, padding: '4px 12px', fontSize: '13px', borderRadius: tokens.borderRadiusMedium, boxShadow: tokens.shadow8, overflowWrap: 'anywhere', backgroundColor: tokens.colorStatusSuccessBackground1, color: tokens.colorStatusSuccessForeground1 },
+  body: { flex: 1, minHeight: 0, display: 'flex', position: 'relative' },
   stage: { flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column', backgroundColor: tokens.colorNeutralBackground3 },
   scroll: { flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' },
   mail: { position: 'relative', flexShrink: 0, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', borderLeft: `1px solid ${tokens.colorNeutralStroke2}` },
@@ -75,6 +76,7 @@ export function AttPreview({ preview, onIndex, onClose, mail, composing, slotRef
   const attachments = shownAtts(message)
   const att = attachments.find(a => a.index === preview.index) ?? attachments[0]
   const { attCfg, attUrl, download, canSaveAs, saveAs, saveAtt, picker, attInfo, setAttInfo } = useAttActions(item, attachments)
+  useEffect(() => { if (!attInfo) return; const id = setTimeout(() => setAttInfo(null), 12000); return () => clearTimeout(id) }, [attInfo, setAttInfo])
   const kind = att ? viewKind(attItem(att)) : null
   const url = att ? attUrl(att.index, false) : ''
   const intern = featureOn('attsave') && featureOn('filearea') ? attCfg.attachSaveTarget === 'ablage' : false
@@ -258,11 +260,6 @@ export function AttPreview({ preview, onIndex, onClose, mail, composing, slotRef
           {close}
         </>}
       </div>
-      {attInfo && <div className={s.info} role="status">
-        <span>{attInfo.text}</span>
-        {attInfo.dir != null && <Button appearance="transparent" size="small" onClick={() => { location.hash = filesHash(attInfo.dir!) }}>{t('In Ablage anzeigen')}</Button>}
-        <Button appearance="transparent" size="small" icon={<Dismiss20Regular />} aria-label={t('Schließen')} onClick={() => setAttInfo(null)} style={{ marginLeft: 'auto' }} />
-      </div>}
       {mobile && <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as 'att' | 'mail')} style={{ flexShrink: 0, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` }}>
         <Tab value="att" style={{ flex: 1, justifyContent: 'center' }}>{t('Anhang')}</Tab>
         <Tab value="mail" style={{ flex: 1, justifyContent: 'center' }}>{t('Mail')}</Tab>
@@ -284,6 +281,11 @@ export function AttPreview({ preview, onIndex, onClose, mail, composing, slotRef
           {rightSide}
           {mobile && !composing && replyButtons && <div className={s.foot}>{replyButtons}</div>}
         </div>
+        {attInfo && <div className={s.info} style={mobile ? { bottom: 64 } : undefined} role="status">
+          <span>{attInfo.text}</span>
+          {attInfo.dir != null && <Button appearance="transparent" size="small" onClick={() => { location.hash = filesHash(attInfo.dir!) }}>{t('In Ablage anzeigen')}</Button>}
+          <Button appearance="transparent" size="small" icon={<Dismiss20Regular />} aria-label={t('Schließen')} onClick={() => setAttInfo(null)} style={{ marginLeft: 'auto' }} />
+        </div>}
       </div>
       {picker}
       {overlay}

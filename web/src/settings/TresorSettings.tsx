@@ -95,7 +95,7 @@ export function TresorSettings({
   // Gerade eingerichtet oder neue Codes: einmal zeigen
   if (shown) return (
     <>
-      <MessageBar intent="warning"><MessageBarBody>{t('Bitte drucke die Codes und den Schlüssel jetzt aus oder bewahre sie sicher auf. Wenn das Tresor-Passwort, die Codes und der Wiederherstellungsschlüssel verloren gehen, kann niemand mehr auf den Inhalt zugreifen.')}</MessageBarBody></MessageBar>
+      <MessageBar intent="warning"><MessageBarBody>{t('Bitte bewahre die Codes und den Schlüssel sicher auf. Wenn das Tresor-Passwort, die Codes und der Wiederherstellungsschlüssel verloren gehen, kann niemand mehr auf den Inhalt zugreifen.')}</MessageBarBody></MessageBar>
       <RecoverySheet codes={shown.codes} recoveryKey={shown.key} />
       <div><Button appearance="primary" onClick={() => setShown(null)}>{t('Erledigt')}</Button></div>
     </>

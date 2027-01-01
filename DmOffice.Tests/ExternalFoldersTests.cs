@@ -149,7 +149,7 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
         var root = Directory.CreateTempSubdirectory("dmext-mv").FullName;
         var before = config.Current.ExternalFolders;
         var name = "Akten-" + Guid.NewGuid().ToString("N")[..6];
-        const int count = 60;
+        const int count = 200;
         static string FileName(int i) => $"d{i:0000}.txt";
         // Quelle und Ziel: einmal die Ablage, einmal der Serverordner
         void PutSource(string file, string text)
@@ -174,13 +174,24 @@ public class ExternalFoldersTests : IClassFixture<FilesServerFixture>
             object body = fromExternal
                 ? new { fromMount = "nasmv", paths = new[] { name }, toMount = (string?)null, to = "Ziel-" + name, move = true }
                 : new { fromMount = (string?)null, paths = new[] { name }, toMount = "nasmv", to = "", move = true };
-            Assert.Equal(HttpStatusCode.Accepted, (await c.PostAsJsonAsync("/api/files/external/transfer", body)).StatusCode);
-
             // Mitten in der Übertragung anhalten: Eine Datei ist schon im Ziel, an der Quelle wird noch nichts gelöscht.
-            // In welcher Reihenfolge der Ordner gelesen wird, entscheidet das Dateisystem - die erste muss also nicht d0000.txt sein
+            // In welcher Reihenfolge der Ordner gelesen wird, entscheidet das Dateisystem - die erste muss also nicht d0000.txt sein.
+            // Eigener Thread: Über den Threadpool käme das Anhalten bei voller Auslastung erst, wenn schon alles übertragen ist
             var all = Enumerable.Range(0, count).ToList();
-            for (var i = 0; i < 5000 && all.All(n => Target(FileName(n)) == null); i++) await Task.Delay(2);
-            JobControl.Pause(me, Activity.FilesTransfer);
+            var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            new Thread(() =>
+            {
+                try
+                {
+                    var end = DateTime.UtcNow.AddSeconds(20);
+                    while (DateTime.UtcNow < end && all.All(n => Target(FileName(n)) == null)) Thread.Sleep(1);
+                    JobControl.Pause(me, Activity.FilesTransfer);
+                    paused.SetResult();
+                }
+                catch (Exception e) { paused.SetException(e); }
+            }) { IsBackground = true }.Start();
+            Assert.Equal(HttpStatusCode.Accepted, (await c.PostAsJsonAsync("/api/files/external/transfer", body)).StatusCode);
+            await paused.Task;
             await Task.Delay(300);
             var moved = all.First(n => Target(FileName(n)) == "alt " + n);
             Assert.True(all.Any(n => Target(FileName(n)) == null), "Die Übertragung war schon fertig, bevor sie angehalten werden konnte.");

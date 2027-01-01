@@ -124,6 +124,14 @@ export function useHistoryClose(open: boolean, close: () => boolean | void | Pro
   }, [open])
 }
 
+// [feature:pdfconvert]
+/** Führt run aus, sobald der gerade schließende Dialog oder Editor seinen Verlaufseintrag abgebaut hat. Vor dem Schließen aufrufen. */
+export function afterBack(run: () => void) {
+  const done = () => { window.removeEventListener('popstate', done); window.clearTimeout(late); run() }
+  const late = window.setTimeout(done, 400)
+  window.addEventListener('popstate', done)
+}
+// [/feature:pdfconvert]
 
 export function useBackClose(open: boolean, close: () => void) {
   const mobile = useIsMobile()

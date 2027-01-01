@@ -852,7 +852,7 @@ public static partial class Pukki
         DueTaskItems(services, space, day, withOverdue, only).Select(x => x.Label).ToList();
 
     /// <summary>Fällige Aufgabe mit Bezug - für den Knopf „Erledigt“ unter dem Überblick.</summary>
-    private sealed record DueTask(string Label, string Title, UserSpace Owner, long Collection, string Uri);
+    private sealed record DueTask(string Label, string Title, UserSpace Owner, long Collection, string Uri, DateOnly Due, TimeOnly? Time);
 
     private static List<DueTask> DueTaskItems(IServiceProvider services, UserSpace space, DateOnly day, bool withOverdue, IEnumerable<(UserSpace Space, Collection Coll)>? only = null)
     {
@@ -865,7 +865,7 @@ public static partial class Pukki
             {
                 var due = t.DueAllDay ? DateOnly.Parse(t.Due![..10], CultureInfo.InvariantCulture) : DateOnly.FromDateTime(Local(t.Due!, space.Zone));
                 if (due == day || (withOverdue && due < day))
-                    result.Add(new(t.Title + (due < day ? " (überfällig)" : !t.DueAllDay ? " – " + Local(t.Due!, space.Zone).ToString("HH:mm") : ""), t.Title, owner, coll.Id, t.Uri));
+                    result.Add(new(t.Title + (due < day ? " (überfällig)" : !t.DueAllDay ? " – " + Local(t.Due!, space.Zone).ToString("HH:mm") : ""), t.Title, owner, coll.Id, t.Uri, due, t.DueAllDay ? null : TimeOnly.FromDateTime(Local(t.Due!, space.Zone))));
             }
         return result;
     }
@@ -1091,6 +1091,11 @@ public sealed class PukkiService(ChatStore chat, Spaces spaces, IServiceProvider
             if (chat.GetKv(key) != today.ToString("yyyy-MM-dd"))
             {
                 chat.SetKv(key, today.ToString("yyyy-MM-dd"));
+                // [feature:pukkiday]
+                if (DmOffice.Core.Features.On(DmOffice.Core.Features.PukkiDay)) Pukki.PostDay(services, chat, space, room, today);
+                else
+                // [/feature:pukkiday]
+                {
                 // [feature:journal]
                 // Nur wenn etwas ansteht - leere Tage bleiben still; dazu die Zeitumstellung und „Heute vor einem Jahr …“ aus dem Tagebuch
                 // [feature:journal:else]
@@ -1105,6 +1110,7 @@ public sealed class PukkiService(ChatStore chat, Spaces spaces, IServiceProvider
                 if (Pukki.Overview(services, space, today, today) is { } text)
                     chat.Post(Pukki.Id, room, Pukki.L("Guten Morgen! ", "Good morning! ") + text + (extra.Length > 0 ? "\n\n" + extra : ""), actions: Pukki.DoneActions(services, space, today, today));
                 else if (extra.Length > 0) chat.Post(Pukki.Id, room, Pukki.L("Guten Morgen! ", "Good morning! ") + extra, mood: "kaffee");
+                }
             }
         }
 

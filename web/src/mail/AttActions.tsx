@@ -5,8 +5,8 @@ import { api, MailItem, Message, q } from '../api'
 import { useApp } from '../App'
 import { t } from '../i18n'
 import { Item } from '../files/common'
-import { FolderPicker } from '../files/FilesView'
-import { useAttachSettings } from './AttachSave'
+import { useSaveTo } from '../files/saveTo'
+import { shownDir } from './AttachSave'
 
 export type Att = Message['attachments'][number]
 
@@ -25,8 +25,6 @@ export const rememberPdfNotice = () => { try { localStorage.setItem('dmoffice.ma
 
 export function useAttActions(item: MailItem, attachments: Att[]) {
   const { fail, notify } = useApp()
-  const { settings: attCfg, save: saveAttCfg } = useAttachSettings()
-  const [pickDir, setPickDir] = useState<number[] | null>(null)
   const [attInfo, setAttInfo] = useState<{ text: string; dir: string | null } | null>(null)
   useEffect(() => { setAttInfo(null) }, [item.account, item.folder, item.uid])
 
@@ -59,27 +57,20 @@ export function useAttActions(item: MailItem, attachments: Att[]) {
         const r = await api.post<{ path: string; dir: string }>(`/api/mail/${item.account}/part/save`, { folder: item.folder, uid: item.uid, index: i, dir })
         last = r.path
       }
-      const where = dir || t('Dateien')
+      const where = shownDir(dir)
       setAttInfo({ text: indexes.length === 1 ? t('„{name}“ gespeichert in {dir}.', { name: last.split('/').pop() ?? '', dir: where }) : t('{n} Anhänge gespeichert in {dir}.', { n: indexes.length, dir: where }), dir })
-    } catch (e) { fail(e) }
+      return true
+    } catch (e) { fail(e); return false }
   }
+  const { settings: attCfg, store, picker } = useSaveTo<number[]>(t('Anhang in der Ablage speichern'), saveToAblage)
   /** Hauptknopf: je nach Einstellung in die Ablage (mit Standardordner oder Ordnerwahl) oder Download des Browsers. */
   const saveAtt = (indexes: number[], target = attCfg.attachSaveTarget) => {
     if (target === 'browser') {
       for (const i of indexes) { const a = attachments.find(x => x.index === i); if (a) download(a) }
       return
     }
-    if (!attCfg.attachSaveFolder || attCfg.attachSaveAsk
-    ) setPickDir(indexes)
-    else saveToAblage(indexes, attCfg.attachSaveFolder)
+    void store(indexes)
   }
-  const picker = pickDir && <FolderPicker title={t('Anhang in der Ablage speichern')} exclude={[]} start={attCfg.attachSaveFolder ?? ''}
-    onPick={dir => {
-      const idx = pickDir; setPickDir(null)
-      // Noch kein Standardordner: den ersten gewählten merken
-      if (!attCfg.attachSaveFolder) saveAttCfg({ attachSaveFolder: dir }).catch(fail)
-      saveToAblage(idx, dir)
-    }} onClose={() => setPickDir(null)} />
 
   return { attCfg, attUrl, download, canSaveAs, saveAs, saveAtt, picker, attInfo, setAttInfo }
 }

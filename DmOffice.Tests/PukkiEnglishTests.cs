@@ -94,7 +94,6 @@ public class PukkiEnglishTests : IClassFixture<ChatFixture>
     [InlineData("add a task to clean the car on Sunday", "Noted: Clean the car – due ")]
     [InlineData("remind me on Saturday to book a table", "Book a table – due ")]
     [InlineData("dinner with Tom on Saturday at 7pm", "19:00 🎭 Dinner with Tom")]
-    [InlineData("holiday from 3 to 10 January", " to ")]
     [InlineData("is anything overdue?", "overdue")]
     [InlineData("tell me a joke", "😄")]
     [InlineData("when is the next public holiday?", "The next public holiday throughout Germany: ")]
@@ -113,7 +112,18 @@ public class PukkiEnglishTests : IClassFixture<ChatFixture>
         var r = En("anna", text);
         English(r);
         Assert.Contains(expected, r.Text);
-        if (text.StartsWith("holiday")) { Assert.Contains("3 January", r.Text); Assert.Contains("10 January", r.Text); }
+    }
+
+    /// <summary>Nahe Tage nennt Pukki beim Namen („tomorrow“), deshalb ein Monat mit sicherem Abstand.</summary>
+    [Fact]
+    public void Zeitraum_nennt_beide_Tage()
+    {
+        var month = DateTime.Today.AddMonths(3).ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture);
+        var r = En("anna", $"holiday from 3 to 10 {month}");
+        English(r);
+        Assert.Contains(" to ", r.Text);
+        Assert.Contains($"3 {month}", r.Text);
+        Assert.Contains($"10 {month}", r.Text);
     }
 
     [Theory]

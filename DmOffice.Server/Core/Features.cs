@@ -127,7 +127,19 @@ public static class Features
     /// <summary>Kennung ribbongroups (2.4): Menüband mit benannten Gruppen, großen und kleinen Befehlen und Anpassung je Bereich (web/src/shell/RibbonGroups.tsx).</summary>
     public const string RibbonGroups = "ribbongroups";
     // [/feature:ribbongroups]
+    // [feature:cellformat]
+    /// <summary>Kennung cellformat (2.5): „Zellen formatieren“ in der Tabelle: Formatcodes wie in Excel, weitere Linienarten mit Farbe, Diagonalen, Blocksatz, hoch- und tiefgestellt (web/src/office/numberCode.ts, cellFormat.ts).</summary>
+    public const string CellFormat = "cellformat";
+    // [/feature:cellformat]
+    // [feature:tableformat]
+    /// <summary>Kennung tableformat (2.5): Tabellen mit Vorlagen, Summenzeile, eigenem Filter und berechneten Spalten, dazu Zellvorlagen (web/src/office/tabOps.ts, tableLook.ts, cellStyles.ts).</summary>
+    public const string TableFormat = "tableformat";
+    // [/feature:tableformat]
     public const string PukkiEnglish = "pukkien"; // [feature:pukkien]
+    // [feature:pukkiday]
+    /// <summary>Kennung pukkiday (2.5): Pukkis Tagesübersicht am Morgen als Karte mit Wetter, Terminen, Aufgaben zum Abhaken, Schlagzeilen und Tagebuch von vor einem Jahr (Chat/PukkiDay.cs, web/src/chat/PukkiDay.tsx, App ui/PukkiDayCard.kt).</summary>
+    public const string PukkiDay = "pukkiday";
+    // [/feature:pukkiday]
     public const string DmsReclass = "dmsreclass"; // [feature:dmsreclass]
     public const string TresorReset = "tresorreset"; // [feature:tresorreset]
     public const string JournalBookFull = "journalbookfull"; // [feature:journalbookfull]
@@ -188,6 +200,10 @@ public static class Features
     /// <summary>Kennung helplinks (2.4): Menü „Hilfe“ und F1 führen zu hilfe.dmoffice.de bzw. help.dmoffice.de, dazu der Eintrag „Support“ (web/src/shell/Help.tsx).</summary>
     public const string HelpLinks = "helplinks";
     // [/feature:helplinks]
+    // [feature:dmsdownload]
+    /// <summary>Kennung dmsdownload (2.5): „Herunterladen“ im DMS speichert wie ein Mail-Anhang (gleiche Einstellung, web/src/dms/DocSave.tsx).</summary>
+    public const string DmsDownload = "dmsdownload";
+    // [/feature:dmsdownload]
     // [feature:dmsfieldsexport]
     /// <summary>Kennung dmsfieldsexport (2.4): eigene Felder der DMS-Dokumente im Datenexport (DMS/Dokumente.csv und .json, Storage/PlainBackupAreas.cs); setzt dmsfields voraus.</summary>
     public const string DmsFieldsExport = "dmsfieldsexport";
@@ -196,6 +212,10 @@ public static class Features
     /// <summary>Kennung exportfull (2.4): der Datenexport enthält alle Benutzerdaten der Module (Storage/PlainBackupFull.cs, docs/datenexport-bestand.md).</summary>
     public const string ExportFull = "exportfull";
     // [/feature:exportfull]
+    // [feature:dmtable]
+    /// <summary>Kennung dmtable (2.5): eigene Tabellen (.dmtable) bearbeiten, auch gemeinsam (Dav/CoEdit.cs, web/src/office, docs/office-gemeinsam.md).</summary>
+    public const string DmTable = "dmtable";
+    // [/feature:dmtable]
     // [feature:contactsearch]
     /// <summary>Kennung contactsearch (2.3.2): Die Kontaktsuche findet auch Notiz, Spitzname, Position, Abteilung und Anschrift (contacts/ContactsView.tsx).</summary>
     public const string ContactSearch = "contactsearch";
@@ -216,6 +236,66 @@ public static class Features
     /// <summary>Kennung noteparity (2.4): Notizeditor der Weboberfläche mit denselben Funktionen wie die Haftnotiz (Datumsmakro, Auto-Listen, Suchen, Kürzel; web/src/notes/noteParity.tsx).</summary>
     public const string NoteParity = "noteparity";
     // [/feature:noteparity]
+    // [feature:tablelinks]
+    /// <summary>Kennung tablelinks (2.5): Zellen der Tabelle können einen Link tragen (http, https, mailto, tel oder Ziel in der Tabelle); Excel-Dateien behalten ihre Links beim Lesen und Schreiben.</summary>
+    public const string TableLinks = "tablelinks";
+    // [/feature:tablelinks]
+    // [feature:xlsxprint]
+    /// <summary>Kennung xlsxprint (2.5): Excel-Dateien behalten Druckeinstellungen (Druckbereich, Wiederholungszeilen, Seiteneinrichtung, Ränder, Kopf- und Fußzeilen, Seitenumbrüche) und Gliederungen; in der Tabelle lassen sich Gruppen zu- und aufklappen, bilden und aufheben.</summary>
+    public const string XlsxPrint = "xlsxprint";
+    // [/feature:xlsxprint]
+    // [feature:officeribbon]
+    /// <summary>Kennung officeribbon (2.5): gemeinsames Menüband der Office-Editoren mit gleichen Reitern, Gruppen und gleicher Reihenfolge der Befehle (web/src/office/ribbon).</summary>
+    public const string OfficeRibbon = "officeribbon";
+    // [/feature:officeribbon]
+    // [feature:pdfedit]
+    /// <summary>Kennung pdfedit (2.5): PDF-Editor im Browser (web/src/pdf): Text markieren, kopieren und suchen, Anmerkungen und Formularfelder in der Datei speichern, Seiten drehen, löschen, umsortieren, anhängen und herauslösen, Drucken.</summary>
+    public const string PdfEdit = "pdfedit";
+    // [/feature:pdfedit]
+    // [feature:odf]
+    /// <summary>Kennung odf (2.5): Tabellen (.ods) und Dokumente (.odt) im OpenDocument-Format öffnen, bearbeiten und speichern (LibreOffice und andere).</summary>
+    public const string Odf = "odf";
+    // [/feature:odf]
+    // [feature:officepw]
+    /// <summary>Kennung officepw (2.5): Passwortgeschützte Word-, Excel- und OpenDocument-Dateien (.docx, .xlsx, .odt, .ods) lassen sich öffnen und bleiben beim Speichern geschützt; Passwort lässt sich festlegen, ändern und entfernen (web/src/office/pw/).</summary>
+    public const string Officepw = "officepw";
+    // [/feature:officepw]
+    // [feature:officeprint]
+    /// <summary>Kennung officeprint (2.5): Tabellen drucken mit Druckvorschau (aktuelles Blatt, alle Blätter, markierter Bereich; Papier, Ausrichtung, Anpassen an die Seite; Druckbereich, Drucktitel, Umbrüche, Kopf- und Fußzeilen aus der Datei) und Strg+P; Dokumente drucken ohne Umbruchlinie (web/src/office/PrintDialog.tsx).</summary>
+    public const string Officeprint = "officeprint";
+    // [/feature:officeprint]
+    // [feature:pdfview]
+    /// <summary>Kennung pdfview (2.5): PDF-Editor Ansicht: Zoomstufen, Seitennavigation, Einzel- und Doppelseite, Ansicht drehen, Seitenleiste mit Lesezeichen (bearbeiten und speichern), Anmerkungen und Dateianhängen, Links folgen.</summary>
+    public const string PdfView = "pdfview";
+    // [/feature:pdfview]
+    // [feature:pdfannot2]
+    /// <summary>Kennung pdfannot2 (2.5): PDF-Editor: Formen (Linie, Pfeil, Rechteck, Ellipse, Vieleck), Radiergummi, Stempel, Unterschrift und Kürzel, Text hinzufügen, Bild einfügen, Anmerkungen einbetten und ausblenden.</summary>
+    public const string PdfAnnot2 = "pdfannot2";
+    // [/feature:pdfannot2]
+    // [feature:pdfpages2]
+    /// <summary>Kennung pdfpages2 (2.5): PDF-Editor Dokumentaufbau: leere Seite einfügen, Seiten aus anderen PDFs einfügen/ersetzen/duplizieren, Aufteilen, Zusammenführen, Zuschneiden, Seitengröße, Wasserzeichen, Hintergrund, Kopf-/Fußzeilen und Seitenzahlen.</summary>
+    public const string PdfPages2 = "pdfpages2";
+    // [/feature:pdfpages2]
+    // [feature:pdfprotect]
+    /// <summary>Kennung pdfprotect (2.5): PDF-Editor Schutz: Text und Bereiche schwärzen (Inhalt wird entfernt), Dokument bereinigen, Passwort zum Öffnen setzen, ändern und entfernen, Eigenschaften.</summary>
+    public const string PdfProtect = "pdfprotect";
+    // [/feature:pdfprotect]
+    // [feature:pdfarchive]
+    /// <summary>Kennung pdfarchive (2.5): PDF-Editor öffnet als PDF/A gekennzeichnete und digital signierte PDFs zunächst nur zum Ansehen; „Bearbeiten“ im Hinweis schaltet um (web/src/pdf/archive.ts).</summary>
+    public const string PdfArchive = "pdfarchive";
+    // [/feature:pdfarchive]
+    // [feature:pdfconvert]
+    /// <summary>Kennung pdfconvert (2.5): PDF-Editor Umwandeln: Texterkennung für gescannte Seiten (Server: Dav/PdfOcrApi.cs), Seiten gerade ausrichten, Datei verkleinern, PDF aus Bildern und Seiten als Bilder, Umwandeln in ein dmOffice-Dokument, zwei PDFs vergleichen.</summary>
+    public const string PdfConvert = "pdfconvert";
+    // [/feature:pdfconvert]
+    // [feature:tablepivot]
+    /// <summary>Kennung tablepivot (2.5): PivotTable in der Tabelle (Reiter Daten). Fasst eine Liste nach Zeilen und optional Spalten zusammen (Summe, Anzahl, Mittelwert, Minimum, Maximum); das Ergebnis besteht aus Formeln mit Überlauf auf einem neuen Blatt und bleibt so ohne Aktualisieren auf dem Stand der Liste, auch in Excel (web/src/office/pivot.ts, PivotDialog.tsx).</summary>
+    public const string TablePivot = "tablepivot";
+    // [/feature:tablepivot]
+    // [feature:tablecellmove]
+    /// <summary>Kennung tablecellmove (2.5): markierte Zellen am Rand der Auswahl greifen und verschieben, mit Strg kopieren (office/TableGrid.tsx).</summary>
+    public const string TableCellMove = "tablecellmove";
+    // [/feature:tablecellmove]
     // [feature:contacttree]
     /// <summary>Kennung contacttree (2.4): Strukturbaum unter den Adressbüchern, gliedert die Kontakte nach Tags, Ort, Firma, Land und Anfangsbuchstabe (contacts/ContactTree.tsx).</summary>
     public const string ContactTree = "contacttree";
@@ -231,6 +311,50 @@ public static class Features
     /// dieselbe wie in der Galerie (Storage/ExternalFolders.cs).</summary>
     public const string ExtBigPreview = "extbigpreview";
     // [/feature:extbigpreview]
+    // [feature:tablecharts]
+    /// <summary>Kennung tablecharts (2.5): Diagramme in der Tabelle, auch im xlsx-Format (web/src/office/charts.ts, ChartDialog.tsx, xlsx/charts.ts).</summary>
+    public const string TableCharts = "tablecharts";
+    // [/feature:tablecharts]
+    // [feature:tablesmartart]
+    /// <summary>Kennung tablesmartart (2.5): SmartArt in der Tabelle, im xlsx-Format als Formengruppe (web/src/office/smartart.ts, SmartArtDialog.tsx, xlsx/smartart.ts).</summary>
+    public const string TableSmartArt = "tablesmartart";
+    // [/feature:tablesmartart]
+    // [feature:dochead]
+    /// <summary>Kennung dochead (2.5): Kopf- und Fußzeile mit Seitenzahl im Dokument, auch in Word (web/src/office/doc/setup.ts).</summary>
+    public const string DocHead = "dochead";
+    // [/feature:dochead]
+    // [feature:docpage]
+    /// <summary>Kennung docpage (2.5): Seite einrichten (Format, Ausrichtung, Ränder) im Dokument, auch in Word (web/src/office/doc/setup.ts).</summary>
+    public const string DocPageSetup = "docpage";
+    // [/feature:docpage]
+    // [feature:doctoc]
+    /// <summary>Kennung doctoc (2.5): Inhaltsverzeichnis aus den Überschriften, auch als Feld in Word (web/src/office/doc/toc.ts).</summary>
+    public const string DocToc = "doctoc";
+    // [/feature:doctoc]
+    // [feature:docfootnote]
+    /// <summary>Kennung docfootnote (2.5): Fußnoten im Dokument, auch in Word (web/src/office/doc/notes.ts).</summary>
+    public const string DocFootnote = "docfootnote";
+    // [/feature:docfootnote]
+    // [feature:doccomments]
+    /// <summary>Kennung doccomments (2.5): Kommentare mit Antworten im Dokument, auch in Word (web/src/office/doc/remarks.ts).</summary>
+    public const string DocComments = "doccomments";
+    // [/feature:doccomments]
+    // [feature:doclevels]
+    /// <summary>Kennung doclevels (2.5): Mehrstufige Nummerierung von Listen und Überschriften, auch in Word (web/src/office/doc/levels.ts).</summary>
+    public const string DocLevels = "doclevels";
+    // [/feature:doclevels]
+    // [feature:docchart]
+    /// <summary>Kennung docchart (2.5): Diagramme und SmartArt im Dokument, in Word als Bild (web/src/office/doc/figures.ts).</summary>
+    public const string DocChart = "docchart";
+    // [/feature:docchart]
+    // [feature:doctrack]
+    /// <summary>Kennung doctrack (2.5): nachverfolgte Änderungen im Dokument, auch aus und nach Word (web/src/office/doc/trackChanges.ts).</summary>
+    public const string DocTrack = "doctrack";
+    // [/feature:doctrack]
+    // [feature:textedit]
+    /// <summary>Kennung textedit (2.5): Texteditor für Textdateien aller Art in der Ablage, mit Hervorhebung der Sprache; speichert die Bytes in der Kodierung und mit den Zeilenenden der Datei (Dav/TextSave.cs, web/src/textedit, docs/texteditor-konzept.md). Braucht dmtable.</summary>
+    public const string TextEdit = "textedit";
+    // [/feature:textedit]
     // [feature:galextfav]
     /// <summary>Kennung galextfav (2.3.2): Favoriten auch für Fotos und Videos aus Galerie-Ordnern (Gallery/ExtFavorites.cs).</summary>
     public const string GalExtFav = "galextfav";
@@ -296,7 +420,7 @@ public static class Features
     /// sie in <see cref="Off"/> stehen - darum meldet der Server sie immer als aus. Auf v2 leer; tools/release-strip.mjs trägt
     /// beim Release-Schnitt die entfernten Kennungen ein.
     /// </summary>
-    internal static readonly string[] NotIncluded = ["faces", "helpdesk", "pluginreq", "license", "vereinpdf", "finbook", "vereinkasse", "coach", "finance", "finfiling", "zugferd", "finaccounts", "finassets", "einvoice", "finbankimport", "finbooking", "fints", "mailnudge", "fintsdebit", "webrich", "webimg", "webfetch", "webwp", "webpreview", "webmenu", "webblog", "webredirect", "webnav", "websearch", "webseo", "weblang", "webfonts", "webform", "webstats", "webhero", "webanchor", "websearchicon", "webdblclick", "webcode", "webpreviewkeep", "webpreviewtoggle", "webaddsort", "webtagsplit", "webimguse", "webmenulang", "webleaveask", "webconsent", "webstage", "webhosts", "webdownload", "webhuman", "webstatsext", "webgsc", "webtree", "webdrill", "webmultisel", "webupdfold", "webdash", "webbars", "webdaycmp", "webstatsconsent", "hdnoticket", "hdlook", "hdembed", "hdsuggest", "hdlayout", "hdeditlayout", "webhelpdesk", "hdnavbadge", "hdaddress", "mailownaccounts", "mailserver", "projects", "mailpw", "mailadminadd", "webspace", "webstyle", "fixedsender", "sanctum", "sanctumweblock", "sanctumarea", "tresorarea", "tresormigrate", "notresor", "sanctumintro", "dmdrive", "drivegallery", "driveshots", "passwords", "passwordssync", "passwordsext", "passwordssettings", "passwordsmodule", "loginalias", "drivewebedit", "drivejournal", "driveprefetch", "drivefolders", "driveopen", "driveteams", "dmtable", "dmdoc", "dmfiletypes", "shotopenwith", "drivenotes", "notedetach", "drivefolderpairs", "drivenavbottom", "driveofficeopen", "drivepdfopen", "drivepptxopen", "drivedefaultapp", "drivetakeover", "notedbmove", "tablelinks", "tablecellmove", "tablepivot", "xlsxkeep", "xlsxprint", "pdfedit", "pptx", "odf", "officepw", "officeprint", "pdfview", "pdfannot2", "pdfpages2", "pdfprotect", "pdfarchive", "pdfconvert", "drivetray", "driveareabuttons", "drivedeleteguard", "newlook", "taskboard", "mailboard", "teams", "teamfiles", "teamboards", "teamjoin", "pluginadmin", "teamacl", "teamshare", "teamactivity", "teamtemplates", "teamabsence", "teamprojects", "tasklinks", "tasktables", "taskcomments", "apptaskcomments", "catchalltidy", "sessionmaxage", "seclogplus", "apppwdevices", "tablecharts", "tablesmartart", "dochead", "docpage", "doctoc", "docfootnote", "doccomments", "doclevels", "docchart", "doctrack", "docfields", "dockeep", "docpara", "docfonts", "docstyles", "doctables", "dochead2", "docnumbers", "docshapes", "docnotes", "docsection", "drivedrag", "mailsnippetsel", "mailblock", "recentfiles", "backupalerts", "cellformat", "tableformat", "dmslides", "slidelock", "officeribbon", "topdf", "docpdf", "tablexl", "textedit", "officewait", "officelocal", "lanhttp", "textlook", "textcomplete", "sitehtml", "helpdeskoauth", "hdinline", "hdlist", "hdformlang", "eurexport", "fincustomers", "finetag", "finiban", "finrecfrom"];
+    internal static readonly string[] NotIncluded = ["faces", "helpdesk", "pluginreq", "license", "vereinpdf", "finbook", "vereinkasse", "coach", "finance", "finfiling", "zugferd", "finaccounts", "finassets", "einvoice", "finbankimport", "finbooking", "fints", "mailnudge", "fintsdebit", "webrich", "webimg", "webfetch", "webwp", "webpreview", "webmenu", "webblog", "webredirect", "webnav", "websearch", "webseo", "weblang", "webfonts", "webform", "webstats", "webhero", "webanchor", "websearchicon", "webdblclick", "webcode", "webpreviewkeep", "webpreviewtoggle", "webaddsort", "webtagsplit", "webimguse", "webmenulang", "webleaveask", "webconsent", "webstage", "webhosts", "webdownload", "webhuman", "webstatsext", "webgsc", "webtree", "webdrill", "webmultisel", "webupdfold", "webdash", "webbars", "webdaycmp", "webstatsconsent", "hdnoticket", "hdlook", "hdembed", "hdsuggest", "hdlayout", "hdeditlayout", "webhelpdesk", "hdnavbadge", "hdaddress", "mailownaccounts", "mailserver", "projects", "mailpw", "mailadminadd", "webspace", "webstyle", "fixedsender", "sanctum", "sanctumweblock", "sanctumarea", "tresorarea", "tresormigrate", "notresor", "sanctumintro", "dmdrive", "drivegallery", "driveshots", "passwords", "passwordssync", "passwordsext", "passwordssettings", "passwordsmodule", "loginalias", "drivewebedit", "drivejournal", "driveprefetch", "drivefolders", "driveopen", "driveteams", "dmfiletypes", "shotopenwith", "drivenotes", "notedetach", "drivefolderpairs", "drivenavbottom", "driveofficeopen", "drivepdfopen", "drivepptxopen", "drivedefaultapp", "drivetakeover", "notedbmove", "pptx", "drivetray", "driveareabuttons", "drivedeleteguard", "newlook", "taskboard", "mailboard", "teams", "teamfiles", "teamboards", "teamjoin", "pluginadmin", "teamacl", "teamshare", "teamactivity", "teamtemplates", "teamabsence", "teamprojects", "tasklinks", "tasktables", "taskcomments", "apptaskcomments", "catchalltidy", "sessionmaxage", "seclogplus", "apppwdevices", "docfields", "dockeep", "docpara", "docfonts", "docstyles", "doctables", "dochead2", "docnumbers", "docshapes", "docnotes", "docsection", "drivedrag", "mailsnippetsel", "mailblock", "recentfiles", "backupalerts", "dmslides", "slidespptx", "slidelock", "topdf", "docpdf", "tablexl", "officewait", "officelocal", "lanhttp", "sitehtml", "helpdeskoauth", "hdinline", "hdlist", "hdformlang", "eurexport", "fincustomers", "finetag", "finiban", "finrecfrom"];
 
     /// <summary>Die nicht freigeschalteten, ausgeschalteten oder nicht enthaltenen Kennungen (für Web und App).</summary>
     public static IReadOnlyCollection<string> Off => _off.Union(_modulesOff).Union(NotIncluded).ToList();
@@ -402,6 +526,7 @@ public static class Features
         (new(@"^/api/mail/(pgp(/|$)|[^/]+/signature$)", RegexOptions.IgnoreCase), Pgp),
         (new(@"^/api/mail/snippets(/|$)", RegexOptions.IgnoreCase), MailSnippets), // [feature:mailsnippets]
         (new(@"^/api/mail/signatures(/|$)", RegexOptions.IgnoreCase), MailSignatures), // [feature:mailsignatures]
+        (new(@"^/api/files/coedit(/|$)", RegexOptions.IgnoreCase), DmTable), // [feature:dmtable]
         (new(@"^/api/files/(categories|tags/items)(/|$)", RegexOptions.IgnoreCase), FileCategories),
         (new(@"^/api/admin/virus(/|$)", RegexOptions.IgnoreCase), VirusScan),
         // Systemprotokoll auf Dauer: frühere Tage aus <Daten>/logs
@@ -449,6 +574,7 @@ public static class Features
         (new(@"^/api/admin/external/server(/|$)", RegexOptions.IgnoreCase), ServerMounts),
         (new(@"^/api/admin/update(/|$)", RegexOptions.IgnoreCase), ServerUpdates),
         (new(@"^/api/app/", RegexOptions.IgnoreCase), MobileApp),
+        (new(@"^/api/pdf/", RegexOptions.IgnoreCase), PdfConvert), // [feature:pdfconvert]
     ];
 
     /// <summary>

@@ -45,6 +45,10 @@ export const ribbonGroups = (key: string, defs: RibbonGroupDef[]) => setRibbonGr
 export { Section as SettingsSection, SectionTabs as SettingsTabs, TabPart as SettingsTabPart } from '../settings/parts'
 export { RibbonActions as SettingsActions } from '../shell/Ribbon'
 // [/feature:adminclean]
+// [feature:dmtable]
+/** Zeilen einer Liste als Tabelle (.dmtable) in der Ablage öffnen; nur anbieten, wenn tableSourcesOn(). link: { k: 'plugin:<Schlüssel>', id } führt zu „#/<Schlüssel>/<id>“. */
+export { openRowsAsTable, tableSourcesOn } from '../office/sources/open'
+// [/feature:dmtable]
 /** Text mit Verweis: der Teil in [eckigen Klammern] wird ein Link auf href (etwa „#/settings/verein-club“ oder „#/finance“). */
 export { LinkedText } from '../shell/LinkedText'
 export { SidePane, useIsMobile } from '../shell/mobile'
@@ -73,6 +77,10 @@ export interface PluginModule {
   /** W9: Seiten in den persönlichen Einstellungen (Zahnrad), als eigener Bereich des Plugins */
   settingsPages?: PluginSettingsPage[]
   // [/feature:adminclean]
+  // [feature:dmtable]
+  /** Verknüpfungen aus Tabellen (plugin:<Schlüssel>): Gibt es das Original, und darf der Benutzer es sehen? Wird vor dem Sprung gefragt. */
+  linkExists?: (id: string) => boolean | Promise<boolean>
+  // [/feature:dmtable]
 }
 
 

@@ -21,7 +21,18 @@ public static partial class FilesApi
     public record DavHiddenBody(string Path, bool Hidden);
     public record SaveBody(string Path, string Text, string? Etag, bool Create)
     {
+        // [feature:dmtable]
+        /// <summary>Editoren von dmOffice: Kennung vom Öffnen bis zum Schließen; automatisches Speichern wird damit zu wenigen Versionen gebündelt.</summary>
+        public string? Sitting { get; init; }
+        /// <summary>Vom Benutzer ausgelöst: immer eine eigene Version.</summary>
+        public bool Explicit { get; init; }
+        // [/feature:dmtable]
+        // [feature:dmdoc]
+        /// <summary>Dokument mit internen Spalten: der Dokumentknoten ohne sie, für alle, die nur ansehen dürfen (DocPublic).</summary>
+        public string? Public { get; init; }
+        // [/feature:dmdoc]
     }
+    public record PublicDocBody(string Path, string Etag, string Public); // [feature:dmdoc]
     /// <summary>Foto drehen (0/90/180/270) und zuschneiden; Overwrite: ersetzen (in der Ablage bleibt die vorige Fassung als Version), sonst Kopie „…_bearbeitet.jpg“.</summary>
     // [feature:lenscorr]
     public record PhotoEditBody(string Path, int Rotate, PhotoEdit.Crop? Crop, bool Overwrite, PhotoAdjust.Values? Adjust = null, DmOffice.Gallery.LensSettings? Lens = null);
@@ -561,6 +572,8 @@ public static partial class FilesApi
     {
         var m = MimeKey(MimeOf(f));
         // Eigene Dokumente und Tabellen zeigt die Oberfläche selbst an
+        if (f.Name.EndsWith(".dmdoc", StringComparison.OrdinalIgnoreCase)) return true; // [feature:dmdoc]
+        if (f.Name.EndsWith(".dmtable", StringComparison.OrdinalIgnoreCase)) return true; // [feature:dmtable]
         return Inline(m) || (m.StartsWith("text/") && m != "text/html");
     }
 
@@ -626,9 +639,34 @@ public static partial class FilesApi
         return (new { path = loc.Show(full), skipped = false, sha256 = FileHashes.Of(db, full) }, null);
     }
 
+    /// <summary>
+    /// Mail-Anhang, Quelltext einer Mail oder Dokument des DMS in einem Ordner speichern, den die Person gewählt hat: in der Ablage, in einem
+    /// geteilten Ordner oder im offenen Tresor. Gibt es den Namen schon, kommt eine Nummer daran; Vorhandenes bleibt. Rechte, Systemordner und
+    /// Speicherplatz wie beim Hochladen.
+    /// </summary>
+    /// <param name="elsewhere">Der Inhalt lag schon beim Benutzer (Dokument), er ist nicht neu hinzugekommen.</param>
+    internal static async Task<(string Path, string Dir)> SaveNewAsync(HttpContext http, string? dir, string name, Stream data, string? mime, bool elsewhere, CancellationToken ct)
+    {
+        if (TresorPaths.Is(dir))
+        {
+            var saved = await TresorPaths.SaveNewAsync(http, dir!, name, data, mime, ct);
+            UserStorage.Refresh(http.Space().Db);
+            return (saved, dir!);
+        }
+        if (CryptomatorPaths.Is(dir)) throw new ArgumentException("In diesem Ordner lässt sich hier nichts speichern.");
+        var shown = FileStore.Normalize(dir ?? "");
+        var loc = Loc(http, shown.Length == 0 ? name : shown + "/" + name).Creatable();
+        DmOffice.Emergency.EmergencyApi.NoMoveIntoShared(http, loc);
+        if (elsewhere) FileStore.GuardElsewhere(loc.Db, loc.Path, mime);
+        FileStore.EnsureDir(loc.Db, FileStore.Parent(loc.Path) ?? "");
+        try { return (loc.Show(await FileStore.PutNewAsync(loc.Db, loc.Path, data, mime, ct)), shown); }
+        catch (QuotaExceededException ex) when (loc.Shared) { throw new QuotaExceededException($"Beim Besitzer ist kein Platz mehr frei. {ex.Message}"); }
+    }
+
     public static void Map(WebApplication app)
     {
         var api = app.MapGroup("/api/files").RequireAuthorization();
+        TextSave.Map(api); // [feature:textedit]
         // Version 2: Hochladen in Stuecken (fortsetzbar, ohne Groessengrenze je Datei)
         MapChunked(api);
         // Archive wie Ordner öffnen und ZIPs ändern (ArchiveApi.cs)
@@ -697,11 +735,19 @@ public static partial class FilesApi
                 // [feature:dmsinternal:else]
                 // item = Item(loc.Show(f), MarksOf(http, loc), loc.IsMountRoot ? loc.Mount : null),
                 // [/feature:dmsinternal]
-                sha256 = f.IsDir || loc.Virtual ? null : FileHashes.Of(db, loc.Path),
+                // [feature:dmdoc]
+                sha256 = f.IsDir || loc.Virtual ? null : DocPublic.For(loc) ? DocPublic.Hash(db, f) : FileHashes.Of(db, loc.Path),
+                // [feature:dmdoc:else]
+                // sha256 = f.IsDir || loc.Virtual ? null : FileHashes.Of(db, loc.Path),
+                // [/feature:dmdoc]
                 size = f.IsDir ? inside.Sum(x => x.Size) : loc.Show(f).Size,
                 files = inside.Count(x => !x.IsDir),
                 folders = inside.Count(x => x.IsDir),
-                versions = f.IsDir || loc.Virtual ? [] : FileStore.Versions(db, f.FileId),
+                // [feature:dmdoc]
+                versions = f.IsDir || loc.Virtual ? [] : DocPublic.For(loc) ? DocPublic.Seen(db, f.Name, FileStore.Versions(db, f.FileId)) : FileStore.Versions(db, f.FileId),
+                // [feature:dmdoc:else]
+                // versions = f.IsDir || loc.Virtual ? [] : FileStore.Versions(db, f.FileId),
+                // [/feature:dmdoc]
                 links = own ? Links.List(db, f.FileId) : [],
                 people = own && f.IsDir ? People(http, f.FileId) : [],
                 canWrite = loc.CanWrite,
@@ -719,6 +765,7 @@ public static partial class FilesApi
             if (f.IsDir) throw new ArgumentException("Ordner lassen sich nicht herunterladen.");
             // Nur gezeigt: ansehen im Browser ja, als Datei herunterladen und fruehere Staende nein
             if (inline != true || version != null || !Viewable(f)) loc.NotShowOnly();
+            if (DocPublic.For(loc) && DocCopies.IsDoc(f.Name)) return DocPublic.Send(http, loc.Db, f, version); // [feature:dmdoc]
             if (version is { } v)
             {
                 var data = FileStore.OpenVersion(loc.Db, f.FileId, v) ?? throw new KeyNotFoundException("Version nicht gefunden.");
@@ -778,8 +825,17 @@ public static partial class FilesApi
         // conflict: replace (Vorgabe, wie bisher), rename (Nummer anhaengen), skip, fail (409);
         // mtime: Aenderungszeit der Datei in ms seit 1970 (automatisches Hochladen der Handy-App), sonst jetzt
         // In einen geteilten Ordner: in die Ablage des Besitzers, sein Kontingent zaehlt
-        api.MapPost("/upload", async (string? path, string? conflict, long? mtime, HttpRequest request, HttpContext http, CancellationToken ct) =>
+        // [feature:pdfconvert]
+        // sealed=1: Der Inhalt stammt aus einem verschluesselten Bereich (PDF aus Tresorbildern, web/src/pdf/io.ts) und darf nur in einen
+        // solchen. Die Herkunft kennt allein der Client; ein Ziel ausserhalb faengt der Server so auch dann ab, wenn die Pruefung im Client fehlt
+        api.MapPost("/upload", async (string? path, string? conflict, long? mtime, string? @sealed, HttpRequest request, HttpContext http, CancellationToken ct) =>
         {
+            if (@sealed is "1" or "true" && !TresorPaths.Is(path) && !CryptomatorPaths.Is(path))
+                return Results.Json(new { error = "Bilder aus dem Tresor lassen sich nur im Tresor als PDF speichern.", code = "sealed_target" }, statusCode: 403);
+        // [feature:pdfconvert:else]
+        // api.MapPost("/upload", async (string? path, string? conflict, long? mtime, HttpRequest request, HttpContext http, CancellationToken ct) =>
+        // {
+        // [/feature:pdfconvert]
             if (TresorPaths.Is(path)) return await TresorPaths.Upload(http, path!, conflict, request, ct);
             if (CryptomatorPaths.Is(path)) return await CryptomatorPaths.Upload(http, path!, conflict, request, ct);
             DateTime? modified = mtime is > 0 and < 253402300800000 ? DateTime.UnixEpoch.AddMilliseconds(mtime.Value) : null;
@@ -1070,9 +1126,15 @@ public static partial class FilesApi
             if (CryptomatorPaths.Is(body.Path)) return await CryptomatorPaths.SaveText(http, body.Path, data, body.Create ? null : body.Etag, body.Create, http.RequestAborted);
             var loc = Loc(http, body.Path).Creatable();
             var db = loc.Db;
+            DocPublic.Keep(db, loc.Path, data, body.Public); // [feature:dmdoc]
             try
             {
                 string etag;
+                // [feature:dmtable]
+                var me = http.Space().User.Id;
+                if (!body.Create && body.Sitting is { Length: > 0 and <= 64 } sitting) etag = AutoSaves.Put(db, loc.Path, data, new EditorSave(me + ":" + sitting, [me], body.Explicit), body.Etag).Etag;
+                else
+                // [/feature:dmtable]
                     etag = FileStore.Put(db, loc.Path, data, DavServer.Mime(loc.Path), ifMatch: body.Create ? null : body.Etag, ifNoneMatch: body.Create ? "*" : null).Etag;
                 if (!loc.Shared) FileStore.Used(db, FileStore.Get(db, loc.Path)?.FileId ?? 0);
                 return Results.Ok(new { path = loc.Show(loc.Path), etag });
@@ -1160,6 +1222,7 @@ public static partial class FilesApi
                 long replaced = 0;
                 bool across = from.Db != to.Db;
                 // Wer die Quelle nur ansehen darf, kopiert auch innerhalb derselben Ablage nur, was er sehen darf
+                across = across || DocPublic.For(from); // [feature:dmdoc]
                 if (!across) FileStore.MoveOrCopy(to.Db, from.Path, to.Path, overwrite, copy, out replaced);
                 else
                 {
@@ -1178,6 +1241,26 @@ public static partial class FilesApi
         // Grenze für ZIP-Downloads (Verwaltung → Dateien; 0 = keine) - die Oberfläche zeigt sie vorher an
         api.MapGet("/zip-limit", (ServerConfig config) => new { limit = ZipLimit(config) });
 
+        // [feature:dmdoc]
+        // Dokumente mit internen Spalten in einer Auswahl, Ordner samt Inhalt (Hinweis beim Teilen, Herunterladen und Anhängen)
+        api.MapPost("/internal-docs", (PathsBody body, HttpContext http) =>
+        {
+            var paths = DocCopies.Find(http, body.Paths ?? []);
+            var (people, viewers) = DocCopies.Audience(http, paths);
+            return new { paths, people, viewers, missing = DocPublic.Missing(http, paths) };
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024)); // nur Pfade
+
+        // Stand ohne interne Spalten nachtragen (Dokument von einem anderen Gerät oder aus einer früheren Version von dmOffice). etag: zu diesem Inhalt gerechnet
+        api.MapPost("/public-doc", (PublicDocBody body, HttpContext http) =>
+        {
+            if (TresorPaths.Is(body.Path) || CryptomatorPaths.Is(body.Path)) return Results.Ok(new { kept = false });
+            var loc = Loc(http, body.Path).Writable();
+            var f = FileAt(loc);
+            if (f.IsDir || f.Etag != body.Etag || f.Size > 20 * 1024 * 1024) return Results.Ok(new { kept = false });
+            var data = FileStore.Data(loc.Db, f.Path);
+            return Results.Ok(new { kept = data != null && FileStore.EtagOf(data) == body.Etag && DocPublic.Keep(loc.Db, f.Path, data, body.Public) });
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64L * 1024 * 1024)); // ein Dokument als JSON
+        // [/feature:dmdoc]
 
         api.MapMethods("/zip", ["GET", "POST"], async (HttpContext http, ServerConfig config) =>
         {
@@ -1187,6 +1270,7 @@ public static partial class FilesApi
             if (ZipLimit(config) is > 0 and var zipMax && src.TryGetValue("paths", out var all) && ZipSize(http, all.Select(p => p!).ToList()) > zipMax)
                 return Results.Json(new { error = $"Größer als die Grenze für ZIP-Downloads ({zipMax / 1024 / 1024} MB)." }, statusCode: 413);
             var name = src.TryGetValue("name", out var n) && n.ToString() is { Length: > 0 } nn ? nn : "Dateien";
+            await DocCopies.Take(http); // [feature:dmdoc]
             if (src.TryGetValue("paths", out var cp) && cp.Count > 0 && cp.All(p => CryptomatorPaths.Is(p)))
             {
                 await CryptomatorPaths.Zip(http, cp.Select(p => p!).ToList(), Path.GetFileNameWithoutExtension(name) + ".zip");
@@ -1206,6 +1290,7 @@ public static partial class FilesApi
             // Namen im ZIP relativ zum aktuellen Ordner; liegt der woanders (geteilte Ordner in „Mit mir geteilt“), relativ zu ihrem Ordner beim Besitzer
             var b = SharedFiles.Resolve(http, FileStore.Normalize(src.TryGetValue("base", out var bb) ? bb.ToString() : ""));
             var baseDir = b.Db == first.Db && !b.Virtual ? b.Path : FileStore.Parent(first.Path) ?? "";
+            if (DocPublic.For(first)) DocPublic.Restrict(http); // [feature:dmdoc]
             await Zip.Write(http, first.Db, baseDir, locs.Select(l => l.Path), first.Protected, Path.GetFileNameWithoutExtension(name) + ".zip");
             return Results.Empty;
         }).DisableAntiforgery();
@@ -1495,7 +1580,12 @@ public static partial class FilesApi
         api.MapGet("/versions", (string path, HttpContext http) =>
         {
             var loc = Loc(http, path);
-            return new { items = FileStore.Versions(loc.Db, FileAt(loc).FileId) };
+            // [feature:dmdoc]
+            var list = FileStore.Versions(loc.Db, FileAt(loc).FileId);
+            return new { items = DocPublic.For(loc) ? DocPublic.Seen(loc.Db, FileAt(loc).Name, list) : list };
+            // [feature:dmdoc:else]
+            // return new { items = FileStore.Versions(loc.Db, FileAt(loc).FileId) };
+            // [/feature:dmdoc]
         });
 
         api.MapPost("/versions/restore", (VersionBody body, HttpContext http) =>
@@ -1641,7 +1731,9 @@ public static class FileKinds
             _ when Thumbs.IsRaw(f.Name) => "image",
             ".pdf" => "pdf",
             ".doc" or ".docx" or ".odt" or ".rtf" or ".pages" => "doc",
+            ".dmdoc" => "doc", // [feature:dmdoc]
             ".xls" or ".xlsx" or ".ods" or ".csv" or ".numbers" => "sheet",
+            ".dmtable" => "sheet", // [feature:dmtable]
             ".ppt" or ".pptx" or ".odp" or ".key" => "slides",
             ".mp3" or ".m4a" or ".wav" or ".ogg" or ".oga" or ".opus" or ".flac" or ".aac" or ".wma" => "audio",
             ".mp4" or ".m4v" or ".mov" or ".webm" or ".mkv" or ".avi" or ".wmv" or ".ogv" => "video",

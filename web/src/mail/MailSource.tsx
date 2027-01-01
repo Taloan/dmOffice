@@ -3,10 +3,10 @@
 import { useState } from 'react'
 import { api, featureOn, q } from '../api'
 import { useApp } from '../App'
-import { FolderPicker } from '../files/FilesView'
+import { useSaveTo } from '../files/saveTo'
 import { t, tError } from '../i18n'
 import { saveUrl } from '../shell/browser'
-import { useAttachSettings } from './AttachSave'
+import { shownDir } from './AttachSave'
 import { MailSourceView } from './MailSourceView' // [feature:mailsource]
 
 // [feature:junksource]
@@ -25,13 +25,11 @@ const viewUrl = (m: Source) => m.junk ? url(m) + '&view=1' : url(m)
 
 export function useMailSource() {
   const { fail, notify } = useApp()
-  const { settings, save } = useAttachSettings()
   // [feature:mailsource]
   const [viewed, setViewed] = useState<Source | null>(null)
   // [feature:mailsource:else]
   // const viewed = null as Source | null
   // [/feature:mailsource]
-  const [pick, setPick] = useState<Source | null>(null)
   // [feature:mailsource]
   const [info, setInfo] = useState<{ text: string; error?: boolean } | null>(null)
   // [feature:mailsource:else]
@@ -44,16 +42,16 @@ export function useMailSource() {
   const toAblage = async (m: Source, dir: string) => {
     try {
       const r = await api.post<{ path: string; dir: string }>(`/api/mail/${encodeURIComponent(m.account)}/source/save`, { folder: m.folder, uid: m.uid, dir })
-      say(t('„{name}“ gespeichert in {dir}.', { name: r.path.split('/').pop() ?? '', dir: dir || t('Dateien') }))
-    } catch (e) { failed(e) }
+      say(t('„{name}“ gespeichert in {dir}.', { name: r.path.split('/').pop() ?? '', dir: shownDir(dir) }))
+      return true
+    } catch (e) { failed(e); return false }
   }
+  const { settings, store: toFolder, picker } = useSaveTo<Source>(t('Quelltext in der Ablage speichern'), toAblage)
   const store = (m: Source, target: Target) => {
     if (target === 'browser') {
       saveUrl(url(m))
       say(t('„{name}“ ist im Download-Ordner gespeichert.', { name: `mail-${m.uid}.eml` }))
-    } else if (!settings.attachSaveFolder || settings.attachSaveAsk
-    ) setPick(m)
-    else toAblage(m, settings.attachSaveFolder)
+    } else void toFolder(m)
   }
   const target: Target = featureOn('attsave') && featureOn('filearea') ? settings.attachSaveTarget : 'browser'
 
@@ -78,13 +76,7 @@ export function useMailSource() {
     {/* {viewed && <MailSourceView url={url(viewed)} onError={fail} info={info} target={target} say={say} failed={failed} onStore={t => store(viewed, t)} onClose={() => setViewed(null)} />} */}
     {/* [/feature:junksource] */}
     {/* [/feature:mailsource] */}
-    {pick && <FolderPicker title={t('Quelltext in der Ablage speichern')} exclude={[]} start={settings.attachSaveFolder ?? ''}
-      onPick={dir => {
-        const m = pick; setPick(null)
-        // Noch kein Standardordner: den ersten gewählten merken
-        if (!settings.attachSaveFolder) save({ attachSaveFolder: dir }).catch(fail)
-        toAblage(m, dir)
-      }} onClose={() => setPick(null)} />}
+    {picker}
   </>
   return { open, element }
 }

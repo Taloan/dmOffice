@@ -47,10 +47,18 @@ public static class Zip
                     http.RequestAborted.ThrowIfCancellationRequested();
                     var name = baseDir.Length == 0 ? f.Path : f.Path.StartsWith(baseDir + "/", StringComparison.Ordinal) ? f.Path[(baseDir.Length + 1)..] : f.Path;
                     if (f.IsDir) { if (name.Length > 0) zip.CreateEntry(name + "/").LastWriteTime = EntryTime(f.Modified.ToLocalTime()); continue; }
+                    // [feature:dmdoc]
+                    var copy = DocCopies.Of(http, f.Path) ?? DocPublic.InZip(http, db, f);
+                    if (copy != null) name = DocCopies.Rename(name, copy);
+                    // [/feature:dmdoc]
                     var entry = zip.CreateEntry(name, Packed.Contains(Path.GetExtension(f.Name).ToLowerInvariant()) ? CompressionLevel.NoCompression : CompressionLevel.Fastest);
                     entry.LastWriteTime = EntryTime(f.Modified.ToLocalTime());
                     using var target = entry.Open();
-                    using var source = FileStore.OpenRead(db, f.Path);
+                    // [feature:dmdoc]
+                    using var source = copy != null ? new MemoryStream(copy.Data) : FileStore.OpenRead(db, f.Path);
+                    // [feature:dmdoc:else]
+                    // using var source = FileStore.OpenRead(db, f.Path);
+                    // [/feature:dmdoc]
                     source.CopyTo(target, 256 * 1024);
                 }
             }

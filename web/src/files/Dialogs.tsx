@@ -9,6 +9,9 @@ import {
 import { Copy20Regular, Delete20Regular, Link20Regular, LockClosed16Regular } from '@fluentui/react-icons'
 import { PeopleList, Right, rightOf, usePeople } from '../calendar/ShareDialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense } from 'react' // [feature:dmdoc]
+import { featureOn } from '../api' // [feature:dmdoc]
+import { isDoc } from './common' // [feature:dmdoc]
 import { api, publicOrigin, q } from '../api'
 import { t } from '../i18n'
 import { localDay } from '../shell/localDay'
@@ -17,6 +20,7 @@ import { type Choice, type Sticky, losesFolder, replaceNote, stickyFor } from '.
 import { loadFileSettings } from '../settings/FilesSettings'
 import { askConfirm, askText } from '../shell/context'
 
+const DmDocShareNotice = lazy(() => import('../office/doc/publicCopy')) // [feature:dmdoc]
 
 const useStyles = makeStyles({
   links: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px' },
@@ -172,6 +176,7 @@ export function ShareManyDialog({ items, onClose, notify, fail }: {
         <DialogBody>
           <DialogTitle>{t('{n} Einträge mit Benutzern teilen', { n: items.length })}</DialogTitle>
           <DialogContent>
+            {featureOn('dmdoc') && items.some(i => i.isDir || isDoc(i.name)) && <Suspense fallback={null}><DmDocShareNotice paths={items.filter(i => !i.isDir && isDoc(i.name)).map(i => i.path)} dirs={items.filter(i => i.isDir).map(i => i.path)} notify={notify} fail={fail} /></Suspense>} {/* [feature:dmdoc] */}
             <PeopleList state={people} intro={t('Die gewählten Benutzer sehen die Einträge bei sich unter „Mit mir geteilt“. Wer schon Zugriff hat, behält ihn. Ein Zugriff lässt sich nur einzeln über „Teilen …“ entziehen.')} />
           </DialogContent>
           <DialogActions>
@@ -269,6 +274,7 @@ export function ShareDialog({ item, onClose, notify, fail }: {
         <DialogBody>
           <DialogTitle>{t('„{name}“ teilen', { name: item.name || t('Meine Dateien') })}</DialogTitle>
           <DialogContent>
+            {featureOn('dmdoc') && (item.isDir || isDoc(item.name)) && <Suspense fallback={null}><DmDocShareNotice paths={item.isDir ? [] : [item.path]} dirs={item.isDir ? [item.path] : []} notify={notify} fail={fail} /></Suspense>} {/* [feature:dmdoc] */}
             {withPeople && <>
               <Text block weight="semibold">{t('Mit Benutzern teilen')}</Text>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>

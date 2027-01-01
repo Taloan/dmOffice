@@ -17,8 +17,32 @@ Die Symbole sind die Fluent UI System Icons, von Microsoft unter der MIT-Lizenz 
 | @babel/runtime | 7.29.10 | MIT | https://github.com/babel/babel |
 | camelcase | 5.3.1 | MIT | https://github.com/sindresorhus/camelcase |
 | cliui | 6.0.0 | ISC | http://github.com/yargs/cliui |
+| @codemirror/autocomplete | 6.20.4 | MIT | https://code.haverbeke.berlin/codemirror/autocomplete |
+| @codemirror/commands | 6.11.2 | MIT | https://code.haverbeke.berlin/codemirror/commands |
+| @codemirror/lang-cpp | 6.0.3 | MIT | https://github.com/codemirror/lang-cpp |
+| @codemirror/lang-css | 6.3.1 | MIT | https://github.com/codemirror/lang-css |
+| @codemirror/lang-go | 6.0.1 | MIT | https://github.com/codemirror/lang-go |
+| @codemirror/lang-html | 6.4.12 | MIT | https://code.haverbeke.berlin/codemirror/lang-html |
+| @codemirror/lang-java | 6.0.3 | MIT | https://code.haverbeke.berlin/codemirror/lang-java |
+| @codemirror/lang-javascript | 6.2.5 | MIT | https://github.com/codemirror/lang-javascript |
+| @codemirror/lang-json | 6.0.2 | MIT | https://github.com/codemirror/lang-json |
+| @codemirror/lang-markdown | 6.5.3 | MIT | https://code.haverbeke.berlin/codemirror/lang-markdown |
+| @codemirror/lang-php | 6.0.2 | MIT | https://github.com/codemirror/lang-php |
+| @codemirror/lang-python | 6.2.1 | MIT | https://github.com/codemirror/lang-python |
+| @codemirror/lang-rust | 6.0.2 | MIT | https://github.com/codemirror/lang-rust |
+| @codemirror/lang-sql | 6.10.0 | MIT | https://github.com/codemirror/lang-sql |
+| @codemirror/lang-xml | 6.1.0 | MIT | https://github.com/codemirror/lang-xml |
+| @codemirror/lang-yaml | 6.1.4 | MIT | https://code.haverbeke.berlin/codemirror/lang-yaml |
+| @codemirror/language | 6.13.1 | MIT | https://code.haverbeke.berlin/codemirror/language |
+| @codemirror/legacy-modes | 6.5.5 | MIT | https://code.haverbeke.berlin/codemirror/legacy-modes |
+| @codemirror/lint | 6.9.8 | MIT | https://code.haverbeke.berlin/codemirror/lint |
+| @codemirror/search | 6.7.3 | MIT | https://code.haverbeke.berlin/codemirror/search |
+| @codemirror/state | 6.7.6 | MIT | https://code.haverbeke.berlin/codemirror/state |
+| @codemirror/streamparser | 6.0.0 | MIT | https://code.haverbeke.berlin/codemirror/streamparser |
+| @codemirror/view | 6.44.5 | MIT | https://code.haverbeke.berlin/codemirror/view |
 | color-convert | 2.0.1 | MIT | https://github.com/Qix-/color-convert |
 | color-name | 1.1.4 | MIT | https://github.com/colorjs/color-name |
+| crelt | 1.0.7 | MIT | https://code.haverbeke.berlin/marijn/crelt |
 | csstype | 3.2.3 | MIT | https://github.com/frenic/csstype |
 | decamelize | 1.2.0 | MIT | https://github.com/sindresorhus/decamelize |
 | dijkstrajs | 1.0.3 | MIT | https://github.com/tcort/dijkstrajs |
@@ -37,32 +61,75 @@ Die Symbole sind die Fluent UI System Icons, von Microsoft unter der MIT-Lizenz 
 | js-tokens | 4.0.0 | MIT | https://github.com/lydell/js-tokens |
 | keyborg (2 Pakete) | 2.14.1 … | MIT | https://github.com/microsoft/keyborg |
 | leaflet | 1.9.4 | BSD-2-Clause | https://github.com/Leaflet/Leaflet |
+| @lezer/common | 1.5.7 | MIT | https://code.haverbeke.berlin/lezer/common |
+| @lezer/cpp | 1.1.6 | MIT | https://code.haverbeke.berlin/lezer/cpp |
+| @lezer/css | 1.3.9 | MIT | https://code.haverbeke.berlin/lezer/css |
+| @lezer/go | 1.0.3 | MIT | https://code.haverbeke.berlin/lezer/go |
+| @lezer/highlight | 1.2.5 | MIT | https://code.haverbeke.berlin/lezer/highlight |
+| @lezer/html | 1.3.14 | MIT | https://code.haverbeke.berlin/lezer/html |
+| @lezer/java | 1.2.4 | MIT | https://code.haverbeke.berlin/lezer/java |
+| @lezer/javascript | 1.5.8 | MIT | https://code.haverbeke.berlin/lezer/javascript |
+| @lezer/json | 1.0.3 | MIT | https://github.com/lezer-parser/json |
+| @lezer/lr | 1.4.14 | MIT | https://code.haverbeke.berlin/lezer/lr |
+| @lezer/markdown | 1.8.3 | MIT | https://code.haverbeke.berlin/lezer/markdown |
+| @lezer/php | 1.0.6 | MIT | https://code.haverbeke.berlin/lezer/php |
+| @lezer/python | 1.1.22 | MIT | https://code.haverbeke.berlin/lezer/python |
+| @lezer/rust | 1.0.3 | MIT | https://code.haverbeke.berlin/lezer/rust |
+| @lezer/xml | 1.0.7 | MIT | https://code.haverbeke.berlin/lezer/xml |
+| @lezer/yaml | 1.1.0 | MIT | https://code.haverbeke.berlin/lezer/yaml |
 | locate-path | 5.0.0 | MIT | https://github.com/sindresorhus/locate-path |
 | loose-envify | 1.4.0 | MIT | https://github.com/zertosh/loose-envify |
+| @marijn/find-cluster-break | 1.0.4 | MIT | https://code.haverbeke.berlin/marijn/find-cluster-break |
+| @napi-rs/* (3 Pakete) | 0.1.100 | MIT | https://github.com/Brooooooklyn/canvas |
+| @noble/hashes | 2.4.0 | MIT | https://github.com/paulmillr/noble-hashes |
+| orderedmap | 2.1.1 | MIT | https://github.com/marijnh/orderedmap |
 | p-limit | 2.3.0 | MIT | https://github.com/sindresorhus/p-limit |
 | p-locate | 4.1.0 | MIT | https://github.com/sindresorhus/p-locate |
 | p-try | 2.2.0 | MIT | https://github.com/sindresorhus/p-try |
+| pako | 1.0.11 | (MIT AND Zlib) | https://github.com/nodeca/pako |
 | path-exists | 4.0.0 | MIT | https://github.com/sindresorhus/path-exists |
+| pdf-lib | 1.17.1 | MIT | https://github.com/Hopding/pdf-lib |
+| @pdf-lib/standard-fonts | 1.0.0 | MIT | https://github.com/Hopding/standard-fonts |
+| @pdf-lib/upng | 1.0.1 | MIT | https://github.com/Hopding/upng |
+| pdfjs-dist | 5.4.149 | Apache-2.0 | https://github.com/mozilla/pdf.js |
 | pngjs | 5.0.0 | MIT | https://github.com/lukeapage/pngjs |
 | preact | 10.12.1 | MIT | https://github.com/preactjs/preact |
+| prosemirror-commands | 1.7.2 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-commands |
+| prosemirror-dropcursor | 1.8.4 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-dropcursor |
+| prosemirror-gapcursor | 1.4.1 | MIT | https://github.com/prosemirror/prosemirror-gapcursor |
+| prosemirror-history | 1.5.2 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-history |
+| prosemirror-inputrules | 1.7.0 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-inputrules |
+| prosemirror-keymap | 1.2.3 | MIT | https://github.com/prosemirror/prosemirror-keymap |
+| prosemirror-model | 1.25.13 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-model |
+| prosemirror-schema-list | 1.6.1 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-schema-list |
+| prosemirror-state | 1.4.4 | MIT | https://github.com/prosemirror/prosemirror-state |
+| prosemirror-tables | 1.8.5 | MIT | https://github.com/ProseMirror/prosemirror-tables |
+| prosemirror-transform | 1.12.7 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-transform |
+| prosemirror-view | 1.43.1 | MIT | https://code.haverbeke.berlin/prosemirror/prosemirror-view |
 | qrcode | 1.5.4 | MIT | https://github.com/soldair/node-qrcode |
 | react (3 Pakete) | 18.3.1 … | MIT | https://github.com/facebook/react |
 | require-directory | 2.1.1 | MIT | https://github.com/troygoode/node-require-directory |
 | require-main-filename | 2.0.0 | ISC | https://github.com/yargs/require-main-filename |
+| rope-sequence | 1.3.4 | MIT | https://github.com/marijnh/rope-sequence |
 | rtl-css-js | 1.16.1 | MIT | https://github.com/kentcdodds/rtl-css-js |
 | scheduler (2 Pakete) | 0.28.0 … | MIT | https://github.com/react/react |
 | set-blocking | 2.0.0 | ISC | https://github.com/yargs/set-blocking |
 | string-width | 4.2.3 | MIT | https://github.com/sindresorhus/string-width |
 | strip-ansi | 6.0.1 | MIT | https://github.com/chalk/strip-ansi |
+| style-mod | 4.1.5 | MIT | https://code.haverbeke.berlin/marijn/style-mod |
 | stylis | 4.4.0 | MIT | https://github.com/thysultan/stylis.js |
 | @swc/helpers | 0.5.23 | Apache-2.0 | https://github.com/swc-project/swc |
 | tabster | 8.8.1 | MIT | https://github.com/microsoft/tabster |
-| tslib | 2.8.1 | 0BSD | https://github.com/Microsoft/tslib |
+| tslib (2 Pakete) | 1.14.1 … | 0BSD | https://github.com/Microsoft/tslib |
+| w3c-keyname | 2.2.8 | MIT | https://github.com/marijnh/w3c-keyname |
 | which-module | 2.0.1 | ISC | https://github.com/nexdrew/which-module |
 | wrap-ansi | 6.2.0 | MIT | https://github.com/chalk/wrap-ansi |
 | y18n | 4.0.3 | ISC | https://github.com/yargs/y18n |
 | yargs | 15.4.1 | MIT | https://github.com/yargs/yargs |
 | yargs-parser | 18.1.3 | ISC | https://github.com/yargs/yargs-parser |
+| OpenJPEG (pdf.js-openjpeg) – JPEG 2000 in PDF-Dateien, liegt pdfjs-dist bei | – | BSD-2-Clause | https://github.com/mozilla/pdf.js.openjpeg |
+| Foxit Serif, Fixed, Symbol, Dingbats – Schriften für PDF-Dateien, liegen pdfjs-dist bei | – | BSD-3-Clause | https://pdfium.googlesource.com/pdfium |
+| Liberation Sans – Schriften für PDF-Dateien, liegen pdfjs-dist bei | – | OFL-1.1 | https://github.com/liberationfonts/liberation-fonts |
 
 ## Server (NuGet)
 

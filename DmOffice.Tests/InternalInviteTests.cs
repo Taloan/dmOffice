@@ -198,7 +198,7 @@ public class InternalInviteTests : IClassFixture<ChatFixture>
     {
         await Json(await _fx.As("cleo").PostAsJsonAsync("/api/pim/events", new
         {
-            calendar = PimStore.Collections(_fx.Space("cleo").Db, PimStore.Calendar)[0].Id,
+            calendar = PimStore.Collections(_fx.Space("cleo").Db, PimStore.Calendar).First(c => c.Components.Contains("VEVENT")).Id,
             title = "Nachtschicht", start = "2026-10-25T00:30:00Z", end = "2026-10-25T01:30:00Z", allDay = false, notify = false,
         }));
         var e = (await Json(await _fx.As("cleo").GetAsync("/api/pim/events?from=2026-10-24T00:00:00Z&to=2026-10-26T00:00:00Z"))).EnumerateArray()

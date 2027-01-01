@@ -1,4 +1,6 @@
 import { copyText, saveUrl } from '../shell/browser'
+import { openAsTable, tableSourcesOn } from '../office/sources/open' // [feature:dmtable]
+import { Table20Regular } from '@fluentui/react-icons' // [feature:dmtable]
 import { goPim, showMailsFrom } from '../shell/pimLinks'
 import { ContactKeys } from '../mail/PgpKeys'
 import { canSendToChat, sendToChat } from '../chat/SendToChat'
@@ -105,6 +107,7 @@ export default function ContactsView() {
   const pgpKeys = featureOn('pgp') && featureOn('contactkeys')
   const listW = usePaneWidth('contacts.list', 320, 220, 720)
   const { fail, notify, undoable } = useApp()
+  const { me } = useApp() // [feature:dmtable]
   const [books, setBooks] = useState<Collection[]>([])
   const [book, setBook] = useState<number | 'all'>('all')
   const [contacts, setContacts] = useState<Contact[] | null>(null)
@@ -242,6 +245,25 @@ export default function ContactsView() {
   const nv = useNavStyles()
   const mx = useMultiSelect<string>(useMemo(() => filtered.map(c => c.id), [filtered]))
   const picked = filtered.filter(c => mx.selected.includes(c.id))
+  // [feature:dmtable]
+  const asTable = () => {
+    const title = book === 'all' ? t('Kontakte') : books.find(b => b.id === book)?.name ?? t('Kontakte')
+    openAsTable({ name: title, build: async () => (await import('../office/sources/areas')).contactTable(title, picked.length > 1 ? picked : filtered, books, me.id) })
+  }
+  const leaveNow = useRef(mayLeave); leaveNow.current = mayLeave
+  // Kontakt aus einer Tabelle: #/contacts/open/<Adressbuch>/<uri>
+  useEffect(() => {
+    const go = () => {
+      const m = /^#\/contacts\/open\/(-?\d+)\/([^/]+)$/.exec(location.hash)
+      if (!m) return
+      history.replaceState(history.state, '', '#/contacts')
+      api.get<Contact>(`/api/pim/contacts/${m[1]}/${m[2]}`).then(async c => { if (!await leaveNow.current()) return; setEdit(null); setSearch(''); setBook('all'); setSelected(c) })
+        .catch(() => notify(t('Der Kontakt ist nicht mehr vorhanden oder nicht für dich freigegeben.'), undefined, 'warning'))
+    }
+    go(); window.addEventListener('hashchange', go)
+    return () => window.removeEventListener('hashchange', go)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // [/feature:dmtable]
   type Ctx = { kind: 'contact'; ids: string[] } | { kind: 'book'; b: Collection } | { kind: 'side' } | { kind: 'list' } | { kind: 'all' }
     // Zeilen der Detailansicht (Kennung pimmenus)
     | { kind: 'mail'; value: string } | { kind: 'phone'; value: string } | { kind: 'url'; value: string } | { kind: 'text'; value: string } | { kind: 'birthday'; value: string }
@@ -519,6 +541,9 @@ export default function ContactsView() {
           <RibbonButton icon={<BookAdd20Regular />} label={t('Neues Adressbuch')} onClick={() => setBookDialog('new')} />
           <RibbonButton icon={<ArrowImport20Regular />} label={t('Importieren')} disabled={!books.length} onClick={() => importTo(book === 'all' ? books[0]?.id : book)} />
           <RibbonButton icon={<ArrowExport20Regular />} label={t('Exportieren')} disabled={book === 'all'} onClick={() => book !== 'all' && saveUrl(`/api/pim/export/${book}`)} />
+          {/* [feature:dmtable] */}
+          {tableSourcesOn() && <RibbonButton icon={<Table20Regular />} label={t('Als Tabelle öffnen')} disabled={!filtered.length} title={picked.length > 1 ? t('Ausgewählte Kontakte in eine neue Tabelle übernehmen') : t('Angezeigte Kontakte in eine neue Tabelle übernehmen')} onClick={asTable} />}
+          {/* [/feature:dmtable] */}
         </>}
         view={<>
           <Menu>

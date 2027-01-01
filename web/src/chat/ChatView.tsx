@@ -34,6 +34,7 @@ import { AlbumRefDialog, CollectionPickDialog, FilePickerDialog, FolderRefDialog
 import { usePaneWidth } from '../shell/Splitter'
 import { copyText } from '../shell/browser'
 import { grantNow } from '../settings/emergencyGrant' // [feature:emergrant]
+import { PukkiDay } from './PukkiDay' // [feature:pukkiday]
 
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 // Schmale Knöpfe: mit der üblichen Mindestbreite passten nur vier der sechs ins Menü
@@ -79,6 +80,12 @@ const useStyles = makeStyles({
     maxWidth: 'min(75%, 640px)', padding: '6px 10px', borderRadius: '12px', backgroundColor: tokens.colorNeutralBackground1,
     boxShadow: tokens.shadow2, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', minWidth: '60px',
   },
+  // [feature:pukkiday]
+  dayCard: { flex: 1, minWidth: 0, maxWidth: '660px' },
+  // Reagieren und Menü unter der Karte neben der Uhrzeit: die Karte nutzt die ganze Breite
+  dayMenu: { position: 'absolute', left: 0, bottom: '-4px' },
+  hidden: { display: 'none' },
+  // [/feature:pukkiday]
   bubbleOwn: { backgroundColor: tokens.colorBrandBackground2 },
   // Daumen neben Pukkis Antworten: ein Tipp statt Reaktionsmenue
   thumbs: { display: 'flex', flexDirection: 'column', gap: '2px', alignSelf: 'center', color: tokens.colorNeutralForeground3 },
@@ -500,6 +507,7 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
   const input = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const atBottom = useRef(true)
+  const dayShown = useRef(0) // [feature:pukkiday]
   const names = nameIn(room, me.id, list)
   // @Erwaehnungen: Hervorheben und Vorschlaege beim Schreiben („@“ + Anfang des Namens)
   const { names: mention, people } = useMemo(() => mentionNames(room, me.id), [room, me.id])
@@ -566,6 +574,15 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
     if (!el) return
     if (prevHeight.current && el.scrollTop < 40 && !atBottom.current) el.scrollTop += el.scrollHeight - prevHeight.current
     else if (atBottom.current) el.scrollTop = el.scrollHeight
+    // [feature:pukkiday]
+    // Tagesübersicht als neueste Nachricht, höher als der Ausschnitt: einmal an ihrem Anfang beginnen
+    const last = list?.[list.length - 1]
+    if (last?.card && atBottom.current && dayShown.current !== last.id) {
+      dayShown.current = last.id
+      const row = document.getElementById(`msg-${last.id}`)
+      if (row && row.offsetHeight > el.clientHeight) { atBottom.current = false; el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 }
+    }
+    // [/feature:pukkiday]
     prevHeight.current = el.scrollHeight
   }, [list, firstId])
   // „Pukki denkt nach“ erscheint: unten bleiben, damit man es auch sieht
@@ -943,6 +960,7 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
           const quoted = m.replyTo ? byId.get(m.replyTo) : undefined
           const next = list[i + 1]
           const fromPukki = m.sender === PUKKI && !m.deleted
+            && !m.card // [feature:pukkiday]
           // Pose an der letzten Nachricht einer Folge von Pukki, davor Platz halten (Blasen bleiben bündig)
           // Bewertet (👍/👎): seine Reaktion bleibt sichtbar
           const pose = fromPukki && (!next || next.sender !== m.sender || next.kind === 'system' || ratings[m.id] != null)
@@ -954,7 +972,18 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
               <div id={`msg-${m.id}`} className={mergeClasses(s.line, own && s.lineOwn, first && s.gap)}>
                 {fromPukki && (pose ? <img src={pukkiPose(figure, moodOf(m))} alt="" className={s.pose} /> : <span className={s.poseSpace} />)}
                 {own && (selfPic && self ? <span className={s.self}><UserAvatar id={self.id} name={self.name} login={self.login} avatar={self.avatar} accent={self.accent} size={32} /></span> : <span className={s.selfSpace} />)}
-                <div className={mergeClasses(s.bubble, own && s.bubbleOwn)} style={flash === m.id ? { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: 2 } : undefined}
+                {/* [feature:pukkiday] */}
+                {m.card && !m.deleted && (
+                  <div className={s.dayCard} style={flash === m.id ? { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: 2, borderRadius: 16 } : undefined}
+                    onContextMenu={featureOn('ctxall') ? e => { if (!window.getSelection()?.toString() && !(e.target as HTMLElement).closest('a')) msgMenu.open(e, m) } : undefined}>
+                    <PukkiDay message={m} day={m.card} onMessage={chat.put} onError={fail} />
+                    {m.reactions.length > 0 && <div className={s.reactions}>{m.reactions.map(x => <button key={x.emoji} className={mergeClasses(s.reaction, x.users.includes(me.id) && s.reactionMine)} onClick={() => react(m, x.emoji)}>{x.emoji}</button>)}</div>}
+                  </div>
+                )}
+                {/* [/feature:pukkiday] */}
+                <div className={mergeClasses(s.bubble, own && s.bubbleOwn
+                  , !!m.card && !m.deleted && s.hidden // [feature:pukkiday]
+                )} style={flash === m.id ? { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: 2 } : undefined}
                   onContextMenu={featureOn('ctxall') && !m.deleted ? e => {
                     // Markierter Text oder ein Link: das Menü des Browsers (Kopieren, Link öffnen) bleibt
                     if (window.getSelection()?.toString() || (e.target as HTMLElement).closest('a')) return
@@ -1005,7 +1034,9 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
                         : <Tooltip content={t('Gesendet')} relationship="label"><Checkmark12Regular /></Tooltip>)}
                   </div>
                 </div>
-                {rateable(m, prev) && (
+                {rateable(m, prev)
+                  && !m.card // [feature:pukkiday]
+                  && (
                   <div className={s.thumbs}>
                     <button className={mergeClasses(s.thumb, ratings[m.id] === 1 && s.thumbOn)} onClick={() => rate(m, 1)}
                       aria-label={t('Richtig verstanden')} title={t('Richtig verstanden')} aria-pressed={ratings[m.id] === 1}>
@@ -1019,7 +1050,9 @@ function Conversation({ room, chat, onBack, focus }: { room: ChatRoom; chat: Ret
                 )}
                 {thanked === m.id && <span className={s.thanks} role="status">{t('Danke!')}</span>}
                 {!m.deleted && (
-                  <div className={mergeClasses(s.actions, 'dm-actions')} style={mobile ? { visibility: 'visible' } : undefined}>
+                  <div className={mergeClasses(s.actions, 'dm-actions'
+                    , !!m.card && s.dayMenu // [feature:pukkiday]
+                  )} style={mobile ? { visibility: 'visible' } : undefined}>
                     <Menu open={reacting === m.id} onOpenChange={(_, d) => setReacting(d.open ? m.id : null)}>
                       <MenuTrigger disableButtonEnhancement>
                         <Button size="small" appearance="subtle" icon={<Emoji20Regular />} aria-label={t('Reagieren')} />

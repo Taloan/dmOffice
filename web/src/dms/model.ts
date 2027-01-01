@@ -1,6 +1,7 @@
 // DMS: Typen und Aufrufe (Server: DmOffice.Server/Dms, API /api/dms). docs/dms-konzept.md
 import { api, featureOn, q } from '../api'
 import { t } from '../i18n'
+import { saveBlob } from '../shell/browser'
 
 /** Name des eigenen Speichers der Dokumente: auf Servern die Dateiablage („Meine Dateien“), in dmOffice Desktop (ohne Ablage) der interne Speicher. */
 export const ownStore = (files = t('Dateiablage')) => featureOn('filearea') ? files : t('Interner Speicher')
@@ -251,14 +252,21 @@ export const contentUrl = (d: Doc, tresor: boolean, inline: boolean) => d.mount
   // : d.path ? '/api/files/download?' + q({ path: d.path, inline: inline || undefined }) : null
   // [/feature:dmsinternal]
 
-/** Herunterladen unter dem Titel, mehrere als ZIP - über ein Formular, der Browser speichert die Datei selbst. */
-export function downloadDocs(ids: number[], tresor: boolean) {
-  const form = document.createElement('form')
-  form.method = 'POST'; form.action = '/api/dms/docs/download'; form.style.display = 'none'
-  const add = (k: string, v: string) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; form.appendChild(i) }
-  ids.forEach(id => add('ids', String(id)))
-  if (tresor) add('area', 'tresor')
-  document.body.appendChild(form); form.submit(); form.remove()
+/** Herunterladen im Browser unter dem Titel, mehrere als ZIP. Gibt den Dateinamen zurück; ein Fehler kommt als Ausnahme, nicht als eigene Seite. */
+export async function downloadDocs(ids: number[], tresor: boolean): Promise<string> {
+  const form = new FormData()
+  ids.forEach(id => form.append('ids', String(id)))
+  if (tresor) form.append('area', 'tresor')
+  const { name, data } = await api.file('/api/dms/docs/download', form)
+  saveBlob(name, data)
+  return name
+}
+
+/** Original im Browser herunterladen. */
+export async function downloadOriginal(id: number, tresor: boolean): Promise<string> {
+  const { name, data } = await api.file(`/api/dms/docs/${id}/original` + areaQ(tresor))
+  saveBlob(name, data)
+  return name
 }
 
 /** Monatsname zu „2025-03“. */
