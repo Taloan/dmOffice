@@ -27,8 +27,8 @@ dmOffice (<https://dmoffice.de>) ist ein selbst gehostetes Büro im Browser: E-M
 | **Kontakte** | Adressbücher, Fotos, Adressvorschläge beim Schreiben, Import/Export `.vcf` |
 | **Aufgaben** | Mein Tag, Wichtig, Geplant, Listen – als VTODO, also auch in jeder Aufgaben-App am Handy. Listen lassen sich mit anderen Benutzern teilen |
 | **Notizen** | Die Notizen aus **notizi**, über dessen Ende-zu-Ende-verschlüsselten Abgleichordner. dmOffice ist ein weiteres Gerät wie das Handy. Notizordner lassen sich mit anderen Benutzern teilen |
-| **Dateien** | Eigene Dateiablage im Browser und per WebDAV: Vorschau, Volltextsuche (mit Texterkennung für Scans und Fotos), Papierkorb, frühere Versionen, Ordner für andere Benutzer teilen, Freigabelinks (ansehen, Einwurf-Ordner, Passwort, Ablaufdatum). Word-, Excel- und PowerPoint-Dateien lassen sich im Browser bearbeiten, mit einem eigenen Office-Server (Collabora Online oder ONLYOFFICE) |
-| **Office** | Tabellen und Dokumente im Browser anlegen und bearbeiten, ohne eigenen Office-Server: Formeln, Diagramme, PivotTables, Kommentare, nachverfolgte Änderungen. Word-, Excel- und OpenDocument-Dateien lassen sich umwandeln und speichern, PDFs kommentieren und neu ordnen | <!-- [feature:dmtable] -->
+| **Dateien** | Eigene Dateiablage im Browser und per WebDAV: Vorschau, Volltextsuche (mit Texterkennung für Scans und Fotos), Papierkorb, frühere Versionen, Ordner für andere Benutzer teilen, Freigabelinks (ansehen, Einwurf-Ordner, Passwort, Ablaufdatum). Inhalte aus Word, Excel und LibreOffice kannst du direkt in dmOffice weiterbearbeiten, ohne zusätzlichen Office-Server |
+| **Office** | Tabellen und Dokumente im Browser anlegen und bearbeiten, ohne zusätzlichen Office-Server: Formeln, Diagramme, PivotTables, Kommentare, nachverfolgte Änderungen. Word-, Excel- und OpenDocument-Dateien lassen sich umwandeln und speichern, PDFs kommentieren und neu ordnen | <!-- [feature:dmtable] -->
 | **Chat** | Unterhaltungen und Gruppen, Sprachnachrichten, Standort, Verweise auf Dateien, Notizen und Termine, Push. **Pukki**, der Assistent, macht aus freien Sätzen Termine, Aufgaben, Einkaufsartikel und Essenspläne, schickt einen Morgenüberblick, Erinnerungen und Timer; ein KI-Dienst ist möglich |
 | **Galerie** | Zeitleiste der eigenen Fotos und von Serverordnern, Filter, RAW-Dateien, Karte, Alben und Links, Sterne, Markierungen und Farben; Foto-Bearbeitung, ohne das Original zu ändern |
 | **Audiothek** | Eigene Musikordner: abspielen, Cover, Suche, Playlists – im Browser und in der App |
@@ -182,7 +182,7 @@ Die Nextcloud-Clients für Desktop und Handy arbeiten gegen `/remote.php/dav/` u
 |---|---|---|
 | Handbuch | [docs/handbuch.md](docs/handbuch.md) | [docs/manual.md](docs/manual.md) |
 | Auf Synology und QNAP installieren | [docs/nas.de.md](docs/nas.de.md) | [docs/nas.md](docs/nas.md) |
-| Office-Dateien im Browser bearbeiten (Collabora, ONLYOFFICE) | [docs/office.de.md](docs/office.de.md) | [docs/office.md](docs/office.md) |
+| Zusätzlich einen Office-Server anbinden (Collabora, ONLYOFFICE, Euro-Office) | [docs/office.de.md](docs/office.de.md) | [docs/office.md](docs/office.md) |
 | Kalender und Aufgabenlisten teilen | [docs/geteilte-kalender.md](docs/geteilte-kalender.md) | [docs/shared-calendars.md](docs/shared-calendars.md) |
 | Notizordner teilen | [docs/geteilte-notizen.md](docs/geteilte-notizen.md) | [docs/shared-notes.md](docs/shared-notes.md) |
 | Dateiordner teilen | [docs/geteilte-ordner.md](docs/geteilte-ordner.md) | [docs/shared-folders.md](docs/shared-folders.md) |
@@ -225,7 +225,7 @@ Mitmachen ist willkommen – siehe [CONTRIBUTING.md](CONTRIBUTING.md) (englisch)
 - vCard-Gruppen (`item1.EMAIL` mit `X-ABLabel` von Apple) verlieren beim Bearbeiten im Browser die Beschriftung. Der Wert bleibt.
 - Sperren (WebDAV LOCK) werden bestätigt, aber nicht durchgesetzt. Schreiben ist ohnehin atomar.
 <!-- [feature:dmtable] -->
-- Word-, Excel- und PowerPoint-Dateien direkt im Original zu bearbeiten braucht einen eigenen Office-Server (Collabora Online oder ONLYOFFICE Docs). Ohne ihn lassen sich Word- und Excel-Dateien zum Bearbeiten umwandeln und wieder als Word- oder Excel-Datei speichern.
+- Du brauchst keinen zusätzlichen Office-Server mehr: Word- und Excel-Dateien wandelt dmOffice zum Bearbeiten um, und du kannst sie in dmOffice wieder als Word- oder Excel-Datei speichern. Um Word-, Excel- und PowerPoint-Dateien direkt im Original zu bearbeiten, lässt sich weiterhin ein Office-Server anbinden (Collabora Online, ONLYOFFICE Docs oder Euro-Office).
 <!-- [feature:dmtable:else] -->
 <!-- - Office-Dokumente im Browser zu bearbeiten braucht einen eigenen Office-Server (Collabora Online oder ONLYOFFICE Docs); ohne ihn funktioniert die Dateiablage wie bisher. -->
 <!-- [/feature:dmtable] -->
