@@ -2,8 +2,15 @@
 
 Deutsch · [English](office.md)
 
-dmOffice kann Word-, Excel- und PowerPoint-Dateien (DOCX, XLSX, PPTX, auch ODT, ODS, ODP, RTF, CSV) aus der
-Dateiablage direkt im Browser bearbeiten. Dafür braucht es einen eigenen Office-Server. Zwei Wege:
+Seit Version 2.5 brauchst du für dmOffice keinen zusätzlichen Office-Server mehr: Tabellen, Dokumente, Textdateien und PDF
+kannst du direkt in dmOffice erstellen und bearbeiten. Inhalte aus Excel, Word und LibreOffice (.xlsx, .docx, .ods, .odt,
+.csv) kannst du in dmOffice weiterbearbeiten und wieder in diesen Formaten speichern.
+
+Du möchtest trotzdem einen Office-Server einrichten? [Teile uns gerne mit, warum](https://hilfe.dmoffice.de/support): Welche
+Funktion vermisst du in dmOffice, oder gibt es einen anderen Grund?
+
+dmOffice unterstützt weiterhin die Anbindung von Collabora, ONLYOFFICE und Euro-Office. Damit lassen sich Word-, Excel- und
+PowerPoint-Dateien (DOCX, XLSX, PPTX, auch ODT, ODS, ODP, RTF, CSV) aus der Dateiablage im Original bearbeiten. Zwei Wege:
 
 - **WOPI** (Collabora Online/CODE, ONLYOFFICE mit eingeschaltetem WOPI): dmOffice ist der WOPI-Host, der
   Office-Server holt und speichert die Datei über `/wopi/files/…`. Empfohlen: **Collabora CODE**, auch auf dem Handy.
